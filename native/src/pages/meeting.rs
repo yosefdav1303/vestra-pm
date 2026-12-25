@@ -29,8 +29,7 @@ pub(super) fn open(s: &mut App, id: i64, mode: Mode) {
     s.nv.extract = None;
     s.nv.block = None;
     s.nv.cell = None;
-    s.nv.selecting_all = false;
-    s.nv.drag_sel = None;
+    s.nv.live.close();
     s.nv.titling = false;
     s.nv.meeting = Some(draft);
 }

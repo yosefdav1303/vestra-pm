@@ -109,6 +109,8 @@ mod notes_images;
 #[cfg(test)]
 mod notes_images_tests;
 mod notes_inline;
+mod notes_live;
+mod notes_text;
 mod notes_page;
 mod notes_source;
 mod notes_paste;
@@ -171,7 +173,8 @@ pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, tick_alerts, wanted_size as notch_size};
 pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, discard_untouched_note, flush_note, open_note};
-pub use notes_page::{NotesView, notes, notes_actions, paste_note};
+pub use notes_source::open as find_in_note;
+pub use notes_page::{NotesView, Spots as NoteSpots, notes, notes_actions, paste_note};
 pub use onboarding::{due as welcome_due, onboarding};
 pub use palette::{PaletteView, open_palette, palette};
 pub use project_page::close_project;

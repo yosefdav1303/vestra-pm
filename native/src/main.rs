@@ -190,8 +190,8 @@ fn named_widget() -> Option<pages::Widget> {
     args.nth(1).and_then(|id| pages::Widget::named(&id))
 }
 
-fn workspace(notch: bool) -> App {
-    let store = Store::open(notch);
+/// The app over an open workspace, before anything is fetched or started.
+fn app_on(store: Store, notch: bool) -> App {
     i18n::set_indonesian(match store.setting("native.language").as_deref() {
         Some("id") => true,
         Some(_) => false,
@@ -230,7 +230,7 @@ fn workspace(notch: bool) -> App {
         vestra_core::design_preset(&store.setting(pages::PRESET_SETTING).unwrap_or_default())
             .id
             .to_owned();
-    let mut app = App {
+    App {
         page,
         store,
         ctx_menu: None,
@@ -288,7 +288,12 @@ fn workspace(notch: bool) -> App {
         widget: None,
         wv: pages::WidgetView::default(),
         refreshed: Instant::now(),
-    };
+    }
+}
+
+fn workspace(notch: bool) -> App {
+    let mut app = app_on(Store::open(notch), notch);
+    let wanted = rune::extra_args();
     if notch {
         if wanted.iter().any(|arg| arg == "traydemo") {
             pages::notch_tray::seed_demo();
@@ -310,6 +315,10 @@ fn workspace(notch: bool) -> App {
     pages::load_ai(&mut app);
     pages::load_skills(&mut app);
     pages::auto_install(&mut app);
+    if let Some(id) = app.note {
+        // The page the window starts on reads as any opened page does, pictures included.
+        pages::open_note(&mut app, id);
+    }
     app
 }
 
@@ -932,7 +941,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Projects => body,
         Page::Calendar => pages::calendar(s, &k, &mut layer),
         Page::Focus => pages::focus(s, &k, &mut layer),
-        Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size()),
+        Page::Notes => pages::notes(
+            s,
+            &k,
+            &mut layer,
+            cx.window_size(),
+            &pages::NoteSpots::read(s, cx),
+        ),
         Page::Canvas => pages::canvas(s, &k),
         Page::Assistant => {
             let mut controls = row()
@@ -1180,6 +1195,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 pages::open_sheet(s, pages::SheetTab::Task, "");
                 return true;
             }
+            if key.is_command('f') && s.page == Page::Notes && s.note.is_some() && !s.palette.open {
+                pages::find_in_note(s, tx);
+                return true;
+            }
             if !key.is_command('k') {
                 return false;
             }
@@ -1319,6 +1338,9 @@ fn save_on_exit(s: &mut App, _: &mut Tx) {
 const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/DMSans.ttf"),
     include_bytes!("../assets/Manrope.ttf"),
+    // One family for the text of a note, headings included: see scripts/notes-font.py.
+    include_bytes!("../assets/VestraNotes.ttf"),
+    include_bytes!("../assets/VestraNotesHeading.ttf"),
 ];
 
 fn is_notch() -> bool {
@@ -1793,4 +1815,12 @@ mod tests {
         assert!(take_notch_jump() == Some(NotchJump::Page(Page::Calendar)));
         assert!(take_notch_jump().is_none());
     }
+}
+
+/// A workspace of its own in `root`, with nothing started around it.
+#[cfg(test)]
+pub(crate) fn test_app(root: &std::path::Path) -> App {
+    vestra_core::ensure_layout(root).unwrap();
+    drop(vestra_core::open_database(&vestra_core::database_path(root)).unwrap());
+    app_on(Store::at(Some(root.to_owned()), false), false)
 }

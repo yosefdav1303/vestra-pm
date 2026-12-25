@@ -1,5 +1,5 @@
 use super::*;
-use crate::pages::{ARCHIVE_FOLDER, notes_page, open_note, project_page};
+use crate::pages::{ARCHIVE_FOLDER, notes_live, open_note, project_page};
 use crate::store::Store;
 
 mod documents;
@@ -169,13 +169,7 @@ impl Source {
                 if let Self::NoteAt(_, line, updated) = self
                     && s.store.note(id).is_some_and(|n| n.updated_at == updated)
                 {
-                    let mut end = 0;
-                    if let Some(block) = notes_page::lines(s).iter().position(|b| {
-                        end += b.lines().count().max(1);
-                        end >= line
-                    }) {
-                        notes_page::edit_block(s, block);
-                    }
+                    notes_live::go_to_line(s, line);
                 }
             }
             Self::Task(id) => s.edit_task(id),

@@ -263,7 +263,7 @@ impl Store {
         Store::at(workspace_root(), notch)
     }
 
-    fn at(root: Option<PathBuf>, notch: bool) -> Store {
+    pub(crate) fn at(root: Option<PathBuf>, notch: bool) -> Store {
         let mut store = Store {
             root,
             notch,

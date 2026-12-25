@@ -7,7 +7,8 @@ use std::sync::OnceLock;
 use rune::{El, Image, ImageCache, col, el, text};
 use rune_kit::Kit;
 
-use super::notes_page::{edit_block, face, lines, set_body};
+use super::notes_page::{face, lines};
+use super::notes_text as doc;
 use crate::App;
 use crate::i18n::t;
 
@@ -180,41 +181,23 @@ pub fn paste(s: &mut App, png: &[u8]) -> bool {
 
 /// Drops the note line that points at file `id`; false when the note does not hold it.
 pub fn remove(s: &mut App, id: i64) -> bool {
-    let mut all = lines(s);
-    let Some(at) = all.iter().position(|line| reference(line).is_some_and(|(_, got)| got == id)) else {
+    let all = doc::parts(&s.note_body.text);
+    let Some(at) = all
+        .iter()
+        .position(|part| part.what == doc::What::Picture(id))
+    else {
         return false;
     };
-    all.remove(at);
-    set_body(s, &all);
-    edit_block(s, at.min(all.len().saturating_sub(1)));
+    doc::remove(&mut s.note_body, at);
+    super::notes::edited(s);
     true
 }
 
-/// Puts the stored picture's line at the block being edited, or at the note's end.
+/// Puts the stored picture on a line of its own at the caret, with a line under it to go on.
 pub fn insert(s: &mut App, name: &str, id: i64) {
-    let mut all = lines(s);
-    let at =
-        s.nv.block
-            .unwrap_or(all.len().saturating_sub(1))
-            .min(all.len().saturating_sub(1));
-    let made = image_line(name, id);
-    // An empty block being edited becomes the picture.
-    let slot = if all.get(at).is_some_and(|line| line.trim().is_empty()) {
-        all[at] = made;
-        at
-    } else {
-        all.insert(at + 1, made);
-        at + 1
-    };
-    if all
-        .get(slot + 1)
-        .is_none_or(|line| reference(line).is_some())
-    {
-        all.insert(slot + 1, String::new());
-    }
-    set_body(s, &all);
+    doc::insert_lines(&mut s.note_body, &[image_line(name, id)]);
+    super::notes::edited(s);
     load(s);
-    edit_block(s, slot + 1);
 }
 
 /// The picture block for an image line.

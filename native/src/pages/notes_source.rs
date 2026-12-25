@@ -2,13 +2,19 @@ use super::notes::edited;
 use super::notes_page::{Kind, face, kind};
 use super::parts::{Look, btn, tool};
 use crate::{App, i18n::t, ui};
-use rune::{El, TextEdit, Tx, col, row, spacer, text};
-use rune_kit::{Kit, TextArea, TextInput};
+use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Kit, TextInput};
 
 #[derive(Default)]
 pub(super) struct Search {
     query: TextEdit,
     replacement: TextEdit,
+}
+
+impl Search {
+    pub(super) fn words(&self) -> &str {
+        &self.query.text
+    }
 }
 
 pub(super) fn split_capture(mut text: &str) -> (String, String) {
@@ -89,24 +95,16 @@ pub(super) fn capture_tools() -> El {
         )
 }
 
-/// The whole note as plain text, with find and replace; Ctrl+F opens it.
-pub(super) fn open(s: &mut App, tx: &mut Tx) {
-    s.nv.source = Some(Box::default());
-    s.nv.extract = None;
-    s.nv.meeting = None;
-    s.nv.selecting_all = false;
-    s.nv.drag_sel = None;
-    s.nv.titling = false;
-    if let Some(index) = s.nv.block.take() {
-        let offset = super::notes_page::lines(s)
-            .iter()
-            .take(index + 1)
-            .map(|block| block.len() + 1)
-            .sum::<usize>();
-        s.note_body.set_caret(offset.saturating_sub(1));
+/// Ctrl+F: the find and replace bar over the page, starting from the selected words.
+pub fn open(s: &mut App, tx: &mut Tx) {
+    let picked = s.note_body.selected();
+    let query = if picked.contains('\n') { "" } else { picked }.to_owned();
+    let search = s.nv.source.get_or_insert_default();
+    if !query.is_empty() {
+        search.query = TextEdit::new(query);
     }
-    s.nv.cell = None;
-    tx.focus("note-find", false);
+    s.nv.live.close();
+    tx.focus("note-find", true);
 }
 
 fn find_next(body: &mut TextEdit, query: &str) {
@@ -135,9 +133,17 @@ fn next(s: &mut App, tx: &mut Tx) {
             tx.focus("notch-capture", false);
         } else {
             find_next(&mut s.note_body, &search.query.text);
-            tx.focus("note-raw", false);
+            super::notes_text::settle(&mut s.note_body);
+            show_match(s, tx);
         }
     }
+}
+
+/// Brings the match the page is on into view, with the search field still typed in.
+fn show_match(s: &App, tx: &mut Tx) {
+    let at = s.note_body.range().0;
+    let place = super::notes_live::FIELD;
+    tx.scroll_center_highlight_unless_visible_in("notes-main", place, format!("find-{at}"));
 }
 
 fn replace_all(body: &mut TextEdit, query: &str, replacement: &str) -> bool {
@@ -199,91 +205,36 @@ pub(super) fn search_bar(body: &TextEdit, search: &Search, k: &Kit) -> El {
                         tx.focus("notch-capture", false);
                     } else if replace_all(&mut s.note_body, query, replacement) {
                         edited(s);
-                        tx.focus("note-raw", false);
                     }
                 }),
         )
 }
 
-pub(super) fn editor(s: &App, search: &Search, window_h: f32, k: &Kit) -> El {
-    let body = &s.note_body;
-    let line = body.line_of_byte(body.focus);
-    let column = body.text[body.line_range(line).start..body.focus]
-        .chars()
-        .count();
-    let header = row()
-        .w_full()
-        .gap(8.)
+/// Find and replace, floating over the top of the page.
+pub(super) fn find_bar(s: &App, search: &Search, k: &Kit) -> El {
+    use ui::Finish;
+    row()
+        .pin(None, Some(14.0), Some(14.0), None)
+        .w(560.0)
+        .padding(6.0)
+        .gap(8.0)
         .center_y()
+        .radius(12.0)
+        .floating(k)
+        .key("note-find-bar")
         .child(
-            text(s.note_title.text.clone())
-                .font(face(17.0, 500.0))
-                .color(k.c.text_base)
-                .truncate()
-                .grow(1.)
-                .min_w(0.),
+            el().grow(1.0)
+                .w(0.0)
+                .child(search_bar(&s.note_body, search, k)),
         )
         .child(
-            btn(Some(&ui::COPY), t("Duplicate line"), Look::Ghost, false, k)
-                .key("note-duplicate")
+            tool(&ui::CLOSE, t("Close"), false, k)
+                .key("note-find-close")
                 .on_press_tx(|s: &mut App, tx| {
-                    duplicate(&mut s.note_body);
-                    edited(s);
-                    tx.focus("note-raw", false);
+                    s.nv.source = None;
+                    tx.focus(super::notes_live::FIELD, false);
                 }),
         )
-        .child(
-            btn(Some(&ui::LAYERS), t("View blocks"), Look::Outline, false, k)
-                .key("note-blocks")
-                .on_press(|s: &mut App| {
-                    s.nv.source = None;
-                    super::notes_images::load(s);
-                }),
-        );
-    let search_bar = search_bar(body, search, k);
-    let area = TextArea::new(body)
-        .width(None)
-        .rows(100)
-        .line_home_end(true)
-        .return_inserts_newline(true)
-        .reveal_caret_on_focus(true)
-        .wrap_anywhere()
-        .scroll_bar(true)
-        .max_height((window_h - 236.).max(80.))
-        .on_edit(|s: &mut App| &mut s.note_body)
-        .on_change(|s: &mut App, _| edited(s))
-        .on_key_preview(|s: &mut App, key, tx| {
-            if key.is_command('d') {
-                duplicate(&mut s.note_body);
-                edited(s);
-                return true;
-            }
-            if key.is_command('f') || key.is_command('h') {
-                tx.focus("note-find", true);
-                return true;
-            }
-            false
-        })
-        .build(k)
-        .key("note-raw");
-    let status = format!(
-        "{} {}   ·   {} {}",
-        t("Line"),
-        line + 1,
-        t("Column"),
-        column + 1
-    );
-    col()
-        .w_full()
-        .h_full()
-        .px(28.)
-        .py(20.)
-        .gap(14.)
-        .child(header)
-        .child(search_bar)
-        .child(area)
-        .child(spacer())
-        .child(text(status).font(face(12.0, 500.0)).color(k.c.text_muted))
 }
 
 #[cfg(test)]

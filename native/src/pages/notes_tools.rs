@@ -1,42 +1,35 @@
-//! What the page editor has beyond typing, after the React client: the `/` block menu, `[[`
-//! page links, block reordering, tags, favorites, subpages, version history, quick add.
+//! What the page editor has beyond typing: the menus for `/`, `[[` and a block's grip, tags,
+//! favorites, subpages, version history, quick add.
 
-use rune::{Drag, El, Icon, Phase, TextEdit, Tx, col, el, icon, row, text};
+use std::ops::Range;
+
+use rune::{El, Icon, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::{Note, NoteVersion};
 
 use super::notes::{flush_note, open_note};
-use super::notes_page::{edit_block, face, lines, set_body, typed};
+use super::notes_live::{self as live, FIELD};
+use super::notes_page::{Font, face};
+use super::notes_text::{self as doc, Part, What, parts};
 use crate::i18n::t;
 use crate::ui::{self, Finish};
 use crate::{App, Page};
-
-/// A block being dragged to another place on the page.
-#[derive(Default)]
-pub enum Grab {
-    #[default]
-    Idle,
-    Held {
-        from: usize,
-        at: [f32; 2],
-    },
-}
 
 #[derive(Default)]
 pub struct Tools {
     pub tagging: bool,
     pub tags: TextEdit,
-    pub grab: Grab,
-    /// Where each block sits in the window, as layout last reported it.
-    pub rows: Vec<[f32; 4]>,
+    /// A block being dragged: where it was, and the block it is over now.
+    pub grab: Option<[usize; 2]>,
     /// The open page's saved versions, once asked for.
     pub history: Option<Vec<NoteVersion>>,
     pub quick: TextEdit,
     pub pictures: super::notes_images::Pictures,
-    /// The `/` menu row the arrow keys are on.
+    /// The row of the open menu the arrow keys are on.
     pub pick: usize,
-    /// The block whose grip menu is open.
+    /// The block whose grip menu is open, and where its grip was pressed.
     pub menu: Option<usize>,
+    pub spot: [f32; 2],
 }
 
 pub struct Slash {
@@ -137,241 +130,498 @@ pub static SLASH: [Slash; 12] = [
     },
 ];
 
-/// The block kinds a line starting with `/` asks for, or None when the line is not a command.
-pub fn slash(typed: &str) -> Option<Vec<usize>> {
-    let query = typed.strip_prefix('/')?.trim().to_lowercase();
-    Some(
-        (0..SLASH.len())
-            .filter(|index| {
-                let item = &SLASH[*index];
-                item.label.to_lowercase().contains(&query) || item.words.contains(&query)
-            })
-            .collect(),
-    )
+/// The block kinds a `/` command asks for, by name in either language or by what it is called.
+pub(super) fn kinds(query: &str) -> impl Iterator<Item = usize> {
+    let query = query.trim().to_lowercase();
+    (0..SLASH.len()).filter(move |index| {
+        let item = &SLASH[*index];
+        item.label.to_lowercase().contains(&query)
+            || t(item.label).to_lowercase().contains(&query)
+            || item.words.contains(&query)
+    })
 }
 
-/// Where an unfinished `[[` starts and what was typed after it.
-pub fn link_query(typed: &str) -> Option<(usize, &str)> {
-    let at = typed.rfind("[[")?;
-    let rest = &typed[at + 2..];
-    (!rest.contains("]]") && !rest.contains('\n')).then_some((at, rest))
+/// One row of a menu that floats over the page.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Item {
+    /// Put this kind of block at the caret.
+    Block(usize),
+    Link,
+    Document,
+    Font(Font),
+    Page(i64),
+    /// Turn the chosen blocks into this kind.
+    Turn(usize),
+    /// Open the list of kinds.
+    Kinds,
+    Up,
+    Down,
+    Copy,
+    Delete,
 }
 
-/// The page titles a line links to with `[[Title]]`.
-pub fn links(line: &str) -> Vec<&str> {
-    let mut found = Vec::new();
-    let mut rest = line;
-    while let Some(start) = rest.find("[[") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("]]") else { break };
-        if end > 0 {
-            found.push(&after[..end]);
-        }
-        rest = &after[end + 2..];
+/// What a `/` or `[[` at `range` offers.
+fn asked(s: &App, range: &Range<usize>) -> Vec<Item> {
+    let Some(typed) = s.note_body.text.get(range.clone()) else {
+        return Vec::new();
+    };
+    if let Some(title) = typed.strip_prefix("[[") {
+        let title = title.to_lowercase();
+        return s
+            .store
+            .notes
+            .iter()
+            .filter(|note| Some(note.id) != s.note && note.deleted_at.is_none())
+            .filter(|note| !note.title.trim().is_empty())
+            .filter(|note| note.title.to_lowercase().contains(&title))
+            .take(8)
+            .map(|note| Item::Page(note.id))
+            .collect();
+    }
+    let query = typed.trim_start_matches('/').to_lowercase();
+    let named = |words: &str| words.contains(&query);
+    let mut found: Vec<Item> = kinds(&query).map(Item::Block).collect();
+    if named("link to page tautkan halaman page tautan") {
+        found.push(Item::Link);
+    }
+    if named("document dokumen file berkas lampiran attach") {
+        found.push(Item::Document);
+    }
+    found.extend(
+        Font::ALL
+            .into_iter()
+            .filter(|font| named("font huruf") || named(&font.name().to_lowercase()))
+            .map(Item::Font),
+    );
+    found
+}
+
+pub fn has_items(s: &App, range: &Range<usize>) -> bool {
+    !asked(s, range).is_empty()
+}
+
+/// The rows of whichever menu is open.
+fn items(s: &App) -> Vec<Item> {
+    if let Some(range) = &s.nv.live.menu {
+        return asked(s, range);
+    }
+    if s.nv.live.turning {
+        return (0..SLASH.len())
+            .filter(|index| !matches!(SLASH[*index].marker, TABLE | DIVIDER))
+            .map(Item::Turn)
+            .collect();
+    }
+    let all = parts(&s.note_body.text);
+    let Some(part) = s.nv.tools.menu.and_then(|index| all.get(index)) else {
+        return Vec::new();
+    };
+    let mut found = vec![Item::Up, Item::Down, Item::Copy, Item::Delete];
+    if !part.what.is_object() {
+        found.insert(0, Item::Kinds);
     }
     found
 }
 
-/// Moves the line at `from` so it ends up at `to`.
-pub fn moved(lines: &mut Vec<String>, from: usize, to: usize) {
-    if from >= lines.len() || from == to {
-        return;
-    }
-    let line = lines.remove(from);
-    lines.insert(to.min(lines.len()), line);
-}
-
-/// The block whose vertical span holds the pointer; past the last one, the last.
-pub fn row_at(rows: &[[f32; 4]], y: f32) -> Option<usize> {
-    let found = rows
-        .iter()
-        .position(|rect| rect[3] > 0.0 && y >= rect[1] && y < rect[1] + rect[3]);
-    found.or_else(|| {
-        let last = rows.iter().rposition(|rect| rect[3] > 0.0)?;
-        (y >= rows[last][1] + rows[last][3]).then_some(last)
-    })
-}
-
-/// Turns the edited block into the chosen kind and drops the typed command.
-pub fn choose(s: &mut App, item: usize) {
-    let Some(index) = s.nv.block else { return };
-    let mut all = lines(s);
-    if index >= all.len() {
-        return;
-    }
-    let marker = SLASH[item].marker;
-    let next = match marker {
-        DIVIDER => {
-            all[index] = DIVIDER.to_owned();
-            all.insert(index + 1, String::new());
-            index + 1
-        }
-        TABLE => {
-            let made = [
-                format!("| {} 1 | {} 2 |", t("Column"), t("Column")),
-                "| --- | --- |".to_owned(),
-                "|  |  |".to_owned(),
-                String::new(),
-            ];
-            all.splice(index..=index, made);
-            index + 2
-        }
-        _ => {
-            all[index] = marker.to_owned();
-            index
-        }
-    };
-    set_body(s, &all);
-    edit_block(s, next);
-}
-
-/// Enter with the `/` menu open picks its first item.
-pub fn enter_picks(s: &mut App) -> bool {
-    if !s.nv.prefix.is_empty() {
+/// Up and down move through the open menu; true when there was one.
+pub fn step(s: &mut App, down: bool, tx: &mut Tx) -> bool {
+    let count = items(s).len();
+    if count == 0 {
         return false;
     }
-    match slash(&s.nv.line.text) {
-        Some(found) if !found.is_empty() => {
-            let at = s.nv.tools.pick.min(found.len() - 1);
-            s.nv.tools.pick = 0;
-            choose(s, found[at]);
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Up and down move through the `/` menu while it is open; true when the key was taken.
-pub fn arrows(s: &mut App, down: bool) -> bool {
-    if !s.nv.prefix.is_empty() {
-        return false;
-    }
-    let Some(found) = slash(&s.nv.line.text).filter(|found| !found.is_empty()) else {
-        return false;
-    };
-    let at = s.nv.tools.pick.min(found.len() - 1);
+    let at = s.nv.tools.pick.min(count - 1);
     s.nv.tools.pick = if down {
-        (at + 1) % found.len()
+        (at + 1) % count
     } else {
-        (at + found.len() - 1) % found.len()
+        (at + count - 1) % count
     };
+    tx.scroll_into_view(format!("menu-item-{}", s.nv.tools.pick));
     true
 }
 
-fn menu(k: &Kit) -> El {
-    col()
-        .w(280.0)
-        .px(4.0)
-        .py(4.0)
-        .radius(10.0)
-        .fill(k.c.layer_02)
-        .border(1.0, k.c.border_muted)
+/// Enter takes the row the arrow keys are on; false when no menu has one.
+pub fn pick(s: &mut App, tx: &mut Tx) -> bool {
+    let found = items(s);
+    let Some(item) = found.get(s.nv.tools.pick.min(found.len().saturating_sub(1))) else {
+        return false;
+    };
+    run(s, *item, tx);
+    true
 }
 
-fn item(glyph: &'static Icon, label: String, hint: String, k: &Kit) -> El {
-    row()
-        .w_full()
-        .min_h(30.0)
-        .px(8.0)
-        .gap(9.0)
-        .center_y()
-        .radius(7.0)
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(label.clone())
-        .child(icon(glyph, 14.0).color(k.c.text_muted))
-        .child(text(label).font(face(13.0, 500.0)).color(k.c.text_base))
-        .child(el().grow(1.0))
-        .child(
-            text(hint)
-                .font(face(12.0, 400.0))
-                .color(k.c.text_faint)
-                .truncate(),
-        )
-}
-
-/// The menu under the edited block: block kinds after `/`, pages after `[[`.
-pub fn under(s: &App, k: &Kit) -> Option<El> {
-    if s.nv.prefix.is_empty()
-        && let Some(found) = slash(&s.nv.line.text)
-    {
-        let mut list = menu(k).key("slash-menu");
-        if found.is_empty() {
-            list = list.child(
-                el().px(8.0).py(6.0).child(
-                    text(t("No block matches."))
-                        .font(face(12.0, 400.0))
-                        .color(k.c.text_faint),
-                ),
-            );
-        }
-        let picked = s.nv.tools.pick.min(found.len().saturating_sub(1));
-        for (place, index) in found.into_iter().enumerate() {
-            let entry = &SLASH[index];
-            list = list.child(
-                item(
-                    entry.glyph,
-                    t(entry.label).to_owned(),
-                    t(entry.hint).to_owned(),
-                    k,
-                )
-                .fill(if place == picked {
-                    k.c.hover
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .key(format!("slash-{index}"))
-                .on_press(move |s: &mut App| choose(s, index)),
-            );
-        }
-        return Some(list);
-    }
-    let (at, query) = link_query(&s.nv.line.text)?;
-    let query = query.to_lowercase();
-    let mut list = menu(k).key("link-menu");
-    let pages = s
-        .store
-        .notes
-        .iter()
-        .filter(|note| Some(note.id) != s.note && !note.title.trim().is_empty())
-        .filter(|note| note.title.to_lowercase().contains(&query))
-        .take(6);
-    let mut any = false;
-    for note in pages {
-        any = true;
-        let title = note.title.clone();
-        list = list.child(
-            item(&ui::NOTES, note.title.clone(), note.folder.clone(), k)
-                .key(format!("link-{}", note.id))
-                .on_press(move |s: &mut App| {
-                    let kept = s.nv.line.text[..at.min(s.nv.line.text.len())].to_owned();
-                    s.nv.line = TextEdit::new(format!("{kept}[[{title}]] "));
-                    s.nv.line.focused = true;
-                    typed(s);
-                }),
-        );
-    }
-    if !any {
-        list = list.child(
-            el().px(8.0).py(6.0).child(
-                text(t("No page with that name."))
-                    .font(face(12.0, 400.0))
-                    .color(k.c.text_faint),
-            ),
-        );
-    }
-    Some(list)
-}
-
-fn shift(s: &mut App, index: usize, to: usize) {
-    let mut all = lines(s);
-    if to >= all.len() {
+/// Does what a menu row says and closes the menu.
+pub fn run(s: &mut App, item: Item, tx: &mut Tx) {
+    let typed = s.nv.live.menu.take();
+    let block = s.nv.tools.menu;
+    if item == Item::Kinds {
+        (s.nv.live.turning, s.nv.tools.pick) = (true, 0);
         return;
     }
-    moved(&mut all, index, to);
-    set_body(s, &all);
-    s.nv.block = None;
-    s.nv.tools.menu = Some(to);
+    s.nv.live.close();
+    (s.nv.tools.menu, s.nv.tools.pick) = (None, 0);
+    // The typed command goes with what it asked for, as one step to undo.
+    let drop_typed = |edit: &mut TextEdit| {
+        if let Some(range) = typed.clone() {
+            edit.set_selection(range.start, range.end);
+            edit.insert("");
+        }
+    };
+    if let Some(part) = block.and_then(|at| parts(&s.note_body.text).into_iter().nth(at)) {
+        // The caret goes along with the block whose grip was pressed.
+        s.note_body.set_caret(part.words().end);
+    }
+    match item {
+        Item::Block(index) => live::act(s, tx, |edit| {
+            edit.undo_group(|edit| {
+                drop_typed(edit);
+                place(edit, SLASH[index].marker);
+            })
+        }),
+        Item::Link => live::act(s, tx, |edit| {
+            edit.undo_group(|edit| {
+                drop_typed(edit);
+                edit.insert("[[");
+            })
+        }),
+        Item::Document => {
+            live::act(s, tx, |edit| edit.undo_group(drop_typed));
+            super::notes_files::pick(s, tx);
+        }
+        Item::Font(font) => {
+            live::act(s, tx, |edit| edit.undo_group(drop_typed));
+            font.keep(s);
+        }
+        Item::Page(id) => {
+            let Some(title) = s.store.note(id).map(|note| note.title.clone()) else {
+                return;
+            };
+            live::act(s, tx, |edit| {
+                edit.undo_group(|edit| {
+                    drop_typed(edit);
+                    edit.insert(&format!("[[{title}]] "));
+                })
+            });
+        }
+        Item::Turn(index) => {
+            let which = match block {
+                Some(block) => block..block + 1,
+                None => doc::chosen(&s.note_body, &parts(&s.note_body.text)),
+            };
+            live::act(s, tx, |edit| doc::turn(edit, which, SLASH[index].marker));
+        }
+        Item::Up | Item::Down | Item::Copy | Item::Delete => {
+            let Some(block) = block else { return };
+            let count = parts(&s.note_body.text).len();
+            live::act(s, tx, |edit| match item {
+                Item::Up if block > 0 => doc::shift(edit, block, block - 1),
+                Item::Down if block + 1 < count => doc::shift(edit, block, block + 2),
+                Item::Copy => doc::duplicate(edit, block),
+                Item::Delete => doc::remove(edit, block),
+                _ => {}
+            });
+        }
+        Item::Kinds => {}
+    }
+    if matches!(item, Item::Block(index) if SLASH[index].marker == TABLE) {
+        // A new table is typed in from its first cell.
+        let line = s.note_body.line_of_byte(s.note_body.focus);
+        return super::notes_table::edit_cell(s, line.saturating_sub(3), 0);
+    }
+    s.note_body.focused = true;
+    tx.focus(FIELD, false);
+}
+
+/// Makes the caret's line the kind `marker` starts, keeping its words. A table or a dividing
+/// line has none, so it takes an empty line or goes under a written one.
+fn place(edit: &mut TextEdit, marker: &str) {
+    match marker {
+        TABLE => {
+            let name = t("Column");
+            doc::insert_lines(
+                edit,
+                &[
+                    format!("| {name} 1 | {name} 2 |"),
+                    "| --- | --- |".to_owned(),
+                    "|  |  |".to_owned(),
+                ],
+            );
+        }
+        DIVIDER => doc::insert_lines(edit, &[DIVIDER.to_owned()]),
+        _ => {
+            let here = doc::at(&parts(&edit.text), edit.focus);
+            doc::turn(edit, here..here + 1, marker);
+        }
+    }
+}
+
+/// The name of a block's kind, as the menus call it.
+pub fn kind_name(part: &Part) -> &'static str {
+    match part.what {
+        What::Head(1) => "Heading 1",
+        What::Head(2) => "Heading 2",
+        What::Head(_) => "Heading 3",
+        What::Todo(_) => "To-do",
+        What::Bullet => "Bullet list",
+        What::Number(_) => "Numbered list",
+        What::Callout => "Callout",
+        What::Quote => "Quote",
+        What::Table => "Table",
+        What::Divider => "Divider",
+        what if what.is_code() => "Code",
+        _ => "Text",
+    }
+}
+
+fn entry(s: &App, item: Item) -> (&'static Icon, String, String) {
+    let named = |glyph, name: &str, hint: &str| (glyph, t(name).to_owned(), hint.to_owned());
+    match item {
+        Item::Block(index) => {
+            let kind = &SLASH[index];
+            named(kind.glyph, kind.label, t(kind.hint))
+        }
+        Item::Turn(index) => named(SLASH[index].glyph, SLASH[index].label, ""),
+        Item::Link => named(&ui::LINK, "Link to page", "[["),
+        Item::Document => named(&ui::PAPERCLIP, "Document", t("From Files")),
+        Item::Font(font) => named(&ui::TYPE, font.short(), ""),
+        Item::Page(id) => {
+            let note = s.store.note(id);
+            let title = note.map_or(String::new(), |note| note.title.clone());
+            (
+                &ui::NOTES,
+                title,
+                note.map_or(String::new(), |note| note.folder.clone()),
+            )
+        }
+        Item::Kinds => named(&ui::REFRESH, "Turn into", ""),
+        Item::Up => named(&ui::ARROW_UP, "Move up", "Alt ↑"),
+        Item::Down => named(&ui::CHEVRON_DOWN, "Move down", "Alt ↓"),
+        Item::Copy => named(&ui::LAYERS, "Duplicate", "Ctrl D"),
+        Item::Delete => named(&ui::TRASH, "Delete", ""),
+    }
+}
+
+const ROW: f32 = 30.0;
+
+fn item_row(s: &App, at: usize, item: Item, k: &Kit) -> El {
+    let (glyph, label, hint) = entry(s, item);
+    let on = s.nv.tools.pick == at;
+    row()
+        .w_full()
+        .h(ROW)
+        .px(8.0)
+        .gap(10.0)
+        .center_y()
+        .radius(7.0)
+        .fill(if on {
+            k.c.hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover_fill(k.c.hover)
+        .role("menuitem")
+        .label(label.clone())
+        .key(format!("menu-item-{at}"))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| run(s, item, tx))
+        .child(icon(glyph, 15.0).color(if on { k.c.text_base } else { k.c.text_muted }))
+        .child(
+            text(label)
+                .font(face(13.0, 500.0))
+                .color(k.c.text_base)
+                .truncate(),
+        )
+        .child(rune::spacer())
+        .child(text(hint).font(face(12.0, 400.0)).color(k.c.text_faint))
+}
+
+fn title(words: &str, k: &Kit) -> El {
+    el().w_full().h(26.0).px(8.0).pt(6.0).child(
+        text(t(words))
+            .font(face(12.0, 500.0).lh(16.0))
+            .color(k.c.text_faint),
+    )
+}
+
+/// A menu under `spot` (`[x, y, w, h]` in the window), or over it when there is more room there.
+fn float(
+    spot: [f32; 4],
+    size: [f32; 2],
+    window: (f32, f32),
+    list: El,
+    rest: Option<El>,
+    k: &Kit,
+) -> El {
+    use crate::ui::Finish;
+    let under = window.1 - (spot[1] + spot[3]) - 14.0;
+    let over = spot[1] - 14.0;
+    let down = under >= size[1] || under >= over;
+    let high = size[1].min(if down { under } else { over }).max(120.0);
+    let y = if down {
+        spot[1] + spot[3] + 6.0
+    } else {
+        spot[1] - 6.0 - high
+    };
+    let x = spot[0].min(window.0 - size[0] - 8.0).max(8.0);
+    col()
+        .absolute(x, y)
+        .w(size[0])
+        .h(high)
+        .padding(4.0)
+        .radius(12.0)
+        .floating(k)
+        .key("note-menu")
+        .preserve_focus_on_press(true)
+        .role("menu")
+        .label(t("Blocks and fonts"))
+        .child(
+            list.w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default()),
+        )
+        .children(rest)
+}
+
+/// Whichever menu is open over the page: for a `/`, a `[[`, or a block's grip.
+pub fn menus(s: &App, caret: Option<[f32; 4]>, window: (f32, f32), k: &Kit, layer: &mut Vec<El>) {
+    let found = items(s);
+    if found.is_empty() {
+        return;
+    }
+    if let Some(range) = &s.nv.live.menu {
+        let Some(caret) = caret.filter(|_| s.note_body.focused) else {
+            return;
+        };
+        let page = s.note_body.text[range.clone()].starts_with("[[");
+        let (mut list, mut high) = (col(), 10.0);
+        let mut fonts = row().w_full().px(8.0).pb(4.0).gap(6.0);
+        let (mut any_font, mut last) = (false, None);
+        for (at, item) in found.iter().copied().enumerate() {
+            if let Item::Font(font) = item {
+                any_font = true;
+                fonts = fonts.child(font_pill(s, at, font, k));
+                continue;
+            }
+            let group = match item {
+                Item::Block(_) => "Blocks",
+                Item::Page(_) => "Pages",
+                _ => "Insert",
+            };
+            if last != Some(group) {
+                list = list.child(title(group, k));
+                (last, high) = (Some(group), high + 26.0);
+            }
+            list = list.child(item_row(s, at, item, k));
+            high += ROW;
+        }
+        let rest = any_font.then(|| {
+            col()
+                .w_full()
+                .children(
+                    last.is_some()
+                        .then(|| el().w_full().h(1.0).mt(4.0).fill(k.c.border_muted)),
+                )
+                .child(title("Font", k))
+                .child(fonts)
+        });
+        if any_font {
+            high += 26.0 + 34.0 + if last.is_some() { 5.0 } else { 0.0 };
+        }
+        // The menu stays put while its command is typed.
+        let typed = s.note_body.text[range.clone()].chars().count() as f32;
+        let x = caret[0] - typed * 6.5;
+        let width = if page { 280.0 } else { 320.0 };
+        let menu = float(
+            [x, caret[1], 0.0, caret[3]],
+            [width, high],
+            window,
+            list,
+            rest,
+            k,
+        );
+        layer.push(menu);
+        return;
+    }
+    if s.nv.tools.menu.is_none() {
+        // The kinds under the format bar, which draws them itself.
+        return;
+    }
+    let spot = [
+        s.nv.tools.spot[0] - 10.0,
+        s.nv.tools.spot[1] - 8.0,
+        20.0,
+        18.0,
+    ];
+    list_menu(s, found, spot, window, k, layer);
+}
+
+/// The kinds a selection can turn into, under the format bar.
+pub fn turn_menu(s: &App, spot: [f32; 4], window: (f32, f32), k: &Kit, layer: &mut Vec<El>) {
+    list_menu(s, items(s), spot, window, k, layer);
+}
+
+fn list_menu(
+    s: &App,
+    found: Vec<Item>,
+    spot: [f32; 4],
+    window: (f32, f32),
+    k: &Kit,
+    layer: &mut Vec<El>,
+) {
+    // Anything pressed outside it closes the menu.
+    layer.push(
+        el().absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .key("note-menu-away")
+            .preserve_focus_on_press(true)
+            .on_press(|s: &mut App| {
+                s.nv.live.close();
+                s.nv.tools.menu = None;
+            }),
+    );
+    let high = found.len() as f32 * ROW + 10.0;
+    let mut list = col();
+    for (at, item) in found.into_iter().enumerate() {
+        list = list.child(item_row(s, at, item, k));
+    }
+    layer.push(float(spot, [216.0, high], window, list, None, k));
+}
+
+fn font_pill(s: &App, at: usize, font: Font, k: &Kit) -> El {
+    let (on, here) = (s.nv.font == font, s.nv.tools.pick == at);
+    row()
+        .grow(1.0)
+        .h(ROW)
+        .gap(6.0)
+        .center()
+        .radius(7.0)
+        .border(
+            1.0,
+            if on || here {
+                k.c.border_base
+            } else {
+                k.c.border_muted
+            },
+        )
+        .fill(if on || here {
+            k.c.hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover_fill(k.c.hover)
+        .role("menuitemradio")
+        .label(t(font.name()))
+        .key(format!("menu-item-{at}"))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| run(s, Item::Font(font), tx))
+        .child(
+            text("Aa")
+                .font(font.on(face(14.0, 500.0), false))
+                .color(k.c.text_base),
+        )
+        .child(text(t(font.short())).font(face(12.0, 500.0)).color(if on {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        }))
 }
 
 fn small(glyph: &'static Icon, label: &str, k: &Kit) -> El {
@@ -382,113 +632,6 @@ fn small(glyph: &'static Icon, label: &str, k: &Kit) -> El {
         .role("button")
         .label(label.to_owned())
         .child(icon(glyph, 12.0).color(k.c.text_muted))
-}
-
-/// Duplicate, move and delete for one block, opened with a press on its grip.
-pub fn block_menu(index: usize, k: &Kit) -> El {
-    let entry = |glyph, label: &'static str, hint: &str| item(glyph, t(label).to_owned(), hint.to_owned(), k);
-    menu(k)
-        .key("block-menu")
-        .child(
-            entry(&ui::ARROW_UP, "Move up", "")
-                .key("block-up")
-                .on_press(move |s: &mut App| shift(s, index, index.saturating_sub(1))),
-        )
-        .child(
-            entry(&ui::CHEVRON_DOWN, "Move down", "")
-                .key("block-down")
-                .on_press(move |s: &mut App| shift(s, index, index + 1)),
-        )
-        .child(
-            entry(&ui::LAYERS, "Duplicate", "")
-                .key("block-copy")
-                .on_press(move |s: &mut App| {
-                    s.nv.tools.menu = None;
-                    let mut all = lines(s);
-                    if let Some(line) = all.get(index).cloned() {
-                        all.insert(index + 1, line);
-                        set_body(s, &all);
-                    }
-                }),
-        )
-        .child(
-            entry(&ui::TRASH, "Delete block", "")
-                .key("block-delete")
-                .on_press(move |s: &mut App| {
-                    s.nv.tools.menu = None;
-                    let mut all = lines(s);
-                    if index < all.len() {
-                        all.remove(index);
-                        s.nv.block = None;
-                        set_body(s, &all);
-                    }
-                }),
-        )
-}
-
-/// The grip that shows beside a hovered block, or the one being edited (`shown`); dragging it moves the block.
-pub fn grip(index: usize, shown: bool, k: &Kit) -> El {
-    el().w(18.0)
-        .h(24.0)
-        .center()
-        .radius(5.0)
-        .group_opacity(if shown { 1.0 } else { 0.0 }, 1.0)
-        .hover_fill(k.c.hover)
-        .key(format!("block-grip-{index}"))
-        .label(t("Drag to move, press for more"))
-        .role("button")
-        .on_press(move |s: &mut App| {
-            let open = s.nv.tools.menu == Some(index);
-            s.nv.tools.menu = (!open).then_some(index);
-        })
-        .child(icon(&ui::GRIP, 13.0).color(k.c.text_faint))
-        .on_drag(
-            move |s: &mut App, drag: &mut Drag, tx: &mut Tx| match drag.phase {
-                Phase::Down => {}
-                Phase::Move => {
-                    s.nv.block = None;
-                    s.nv.tools.menu = None;
-                    s.nv.tools.grab = Grab::Held {
-                        from: index,
-                        at: drag.window_point(),
-                    };
-                    tx.instant();
-                }
-                Phase::Up => {
-                    let Grab::Held { from, at } = std::mem::take(&mut s.nv.tools.grab) else {
-                        return;
-                    };
-                    if drag.cancelled() {
-                        return;
-                    }
-                    if let Some(to) = row_at(&s.nv.tools.rows, at[1]) {
-                        let mut all = lines(s);
-                        moved(&mut all, from, to);
-                        set_body(s, &all);
-                    }
-                }
-            },
-        )
-}
-
-/// Whether the dragged block would land on this one.
-pub fn lands(s: &App, index: usize) -> bool {
-    match s.nv.tools.grab {
-        Grab::Held { from, at } => from != index && row_at(&s.nv.tools.rows, at[1]) == Some(index),
-        Grab::Idle => false,
-    }
-}
-
-pub fn held(s: &App, index: usize) -> bool {
-    matches!(s.nv.tools.grab, Grab::Held { from, .. } if from == index)
-}
-
-pub fn placed(s: &mut App, index: usize, rect: [f32; 4]) {
-    let rows = &mut s.nv.tools.rows;
-    if rows.len() <= index {
-        rows.resize(index + 1, [0.0; 4]);
-    }
-    rows[index] = rect;
 }
 
 pub(super) fn note_reference(line: &str) -> Option<(&str, i64)> {
@@ -548,42 +691,6 @@ pub(super) fn note_references(body: &str) -> Vec<NoteReference<'_>> {
             Some(NoteReference { range, label, id })
         })
         .collect()
-}
-
-/// The pages a block links to, as chips that open them.
-pub fn link_chips(s: &App, line: &str, target: Option<i64>, k: &Kit) -> Option<El> {
-    let mut chips = row().pt(2.0).gap(6.0).flex_wrap();
-    let mut any = false;
-    let named = links(line)
-        .into_iter()
-        .filter_map(|title| s.store.notes.iter().find(|note| note.title == title));
-    let reference = target.and_then(|id| s.store.note(id));
-    for note in named.chain(reference) {
-        let title = &note.title;
-        any = true;
-        let id = note.id;
-        chips = chips.child(
-            row()
-                .h(20.0)
-                .px(7.0)
-                .gap(5.0)
-                .center_y()
-                .radius(6.0)
-                .fill(k.c.layer_02)
-                .hover_fill(k.c.hover)
-                .key(format!("open-link-{id}"))
-                .role("link")
-                .label(title.to_owned())
-                .on_press(move |s: &mut App| open_note(s, id))
-                .child(icon(&ui::ARROW_UP_RIGHT, 11.0).color(k.c.text_muted))
-                .child(
-                    text(title.to_owned())
-                        .font(face(12.0, 500.0))
-                        .color(k.c.text_base),
-                ),
-        );
-    }
-    any.then_some(chips)
 }
 
 /// The Tag value: the saved tags, or the field while they are edited.
@@ -705,6 +812,7 @@ fn restore(s: &mut App, id: i64, version: i64) {
         s.note_title = TextEdit::new(note.title);
         s.note_body = TextEdit::new(note.body);
         s.nv.block = None;
+        s.nv.live.clear();
         load_history(s, id);
     }
 }
@@ -906,8 +1014,7 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
     let c = &k.c;
     // Overlay entries only escape the root's normal flow when absolute, as Dialog's layer is.
     layer.push(
-        el()
-            .absolute(0.0, 0.0)
+        el().absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .key("ctx-menu-dismiss")
@@ -959,43 +1066,78 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
         .shadow(12.0, 32.0, rune::Color::BLACK.alpha(0.45))
         .absolute(x.min(760.0), top)
         .key("ctx-menu")
-        .child(item(&ui::NOTES, t("Open").to_owned(), false, |s, id| {
-            s.page = crate::Page::Notes;
-            super::notes::open_note(s, id);
-        }, "ctx-open"))
-        .child(item(&ui::ASSISTANT, t("Ask Vestra").to_owned(), false, |s, id| {
-            super::bot_view::enter(s, false);
-            super::bot_actions::from_note(s, id);
-        }, "ctx-ask-vestra"))
-        .child(item(&ui::PLUS, t("New subpage").to_owned(), false, subpage, "ctx-subpage"))
+        .child(item(
+            &ui::NOTES,
+            t("Open").to_owned(),
+            false,
+            |s, id| {
+                s.page = crate::Page::Notes;
+                super::notes::open_note(s, id);
+            },
+            "ctx-open",
+        ))
+        .child(item(
+            &ui::ASSISTANT,
+            t("Ask Vestra").to_owned(),
+            false,
+            |s, id| {
+                super::bot_view::enter(s, false);
+                super::bot_actions::from_note(s, id);
+            },
+            "ctx-ask-vestra",
+        ))
+        .child(item(
+            &ui::PLUS,
+            t("New subpage").to_owned(),
+            false,
+            subpage,
+            "ctx-subpage",
+        ))
         .child(item(
             &ui::STAR,
-            t(if favorite { "Remove from favorites" } else { "Add to favorites" }).to_owned(),
+            t(if favorite {
+                "Remove from favorites"
+            } else {
+                "Add to favorites"
+            })
+            .to_owned(),
             false,
             toggle_favorite,
             "ctx-favorite",
         ))
         .child(el().h(1.0).mx(4.0).my(3.0).fill(c.border_muted))
-        .child(item(&ui::ARCHIVE, t("Archive").to_owned(), false, |s, id| {
-            flush_note(s);
-            if s.store
-                .write(|connection| vestra_core::archive_note(connection, id))
-                .is_some()
-                && s.note == Some(id)
-            {
-                super::notes::close_note(s);
-            }
-        }, "ctx-archive"))
-        .child(item(&ui::TRASH, t("Move to trash").to_owned(), true, |s, id| {
-            flush_note(s);
-            if s.store
-                .write(|connection| vestra_core::delete_note(connection, id))
-                .is_some()
-                && s.note == Some(id)
-            {
-                super::notes::close_note(s);
-            }
-        }, "ctx-trash"));
+        .child(item(
+            &ui::ARCHIVE,
+            t("Archive").to_owned(),
+            false,
+            |s, id| {
+                flush_note(s);
+                if s.store
+                    .write(|connection| vestra_core::archive_note(connection, id))
+                    .is_some()
+                    && s.note == Some(id)
+                {
+                    super::notes::close_note(s);
+                }
+            },
+            "ctx-archive",
+        ))
+        .child(item(
+            &ui::TRASH,
+            t("Move to trash").to_owned(),
+            true,
+            |s, id| {
+                flush_note(s);
+                if s.store
+                    .write(|connection| vestra_core::delete_note(connection, id))
+                    .is_some()
+                    && s.note == Some(id)
+                {
+                    super::notes::close_note(s);
+                }
+            },
+            "ctx-trash",
+        ));
     layer.push(
         el().absolute(0.0, 0.0)
             .w_full()
