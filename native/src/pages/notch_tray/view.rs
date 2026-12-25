@@ -66,19 +66,6 @@ fn drag(s: &App, index: usize) -> Option<rune::DragItem> {
     vestra_core::local_file(path).then(|| rune::DragItem::new().within_app().file(path))
 }
 
-/// The glyph a file's card shows, by extension.
-fn kind_of(ext: &str) -> &'static rune::Icon {
-    match ext {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" => &ui::IMAGE,
-        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "odt" => &ui::NOTES,
-        "xls" | "xlsx" | "csv" | "ods" | "numbers" => &ui::SHEET,
-        "zip" | "rar" | "7z" | "tar" | "gz" => &ui::ARCHIVE,
-        "mp4" | "mov" | "mkv" | "avi" | "webm" => &ui::PLAY,
-        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => &ui::MUSIC,
-        _ => &ui::FILES,
-    }
-}
-
 /// One file in the tray: what it is, its name and its size. Cards key on their path so removing
 /// one leaves the others mounted, and the queue's exit collapses the slot so siblings slide closed.
 fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
@@ -101,6 +88,7 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
             .find(|(known, _)| known.as_path() == path)
             .map_or_else(|| ext.to_uppercase(), |(_, size)| crate::pages::files::size(*size as i64))
     };
+    let (glyph, tone) = crate::pages::files::kind_mark(&name);
     let entrance = rune::Transition::offset(-30.0, 0.0)
         .combined(rune::Transition::scale(0.72).allow_small_scale())
         .springs(rune::SpringPair::new(
@@ -124,7 +112,7 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
                 .grow(1.0)
                 .w_full()
                 .drag_out(move |s: &App| drag(s, i))
-                .child(icon(kind_of(&ext), 19.0).color(ink(0.8)))
+                .child(ui::tile(glyph, tone, 28.0))
                 .child(el().grow(1.0))
                 .child(
                     text(name)
@@ -135,9 +123,21 @@ fn card(tray: &Tray, i: usize, path: &std::path::Path) -> El {
                         .elide_middle(),
                 )
                 .child(
-                    hint(about)
-                        .font(face(11.0, 500.0))
-                        .color(if missing { ui::rgb(RED) } else { ink(0.62) }),
+                    row()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            hint(about)
+                                .font(face(11.0, 500.0))
+                                .color(if missing { ui::rgb(RED) } else { ink(0.62) }),
+                        )
+                        .children(
+                            (!missing && tray.attached.iter().any(|sent| sent == path)).then(|| {
+                                hint(t("Attached"))
+                                    .font(face(11.0, 650.0))
+                                    .color(ui::rgb(GREEN))
+                            }),
+                        ),
                 ),
         )
         .child(
@@ -171,7 +171,7 @@ fn landing(tray: &Tray) -> El {
         .radius(12.0)
         .border(1.0, ink(0.24))
         .border_dash(5.0, 4.0)
-        .child(icon(&ui::TRAY_DROP, 20.0).color(ink(0.7)))
+        .child(icon(&ui::TRAY_DROP, 20.0).color(ui::rgb("#a892f6")))
         .child(hint(t("Drop files here")));
     if tray.snapshot.paths.is_empty() {
         zone.w_full()

@@ -975,7 +975,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
                 .label(t(name).to_owned())
                 .focusable(true)
                 .press_on_return()
-                .children(narrow.then(|| icon(glyph, 15.0).color(ink)))
+                .child(icon(glyph, if narrow { 15.0 } else { 16.0 }).color(ink))
                 .children((!narrow).then(|| text(t(name)).font(face(13.0, 500.0)).color(ink)));
             if picked {
                 item = item.fill(k.c.layer_02);

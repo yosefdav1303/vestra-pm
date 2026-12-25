@@ -3,7 +3,7 @@
 use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
-use super::notch::{AMBER, CITY, INK, boxed, divider, face, hint, ink, meter, text_link, tool};
+use super::notch::{CITY, HOT, INK, boxed, divider, face, hint, ink, meter, text_link, tool};
 use super::notch_style::{self, WeatherIcons, WeatherSlot};
 use crate::desk::{Hour, Lyrics, Sky, Weather, sky_name};
 use crate::i18n::t;
@@ -181,7 +181,7 @@ fn known(weather: &Weather, frame: usize, style: WeatherIcons) -> El {
                 .w_full()
                 .gap(7.0)
                 .center_y()
-                .child(icon(&ui::CLOUD_RAIN, 14.0).color(ink(0.7)))
+                .child(icon(&ui::CLOUD_RAIN, 14.0).color(ui::rgb(super::notch::BLUE)))
                 .child(
                     text(advice(weather))
                         .font(face(12.5, 550.0))
@@ -386,7 +386,7 @@ pub(super) fn media_tab(s: &App) -> El {
         .gap(8.0)
         .center_y()
         .child(small(minutes(now)))
-        .child(meter(share, ui::rgb(AMBER)))
+        .child(meter(share, ui::rgb(HOT)))
         .child(small(minutes(media.duration)));
     // The lock leaves the lyrics alone in the panel, to be read from across a room.
     let alone = s.island.shell.prefs.lyrics_lock;

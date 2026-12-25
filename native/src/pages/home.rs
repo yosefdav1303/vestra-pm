@@ -171,16 +171,18 @@ fn task_line(s: &App, task: &Task, timing: Option<&str>, wide: bool, first: bool
             .projects
             .iter()
             .find(|project| Some(project.id) == task.project_id);
-        if let Some(project) = project {
-            cell = cell.child(ui::project_tile(project, 18.0)).child(
-                text(project.name.clone())
-                    .font(face(13.0, 400.0))
-                    .color(c.text_muted)
-                    .truncate()
-                    .grow(1.0)
-                    .w(0.0),
-            );
-        }
+        cell = cell.child(ui::task_tile(project, 18.0)).child(
+            text(project.map_or(t("No project"), |project| project.name.as_str()).to_owned())
+                .font(face(13.0, 400.0))
+                .color(if project.is_some() {
+                    c.text_muted
+                } else {
+                    c.text_faint
+                })
+                .truncate()
+                .grow(1.0)
+                .w(0.0),
+        );
         line = line.child(cell);
     }
     let due = match day {
@@ -432,6 +434,30 @@ fn sum_up(due: usize, late: usize) -> String {
     }
 }
 
+/// The weather the Notch already reads, once a city is set there.
+fn weather(k: &Kit) -> Option<El> {
+    let crate::desk::Sky::Known(sky) = crate::desk::read().sky else {
+        return None;
+    };
+    Some(
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(super::notch_style::weather(
+                sky.code,
+                sky.day,
+                0,
+                super::notch_style::WeatherIcons::Color,
+                super::notch_style::WeatherSlot::Inline,
+            ))
+            .child(
+                text(format!("{}° {}", sky.temperature.round() as i64, sky.city))
+                    .font(face(13.0, 400.0))
+                    .color(k.c.text_muted),
+            ),
+    )
+}
+
 /// `room` is how wide the page is.
 pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
     let c = &k.c;
@@ -491,6 +517,7 @@ pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
                 ),
         )
         .child(spacer())
+        .children(weather(k))
         .child(
             btn(Some(&ui::SLIDERS), t("Customize"), Look::Outline, false, k)
                 .key("home-widgets")

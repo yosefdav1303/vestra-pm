@@ -35,6 +35,8 @@ pub struct Tools {
     pub pictures: super::notes_images::Pictures,
     /// The `/` menu row the arrow keys are on.
     pub pick: usize,
+    /// The block whose grip menu is open.
+    pub menu: Option<usize>,
 }
 
 pub struct Slash {
@@ -361,6 +363,17 @@ pub fn under(s: &App, k: &Kit) -> Option<El> {
     Some(list)
 }
 
+fn shift(s: &mut App, index: usize, to: usize) {
+    let mut all = lines(s);
+    if to >= all.len() {
+        return;
+    }
+    moved(&mut all, index, to);
+    set_body(s, &all);
+    s.nv.block = None;
+    s.nv.tools.menu = Some(to);
+}
+
 fn small(glyph: &'static Icon, label: &str, k: &Kit) -> El {
     el().size(22.0, 22.0)
         .center()
@@ -371,47 +384,38 @@ fn small(glyph: &'static Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 12.0).color(k.c.text_muted))
 }
 
-fn shift(s: &mut App, index: usize, to: usize) {
-    let mut all = lines(s);
-    if to >= all.len() {
-        return;
-    }
-    moved(&mut all, index, to);
-    set_body(s, &all);
-    edit_block(s, to);
-}
-
-/// Move up, move down, duplicate and delete for the edited block.
-pub fn block_tools(index: usize, k: &Kit) -> El {
-    row()
-        .gap(2.0)
-        .center_y()
+/// Duplicate, move and delete for one block, opened with a press on its grip.
+pub fn block_menu(index: usize, k: &Kit) -> El {
+    let entry = |glyph, label: &'static str, hint: &str| item(glyph, t(label).to_owned(), hint.to_owned(), k);
+    menu(k)
+        .key("block-menu")
         .child(
-            small(&ui::ARROW_UP, t("Move up"), k)
+            entry(&ui::ARROW_UP, "Move up", "")
                 .key("block-up")
                 .on_press(move |s: &mut App| shift(s, index, index.saturating_sub(1))),
         )
         .child(
-            small(&ui::CHEVRON_DOWN, t("Move down"), k)
+            entry(&ui::CHEVRON_DOWN, "Move down", "")
                 .key("block-down")
                 .on_press(move |s: &mut App| shift(s, index, index + 1)),
         )
         .child(
-            small(&ui::LAYERS, t("Duplicate"), k)
+            entry(&ui::LAYERS, "Duplicate", "")
                 .key("block-copy")
                 .on_press(move |s: &mut App| {
+                    s.nv.tools.menu = None;
                     let mut all = lines(s);
                     if let Some(line) = all.get(index).cloned() {
                         all.insert(index + 1, line);
                         set_body(s, &all);
-                        edit_block(s, index + 1);
                     }
                 }),
         )
         .child(
-            small(&ui::TRASH, t("Delete block"), k)
+            entry(&ui::TRASH, "Delete block", "")
                 .key("block-delete")
                 .on_press(move |s: &mut App| {
+                    s.nv.tools.menu = None;
                     let mut all = lines(s);
                     if index < all.len() {
                         all.remove(index);
@@ -431,13 +435,19 @@ pub fn grip(index: usize, shown: bool, k: &Kit) -> El {
         .group_opacity(if shown { 1.0 } else { 0.0 }, 1.0)
         .hover_fill(k.c.hover)
         .key(format!("block-grip-{index}"))
-        .label(t("Drag to move"))
+        .label(t("Drag to move, press for more"))
+        .role("button")
+        .on_press(move |s: &mut App| {
+            let open = s.nv.tools.menu == Some(index);
+            s.nv.tools.menu = (!open).then_some(index);
+        })
         .child(icon(&ui::GRIP, 13.0).color(k.c.text_faint))
         .on_drag(
             move |s: &mut App, drag: &mut Drag, tx: &mut Tx| match drag.phase {
                 Phase::Down => {}
                 Phase::Move => {
                     s.nv.block = None;
+                    s.nv.tools.menu = None;
                     s.nv.tools.grab = Grab::Held {
                         from: index,
                         at: drag.window_point(),

@@ -13,6 +13,8 @@ use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, select};
 
 const HOT: &str = "#e8722a";
+/// The running clock's own colour, the same amber as in the Notch.
+pub(super) const CLOCK: &str = "#edbe5a";
 const OK: &str = "#4fcf8c";
 /// How many sessions make a full day.
 const TARGET: usize = 4;
@@ -458,7 +460,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let timer = &s.timer;
     let running = timer.running.is_some();
-    let accent = ui::rgb(if timer.on_break { OK } else { HOT });
+    let accent = ui::rgb(if timer.on_break { OK } else { CLOCK });
     let total = timer.total();
     let shown = if running || timer.paused.is_some() {
         timer.shown
@@ -575,12 +577,8 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .border(1.0, c.border_muted)
         .child(match project {
             Some(project) => ui::project_tile(project, 28.0),
-            None => el()
-                .size(28.0, 28.0)
-                .center()
-                .radius(8.0)
-                .fill(c.layer_02)
-                .child(icon(&ui::SQUARE_CHECK, 15.0).color(c.text_muted)),
+            None if picked.is_none() => ui::tile(&ui::TIMER, ui::tone(3), 28.0),
+            None => ui::task_tile(None, 28.0),
         })
         .child(
             col()
@@ -942,19 +940,14 @@ fn side(s: &App, k: &Kit) -> El {
             .and_then(|id| s.store.task(id))
             .and_then(|task| task.project_id)
             .and_then(|id| s.store.projects.iter().find(|project| project.id == id));
-        let ink: Color = project.map_or(c.text_faint, |project| {
-            ui::solid(ui::project_tone(project.id, &project.color))
-        });
-        let mark = project.map_or_else(
-            || {
-                el().size(20.0, 20.0)
-                    .center()
-                    .radius(6.0)
-                    .fill(c.layer_02)
-                    .child(icon(&ui::TIMER, 12.0).color(c.text_muted))
-            },
-            |project| ui::project_tile(project, 20.0),
-        );
+        let free = ui::tone(if task.is_some() { 5 } else { 3 });
+        let ink: Color =
+            ui::solid(project.map_or(free, |project| ui::project_tone(project.id, &project.color)));
+        let mark = if task.is_none() {
+            ui::tile(&ui::TIMER, free, 20.0)
+        } else {
+            ui::task_tile(project, 20.0)
+        };
         by_task = by_task.child(
             row()
                 .key(format!("by-task-{}", task.unwrap_or(0)))

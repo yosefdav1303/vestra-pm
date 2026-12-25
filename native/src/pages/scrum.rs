@@ -90,15 +90,7 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     let mark = if done {
         icon(&ui::CHECK, 14.0).color(c.success.fg)
     } else {
-        el().size(6.0, 6.0)
-            .radius(3.0)
-            .fill(ui::priority_tone(&task.priority).unwrap_or(c.text_faint))
-            .role("img")
-            .label(format!(
-                "{} {}",
-                t("Priority"),
-                ui::priority_label(&task.priority)
-            ))
+        icon(&ui::CALENDAR, 13.0).color(ink)
     };
     let mut foot = row()
         .w_full()
@@ -117,6 +109,15 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
                 .grow(1.0)
                 .w(0.0),
         );
+    let steps = steps(s, id);
+    if !steps.is_empty() {
+        let ready = steps.iter().filter(|step| step.status == "done").count();
+        foot = foot.child(
+            text(format!("{ready} {} {}", t("of"), steps.len()))
+                .font(face(12.0, 400.0))
+                .color(c.text_faint),
+        );
+    }
     if let Some(points) = super::estimate::points(&task.estimate) {
         foot = foot.child(
             text(format!("{points} pt"))
@@ -151,46 +152,162 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
         .store
         .projects
         .iter()
-        .find(|project| mixed && Some(project.id) == task.project_id);
+        .find(|project| Some(project.id) == task.project_id);
     let next = next_status(&task.status);
-    body.child(
-        row()
-            .w_full()
-            .padding(8.0)
-            .gap(8.0)
-            .items_start()
-            .children(project.map(|project| ui::project_tile(project, 20.0)))
-            .child(
-                text(task.title.clone())
-                    .font(face(14.0, 500.0).lh(20.0))
-                    .color(if done { c.text_muted } else { c.text_base })
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(
-                el().size(20.0, 20.0)
-                    .center()
-                    .radius(5.0)
-                    .hover_fill(c.hover)
-                    .role("button")
-                    .label(format!("{} {}", t("Move to"), name_of(next)))
-                    .focusable(true)
-                    .press_on_return()
-                    .group_opacity(0.0, 1.0)
-                    .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
-                    .on_press(move |s: &mut App| {
-                        if done {
-                            s.scrum.reopen = Some((id, next));
-                            return;
-                        }
-                        s.store.write(|connection| {
-                            vestra_core::set_task_status(connection, id, next.into())
-                        });
-                    }),
-            ),
-    )
-    .child(foot)
+    let picture = super::notes_images::cover(s, id).map(|(image, name)| {
+        el().w_full()
+            .h(96.0)
+            .clip_corners([10.0, 10.0, 4.0, 4.0])
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
+            .role("img")
+            .label(name)
+    });
+    let code = if task.requirement.trim().is_empty() {
+        format!("TSK-{id:03}")
+    } else {
+        task.requirement.clone()
+    };
+    let quiet = |words: String| text(words).font(face(12.0, 400.0)).color(c.text_faint);
+    let files = s
+        .store
+        .attachments
+        .iter()
+        .filter(|(owner, _)| *owner == id)
+        .count();
+    // What the task is at a glance: its priority by name, its code, its project, its files.
+    let about = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(ui::pill(
+            ui::priority_label(&task.priority),
+            if done {
+                None
+            } else {
+                ui::priority_tone(&task.priority)
+            },
+            k,
+        ))
+        .child(quiet(code).truncate())
+        .child(el().grow(1.0))
+        .children((files > 0).then(|| {
+            row()
+                .gap(4.0)
+                .center_y()
+                .role("img")
+                .label(format!("{files} {}", t("attachments")))
+                .child(icon(&ui::PAPERCLIP, 13.0).color(c.text_faint))
+                .child(quiet(files.to_string()))
+        }));
+    let list = (task.status == "in_progress")
+        .then(|| steps_list(&steps, k))
+        .flatten();
+    body.children(picture)
+        .child(
+            row()
+                .w_full()
+                .padding(8.0)
+                .gap(8.0)
+                .items_start()
+                .child(ui::task_tile(project, 20.0))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .w(0.0)
+                        .child(
+                            text(task.title.clone())
+                                .font(face(14.0, 500.0).lh(20.0))
+                                .color(if done { c.text_muted } else { c.text_base })
+                                .wrap()
+                                .w_full(),
+                        )
+                        .children(project.filter(|_| mixed).map(|project| {
+                            text(project.name.clone())
+                                .font(face(12.0, 400.0).lh(17.0))
+                                .color(c.text_faint)
+                                .truncate()
+                                .w_full()
+                        })),
+                )
+                .child(
+                    el().size(20.0, 20.0)
+                        .center()
+                        .radius(5.0)
+                        .hover_fill(c.hover)
+                        .role("button")
+                        .label(format!("{} {}", t("Move to"), name_of(next)))
+                        .focusable(true)
+                        .press_on_return()
+                        .group_opacity(0.5, 1.0)
+                        .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
+                        .on_press(move |s: &mut App| {
+                            if done {
+                                s.scrum.reopen = Some((id, next));
+                                return;
+                            }
+                            s.store.write(|connection| {
+                                vestra_core::set_task_status(connection, id, next.into())
+                            });
+                        }),
+                ),
+        )
+        .child(el().w_full().px(8.0).pb(8.0).child(about))
+        .children(list)
+        .child(foot)
+}
+
+fn steps(s: &App, id: i64) -> Vec<&Task> {
+    s.store
+        .tasks
+        .iter()
+        .filter(|task| task.parent_id == Some(id))
+        .collect()
+}
+
+/// The first subtasks of a card in progress, each with where it stands.
+fn steps_list(steps: &[&Task], k: &Kit) -> Option<El> {
+    if steps.is_empty() {
+        return None;
+    }
+    let c = &k.c;
+    let mut list = col()
+        .w_full()
+        .px(8.0)
+        .radius(10.0)
+        .border(1.0, c.border_muted);
+    for (place, step) in steps.iter().take(3).enumerate() {
+        let done = step.status == "done";
+        list = list.child(
+            row()
+                .w_full()
+                .h(28.0)
+                .gap(8.0)
+                .center_y()
+                .border_sides(
+                    [if place == 0 { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0],
+                    c.border_muted,
+                )
+                .child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(ui::status_tone(&step.status)),
+                )
+                .child(
+                    text(step.title.clone())
+                        .font(face(12.0, 500.0))
+                        .color(c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
+                )
+                .child(
+                    text(t(if done { "done" } else { "open" }))
+                        .font(face(12.0, 400.0))
+                        .color(c.text_faint),
+                ),
+        );
+    }
+    Some(el().w_full().px(8.0).pb(8.0).child(list))
 }
 
 fn add_to(s: &mut App, index: usize) {

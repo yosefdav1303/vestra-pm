@@ -135,8 +135,8 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
     } else {
         project.description.clone()
     };
-    // The project's other pages, over the drawing while the pointer is on the card.
-    let mut acts = row().absolute(8.0, 116.0).gap(2.0).group_opacity(0.0, 1.0);
+    // The project's other pages, one press away on the drawing.
+    let mut acts = row().absolute(8.0, 116.0).gap(2.0);
     for (glyph, label, tab) in [
         (&ui::LIST_CHECKS, "Plan", Tab::Tasks),
         (&ui::SCRUM, "Board", Tab::Board),
@@ -149,6 +149,12 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
                 .on_press(move |s: &mut App| open(s, id, tab)),
         );
     }
+    let files = s
+        .store
+        .files
+        .iter()
+        .filter(|file| file.project_id == Some(id))
+        .count();
     let mut owners: Vec<&str> = item
         .items
         .iter()
@@ -248,6 +254,19 @@ fn card(s: &App, project: &Project, k: &Kit) -> El {
                                 .grow(1.0)
                                 .w(0.0),
                         )
+                        .children((files > 0).then(|| {
+                            row()
+                                .gap(4.0)
+                                .center_y()
+                                .role("img")
+                                .label(format!("{files} {}", t("attachments")))
+                                .child(icon(&ui::PAPERCLIP, 13.0).color(c.text_faint))
+                                .child(
+                                    text(files.to_string())
+                                        .font(face(12.0, 400.0))
+                                        .color(c.text_faint),
+                                )
+                        }))
                         .child(owners),
                 ),
         )
@@ -475,7 +494,13 @@ fn coming_up(s: &App, k: &Kit) -> Option<El> {
             .iter()
             .find(|item| Some(item.id) == project)
             .map_or_else(
-                || ui::tile(&ui::FLAG, ui::folder_mark("").1, 20.0),
+                || {
+                    if sprint.is_some() {
+                        ui::tile(&ui::FLAG, ui::folder_mark("").1, 20.0)
+                    } else {
+                        ui::task_tile(None, 20.0)
+                    }
+                },
                 |project| ui::project_tile(project, 20.0),
             );
         let (name, about) = match (sprint, tasks.as_slice()) {

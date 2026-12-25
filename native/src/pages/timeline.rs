@@ -229,7 +229,10 @@ fn lines<'a>(s: &'a App, today: NaiveDate) -> Vec<Line<'a>> {
             } else {
                 (done as f32 / items.len() as f32 * 100.0).round() as usize
             },
-            tone: project.map(|project| ui::project_tone(project.id, &project.color)),
+            tone: Some(project.map_or_else(
+                || ui::tone(5),
+                |project| ui::project_tone(project.id, &project.color),
+            )),
             late: items.iter().any(|task| overdue(task)),
             project,
         });
@@ -613,9 +616,19 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
             .on_press(|s: &mut App| s.timeline.grouped = !s.timeline.grouped),
     )
     .child(
-        small("Milestone", view.milestones, k)
-            .key("tl-milestone")
-            .on_press(|s: &mut App| s.timeline.milestones = !s.timeline.milestones),
+        super::parts::btn(
+            Some(&ui::DIAMOND),
+            t("Milestone"),
+            if view.milestones {
+                super::parts::Look::Outline
+            } else {
+                super::parts::Look::Ghost
+            },
+            true,
+            k,
+        )
+        .key("tl-milestone")
+        .on_press(|s: &mut App| s.timeline.milestones = !s.timeline.milestones),
     )
     .child(
         btn(Some(&ui::PLUS), t("Add"), Look::Primary, true, k)
@@ -673,7 +686,7 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
                     )
                     .color(c.text_muted),
                 )
-                .children(project.map(|project| ui::project_tile(project, 20.0)))
+                .child(ui::task_tile(*project, 20.0))
                 .child(
                     text(name.clone())
                         .font(face(13.0, 500.0))

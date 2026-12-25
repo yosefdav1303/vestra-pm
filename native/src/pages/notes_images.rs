@@ -98,9 +98,46 @@ impl Zoom {
     }
 }
 
-/// Lands the full picture of an open preview.
+/// Lands the full picture of an open preview, in a note or in a task.
 pub fn tick_zoom(s: &mut App) -> bool {
-    s.nv.zoom.as_mut().is_some_and(Zoom::tick)
+    s.nv.zoom.as_mut().is_some_and(Zoom::tick) | s.edits.zoom.as_mut().is_some_and(Zoom::tick)
+}
+
+/// Whether a file's name says it is a picture the app can draw.
+pub(super) fn is_picture(name: &str) -> bool {
+    matches!(
+        super::files::extension(name).as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+    )
+}
+
+/// A picture file's height for one of its width, read once from its header.
+pub(super) fn shape(path: &std::path::Path) -> f32 {
+    static SHAPES: OnceLock<std::sync::Mutex<HashMap<std::path::PathBuf, f32>>> = OnceLock::new();
+    let shapes = SHAPES.get_or_init(Default::default);
+    if let Some(known) = shapes.lock().unwrap().get(path) {
+        return *known;
+    }
+    let read = image::ImageReader::open(path)
+        .ok()
+        .and_then(|reader| reader.with_guessed_format().ok())
+        .and_then(|reader| reader.into_dimensions().ok())
+        .map_or(0.56, |(w, h)| h as f32 / w.max(1) as f32);
+    shapes.lock().unwrap().insert(path.to_owned(), read);
+    read
+}
+
+/// The first picture attached to a task, small enough for its card.
+pub(super) fn cover(s: &App, task: i64) -> Option<(Image, String)> {
+    let file = s
+        .store
+        .attachments
+        .iter()
+        .filter(|(owner, _)| *owner == task)
+        .filter_map(|(_, id)| s.store.files.iter().find(|file| file.id == *id))
+        .find(|file| is_picture(&file.name))?;
+    let path = file.disk_path(s.store.root.as_ref()?).ok()?;
+    Some((cache().file_scaled(path, 320.0, 2.0), file.name.clone()))
 }
 
 /// Starts decoding every picture the open note points at and has not loaded yet.

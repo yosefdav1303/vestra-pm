@@ -35,18 +35,6 @@ pub(super) fn open(s: &mut App, id: i64, mode: Mode) {
     s.nv.meeting = Some(draft);
 }
 
-pub(super) fn trigger(id: i64, k: &Kit) -> El {
-    btn(
-        Some(&ui::SPARKLES),
-        t("Review meeting"),
-        Look::Outline,
-        false,
-        k,
-    )
-    .key("meeting-open")
-    .on_press(move |s: &mut App| open(s, id, Mode::Review))
-}
-
 fn submit(s: &mut App) {
     super::flush_note(s);
     if s.note_dirty.is_some() {

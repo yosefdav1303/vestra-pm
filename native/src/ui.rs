@@ -454,6 +454,14 @@ pub fn project_tile(project: &vestra_core::Project, size: f32) -> El {
     )
 }
 
+/// What stands before a task: its project's tile, or a blue tick when it has no project.
+pub fn task_tile(project: Option<&vestra_core::Project>, size: f32) -> El {
+    project.map_or_else(
+        || tile(&SQUARE_CHECK, tone(5), size),
+        |project| project_tile(project, size),
+    )
+}
+
 /// A person's initial in a grey round.
 pub fn avatar(name: &str, size: f32, k: &Kit) -> El {
     let initial = name.trim().chars().next().unwrap_or('?').to_uppercase();
@@ -569,7 +577,8 @@ pub fn folder_mark(folder: &str) -> (&'static Icon, u32) {
         "Meeting" | "Meetings" => (&USERS, 0x8f78e6, 0x7a63d6),
         "Research" => (&FLASK, 0x22a5bb, 0x1c93b0),
         "Personal" => (&STAR, 0xe27ba4, 0xcf5c8a),
-        _ => (&NOTES, 0xa5a299, 0x5c5c65),
+        "" => (&NOTES, 0xa5a299, 0x5c5c65),
+        _ => (&NOTES, 0x3f83ee, 0x3b78dc),
     };
     (glyph, if theme().light { pale } else { dark })
 }
@@ -981,7 +990,7 @@ icon!(
 icon!(
     STATUS_DONE,
     "vestra-status-done",
-    r#"<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.5 12.2 3 3 6-6.2" fill="none" stroke="rgb(12,12,12)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#
+    r#"<path fill="currentColor" fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20ZM6.6 13 10.5 16.9 17.4 9.8 15.7 8.1 10.5 13.5 8.3 11.3Z"/>"#
 );
 icon!(
     FLAG,
