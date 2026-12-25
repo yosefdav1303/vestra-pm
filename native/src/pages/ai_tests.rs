@@ -88,3 +88,25 @@ fn pictures_join_the_question_in_each_providers_shape() {
     picture("openai", &mut plain, &[]);
     assert_eq!(plain["messages"][1]["content"], "hi");
 }
+
+#[test]
+fn a_host_without_an_address_is_named_without_the_raw_error() {
+    let failed = |url: &str| {
+        let agent = ureq::AgentBuilder::new()
+            .resolver(|_: &str| {
+                Err::<Vec<std::net::SocketAddr>, _>(std::io::Error::other("os error 11001"))
+            })
+            .build();
+        match agent.get(url).call() {
+            Err(ureq::Error::Transport(error)) => unreachable(&error),
+            _ => panic!("{url} should not connect"),
+        }
+    };
+    let words = failed("https://router.example/v1/chat/completions");
+    assert!(words.contains("router.example") && words.contains("Settings"));
+    for raw in ["Dns Failed", "os error", "https://", "/v1"] {
+        assert!(!words.contains(raw), "{words}");
+    }
+    // Any other failure still says what went wrong.
+    assert!(failed("ftp://router.example/").contains("ftp"));
+}

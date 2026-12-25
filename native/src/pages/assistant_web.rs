@@ -1,430 +1,442 @@
-//! Web search for the Assistant, as the React app does it: only when the question asks for
-//! it in so many words, through Brave's result page, with the sources listed under the answer.
+//! Search pages supply links. Only the publisher's page or dated data can supply an answer.
+//! With a model the answer is written from those pages, without one it is quoted from them.
 
-use base64::Engine;
-
+use super::assistant::Answer;
+use super::bot_model::Line;
+use super::bot_web::{Found, Page};
+use super::bot_work::Step;
 use crate::i18n::t;
+use chrono::{DateTime, Local, Utc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use url::Url;
 
-const ASKS: [&str; 10] = [
-    "web search",
-    "search the web",
-    "search online",
-    "search the internet",
-    "internet search",
-    "cari di web",
-    "cari di internet",
-    "cari online",
-    "pencarian web",
-    "pencarian internet",
-];
-const MOST: usize = 5;
-const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-const LIVE_TOPICS: [&str; 17] = [
-    "ihsg",
-    "idx composite",
-    "stock price",
-    "share price",
-    "harga saham",
-    "harga emas",
-    "gold price",
-    "bitcoin",
-    "crypto",
-    "exchange rate",
-    "kurs",
-    "berita terkini",
-    "latest news",
-    "breaking news",
-    "market cap",
-    "pasar saham",
-    "stock market",
-];
-const PRICE_WORDS: [&str; 5] = ["harga", "price", "saham", "stock", "market"];
-const CURRENT_WORDS: [&str; 10] = [
-    "sekarang",
-    "saat ini",
-    "hari ini",
-    "terkini",
-    "current",
-    "today",
-    "now",
-    "latest",
-    "live",
-    "real-time",
-];
-const PRIVATE_WORDS: [&str; 19] = [
-    "my",
-    "saya",
-    "aku",
-    "task",
-    "tasks",
-    "tugas",
-    "project",
-    "proyek",
-    "meeting",
-    "rapat",
-    "note",
-    "notes",
-    "catatan",
-    "document",
-    "dokumen",
-    "email",
-    "password",
-    "token",
-    "credential",
-];
+#[path = "assistant_web/answer.rs"]
+mod answer;
+#[path = "assistant_web/evidence.rs"]
+mod evidence;
+#[path = "assistant_web/intent.rs"]
+mod intent;
+#[path = "assistant_web/network.rs"]
+mod network;
+#[path = "assistant_web/reading.rs"]
+mod reading;
+#[path = "assistant_web/text.rs"]
+mod text;
+#[path = "assistant_web/watch.rs"]
+mod watch;
+pub(super) use answer::{MAY_SEARCH, requested};
+pub(super) use intent::{
+    Need, alone, common, followup, holds, local_only, need, own, public_half, query, reads, secret,
+    sensitive, wants, wants_current, without_private,
+};
+use reading::{Body, Paper, Reader};
+#[cfg(test)]
+pub(super) use watch::observe_deadline;
+pub use watch::{deadline, watch_url};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hit {
-    pub title: String,
-    pub url: String,
-    pub snippet: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Issue {
+    Offline,
+    Locked,
+    /// Every search page turned the request away.
+    Refused,
+    Unreadable,
+    Empty,
+    Irrelevant,
+    Private,
+    Cancelled,
 }
 
-/// True only for an explicit request: a question may hold private details that must not
-/// reach a search engine unasked.
-pub fn wants(question: &str) -> bool {
-    let text = question.to_lowercase();
-    ASKS.iter().any(|ask| text.contains(ask))
-}
-
-fn word(text: &str, needle: &str) -> bool {
-    text.split(|letter: char| !letter.is_alphanumeric())
-        .any(|part| part == needle)
-}
-
-fn mention(text: &str, needle: &str) -> bool {
-    if needle.contains([' ', '-']) {
-        text.contains(needle)
-    } else {
-        word(text, needle)
-    }
-}
-
-/// True for a clearly public live-data question, such as a market price or current news.
-/// Workspace-shaped or credential-shaped questions stay private even when they mention a price.
-pub fn wants_current(question: &str) -> bool {
-    let text = question.to_lowercase();
-    if PRIVATE_WORDS.iter().any(|needle| word(&text, needle))
-        || text.contains("api key")
-    {
-        return false;
-    }
-    if LIVE_TOPICS.iter().any(|topic| mention(&text, topic)) {
-        return true;
-    }
-    PRICE_WORDS.iter().any(|needle| word(&text, needle))
-        && CURRENT_WORDS.iter().any(|current| mention(&text, current))
-}
-
-/// The search engine reads public facts better without chat filler and texting shorthand.
-pub fn query(question: &str) -> String {
-    let parts: Vec<&str> = question.split_whitespace().collect();
-    let cleaned: Vec<String> = parts
-        .iter()
-        .enumerate()
-        .filter_map(|(index, part)| {
-            let word = part
-                .trim_matches(|letter: char| !letter.is_alphanumeric())
-                .to_lowercase();
-            let vocative = matches!(word.as_str(), "bro" | "masbro") && index == 0;
-            let particle = matches!(word.as_str(), "dong" | "dongh" | "kok" | "kog" | "sih")
-                || (word == "tolong" && index == 0);
-            if vocative || particle {
-                return None;
+impl Issue {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Offline => t("Could not reach the source. Check your connection and try again."),
+            Self::Locked => t("The source restricted access. Try another public link."),
+            Self::Refused => {
+                t("The search pages turned the request away. Wait a minute, then try again.")
             }
-            Some(if word == "brp" {
-                "berapa".to_owned()
-            } else {
-                word
-            })
-        })
-        .collect();
-    if cleaned.is_empty() {
-        question.trim().to_owned()
-    } else {
-        cleaned.join(" ")
-    }
-}
-
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
+            Self::Unreadable => t("Could not read the source. Try another public link."),
+            Self::Empty => t("No web results found. Try different terms or provide a public link."),
+            Self::Irrelevant => {
+                t("The pages did not confirm this. Try a more specific question or a public link.")
             }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
+            Self::Private => t("Use only public terms or a public link. Nothing was sent."),
+            Self::Cancelled => t("Search stopped."),
         }
     }
-    out
 }
 
-/// Text without tags or entities; square brackets become round so a publisher's title
-/// cannot smuggle a Markdown link into the answer.
-fn plain(html: &str) -> String {
-    let mut out = String::new();
-    let mut tag = false;
-    for letter in html.chars() {
-        match letter {
-            '<' => tag = true,
-            '>' => tag = false,
-            _ if !tag => out.push(letter),
-            _ => {}
+/// How long one page may take, with every address it leads to.
+const PAGE: Duration = Duration::from_secs(9);
+
+/// Marks a search as over, so pages that are still loading end by themselves.
+#[derive(Default)]
+struct Open(Arc<AtomicBool>);
+
+impl Open {
+    fn reader(&self) -> Reader {
+        #[cfg(test)]
+        if let Some(read) = SERVED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return read;
+        }
+        let (agent, over) = (network::agent(), self.0.clone());
+        Arc::new(move |url| {
+            let over = || over.load(Ordering::Relaxed);
+            network::fetch(&agent, url, Instant::now() + PAGE, &over)
+        })
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn verified(question: &str) -> Result<String, String> {
+    verified_with(question, || false)
+}
+
+pub fn verified_with(question: &str, cancelled: impl Fn() -> bool) -> Result<String, String> {
+    run(question, &cancelled, false)
+}
+
+pub fn verified_plain(question: &str) -> Result<String, String> {
+    run(question, &|| false, true)
+}
+
+fn run(question: &str, cancelled: &dyn Fn() -> bool, plain: bool) -> Result<String, String> {
+    let open = Open::default();
+    allowed(question)
+        .and_then(|terms| quotes(&terms, &open.reader(), cancelled, &|_| {}, plain))
+        .map_err(|issue| issue.message().to_owned())
+}
+
+/// The words of a request, when they may leave this device without asking.
+fn allowed(question: &str) -> Result<String, Issue> {
+    let terms = query(question);
+    if fits(&terms) && !local_only(question) && !sensitive(question) {
+        Ok(terms)
+    } else {
+        Err(Issue::Private)
+    }
+}
+
+fn fits(terms: &str) -> bool {
+    !terms.is_empty() && terms.len() <= 400
+}
+
+/// The text of the best public pages about `terms`.
+pub(super) fn read_pages(terms: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<Page>, String> {
+    let open = Open::default();
+    allowed(terms)
+        .and_then(|terms| {
+            let papers = reading::collect(&terms, &open.reader(), cancelled, &|_| {})?;
+            Ok(pages(&terms, &papers))
+        })
+        .map_err(|issue| issue.message().to_owned())
+}
+
+/// How many letters of one page a model reads. Five pages stay near 5,000 tokens.
+const SHARE: usize = 3600;
+
+fn pages(terms: &str, papers: &[Paper]) -> Vec<Page> {
+    let words = reading::words(terms).to_lowercase();
+    let subjects = evidence::subjects(&words);
+    let page = |paper: &Paper| Page {
+        title: paper.text.title.replace('[', "(").replace(']', ")"),
+        url: paper.url.to_string(),
+        published: paper.text.date().map(str::to_owned),
+        text: text::focus(&paper.text, &subjects, SHARE),
+    };
+    papers.iter().map(page).collect()
+}
+
+/// What a model wrote after reading pages, with every link of its own removed.
+pub(super) fn without_links(text: &str) -> String {
+    answer::bare(text)
+}
+
+/// A link that names the site next to the title the page gave itself.
+pub(super) fn link(url: &str, title: &str) -> String {
+    Url::parse(url).map_or_else(|_| title.replace(['[', ']'], ""), |url| evidence::link(&url, title, false))
+}
+
+/// One question for the web. The words were typed as a public question or confirmed on the
+/// card, and nothing else leaves this device.
+pub(super) struct Lookup {
+    pub words: String,
+    /// Names from the workspace, which a further search by the model must not contain.
+    pub names: Vec<String>,
+    /// The bot's model, when one is connected.
+    pub line: Option<Line>,
+    pub reasoning: String,
+    pub stopped: Arc<AtomicBool>,
+    pub steps: Sender<Step>,
+}
+
+impl Lookup {
+    /// Sentences for a comparison that Vestra calculates itself.
+    pub fn quotes(&self) -> Result<String, String> {
+        self.with_reader(&|terms, read| {
+            quotes(terms, read, &|| self.stopped(), &|step| self.tell(step), false)
+        })
+    }
+
+    /// An answer written by the model, or the sentences themselves when there is no model.
+    pub fn answer(&self) -> Result<Answer, String> {
+        self.with_reader(&|terms, read| {
+            let (stopped, tell) = (|| self.stopped(), |step| self.tell(step));
+            match self.line.as_ref().filter(|_| !market(terms)) {
+                Some(line) => write(terms, &self.names, read, &stopped, &tell, &|system, prompt| {
+                    self.ask(line, system, prompt)
+                }),
+                None => quotes(terms, read, &stopped, &tell, false).map(Answer::plain),
+            }
+        })
+    }
+
+    fn ask(&self, line: &Line, system: &str, prompt: &str) -> Result<Answer, String> {
+        let model = line.to.model.clone();
+        if !line.account() {
+            self.tell(Step::Waiting(model.clone()));
+        }
+        let steps = self.steps.clone();
+        let report = move |kind: crate::acp::StreamChunkKind, words: &str| {
+            if let Some(step) = super::bot_work::reported(kind.as_str(), words, &model) {
+                steps.send(step).ok();
+            }
+        };
+        line.ask(system, prompt, &[], &self.reasoning, Some(Box::new(report)))
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    fn tell(&self, step: Step) {
+        self.steps.send(step).ok();
+    }
+
+    fn with_reader<T>(
+        &self,
+        work: &dyn Fn(&str, &Reader) -> Result<T, Issue>,
+    ) -> Result<T, String> {
+        let open = Open::default();
+        let terms = query(&self.words);
+        let done = if fits(&terms) && !local_only(&terms) && !secret(&terms) {
+            work(&terms, &open.reader())
+        } else {
+            Err(Issue::Private)
+        };
+        done.map_err(|issue| issue.message().to_owned())
+    }
+}
+
+fn checked() -> String {
+    format!("{} · {}", t("Checked"), super::date_picker::stamp(Local::now()))
+}
+
+type Ask<'a> = dyn Fn(&str, &str) -> Result<Answer, String> + 'a;
+
+/// Lets the model answer from the pages. It may ask for one more search with other words.
+fn write(
+    terms: &str,
+    names: &[String],
+    read: &Reader,
+    cancelled: &dyn Fn() -> bool,
+    steps: &dyn Fn(Step),
+    ask: &Ask,
+) -> Result<Answer, Issue> {
+    let mut papers = reading::collect(terms, read, cancelled, steps)?;
+    let mut tokens = None;
+    for again in [true, false] {
+        let found = Found {
+            pages: pages(terms, &papers),
+        };
+        let reply = ask(&answer::system(again), &answer::prompt(terms, &found));
+        if cancelled() {
+            return Err(Issue::Cancelled);
+        }
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) => return Ok(Answer::plain(unwritten(terms, &papers, &error))),
+        };
+        tokens = tokens.or(Some(0)).zip(reply.tokens).map(|(a, b)| a + b).or(tokens);
+        match answer::reply(&reply.text) {
+            answer::Reply::Answer(text) => {
+                let text = answer::finish(&text, terms, &papers, &found);
+                let text = format!("{text}\n\n{}", checked());
+                return Ok(Answer { tokens, ..Answer::plain(text) });
+            }
+            // The user saw and sent the question. A name from the workspace that is not in it
+            // stays here, whatever a page told the model.
+            answer::Reply::Search(words)
+                if again && !names.iter().any(|name| {
+                    holds(&words.to_lowercase(), name) && !holds(&terms.to_lowercase(), name)
+                }) =>
+            {
+                match reading::collect(&words, read, cancelled, steps) {
+                    Ok(more) => papers = joined(more, papers),
+                    Err(Issue::Cancelled) => return Err(Issue::Cancelled),
+                    Err(_) => break,
+                }
+            }
+            _ => break,
         }
     }
-    let out = out
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#x27;", "'")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-        .replace('[', "(")
-        .replace(']', ")");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    let sites: Vec<_> = papers.iter().filter_map(|paper| paper.url.domain()).collect();
+    let text = t("I read these pages and did not find the answer: {0}. Try other words.")
+        .replace("{0}", &sites.join(", "));
+    Ok(Answer { tokens, ..Answer::plain(text) })
 }
 
-/// What sits inside the first element whose class starts with `class`, up to its `</div>`.
-fn inside<'a>(block: &'a str, class: &str) -> Option<&'a str> {
-    let from = block.find(&format!("class=\"{class}"))?;
-    let rest = &block[from..];
-    let open = rest.find('>')? + 1;
-    let close = rest[open..].find("</div>")?;
-    Some(&rest[open..open + close])
-}
-
-fn link(block: &str) -> Option<String> {
-    let anchor = &block[block.find("<a")?..];
-    let from = anchor.find("href=\"")? + 6;
-    let to = anchor[from..].find('"')?;
-    let url = anchor[from..from + to].replace("&amp;", "&");
-    if url.starts_with('/') {
-        return Some(format!("https://search.brave.com{url}"));
+/// The pages of the second search, then the first ones that are not among them.
+fn joined(mut more: Vec<Paper>, papers: Vec<Paper>) -> Vec<Paper> {
+    for paper in papers {
+        if more.len() < 6 && !more.iter().any(|held| held.url == paper.url) {
+            more.push(paper);
+        }
     }
-    Some(url)
+    more
 }
 
-/// Brave renders each result server-side in a block marked `data-type="web"`.
-pub fn parse(html: &str) -> Vec<Hit> {
-    html.split("data-type=\"web\"")
-        .skip(1)
-        .take(12)
-        .filter_map(|block| {
-            let url = link(block)?;
-            let title = plain(inside(block, "title search-snippet-title")?);
-            if title.is_empty() || !url.starts_with("http") {
-                return None;
-            }
-            let snippet = inside(block, "content desktop-default-regular")
-                .map(plain)
-                .unwrap_or_default();
-            Some(Hit {
-                title,
-                url,
-                snippet,
-            })
-        })
-        .take(MOST)
-        .collect()
+/// The pages are still worth showing when only the model failed.
+fn unwritten(terms: &str, papers: &[Paper], error: &str) -> String {
+    let found = quoted(terms, papers, false).unwrap_or_else(|_| {
+        let list = papers.iter().enumerate();
+        list.map(|(at, paper)| format!("{}. {}", at + 1, evidence::source(paper)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    let why = t("The AI did not write an answer: {0}").replace("{0}", t(error));
+    format!("{why}\n\n{}\n\n{found}\n\n{}", t("This is what the pages say:"), checked())
 }
 
-fn tag_inside<'a>(block: &'a str, tag: &str) -> Option<&'a str> {
-    let from = block.find(&format!("<{tag}"))?;
-    let rest = &block[from..];
-    let open = rest.find('>')? + 1;
-    let close = rest[open..].find(&format!("</{tag}>"))?;
-    Some(&rest[open..open + close])
-}
-
-/// Bing wraps result targets in a `/ck/a` redirect whose `u` parameter is `a1`
-/// followed by unpadded base64url.
-fn bing_target(url: &str) -> Option<String> {
-    if !url.contains("bing.com/ck/a") {
-        return Some(url.to_owned());
+fn quoted(terms: &str, papers: &[Paper], plain: bool) -> Result<String, Issue> {
+    let words = reading::words(terms);
+    match evidence::report(&words, papers, plain) {
+        // "Ringkas https://..." names a page and nothing to look for in it.
+        Err(Issue::Irrelevant) if words != terms => evidence::gist(papers, plain),
+        report => report,
     }
-    let encoded = url
-        .split("u=")
-        .nth(1)?
-        .split('&')
-        .next()?
-        .strip_prefix("a1")?;
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(encoded)
-        .ok()?;
-    let target = String::from_utf8(bytes).ok()?;
-    target.starts_with("http").then_some(target)
 }
 
-fn bing_link(block: &str) -> Option<String> {
-    let url = link(block)?;
-    bing_target(&url).filter(|url| url.starts_with("http"))
+/// The sentences that answer, each with its page.
+fn quotes(
+    terms: &str,
+    read: &Reader,
+    cancelled: &dyn Fn() -> bool,
+    steps: &dyn Fn(Step),
+    plain: bool,
+) -> Result<String, Issue> {
+    let answer = if market(terms) {
+        let url = Url::parse("https://query1.finance.yahoo.com/v8/finance/chart/%5EJKSE").unwrap();
+        steps(Step::Reading(vec!["finance.yahoo.com".to_owned()]));
+        let (url, body) = read(url)?;
+        market_quote(url, &body, plain)?
+    } else {
+        quoted(terms, &reading::collect(terms, read, cancelled, steps)?, plain)?
+    };
+    Ok(format!("{answer}\n\n{}", checked()))
 }
 
-/// Bing's server-rendered result cards. This is the fallback when Brave rate-limits
-/// or changes its markup, so a live question still has public evidence.
-pub fn parse_bing(html: &str) -> Vec<Hit> {
-    html.split("<li class=\"b_algo\"")
-        .skip(1)
-        .take(12)
-        .filter_map(|block| {
-            let head = tag_inside(block, "h2")?;
-            let url = bing_link(head)?;
-            let title = plain(head);
-            if title.is_empty() {
-                return None;
-            }
-            let snippet = tag_inside(block, "p").map(plain).unwrap_or_default();
-            Some(Hit {
-                title,
-                url,
-                snippet,
-            })
-        })
-        .take(MOST)
-        .collect()
+/// The index itself, which the exchange data answers with an exact time.
+pub(super) fn market(terms: &str) -> bool {
+    let lower = terms.to_lowercase();
+    intent::mentions(&lower, &["ihsg", "idx composite", "jakarta composite"])
+        && !intent::mentions(
+            &lower,
+            &[
+                "history", "historical", "tahun", "sejarah", "berita", "news", "compare",
+                "bandingkan", "why", "mengapa", "kenapa", "apa itu", "what is", "prediksi",
+            ],
+        )
+        && !lower
+            .split_whitespace()
+            .any(|w| w.parse::<u16>().is_ok_and(|n| (1900..=2100).contains(&n)))
+        && !lower.contains("://")
 }
 
-fn fetch(url: &str) -> Result<String, String> {
-    ureq::get(url)
-        .set("User-Agent", AGENT)
-        .set("Accept-Language", "en-US,en;q=0.9")
-        .set("Accept", "text/html,application/xhtml+xml")
-        .timeout(std::time::Duration::from_secs(15))
-        .call()
-        .map_err(|error| match error {
-            ureq::Error::Status(code, _) => format!("{}: HTTP {code}", t("Web search failed")),
-            ureq::Error::Transport(error) => format!("{}: {error}", t("Web search failed")),
-        })?
-        .into_string()
-        .map_err(|error| format!("{}: {error}", t("Web search failed")))
-}
-
-pub(super) fn quote_hit(body: &str, url: &str) -> Option<Hit> {
-    let data: serde_json::Value = serde_json::from_str(body).ok()?;
-    let meta = data["chart"]["result"].as_array()?.first()?["meta"].clone();
-    let price = meta["regularMarketPrice"].as_f64()?;
-    let change = meta["regularMarketChangePercent"].as_f64().unwrap_or(0.0);
-    let currency = meta["currency"].as_str().unwrap_or("");
-    let name = meta["longName"]
+fn market_quote(url: Url, body: &str, plain: bool) -> Result<String, Issue> {
+    let data: serde_json::Value = serde_json::from_str(body).map_err(|_| Issue::Unreadable)?;
+    let meta = &data["chart"]["result"][0]["meta"];
+    if meta["symbol"].as_str() != Some("^JKSE") {
+        return Err(Issue::Unreadable);
+    }
+    let price = meta["regularMarketPrice"]
+        .as_f64()
+        .ok_or(Issue::Unreadable)?;
+    let observed = meta["regularMarketTime"]
+        .as_i64()
+        .and_then(|time| DateTime::from_timestamp(time, 0))
+        .filter(|time| *time <= Utc::now())
+        .ok_or(Issue::Unreadable)?;
+    let wib = chrono::FixedOffset::east_opt(7 * 3600).unwrap();
+    let mut text = format!("IHSG · {price:.2}");
+    if let Some(currency) = meta["currency"]
         .as_str()
-        .or_else(|| meta["shortName"].as_str())
-        .unwrap_or("Market index");
-    let sign = if change >= 0.0 { "+" } else { "" };
-    Some(Hit {
-        title: format!("{name} live quote"),
-        url: url.to_owned(),
-        snippet: format!(
-            "Latest price {price:.2} {currency} ({sign}{change:.2}%). Day range {:.2}–{:.2}.",
-            meta["regularMarketDayLow"].as_f64().unwrap_or(price),
-            meta["regularMarketDayHigh"].as_f64().unwrap_or(price)
-        ),
-    })
-}
-
-fn ihsg_hit() -> Option<Hit> {
-    let symbol = "%5EJKSE";
-    let url = format!("https://query1.finance.yahoo.com/v8/finance/chart/{symbol}");
-    let body = ureq::get(&url)
-        .set("User-Agent", AGENT)
-        .timeout(std::time::Duration::from_secs(8))
-        .call()
-        .ok()?
-        .into_string()
-        .ok()?;
-    quote_hit(&body, "https://finance.yahoo.com/quote/%5EJKSE")
-}
-
-/// Exact public market data beats a scraped result page when the question names IHSG.
-fn direct_live_hit(question: &str) -> Option<Hit> {
-    let text = question.to_lowercase();
-    (text.contains("ihsg")
-        || text.contains("idx composite")
-        || text.contains("jakarta composite"))
-    .then(ihsg_hit)
-    .flatten()
-}
-
-fn search_brave(query: &str) -> Result<Vec<Hit>, String> {
-    let base = std::env::var("VESTRA_SEARCH_URL")
-        .unwrap_or_else(|_| "https://search.brave.com/search".to_owned());
-    fetch(&format!("{base}?q={}&source=web", encode(query.trim()))).map(|page| parse(&page))
-}
-
-fn search_bing(query: &str) -> Result<Vec<Hit>, String> {
-    let base = std::env::var("VESTRA_BING_SEARCH_URL")
-        .unwrap_or_else(|_| "https://www.bing.com/search".to_owned());
-    fetch(&format!(
-        "{base}?q={}&ensearch=1&adlt=strict",
-        encode(query.trim())
-    ))
-    .map(|page| parse_bing(&page))
-}
-
-pub fn search(question: &str) -> Result<Vec<Hit>, String> {
-    let cleaned = query(question);
-    if let Some(hit) = direct_live_hit(&cleaned) {
-        return Ok(vec![hit]);
+        .filter(|s| s.len() == 3 && s.chars().all(|c| c.is_ascii_uppercase()))
+    {
+        text.push_str(&format!(" {currency}"));
     }
-    let brave = search_brave(&cleaned);
-    if brave.as_ref().is_ok_and(|hits| !hits.is_empty()) {
-        return brave;
+    if let Some(change) = meta["regularMarketChangePercent"].as_f64() {
+        text.push_str(&format!(" ({change:+.2}%)"));
+    } else {
+        text.push_str(&format!(" · {}", t("Change unavailable")));
     }
-    let bing = search_bing(&cleaned);
-    if bing.as_ref().is_ok_and(|hits| !hits.is_empty()) {
-        return bing;
+    let time = observed.with_timezone(&wib).format("%Y-%m-%d %H:%M WIB");
+    let source = evidence::link(&url, "Yahoo Finance", plain);
+    let mut answer = format!("{text} · {time}  \n{source}");
+    if observed.with_timezone(&wib).date_naive() != Utc::now().with_timezone(&wib).date_naive() {
+        answer.push_str(&format!(
+            "\n\n{}",
+            t("I could not confirm a current value.")
+        ));
     }
-    match (brave, bing) {
-        (Err(brave), Err(bing)) => Err(format!("{brave}; Bing: {bing}")),
-        (Err(brave), Ok(_)) => Err(brave),
-        (Ok(_), Err(bing)) => Err(bing),
-        (Ok(_), Ok(_)) => Ok(Vec::new()),
+    Ok(answer)
+}
+
+/// Pages that a test of the whole chat serves instead of the network.
+#[cfg(test)]
+pub(super) static SERVED: std::sync::Mutex<Option<Reader>> = std::sync::Mutex::new(None);
+
+/// A page as the reader hands it on.
+#[cfg(test)]
+fn paper(url: &str, title: &str, date: Option<&str>, lines: &[&str]) -> Paper {
+    Paper {
+        url: Url::parse(url).unwrap(),
+        text: text::Text {
+            title: title.to_owned(),
+            published: date.map(str::to_owned),
+            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+            ..Default::default()
+        },
     }
 }
 
-/// The results as the provider reads them, ahead of the question.
-pub fn context(hits: &[Hit], prompt: &str) -> String {
-    if hits.is_empty() {
-        return prompt.to_owned();
-    }
-    let list: Vec<String> = hits
-        .iter()
-        .enumerate()
-        .map(|(index, hit)| {
-            let snippet = if hit.snippet.is_empty() {
-                "No snippet available."
-            } else {
-                &hit.snippet
-            };
-            format!("[{}] {}\n{snippet}\n{}", index + 1, hit.title, hit.url)
-        })
-        .collect();
-    format!("Web search results:\n{}\n\n{prompt}", list.join("\n\n"))
+/// The same search with pages that a test supplies.
+#[cfg(test)]
+pub(super) fn verify_using(
+    question: &str,
+    read: impl Fn(Url) -> Body + Send + Sync + 'static,
+    plain: bool,
+) -> Result<String, Issue> {
+    let read: Reader = Arc::new(read);
+    quotes(&allowed(question)?, &read, &|| false, &|_| {}, plain)
 }
 
-/// The answer with its sources listed underneath.
-pub fn cited(answer: String, hits: &[Hit]) -> String {
-    if hits.is_empty() {
-        return answer;
-    }
-    let list: Vec<String> = hits
-        .iter()
-        .enumerate()
-        .map(|(index, hit)| format!("{}. [{}]({})", index + 1, hit.title, hit.url))
-        .collect();
-    format!("{answer}\n\n{}:\n{}", t("Answer sources"), list.join("\n"))
-}
-
-/// Sources in plain text for surfaces like the Notch that do not render Markdown.
-pub fn cited_plain(answer: String, hits: &[Hit]) -> String {
-    if hits.is_empty() {
-        return answer;
-    }
-    let list: Vec<String> = hits
-        .iter()
-        .enumerate()
-        .map(|(index, hit)| format!("{}. {} — {}", index + 1, hit.title, hit.url))
-        .collect();
-    format!("{answer}\n\n{}:\n{}", t("Answer sources"), list.join("\n"))
+/// The same answer with pages and a model that a test supplies.
+#[cfg(test)]
+pub(super) fn written_using(
+    question: &str,
+    read: impl Fn(Url) -> Body + Send + Sync + 'static,
+    steps: &dyn Fn(Step),
+    ask: &Ask,
+) -> Result<Answer, Issue> {
+    let read: Reader = Arc::new(read);
+    write(&allowed(question)?, &[], &read, &|| false, steps, ask)
 }

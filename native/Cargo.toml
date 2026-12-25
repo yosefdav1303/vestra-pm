@@ -1,6 +1,6 @@
 [package]
 name = "vestra-native"
-version = "0.8.40"
+version = "0.8.41"
 build = "build.rs"
 edition = "2024"
 description = "Vestra native frontend on Rune (no webview)"
@@ -8,6 +8,9 @@ description = "Vestra native frontend on Rune (no webview)"
 [[bin]]
 name = "vestra-native"
 path = "src/main.rs"
+
+[features]
+dev-install = []
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "2bf132a94b371bb2d2657555952eedc1f541d433", features = ["native-file-dialog"] }
@@ -17,6 +20,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 resvg = "0.50"
 serde_json = "1"
 ureq = { version = "2", features = ["json"] }
+scraper = { version = "0.24", default-features = false }
+url = "2"
 sha2 = "0.10"
 base64 = "0.22"
 pdf-extract = "0.9"

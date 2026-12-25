@@ -18,7 +18,7 @@ use crate::desk::Sky;
 use crate::i18n::{is_indonesian, t};
 use crate::ui;
 
-const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. When web search results are supplied, use them as the current evidence and do not claim live access beyond them. If a current-events question has no supplied results, say current data is unavailable instead of inventing it.";
+const ASK_PROMPT: &str = "You are a quick-answer bar inside a productivity notch. Answer in at most 4 short sentences, plain text, in the user language. No markdown. You have no live data. For current events say you cannot verify them and suggest an explicit web search.";
 const TR_LIMIT: usize = 800;
 const ASK_TURNS: usize = 8;
 const GOOGLE_TRANSLATE: &str = "https://translate.googleapis.com/translate_a/single";
@@ -353,6 +353,9 @@ fn finish_answer(s: &mut App, question: String, answer: String) {
 fn ask_prompt(turns: &[(String, String)], question: &str) -> String {
     let mut prompt = String::new();
     for (asked, answered) in turns.iter().rev().take(4).rev() {
+        if super::assistant_web::local_only(asked) || super::assistant_web::wants(asked) {
+            continue;
+        }
         prompt.push_str("User: ");
         prompt.push_str(asked);
         prompt.push_str("\nAssistant: ");
@@ -507,16 +510,16 @@ fn translate_prompt(source_lang: Option<&str>, target: &str) -> String {
 /// A notch window never visits Settings, so its copy of the provider choice can be empty;
 /// read the saved choice — or any maker holding a key — before routing.
 fn ensure_provider(s: &mut App) {
-    if !s.chat.provider.is_empty() {
+    if !s.set.ai.choice.is_empty() {
         return;
     }
     if let Some(choice) = s.store.setting(super::ai::CHOICE) {
-        s.chat.provider = choice;
+        s.set.ai.choice = choice;
         return;
     }
     for maker in super::ai::MAKERS.iter() {
         if matches!(super::ai::key(maker.id), Ok(Some(_))) {
-            s.chat.provider = maker.id.to_owned();
+            s.set.ai.choice = maker.id.to_owned();
             return;
         }
     }
@@ -526,20 +529,22 @@ fn route_for(s: &mut App) -> Result<super::ai::Route, String> {
     ensure_provider(s);
     match super::ai::route(s) {
         Ok(Some(route)) => Ok(route),
-        Ok(None) => Err(t("Set a model in Assistant first.").to_owned()),
+        Ok(None) => Err(t("Choose a model in Vestra Bot first.").to_owned()),
         Err(error) => Err(error),
     }
 }
 
-fn search_hits(
-    result: Option<Result<Vec<super::assistant_web::Hit>, String>>,
-    explicit: bool,
-) -> Result<Vec<super::assistant_web::Hit>, String> {
-    match result {
-        Some(Ok(hits)) => Ok(hits),
-        Some(Err(error)) if explicit => Err(error),
-        _ => Ok(Vec::new()),
+fn search_advice(question: &str) -> Option<String> {
+    if super::assistant_web::local_only(question) {
+        return Some(t("Try searching in Vestra. This question stayed on your device.").to_owned());
     }
+    super::assistant_web::wants_current(question).then(|| {
+        format!(
+            "{} {}",
+            t("To check public sources, ask me to search the web for"),
+            super::assistant_web::query(question)
+        )
+    })
 }
 
 pub fn ask_submit(s: &mut App, tx: &mut rune::Tx) {
@@ -553,41 +558,37 @@ fn send_question(s: &mut App) {
     if question.is_empty() || s.island.ask_busy {
         return;
     }
-    if let Some(answer) = local_answer(s, &question) {
-        finish_answer(s, question, answer);
-        return;
-    }
     s.island.ask_error = None;
-    let route = match route_for(s) {
-        Ok(route) => route,
-        Err(error) => {
-            s.island.ask_error = Some(error);
+    let model = if super::assistant_web::wants(&question) {
+        None
+    } else {
+        if let Some(answer) = local_answer(s, &question).or_else(|| search_advice(&question)) {
+            finish_answer(s, question, answer);
             return;
         }
+        let route = match route_for(s) {
+            Ok(route) => route,
+            Err(error) => {
+                s.island.ask_error = Some(error);
+                return;
+            }
+        };
+        // The Notch has its own App state and may predate a skill download in the main window.
+        super::skills::load_skills(s);
+        let system =
+            super::assistant::with_style_skills(ASK_PROMPT.to_owned(), &s.set.pack.skills, None);
+        Some((route, system, ask_prompt(&s.island.ask_turns, &question)))
     };
-    let prompt = ask_prompt(&s.island.ask_turns, &question);
-    // The main window owns installation progress; reread the saved pack here because the
-    // Notch is a separate App state and may have started before the download landed.
-    super::skills::load_skills(s);
-    let system =
-        super::assistant::with_style_skills(ASK_PROMPT.to_owned(), &s.set.pack.skills, None);
-    let explicit_web = super::assistant_web::wants(&question);
-    let web_query =
-        (explicit_web || super::assistant_web::wants_current(&question)).then(|| question.clone());
-    s.island.ask_pending = Some(question);
+    s.island.ask_pending = Some(question.clone());
     keep_focused_empty(&mut s.island.ask_input);
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
-        let result = (|| {
-            let mut prompt = prompt;
-            let hits = search_hits(
-                web_query.as_deref().map(super::assistant_web::search),
-                explicit_web,
-            )?;
-            prompt = super::assistant_web::context(&hits, &prompt);
-            super::ai::send(&route, &system, &prompt, &[])
-                .map(|(answer, _)| super::assistant_web::cited_plain(answer, &hits))
-        })();
+        let result = match model {
+            Some((route, system, prompt)) => {
+                super::ai::send(&route, &system, &prompt, &[]).map(|(answer, _)| answer)
+            }
+            None => super::assistant_web::verified_plain(&question),
+        };
         reply.send(result).ok();
         super::focus::wake_windows();
     };
@@ -623,7 +624,7 @@ pub fn translate_submit(s: &mut App, _tx: &mut rune::Tx) {
     let source_lang = source_choice(s.island.tr_source);
     let (target, _) = target_choice(s.island.tr_target);
     // The free route needs no provider at all; only touch keys/settings when one was configured.
-    let configured = !s.chat.provider.is_empty() || s.store.setting(super::ai::CHOICE).is_some();
+    let configured = !s.set.ai.choice.is_empty() || s.store.setting(super::ai::CHOICE).is_some();
     let route = configured.then(|| route_for(s).ok()).flatten();
     let (reply, inbox) = std::sync::mpsc::channel();
     let work = move || {
@@ -774,7 +775,7 @@ fn task_words(answer: &str) -> String {
     line[..end].chars().take(120).collect()
 }
 
-/// What an answer leads to: words to keep, a task to check in Capture, the full assistant.
+/// What an answer leads to: words to keep, a task to check in Capture, Vestra Bot.
 fn answer_actions(s: &App) -> El {
     let answer = s.island.ask_answer.clone();
     row()
@@ -794,7 +795,7 @@ fn answer_actions(s: &App) -> El {
                 .key("notch-ask-task"),
         )
         .child(
-            button(Some(&ui::ARROW_UP_RIGHT), t("Open AI Assistant"), false)
+            button(Some(&ui::ARROW_UP_RIGHT), t("Open Vestra Bot"), false)
                 .on_press_tx(|_: &mut App, tx: &mut rune::Tx| {
                     crate::open_in_main(crate::NotchJump::Page(crate::Page::Assistant), tx);
                 })

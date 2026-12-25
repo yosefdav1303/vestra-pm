@@ -39,7 +39,9 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
                 // A city draft belongs to the workspace where it was typed.
                 s.set.city = rune::TextEdit::new(super::settings::saved(s, super::notch::CITY, ""));
             }
+            super::bot_view::load(s);
             super::load_chats(s);
+            super::settings_ai::read_choice(s);
             s.set.said = Some(format!(
                 "{} {}",
                 t(if adopted {
@@ -178,6 +180,9 @@ pub(super) fn startup(s: &App, k: &Kit) -> Option<El> {
 
 /// Takes in what the update check or download found. True when the page should be redrawn.
 pub fn tick_update(s: &mut App, tx: &mut Tx) -> bool {
+    if cfg!(feature = "dev-install") {
+        return false;
+    }
     // Every window asks, so a new version is also found while only the Notch is open.
     if s.store.setting("updates.auto").as_deref() != Some("false") {
         let wait = crate::update::keep_checking(super::focus::wake_windows);
@@ -211,6 +216,9 @@ pub(super) fn open_page(s: &mut App) {
 }
 
 pub(super) fn updates(s: &App, k: &Kit) -> El {
+    if cfg!(feature = "dev-install") {
+        return muted(t("Updates are disabled in Vestra Dev.").into(), k);
+    }
     let state = &s.set.update;
     let info = state.info();
     let busy = state.busy();

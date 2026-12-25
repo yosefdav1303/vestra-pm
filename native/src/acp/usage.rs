@@ -42,6 +42,8 @@ impl AiUsage {
 }
 
 pub fn read(root: &Path, provider: &str) -> AiUsage {
+    let gate = ai_acp::gate(root, provider);
+    let _open = gate.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     if !ai_acp::installed(root, provider) {
         return AiUsage::state("unavailable", "Install this provider first");
     }
@@ -69,7 +71,7 @@ fn codex(root: &Path) -> AiUsage {
         args: vec!["app-server"],
     };
     let Ok(mut client) = Client::start(&agent, root, "chatgpt") else {
-        return AiUsage::state("unavailable", "Codex usage is not available");
+        return AiUsage::state("error", "Codex could not start");
     };
     let wait = Duration::from_secs(20);
     let hello = client.request(
@@ -85,12 +87,12 @@ fn codex(root: &Path) -> AiUsage {
             .send(&json!({ "jsonrpc": "2.0", "method": "initialized" }))
             .is_err()
     {
-        return AiUsage::state("unavailable", "Codex usage is not available");
+        return AiUsage::state("error", "Codex did not answer");
     }
     match client.request("account/rateLimits/read", json!({}), wait) {
         Ok(result) => codex_usage(&result),
         Err(message) if signed_out(&message) => AiUsage::state("signed_out", ""),
-        Err(_) => AiUsage::state("unavailable", "Codex did not report plan limits"),
+        Err(_) => AiUsage::state("error", "Codex could not read the plan limits"),
     }
 }
 
@@ -353,7 +355,7 @@ pub(crate) fn claude_usage(output: &str) -> AiUsage {
 
 fn antigravity(root: &Path) -> AiUsage {
     let Ok((mut client, cwd)) = ai_acp::open(root, "antigravity") else {
-        return AiUsage::state("unavailable", "Antigravity usage is not available");
+        return AiUsage::state("error", "Antigravity could not start");
     };
     if client.no_subscription() {
         return AiUsage::state("signed_out", "");
@@ -361,10 +363,10 @@ fn antigravity(root: &Path) -> AiUsage {
     let session = match client.new_session(&cwd) {
         Ok(session) => session,
         Err(message) if signed_out(&message) => return AiUsage::state("signed_out", ""),
-        Err(_) => return AiUsage::state("unavailable", "Antigravity usage is not available"),
+        Err(_) => return AiUsage::state("error", "Antigravity did not answer"),
     };
     let Some(id) = session["sessionId"].as_str().map(str::to_string) else {
-        return AiUsage::state("unavailable", "Antigravity usage is not available");
+        return AiUsage::state("error", "Antigravity did not answer");
     };
     // Tanpa perintah /usage, teks "/usage" akan jadi pertanyaan biasa yang
     // memakai kuota; jadi tunggu sampai agen mengumumkannya.

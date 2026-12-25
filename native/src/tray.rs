@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 pub enum Action {
     Open,
     Quit,
+    /// The notification about new bot reports was pressed.
+    Reports,
 }
 
 static PENDING: AtomicU8 = AtomicU8::new(0);
@@ -14,6 +16,7 @@ fn queue(action: Action) {
     let code = match action {
         Action::Open => 1,
         Action::Quit => 2,
+        Action::Reports => 3,
     };
     PENDING.store(code, Ordering::SeqCst);
     crate::pages::wake_windows();
@@ -27,6 +30,7 @@ pub fn take_action(allow_quit: bool) -> Option<Action> {
     match PENDING.swap(0, Ordering::SeqCst) {
         1 => Some(Action::Open),
         2 => Some(Action::Quit),
+        3 => Some(Action::Reports),
         _ => None,
     }
 }
@@ -35,7 +39,7 @@ pub fn take_action(allow_quit: bool) -> Option<Action> {
 mod imp {
     use std::ffi::c_void;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
     use super::{Action, queue};
 
@@ -44,9 +48,9 @@ mod imp {
     const WM_LBUTTONUP: u32 = 0x0202;
     const WM_LBUTTONDBLCLK: u32 = 0x0203;
     const WM_RBUTTONUP: u32 = 0x0205;
+    const NIN_BALLOONUSERCLICK: u32 = 0x0405;
     const WM_APP_TRAY: u32 = 0x8001;
     const WM_APP_NOTIFY: u32 = 0x8002;
-    const NIN_BALLOONUSERCLICK: u32 = 0x0405;
     const WM_APP_STOP: u32 = 0x8003;
 
     const NIM_ADD: u32 = 0x0000_0000;
@@ -69,7 +73,15 @@ mod imp {
 
     static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-    static NEXT_NOTE: Mutex<Option<(String, String)>> = Mutex::new(None);
+    struct Note {
+        title: String,
+        body: String,
+        reports: bool,
+    }
+
+    static NOTES: Mutex<Vec<Note>> = Mutex::new(Vec::new());
+    /// The notification on screen is about bot reports, so pressing it opens them.
+    static REPORTS_SHOWN: AtomicBool = AtomicBool::new(false);
 
     #[repr(C)]
     struct Point {
@@ -265,9 +277,13 @@ mod imp {
         match msg {
             WM_APP_TRAY => {
                 let event = (lparam as u32) & 0xFFFF;
-                // A click on a notification opens Vestra as a click on the icon does.
-                if matches!(event, WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK) {
+                if matches!(event, WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
                     queue(Action::Open);
+                } else if event == NIN_BALLOONUSERCLICK {
+                    // A click on a notification opens the reports it is about, and otherwise
+                    // Vestra as a click on the icon does.
+                    let reports = REPORTS_SHOWN.swap(false, Ordering::SeqCst);
+                    queue(if reports { Action::Reports } else { Action::Open });
                 } else if event == WM_RBUTTONUP {
                     unsafe { show_menu(hwnd) };
                 }
@@ -282,12 +298,17 @@ mod imp {
                 0
             }
             WM_APP_NOTIFY => {
-                if let Some((title, body)) = NEXT_NOTE.lock().ok().and_then(|mut g| g.take()) {
+                let next = NOTES
+                    .lock()
+                    .ok()
+                    .and_then(|mut held| (!held.is_empty()).then(|| held.remove(0)));
+                if let Some(note) = next {
                     let mut nid = blank_nid(hwnd);
                     nid.u_flags = NIF_INFO;
                     nid.dw_info_flags = NIIF_INFO;
-                    copy_wide(&mut nid.sz_info_title, &title);
-                    copy_wide(&mut nid.sz_info, &body);
+                    copy_wide(&mut nid.sz_info_title, &note.title);
+                    copy_wide(&mut nid.sz_info, &note.body);
+                    REPORTS_SHOWN.store(note.reports, Ordering::SeqCst);
                     unsafe { Shell_NotifyIconW(NIM_MODIFY, &mut nid) };
                 }
                 0
@@ -372,13 +393,17 @@ mod imp {
             });
     }
 
-    pub fn notify(title: &str, body: &str) {
+    pub fn notify(title: &str, body: &str, reports: bool) {
         let hwnd = TRAY_HWND.load(Ordering::SeqCst);
         if hwnd == 0 {
             return;
         }
-        if let Ok(mut guard) = NEXT_NOTE.lock() {
-            *guard = Some((title.to_owned(), body.to_owned()));
+        if let Ok(mut held) = NOTES.lock() {
+            held.push(Note {
+                title: title.to_owned(),
+                body: body.to_owned(),
+                reports,
+            });
         }
         unsafe { PostMessageW(hwnd as *mut c_void, WM_APP_NOTIFY, 0, 0) };
     }
@@ -394,7 +419,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     pub fn start() {}
-    pub fn notify(_title: &str, _body: &str) {}
+    pub fn notify(_title: &str, _body: &str, _reports: bool) {}
     pub fn stop() {}
 }
 
@@ -403,7 +428,22 @@ pub fn start() {
 }
 
 pub fn notify(title: &str, body: &str) {
-    imp::notify(title, body);
+    imp::notify(title, body, false);
+}
+
+/// A notification that opens the newest bot report when it is pressed.
+pub fn notify_reports(title: &str, body: &str) {
+    // Window tests run without a tray, so they read what would have been shown.
+    #[cfg(any(debug_assertions, feature = "dev-install"))]
+    if let Some(path) = std::env::var_os("VESTRA_NOTIFY_LOG") {
+        use std::io::Write;
+        let line = format!("{}\n", serde_json::json!({ "title": title, "body": body }));
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+        if let Ok(mut file) = file {
+            file.write_all(line.as_bytes()).ok();
+        }
+    }
+    imp::notify(title, body, true);
 }
 
 pub fn stop() {
@@ -422,6 +462,8 @@ mod tests {
         queue(Action::Quit);
         assert_eq!(take_action(false), None);
         assert_eq!(take_action(true), Some(Action::Quit));
+        queue(Action::Reports);
+        assert_eq!(take_action(false), Some(Action::Reports));
         assert_eq!(take_action(true), None);
     }
 }

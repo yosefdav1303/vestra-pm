@@ -327,9 +327,9 @@ fn entries(s: &App) -> Vec<Entry> {
         group: "Commands",
         glyph: &ui::WAND,
         label: if needle.is_empty() {
-            t("Ask Assistant").to_owned()
+            t("Ask Vestra").to_owned()
         } else {
-            format!("{} \"{needle}\"", t("Ask Assistant about"))
+            format!("{} \"{needle}\"", t("Ask Vestra about"))
         },
         hint: String::new(),
         kbd: "Tab",
@@ -382,13 +382,17 @@ fn run(s: &mut App, action: Run, tx: &mut Tx) {
         Run::Task(id) => s.edit_task(id),
         Run::Go(page) => {
             super::flush_note(s);
-            s.page = page;
+            if page == Page::Assistant {
+                super::bot_view::enter(s, false);
+            } else {
+                s.page = page;
+            }
         }
         Run::CreateTask => super::open_sheet(s, super::SheetTab::Task, &needle),
         Run::NewPage => super::new_note(s, "Untitled", "Inbox", "", ""),
         Run::Ask => {
             s.chat.prompt = rune::TextEdit::new(&needle);
-            s.page = Page::Assistant;
+            super::bot_view::enter(s, true);
         }
     }
 }

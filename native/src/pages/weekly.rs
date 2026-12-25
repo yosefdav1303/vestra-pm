@@ -48,10 +48,30 @@ fn read(
     })
 }
 
-struct Event {
-    at: i64,
-    id: i64,
-    kind: String,
+pub(super) struct Event {
+    pub at: i64,
+    pub id: i64,
+    pub kind: String,
+}
+
+pub(super) fn this_week(
+    db: &Connection,
+    project: i64,
+) -> rusqlite::Result<(NaiveDate, Vec<Event>)> {
+    let (first, end) = bounds(ui::today(), false);
+    Ok((first, events(db, project, start(first), start(end))?))
+}
+
+/// The seven days before `today` and today so far. A digest that runs on Monday morning
+/// would find the calendar week still empty.
+pub(super) fn last_days(
+    db: &Connection,
+    project: i64,
+    today: NaiveDate,
+) -> rusqlite::Result<(NaiveDate, Vec<Event>)> {
+    let first = today - Duration::days(7);
+    let end = today + Duration::days(1);
+    Ok((first, events(db, project, start(first), start(end))?))
 }
 
 fn bounds(today: NaiveDate, previous: bool) -> (NaiveDate, NaiveDate) {

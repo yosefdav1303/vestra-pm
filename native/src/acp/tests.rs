@@ -293,12 +293,15 @@ fn notice_separates_answer_text_from_thoughts() {
         .spawn()
         .unwrap();
     let stdin = child.stdin.take().unwrap();
+    let tree = Tree::hold(&child);
     let (_sender, incoming) = mpsc::channel();
     let events = Arc::new(Mutex::new(Vec::new()));
     let stream_events = events.clone();
     let mut client = Client {
         provider: "test".to_string(),
         child,
+        tree,
+        signing_in: false,
         stdin,
         incoming,
         next: 0,
@@ -342,4 +345,10 @@ fn notice_separates_answer_text_from_thoughts() {
             ("text", "jawaban".to_string())
         ]
     );
+}
+
+#[test]
+fn every_tool_server_of_the_user_is_found_in_a_codex_config() {
+    let config = "model = \"x\"\n[mcp_servers.mail]\ncommand = \"a\"\n[mcp_servers.mail.env]\nA = \"b\"\n  [ mcp_servers.\"my.notes\" ]\nmcp_servers.inline = { command = \"c\" }\n# [mcp_servers.off]\n[mcp_servers_other.no]\n";
+    assert_eq!(client::tool_servers(config), ["mail", "my.notes", "inline"]);
 }

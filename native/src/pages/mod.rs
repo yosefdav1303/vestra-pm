@@ -3,6 +3,23 @@
 mod ai;
 mod archive;
 mod assistant;
+#[cfg(test)]
+mod migration_gate_tests;
+pub(crate) mod bot_actions;
+mod bot_calendar;
+mod bot_learn;
+mod bot_form;
+mod bot_model;
+mod bot_prices;
+mod bot_profile;
+mod bot_requests;
+pub mod bot_remind;
+mod bot_routine;
+pub mod bot_view;
+pub mod switcher;
+mod bot_web;
+mod bot_work;
+mod mascot;
 mod assistant_act;
 #[cfg(test)]
 mod assistant_act_tests;
@@ -32,7 +49,7 @@ mod assistant_side;
 #[cfg(test)]
 mod assistant_side_tests;
 mod assistant_view;
-mod assistant_web;
+pub(crate) mod assistant_web;
 #[cfg(test)]
 mod assistant_web_tests;
 mod burndown;
@@ -120,6 +137,7 @@ mod scrum_drag_tests;
 mod settings;
 mod settings_ai;
 mod settings_backup;
+mod settings_card;
 mod settings_models;
 mod settings_sub;
 mod settings_system;
@@ -142,7 +160,7 @@ mod update_notice;
 
 pub use archive::{LibraryView, archive};
 pub use assistant::{Chat, load_chats, poll_chat};
-pub use assistant_view::{assistant, chat_name};
+pub use bot_view::assistant;
 pub use calendar::{CalendarView, calendar};
 pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
 pub use desk_widget_cards::view as widget_view;

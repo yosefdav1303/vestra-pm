@@ -73,7 +73,7 @@ pub fn tick_usage(s: &mut App) -> bool {
     for (index, usage) in read_now {
         s.set.ai.meters[index] = Meter::Read(usage);
     }
-    if s.page == crate::Page::Settings && s.set.section == 6 {
+    if s.page == crate::Page::Settings && s.set.section == super::settings::AI {
         for index in 0..MAKERS.len() {
             if matches!(s.set.ai.meters[index], Meter::Unread)
                 && super::settings_sub::signed(s, index)
@@ -100,9 +100,14 @@ pub fn resets(at: &str, now: DateTime<Local>) -> String {
     let Some(moment) = moment else {
         return String::new();
     };
-    let same_day = moment.date_naive() == now.date_naive();
-    let when = moment.format(if same_day { "%H:%M" } else { "%a %-d %b" });
-    t("Resets {0}").replace("{0}", &when.to_string())
+    let day = moment.date_naive();
+    let when = if day == now.date_naive() {
+        moment.format("%H:%M").to_string()
+    } else {
+        let short = super::date_picker::short_day(day);
+        format!("{} {short}", super::calendar::short_weekday(day))
+    };
+    t("Resets {0}").replace("{0}", &when)
 }
 
 /// The limit's name is translated; a model name after " · " stays as it is.
@@ -194,16 +199,13 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
     let body = match usage {
         Some(usage) if usage.status == "ok" => meters(usage, k),
         _ => {
-            let words = match usage {
-                None => t("Reading usage…").to_owned(),
-                Some(usage) if usage.status == "signed_out" => {
-                    t("Sign in to see usage.").to_owned()
-                }
-                Some(usage) => usage
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| t("This provider did not report usage.").to_owned()),
-            };
+            // The provider's own message is English and technical, so the status decides.
+            let words = t(match usage.map(|usage| usage.status.as_str()) {
+                None => "Reading usage…",
+                Some("signed_out") => "Sign in to see usage.",
+                Some("unavailable") => "This provider did not report usage.",
+                Some(_) => "Could not read the usage. Try Refresh in a moment.",
+            });
             text(words)
                 .font(face(12.0, 400.0).lh(16.0))
                 .color(k.c.text_faint)

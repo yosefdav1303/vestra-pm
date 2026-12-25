@@ -61,6 +61,17 @@ pub(super) fn short_day(day: NaiveDate) -> String {
     format!("{} {}", day.day(), short_month(day))
 }
 
+/// "26 Des", with its year when that is not the current one.
+pub(super) fn near_day(day: NaiveDate) -> String {
+    let short = short_day(day);
+    if day.year() == chrono::Local::now().year() { short } else { format!("{short} {}", day.year()) }
+}
+
+/// "26 Des 2026 09:00", with the month in the language of the app.
+pub(super) fn stamp(at: chrono::DateTime<chrono::Local>) -> String {
+    format!("{} {}", short_day(at.date_naive()), at.format("%Y %H:%M"))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Style {
     Required,

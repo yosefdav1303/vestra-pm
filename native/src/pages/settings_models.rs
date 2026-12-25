@@ -1,12 +1,14 @@
-//! The models an Other provider offers, read from its URL a moment after the form settles.
+//! The models a provider offers: for a stored API key, and for the address typed under Other
+//! provider, read a moment after the form settles.
 
 use std::sync::Mutex;
+use std::time::Instant;
 
 use rune::{El, Tx, row};
 use rune_kit::Kit;
 use serde_json::Value;
 
-use super::ai;
+use super::ai::{self, MAKERS};
 use super::settings::chip;
 use crate::App;
 
@@ -15,11 +17,20 @@ const SHOWN: usize = 14;
 /// Provider kind and base URL the models belong to.
 type Pair = (String, String);
 
-/// A model id and, when the provider says it, its context window in tokens.
+/// A model id, its name for people and, when the provider says it, its context window in tokens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelInfo {
     pub id: String,
+    pub name: String,
     pub context: Option<u64>,
+}
+
+/// Why a provider did not list its models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoList {
+    /// The provider refused the key.
+    Key,
+    Unreached,
 }
 
 fn token_count(value: &Value) -> Option<u64> {
@@ -93,7 +104,7 @@ fn persist(s: &mut App, pair: &Pair, list: &[ModelInfo]) {
         "kind": pair.0,
         "url": pair.1,
         "models": list.iter().map(|model| {
-            serde_json::json!({"id": model.id, "context": model.context})
+            serde_json::json!({"id": model.id, "name": model.name, "context": model.context})
         }).collect::<Vec<_>>(),
     })
     .to_string();
@@ -122,8 +133,10 @@ pub fn saved_models(s: &App) -> Vec<ModelInfo> {
         .into_iter()
         .flatten()
         .filter_map(|item| {
+            let id = item["id"].as_str()?;
             Some(ModelInfo {
-                id: item["id"].as_str()?.to_owned(),
+                id: id.to_owned(),
+                name: item["name"].as_str().unwrap_or(id).to_owned(),
                 context: item["context"].as_u64().filter(|size| *size > 0),
             })
         })
@@ -156,9 +169,16 @@ pub fn listed(kind: &str, data: &Value) -> Vec<ModelInfo> {
             item["id"]
                 .as_str()
                 .or_else(|| item["name"].as_str())
-                .map(|name| ModelInfo {
-                    id: name.trim_start_matches("models/").to_owned(),
-                    context: context_size(item),
+                .map(|name| {
+                    let id = name.trim_start_matches("models/");
+                    let shown = ["display_name", "displayName"]
+                        .iter()
+                        .find_map(|key| item[*key].as_str());
+                    ModelInfo {
+                        id: id.to_owned(),
+                        name: shown.unwrap_or(id).to_owned(),
+                        context: context_size(item),
+                    }
                 })
         })
         .collect();
@@ -167,9 +187,111 @@ pub fn listed(kind: &str, data: &Value) -> Vec<ModelInfo> {
     models
 }
 
+/// Speech, picture and search models, and the ones that do not answer over the chat address.
+const NOT_FOR_CHAT: [&str; 22] = [
+    "audio",
+    "realtime",
+    "transcribe",
+    "tts",
+    "image",
+    "embedding",
+    "moderation",
+    "instruct",
+    "search",
+    "live",
+    "aqa",
+    "robotics",
+    "computer-use",
+    "veo",
+    "sora",
+    "dall-e",
+    "whisper",
+    "babbage",
+    "davinci",
+    "codex",
+    "-pro",
+    "deep-research",
+];
+
+/// The version numbers in a model's id. Dates and window sizes are no version.
+fn version(id: &str) -> Vec<u32> {
+    let mut numbers = Vec::new();
+    let mut digits = String::new();
+    for c in id.chars().chain(['.']) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        if let Some(number) = digits
+            .parse()
+            .ok()
+            .filter(|number| *number < 100 && c != 'k')
+        {
+            numbers.push(number);
+        }
+        digits.clear();
+    }
+    numbers
+}
+
+/// The same model under a dated id, next to the id that always means its latest release.
+fn dated(id: &str, list: &[ModelInfo]) -> bool {
+    list.iter().any(|other| {
+        id.strip_prefix(other.id.as_str())
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|rest| {
+                rest.len() > 2 && rest.chars().all(|c| c.is_ascii_digit() || c == '-')
+            })
+    })
+}
+
+/// The models of a provider's own list that answer in a chat, newest first.
+pub(super) fn for_chat<'a>(kind: &str, list: &'a [ModelInfo]) -> Vec<&'a ModelInfo> {
+    let ours = |id: &str| {
+        let mut letters = id.chars();
+        kind != "openai"
+            || id.starts_with("gpt-")
+            || letters.next() == Some('o') && letters.next().is_some_and(|c| c.is_ascii_digit())
+    };
+    // Google's and Anthropic's strongest models are called Pro and do answer in a chat.
+    let other = |id: &str| {
+        NOT_FOR_CHAT
+            .iter()
+            .any(|word| id.contains(word) && (kind == "openai" || *word != "-pro"))
+    };
+    let mut found: Vec<_> = list
+        .iter()
+        .filter(|model| ours(&model.id) && !other(&model.id) && !dated(&model.id, list))
+        .collect();
+    found.sort_by_cached_key(|model| std::cmp::Reverse(version(&model.id)));
+    found
+}
+
+/// The model a new key starts with: the newest one of the provider's middle price class.
+pub(super) fn starting(kind: &str, list: &[ModelInfo]) -> Option<String> {
+    let class = match kind {
+        "anthropic" => "sonnet",
+        "google" => "flash",
+        _ => "mini",
+    };
+    let offered = for_chat(kind, list);
+    let plain = |model: &&&ModelInfo| {
+        model.id.contains(class) && !model.id.contains("lite") && !model.id.contains("preview")
+    };
+    offered
+        .iter()
+        .find(plain)
+        .or(offered.first())
+        .map(|model| model.id.clone())
+}
+
 fn ask(kind: &str, url: &str, key: Option<&str>) -> Vec<ModelInfo> {
+    read_list(kind, url, key).unwrap_or_default()
+}
+
+fn read_list(kind: &str, url: &str, key: Option<&str>) -> Result<Vec<ModelInfo>, NoList> {
     if ai::safe(url, key.is_some()).is_err() {
-        return Vec::new();
+        return Err(NoList::Unreached);
     }
     let path = if kind == "ollama" {
         "api/tags"
@@ -187,11 +309,78 @@ fn ask(kind: &str, url: &str, key: Option<&str>) -> Vec<ModelInfo> {
             _ => call.set("authorization", &format!("Bearer {key}")),
         };
     }
-    call.call()
-        .ok()
-        .and_then(|response| response.into_json::<Value>().ok())
-        .map(|data| listed(kind, &data))
-        .unwrap_or_default()
+    match call.call() {
+        Ok(response) => response
+            .into_json::<Value>()
+            .map(|data| listed(kind, &data))
+            .map_err(|_| NoList::Unreached),
+        // Google answers 400 to a key it does not know.
+        Err(ureq::Error::Status(401 | 403, _)) => Err(NoList::Key),
+        Err(ureq::Error::Status(400, _)) if kind == "google" => Err(NoList::Key),
+        Err(_) => Err(NoList::Unreached),
+    }
+}
+
+/// What a provider offers for the API key stored on its card.
+#[derive(Default)]
+pub struct Offer {
+    pub list: Vec<ModelInfo>,
+    read: Option<Instant>,
+    asking: bool,
+}
+
+static OFFERS: Mutex<Vec<(usize, Result<Vec<ModelInfo>, NoList>)>> = Mutex::new(Vec::new());
+
+/// Reads the models a stored key can use.
+pub(super) fn read_offer(s: &mut App, index: usize) {
+    let offer = &mut s.set.ai.offers[index];
+    if offer.asking {
+        return;
+    }
+    offer.asking = true;
+    offer.read = Some(Instant::now());
+    let work = move || {
+        let maker = &MAKERS[index];
+        let found = match ai::key(maker.id) {
+            Ok(Some(key)) => read_list(maker.kind, ai::kind_base(maker.kind), Some(&key)),
+            _ => Err(NoList::Unreached),
+        };
+        if let Ok(mut offers) = OFFERS.lock() {
+            offers.push((index, found));
+        }
+        super::focus::wake_windows();
+    };
+    if std::thread::Builder::new()
+        .name("ai-models".into())
+        .spawn(work)
+        .is_err()
+    {
+        s.set.ai.offers[index].asking = false;
+    }
+}
+
+/// Lands what the providers offer, and reads it again once it is an hour old.
+fn tick_offers(s: &mut App) -> bool {
+    let landed = OFFERS
+        .lock()
+        .map(|mut offers| std::mem::take(&mut *offers))
+        .unwrap_or_default();
+    let mut changed = !landed.is_empty();
+    for (index, found) in landed {
+        s.set.ai.offers[index].asking = false;
+        super::settings_ai::offered(s, index, found);
+    }
+    if super::settings_sub::shown(s) {
+        for index in 0..MAKERS.len() {
+            let old = |at: Instant| at.elapsed() > super::settings_sub::FRESH;
+            let offer = &s.set.ai.offers[index];
+            if s.set.ai.holds_key(index) && !offer.asking && offer.read.is_none_or(old) {
+                read_offer(s, index);
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 fn same_endpoint(first: &str, second: &str) -> bool {
@@ -218,7 +407,7 @@ fn key_for(s: &App, pair: &Pair) -> Option<String> {
 /// Follows the Other provider form while it shows; an answer for a form that moved on is dropped.
 pub fn tick_models(s: &mut App, tx: &mut Tx) -> bool {
     let found = FOUND.lock().ok().and_then(|mut found| found.take());
-    let mut changed = false;
+    let mut changed = tick_offers(s);
     if let Some((pair, list)) = found {
         if matches!(&s.set.ai.found, Models::Asking(asked) if *asked == pair) {
             if !list.is_empty() {
@@ -228,7 +417,7 @@ pub fn tick_models(s: &mut App, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    if !(s.page == crate::Page::Settings && s.set.section == 6) {
+    if !(s.page == crate::Page::Settings && s.set.section == super::settings::AI) {
         return changed;
     }
     let form = &s.set.ai;

@@ -549,6 +549,23 @@ fn saved_reminders(s: &App) -> Vec<Reminder> {
         .collect()
 }
 
+pub(super) fn reminder_times(
+    db: &rusqlite::Connection,
+    scope: Option<i64>,
+) -> Result<Vec<i64>, String> {
+    let err = |e: rusqlite::Error| e.to_string();
+    db.prepare(
+        "SELECT json_extract(r.value,'$.at') FROM settings s, json_each(s.value) r
+         WHERE s.key=?1 AND (?2 IS NULL OR json_extract(r.value,'$.project_id')=?2)
+         AND json_type(r.value,'$.at')='integer'",
+    )
+    .map_err(err)?
+    .query_map(rusqlite::params![REMINDERS, scope], |row| row.get(0))
+    .map_err(err)?
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .map_err(err)
+}
+
 // Read under the write lock so simultaneous captures keep both reminders.
 // Edit only the affected records, preserving unknown fields from other versions.
 fn edit_reminders(s: &mut App, edit: impl FnOnce(&mut Vec<serde_json::Value>)) -> bool {
@@ -705,6 +722,16 @@ fn insert_reminder(
         }));
     })
     .then_some(id)
+}
+
+/// Adds a reminder and returns its number, so it can be taken back.
+pub(super) fn remind_about(
+    s: &mut App,
+    text: String,
+    at: i64,
+    project: Option<i64>,
+) -> Option<i64> {
+    insert_reminder(s, text, Some(at), project)
 }
 
 pub fn remove_reminder(s: &mut App, id: i64) {
