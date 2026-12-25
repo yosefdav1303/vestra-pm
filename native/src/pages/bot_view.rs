@@ -44,6 +44,8 @@ pub struct BotUi {
     pub(super) skill: Option<i64>,
     pub(super) dropping: Option<i64>,
     pub(super) pose: super::mascot::Pose,
+    /// How far the thinking face is swayed, in points.
+    pub(super) sway: f32,
     /// The steps are shown for the request in flight, and for the finished one.
     pub(super) process: bool,
     pub(super) record: bool,
@@ -87,6 +89,7 @@ impl Default for BotUi {
             skill: None,
             dropping: None,
             pose: Default::default(),
+            sway: 0.0,
             process: true,
             record: false,
             expanded: None,
