@@ -1,4 +1,5 @@
 use super::{View, browse, message, save_as};
+use crate::ui::Finish;
 use crate::pages::parts::{Look, btn, dim, face, strong, tool};
 use crate::{
     App,
@@ -43,13 +44,13 @@ fn description(tool: Tool) -> (&'static Icon, &'static str) {
 
 fn label(words: &str, k: &Kit) -> El {
     text(words.to_owned())
-        .font(face(15., 680.))
+        .font(face(15.0, 500.0))
         .color(k.c.text_base)
         .wrap()
 }
 fn note(words: &str, k: &Kit) -> El {
     text(words.to_owned())
-        .font(face(13., 450.).lh(19.))
+        .font(face(13.0, 400.0).lh(19.))
         .color(k.c.text_muted)
         .wrap()
 }
@@ -91,7 +92,7 @@ fn primary(glyph: &'static Icon, title: &str, k: &Kit) -> El {
         .focusable(true)
         .press_on_return()
         .child(icon(glyph, 17.).color(ink))
-        .child(text(title.to_owned()).font(face(14., 680.)).color(ink))
+        .child(text(title.to_owned()).font(face(14.0, 500.0)).color(ink))
 }
 
 fn paper_stack() -> El {
@@ -162,7 +163,7 @@ fn paper_stack() -> El {
                 .gap(8.)
                 .child(
                     text("PDF")
-                        .font(ui::display(17., 820.))
+                        .font(ui::display(17., 500.0))
                         .color(ui::rgb("#34383e")),
                 )
                 .child(picture)
@@ -197,7 +198,7 @@ fn picker(plan: Option<&Plan>, k: &Kit) -> El {
         .child(paper_stack())
         .child(
             text(t("Drop files here"))
-                .font(ui::display(21., 740.))
+                .font(ui::display(21., 500.0))
                 .color(k.c.text_base),
         )
         .child(note(formats, k))
@@ -223,8 +224,15 @@ fn picker(plan: Option<&Plan>, k: &Kit) -> El {
 }
 
 fn gallery(v: &View, k: &Kit) -> El {
-    let mut list = col().grow(1.).w(0.).h_full().scroll(ScrollSpec::default());
-    for kind in TOOLS {
+    let mut list = col()
+        .grow(1.)
+        .w(0.)
+        .h_full()
+        .px(8.)
+        .radius(14.)
+        .surface(k)
+        .scroll(ScrollSpec::default());
+    for (index, kind) in TOOLS.into_iter().enumerate() {
         let (glyph, about) = description(kind);
         let mut item = row()
             .w_full()
@@ -244,7 +252,7 @@ fn gallery(v: &View, k: &Kit) -> El {
             item = item.border_sides([0., 0., 1., 0.], k.c.border_muted);
         }
         list = list.child(
-            item.child(icon(glyph, 23.).color(k.c.bg_contrast))
+            item.child(ui::tile(glyph, ui::tone(index), 34.))
                 .child(
                     col()
                         .w(0.)
@@ -1030,7 +1038,7 @@ fn results(v: &View, plan: &Plan, k: &Kit) -> El {
             };
             side = side.child(
                 text(format!("{amount}% {}", t("smaller")))
-                    .font(ui::display(34., 750.))
+                    .font(ui::display(34., 500.0))
                     .color(k.c.bg_contrast),
             );
         }
@@ -1187,7 +1195,7 @@ pub fn draw(s: &App, k: &Kit) -> El {
     head = head
         .child(
             text(title)
-                .font(ui::display(27., 770.))
+                .font(ui::display(27., 500.0))
                 .color(k.c.text_base),
         )
         .child(spacer())
@@ -1204,7 +1212,7 @@ pub fn draw(s: &App, k: &Kit) -> El {
     if let Some(error) = &v.error {
         body = body.child(
             text(error.clone())
-                .font(face(13., 550.))
+                .font(face(13.0, 500.0))
                 .color(k.c.danger.fg)
                 .wrap(),
         );

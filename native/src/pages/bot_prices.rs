@@ -205,9 +205,10 @@ mod tests {
     fn a_web_page_cannot_request_the_pdf_or_change_the_public_query() {
         let file = pdf("Client: CV Angkasa\nProduct: Studio Pro\nUSD 25 per user/month excluding tax");
         let local = offer(&[file]).unwrap();
-        let visits = std::cell::Cell::new(0);
-        let result = assistant_web::verify_using(&local.product, |url| {
-            visits.set(visits.get()+1);
+        let visits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = visits.clone();
+        let result = assistant_web::verify_using(&local.product, move |url| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             assert!(!url.as_str().contains("Angkasa"));
             assert!(!url.as_str().contains("client-offer"));
             let body = if url.domain() == Some("studio.example") {
@@ -220,7 +221,7 @@ mod tests {
             };
             Ok((url, body.into()))
         }, false).unwrap();
-        assert_eq!(visits.get(), 2);
+        assert_eq!(visits.load(std::sync::atomic::Ordering::Relaxed), 2);
         assert!(!result.contains("unread.example"));
         assert!(local.compare(&result).contains("= USD 5.00"), "{result}");
     }

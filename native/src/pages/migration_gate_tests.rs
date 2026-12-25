@@ -6,10 +6,10 @@ use rusqlite::{Connection, types::ValueRef};
 const FIXTURE: &str = include_str!("fixtures/pre_vestra_bot_workspace.sql");
 
 /// The workspace root comes from a process-wide env var, so gate tests run one at a time.
-static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Copies the fixture into a fresh workspace folder and points the app at it.
-fn fixture_workspace() -> tempfile::TempDir {
+pub(super) fn fixture_workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let path = vestra_core::database_path(dir.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -22,7 +22,7 @@ fn fixture_workspace() -> tempfile::TempDir {
 }
 
 /// Opens the workspace the way the app does at startup: store, bots, then chats.
-fn start() -> App {
+pub(super) fn start() -> App {
     let mut app = crate::workspace(false);
     assert!(app.store.error.is_none(), "{:?}", app.store.error);
     crate::pages::bot_view::load(&mut app);
@@ -70,14 +70,14 @@ fn chat_titles(app: &App) -> Vec<String> {
     app.chat.chats.iter().map(|c| c.title.clone()).collect()
 }
 
-fn add_bot(app: &mut App, name: &str) -> i64 {
+pub(super) fn add_bot(app: &mut App, name: &str) -> i64 {
     let fleet = &mut app.bot_ui.fleet;
     app.store
         .write(|db| fleet.add(db, name.into(), String::new()))
         .expect("bot saved")
 }
 
-fn switch(app: &mut App, bot: i64) {
+pub(super) fn switch(app: &mut App, bot: i64) {
     crate::pages::assistant::switch_bot(app, bot);
 }
 

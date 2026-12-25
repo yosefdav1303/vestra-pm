@@ -1,7 +1,10 @@
+use super::assistant::Answer;
 use super::assistant_web::{
-    Issue, query, sensitive, verified, verified_plain, verified_with, verify_using, wants,
-    wants_current,
+    Issue, Need, need, query, sensitive, verified, verified_plain, verified_with, verify_using,
+    wants, wants_current, written_using,
 };
+use super::bot_work::Step;
+use std::sync::Mutex;
 use url::Url;
 
 #[test]
@@ -234,7 +237,7 @@ fn missing_or_future_quote_times_and_another_symbol_cannot_supply_current_prices
         assert_eq!(
             verify_using(
                 "IHSG sekarang",
-                |url| {
+                move |url| {
                     page(
                         url,
                         &format!(r#"{{"chart":{{"result":[{{"meta":{meta}}}]}}}}"#),
@@ -284,7 +287,7 @@ fn blocked_empty_unrelated_and_offline_are_distinct() {
     ] {
         let answer = verify_using(
             question,
-            |url| {
+            move |url| {
                 if url.path() == "/acara" {
                     page(url, body)
                 } else {
@@ -326,4 +329,114 @@ fn public_search_in_english() {
     let answer = verified_plain("Search the web for IANA example domains").expect("public search");
     println!("{answer}");
     assert!(answer.contains("https://"));
+}
+
+const GOLD: &str = "<title>Harga emas</title><p>Harga emas Antam Rp 2.650.000 per gram.</p>";
+
+/// A search page with one result, whose article is `GOLD`.
+fn gold(url: Url) -> Result<(Url, String), Issue> {
+    if url.path() == "/acara" {
+        return page(url, GOLD);
+    }
+    page(url, &results(&["emas.example"]))
+}
+
+#[test]
+fn a_model_that_misses_the_answer_gets_one_more_search_with_its_own_words() {
+    let steps = Mutex::new(Vec::new());
+    let replies = Mutex::new(vec!["Rp 2.650.000 [1].", "SEARCH: harga emas antam hari ini"]);
+    let answer = written_using(
+        "harga emas batangan",
+        gold,
+        &|step| steps.lock().unwrap().push(step),
+        &|system, prompt| {
+            assert!(prompt.contains("Question: harga emas batangan") && !system.is_empty());
+            let text = replies.lock().unwrap().pop().expect("two requests at most").to_owned();
+            Ok(Answer { tokens: Some(100), ..Answer::plain(text) })
+        },
+    )
+    .unwrap();
+    assert!(answer.text.starts_with("Rp 2.650.000"), "{}", answer.text);
+    assert_eq!(answer.tokens, Some(200), "both requests count");
+    let searched: Vec<_> = steps
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .filter_map(|step| if let Step::Searching(words) = step { Some(words) } else { None })
+        .collect();
+    assert_eq!(searched, ["harga emas batangan", "harga emas antam hari ini"]);
+}
+
+#[test]
+fn a_model_that_finds_nothing_or_fails_never_leaves_an_empty_answer() {
+    let ask = |reply: Result<&'static str, &'static str>| {
+        written_using("harga emas antam", gold, &|_| {}, &move |_, _| {
+            reply.map(|text| Answer::plain(text.to_owned())).map_err(str::to_owned)
+        })
+        .unwrap()
+        .text
+    };
+    for reply in ["NO ANSWER", "", "SEARCH: https://evil.example/"] {
+        let text = ask(Ok(reply));
+        assert!(text.contains("emas.example") && !text.contains("NO ANSWER"), "{text}");
+        assert!(!text.contains("evil.example"), "{text}");
+    }
+    let text = ask(Err("The provider took too long to respond. Try again in a moment."));
+    assert!(text.contains("“Harga emas Antam Rp 2.650.000 per gram.”"), "{text}");
+    assert!(text.contains(crate::i18n::t("This is what the pages say:")), "{text}");
+}
+
+/// The accuracy record: what every question finds without a model, and the pages a model
+/// would read. Set VESTRA_PUBLIC_NETWORK=1, and VESTRA_WEB_RECORD to the file that receives it.
+#[test]
+#[ignore = "uses the public network"]
+fn twenty_public_questions() {
+    let file = std::env::var("VESTRA_WEB_RECORD").unwrap();
+    let list = std::env::var("VESTRA_WEB_QUESTIONS").map(|path| std::fs::read_to_string(path).unwrap());
+    let list = list.unwrap_or_else(|_| include_str!("assistant_web/questions.txt").to_owned());
+    let asked: Vec<_> = list
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split_once('\t').unwrap())
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let records = Mutex::new(std::collections::BTreeMap::new());
+    // Two at a time. More would make search pages refuse, which one person never sees.
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((kind, question)) = asked.get(at) else {
+                        break;
+                    };
+                    let record = record(at + 1, kind, question);
+                    records.lock().unwrap().insert(at, record);
+                }
+            });
+        }
+    });
+    let all: Vec<_> = records.into_inner().unwrap().into_values().collect();
+    assert_eq!(all.len(), asked.len());
+    std::fs::write(file, all.concat()).unwrap();
+}
+
+fn record(number: usize, kind: &str, question: &str) -> String {
+    let route = match need(question) {
+        Need::Web => "searches",
+        Need::Unsure => "asks first",
+        Need::No => "no search",
+    };
+    let started = std::time::Instant::now();
+    // Searching twice makes search pages refuse, so the quotes are only measured on request.
+    let answer = match std::env::var_os("VESTRA_WEB_QUOTES") {
+        Some(_) => verified(question).unwrap_or_else(|error| format!("ERROR {error}")),
+        None => String::new(),
+    };
+    let took = started.elapsed().as_secs();
+    let read = super::bot_web::gather(question, &|| false);
+    let read = read.map_or_else(|error| format!("ERROR {error}"), |found| found.prompt());
+    format!(
+        "## {number}. {question} ({kind})\nroute: {route} · {took} s\n\n{answer}\n\n<<< pages\n{read}\n>>>\n\n"
+    )
 }

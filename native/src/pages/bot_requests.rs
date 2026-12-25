@@ -2,20 +2,30 @@ use super::{
     assistant::{self, save_chats},
     assistant_web as web, bot_actions,
     bot_view::{self, change, scope},
+    date_picker,
     parts::{Look, btn, face},
 };
 use crate::{
     App, Page,
-    bots::{self, Job},
+    bots::{self, Builtin, Job},
     i18n::t,
+    ui,
 };
-use rune::{El, TextEdit, Tx, col, row, text};
+use rune::{El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 use serde::{Deserialize, Serialize};
 
+mod ask;
+mod command;
 mod local;
+mod public;
+#[cfg(test)]
+mod typed;
 use local::Source;
+pub(super) use ask::{status_words, tasks_asked};
 pub(super) use local::{Search, poll_search, search};
+pub(super) use public::{offer_web, private, workspace_names};
+pub(super) use public::for_model;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,28 +44,147 @@ pub struct Outcome {
     preview: Option<String>,
     clarify: Option<String>,
     choices: bool,
+    /// The request needs a built-in that is off, so the card leads to the profile.
+    profile: bool,
+    /// Made on this device from files the user attached.
+    files: bool,
+    /// The user explained a rule no model will see, so the card offers to write a skill.
+    skill: bool,
+    /// The report this conversation was opened from.
+    pub(super) run: Option<i64>,
+    /// The report was written by the bot's model, so later questions may build on it.
+    pub(super) written: bool,
+    /// The routine this message offers to delete.
+    dropping: Option<i64>,
+    /// The answer is about the reminder for tasks left behind.
+    pub(super) reminder: bool,
+    /// The text of each source, when the answer says more than its title.
+    rows: Vec<String>,
+    /// Possible answers to a question: the label, and the message the button sends.
+    options: Vec<(String, String)>,
+    /// The question this list answers, and the shorter ones that narrowed it since.
+    asked: Vec<String>,
+    /// Questions that show something else than this list does.
+    next: Vec<String>,
+    /// The request a short reply completes, with `{}` for the reply.
+    wants: Option<String>,
+}
+
+impl Outcome {
+    pub(super) fn report(id: i64, written: bool) -> Self {
+        Self {
+            run: Some(id),
+            written,
+            ..Default::default()
+        }
+    }
+
+    /// A question about `words`; a short reply completes them.
+    pub(super) fn asking(words: String) -> Self {
+        Self {
+            clarify: Some(words),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn dropping(id: i64) -> Self {
+        Self {
+            dropping: Some(id),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn about_reminder() -> Self {
+        Self {
+            reminder: true,
+            ..Default::default()
+        }
+    }
+}
+
+impl Outcome {
+    /// An answer from public pages, so later questions may refer to it.
+    pub(super) fn public(&self) -> bool {
+        let asked = self.query.as_deref().is_some_and(|words| !words.is_empty());
+        asked && !self.pending && self.offer.is_none() && self.job.is_none()
+    }
+}
+
+/// Whether the last answer rests on nothing in the workspace.
+pub(super) fn found_nothing(s: &App) -> bool {
+    s.chat.outcomes.last().is_none_or(|out| out.sources.is_empty())
 }
 
 fn begin(s: &mut App, prompt: &str, mut result: Outcome) {
+    // Without a prompt a button led here, and a draft in the composer stays.
     if !prompt.is_empty() {
         s.chat.thread.push((true, prompt.to_owned()));
+        s.chat.prompt = assistant::cleared_prompt();
     }
     result.turn = s.chat.thread.len();
     s.chat.web_terms = TextEdit::new(result.query.as_deref().unwrap_or_default());
     s.chat.outcomes.push(result);
-    s.chat.prompt = assistant::cleared_prompt();
     s.chat.used.clear();
     s.chat.plan = Default::default();
 }
 
-fn answer(s: &mut App, prompt: &str, msg: impl Into<String>, result: Outcome) {
+pub(super) fn answer(s: &mut App, prompt: &str, msg: impl Into<String>, result: Outcome) {
     begin(s, prompt, result);
     s.chat.thread.push((false, msg.into()));
     save_chats(s);
 }
 
+/// Says that the bot's profile has this ability turned off. Nothing is sent or changed.
+pub(super) fn turned_off(s: &mut App, prompt: &str, what: Builtin) -> bool {
+    if bot_view::allows(s, what) {
+        return false;
+    }
+    let msg = off_words(what);
+    let result = Outcome {
+        profile: true,
+        ..Default::default()
+    };
+    answer(s, prompt, msg, result);
+    true
+}
+
+pub(super) fn off_words(what: Builtin) -> String {
+    t("“{0}” is turned off for this bot. Nothing was sent or changed.")
+        .replace("{0}", t(super::bot_profile::builtin(what).0))
+}
+
+/// The last answer was made on this device from attached files.
+pub(super) fn made_here(s: &App) -> bool {
+    previous(s).is_some_and(|out| out.files)
+}
+
+pub(super) fn offer_skill(s: &mut App, prompt: &str, why: &str) {
+    let result = Outcome {
+        skill: true,
+        ..Default::default()
+    };
+    answer(s, prompt, why, result);
+}
+
 pub(super) fn is_prompt(s: &App, turn: usize) -> bool {
-    s.chat.outcomes.iter().any(|o| o.turn == turn)
+    s.chat.outcomes.iter().any(|o| o.turn == turn && !o.written)
+}
+
+pub(super) fn is_report(s: &App, turn: usize) -> bool {
+    s.chat.outcomes.iter().any(|o| o.turn == turn && o.run.is_some())
+}
+
+/// The job the last message is about.
+pub(super) fn held_job(s: &App) -> Option<Job> {
+    previous(s).and_then(|out| out.job.clone())
+}
+
+/// The message together with the request it answers a question about.
+pub(super) fn completed(s: &App, prompt: &str) -> String {
+    previous(s)
+        .and_then(|out| out.clarify.as_ref())
+        .and_then(|ask| Job::answer(ask, prompt).or_else(|| project_answer(s, ask, prompt)))
+        .unwrap_or_else(|| prompt.to_owned())
 }
 
 pub(super) fn active_sources(s: &App) -> Vec<(String, usize)> {
@@ -147,104 +276,6 @@ fn bot_name(prompt: &str) -> Option<(&str, &str)> {
     ))
 }
 
-fn private(s: &App, q: &str) -> bool {
-    let lower = q.to_lowercase();
-    let named = |name: &str| {
-        name.trim().chars().count() >= 3 && lower.contains(&name.trim().to_lowercase())
-    };
-    web::sensitive(q)
-        || s.store.projects.iter().any(|p| named(&p.name))
-        || s.store.files.iter().any(|f| named(&f.name))
-        || s.store.notes.iter().any(|n| named(&n.title))
-        || s.store.tasks.iter().any(|task| named(&task.title))
-}
-
-fn followup_query(last: &str, prompt: &str, year: i32) -> Option<String> {
-    let words = prompt.to_lowercase();
-    if !["bandingkan", "compare", "how about", "bagaimana", "gimana"]
-        .iter()
-        .any(|w| words.contains(w))
-        || ![
-            "tahun lalu",
-            "tahun sebelumnya",
-            "last year",
-            "previous year",
-        ]
-        .iter()
-        .any(|w| words.contains(w))
-    {
-        return None;
-    }
-    let mut period = None;
-    let mut public = Vec::new();
-    for part in last.split_whitespace() {
-        let lower = part.to_lowercase();
-        if matches!(
-            lower.as_str(),
-            "today"
-                | "now"
-                | "latest"
-                | "current"
-                | "sekarang"
-                | "hari"
-                | "ini"
-                | "terbaru"
-                | "terkini"
-                | "saat"
-                | "tahun"
-                | "year"
-        ) {
-            continue;
-        }
-        if let Ok(n) = part.parse::<i32>()
-            && (1901..=2100).contains(&n)
-        {
-            period = Some(n);
-        } else {
-            public.push(part);
-        }
-    }
-    let year = period.unwrap_or(year);
-    (!public.is_empty()).then(|| format!("{} {} {}", public.join(" "), year - 1, year))
-}
-
-fn public_search(s: &mut App, prompt: &str, explicit: bool) {
-    let q = web::query(prompt);
-    if q.trim().is_empty() || !s.chat.docs.is_empty() || web::sensitive(prompt) || private(s, &q) {
-        answer(
-            s,
-            t("Search the web"),
-            t("Use only public terms or a public link. Nothing was sent."),
-            Outcome {
-                query: Some(String::new()),
-                pending: true,
-                ..Default::default()
-            },
-        );
-    } else if !explicit {
-        answer(
-            s,
-            prompt,
-            t("Check public sources for this question? Only these words will be sent."),
-            Outcome {
-                query: Some(q),
-                pending: true,
-                ..Default::default()
-            },
-        );
-    } else {
-        begin(
-            s,
-            prompt,
-            Outcome {
-                query: Some(q.clone()),
-                ..Default::default()
-            },
-        );
-        assistant::start_search(s, q, None);
-    }
-}
-
 pub(super) fn last_tasks(s: &App) -> Vec<i64> {
     s.chat
         .outcomes
@@ -270,7 +301,29 @@ fn previous(s: &App) -> Option<&Outcome> {
         .filter(|out| out.turn + 1 == s.chat.thread.len())
 }
 
-fn parse_job(s: &App, words: &str, previous: Option<&Job>) -> Option<Result<Job, String>> {
+/// Completes a question about the project with a reply that is only a project's name.
+fn project_answer(s: &App, ask: &str, reply: &str) -> Option<String> {
+    let reply = reply.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let name = ["proyek ", "project "]
+        .iter()
+        .find_map(|lead| reply.strip_prefix(lead))
+        .unwrap_or(&reply)
+        .trim();
+    // Said first, so it wins over the unclear project in the request.
+    (!name.is_empty() && s.store.projects.iter().any(|p| p.name.trim().to_lowercase() == name))
+        .then(|| format!("proyek {name} {ask}"))
+}
+
+pub(super) fn parse_job(s: &App, words: &str, previous: Option<&Job>) -> Option<Result<Job, String>> {
+    parse_job_at(s, words, previous, chrono::Local::now())
+}
+
+fn parse_job_at(
+    s: &App,
+    words: &str,
+    previous: Option<&Job>,
+    now: chrono::DateTime<chrono::Local>,
+) -> Option<Result<Job, String>> {
     let active = s.bot_ui.active;
     if let Some(id) = scope(s) {
         let Some(project) = s.store.projects.iter().find(|p| p.id == id) else {
@@ -283,15 +336,16 @@ fn parse_job(s: &App, words: &str, previous: Option<&Job>) -> Option<Result<Job,
             .filter(|task| task.project_id == Some(id))
             .cloned()
             .collect::<Vec<_>>();
-        bots::parse(
+        bots::parse_at(
             words,
             active,
             std::slice::from_ref(project),
             &tasks,
             previous,
+            now,
         )
     } else {
-        bots::parse(words, active, &s.store.projects, &s.store.tasks, previous)
+        bots::parse_at(words, active, &s.store.projects, &s.store.tasks, previous, now)
     }
 }
 
@@ -313,7 +367,19 @@ pub(super) fn initial_job(s: &mut App, role: &str) {
     }
 }
 
-fn propose(s: &mut App, prompt: &str, mut job: Job) {
+pub(super) fn propose(s: &mut App, prompt: &str, job: Job) {
+    propose_at(s, prompt, job, chrono::Local::now());
+}
+
+fn propose_at(s: &mut App, prompt: &str, mut job: Job, now: chrono::DateTime<chrono::Local>) {
+    let needs = if job.immediate() {
+        Builtin::Reports
+    } else {
+        Builtin::Schedules
+    };
+    if turned_off(s, prompt, needs) || job.searches() && turned_off(s, prompt, Builtin::Web) {
+        return;
+    }
     if let Some(id) = scope(s) {
         let Some(project) = s.store.projects.iter().find(|p| p.id == id) else {
             return answer(
@@ -328,13 +394,25 @@ fn propose(s: &mut App, prompt: &str, mut job: Job) {
     if let Some(bot) = s.bot_ui.fleet.bots.iter().find(|b| b.id == job.bot) {
         job.apply_instructions(&bot.instructions);
     }
+    let chat_only = bot_actions::chat_only(&job.request).filter(|_| job.ask().is_none());
+    let weekly = matches!(chat_only, Some(bot_actions::ChatOnly::Partly(_)))
+        && !job.immediate()
+        && !job.monitoring();
+    if weekly && !job.report_weekly() {
+        let result = Outcome {
+            clarify: Some(job.request.clone()),
+            job: previous(s).and_then(|o| o.job.clone()),
+            ..Default::default()
+        };
+        return answer(s, prompt, t("Which project should I use?"), result);
+    }
     if !job.immediate()
         && let Some(existing) = s.bot_ui.fleet.identical_job(&job)
     {
         let msg = format!(
             "{}\n\n{}",
             t("This is already in My work."),
-            existing.summary()
+            super::bot_routine::describe(s, existing)
         );
         return answer(
             s,
@@ -348,11 +426,19 @@ fn propose(s: &mut App, prompt: &str, mut job: Job) {
         );
     }
     let mut result = Outcome::default();
+    let partly = match chat_only {
+        Some(bot_actions::ChatOnly::Partly(name)) if job.monitoring() => Some(
+            t("{0} can’t be scheduled yet. You can schedule this check instead:")
+                .replace("{0}", name),
+        ),
+        _ if job.ask().is_some() => None,
+        _ => job.gap().map(str::to_owned),
+    };
     let msg = if job.immediate() {
         let Some(db) = s.store.reader() else {
             return answer(s, prompt, t("Source unavailable"), result);
         };
-        match job.preview(db) {
+        match job.preview_at(db, now) {
             Ok(report) => {
                 job.remember(&report.tasks);
                 result.sources = report.tasks.into_iter().map(Source::Task).collect();
@@ -362,8 +448,9 @@ fn propose(s: &mut App, prompt: &str, mut job: Job) {
         }
     } else {
         result.pending = true;
-        job.summary()
+        super::bot_routine::describe(s, &job)
     };
+    let msg = partly.map_or(msg.clone(), |note| format!("{note}\n\n{msg}"));
     result.job = Some(job);
     answer(s, prompt, msg, result);
 }
@@ -398,12 +485,61 @@ pub(super) fn edit_job(s: &mut App, id: i64) {
 }
 
 pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
+    handle_at(s, prompt, chrono::Local::now())
+}
+
+/// "Berapa tinggi Gunung Bromo" asks about the world, also when a project has that name.
+fn outside(prompt: &str) -> bool {
+    web::wants(prompt) || web::need(prompt) == web::Need::Web
+}
+
+fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) -> bool {
     let lower = prompt.to_lowercase();
     let has = |terms: &[&str]| terms.iter().any(|term| lower.contains(term));
-    if bot_actions::pasted(s, prompt) {
+    if bot_actions::pasted(s, prompt)
+        || super::bot_remind::handle(s, prompt)
+        || super::bot_routine::handle(s, prompt)
+    {
         return true;
     }
-    if local::attachments(s, prompt) {
+    // A correction may hold words that also start a job or a search, such as "cek tanggal".
+    let teaching = super::bot_learn::correcting(s, prompt) && !command::command(s, prompt);
+    if made_here(s)
+        && !command::command(s, prompt)
+        && super::bot_learn::offer(
+            s,
+            prompt,
+            "This result was made on this device, so no model can draft a skill from it. You can write it yourself.",
+        )
+    {
+        return true;
+    }
+    // "Rekonsiliasi kedua berkas ini" as a first message points at files that are not there.
+    let points = has(&[
+        "berkas ini", "file ini", "dokumen ini", "kedua berkas", "kedua file", "these files", "this file",
+        "these documents", "this document", "both files",
+    ]);
+    if points && s.chat.docs.is_empty() && s.chat.attachments.is_empty() && !s.chat.thread.iter().any(|(user, _)| *user) {
+        let words = t("Attach the files first with Sources and actions, then send this again.");
+        answer(s, prompt, words, Outcome::default());
+        return true;
+    }
+    if !teaching && !super::bot_learn::claims(s, prompt) && local::attachments(s, prompt) {
+        super::bot_learn::left_out(s, prompt);
+        return true;
+    }
+    if web::local_only(prompt) {
+        search(s, prompt);
+        super::bot_learn::left_out(s, prompt);
+        return true;
+    }
+    if teaching {
+        return false;
+    }
+    if s.chat.docs.is_empty()
+        && !prompt.contains("://")
+        && (ask::change(s, prompt, now) || !outside(prompt) && ask::question(s, prompt, now))
+    {
         return true;
     }
     let mixed = has(&["bandingkan", "compare", "cocokkan"])
@@ -411,11 +547,10 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
             "publik", "public", "internet", "web", "online", "resmi", "official", "tarif", "harga",
             "price", "rate",
         ]);
-    if web::local_only(prompt) {
-        search(s, prompt);
-        return true;
-    }
     if mixed && (!s.chat.docs.is_empty() || has(&["pdf", "penawaran", "quote", "offer"])) {
+        if turned_off(s, prompt, Builtin::Web) {
+            return true;
+        }
         match super::bot_prices::offer(&s.chat.docs) {
             Err(msg) => answer(s, prompt, msg, Outcome::default()),
             Ok(offer) => {
@@ -445,21 +580,7 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
         }
         return true;
     }
-    if let Some(last) = previous(s)
-        .filter(|o| !o.pending)
-        .and_then(|o| o.query.as_deref())
-        && let Some(q) = followup_query(last, prompt, chrono::Datelike::year(&chrono::Local::now()))
-    {
-        answer(
-            s,
-            prompt,
-            t("Check public sources for this question? Only these words will be sent."),
-            Outcome {
-                query: Some(q),
-                pending: true,
-                ..Default::default()
-            },
-        );
+    if public::follow(s, prompt) {
         return true;
     }
     let mut watch_request = prompt.to_owned();
@@ -471,6 +592,9 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
         watch_request.push_str(&url);
     }
     if let Some(watch) = bots::web_watch(&watch_request, s.bot_ui.active) {
+        if turned_off(s, prompt, Builtin::Web) || turned_off(s, prompt, Builtin::Schedules) {
+            return true;
+        }
         match watch {
             Ok(job)
                 if job.web_url().is_some_and(|url| !private(s, url)) && s.chat.docs.is_empty() =>
@@ -487,12 +611,7 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
         }
         return true;
     }
-    if web::wants(prompt) || web::wants_current(prompt) || mixed || prompt.starts_with("https://") {
-        public_search(
-            s,
-            prompt,
-            web::wants(prompt) || prompt.starts_with("https://"),
-        );
+    if public::handle(s, prompt, mixed) {
         return true;
     }
     if !s.chat.docs.is_empty() {
@@ -546,24 +665,27 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
     }
     let prev = previous(s);
     let previous_job = prev.and_then(|o| o.job.as_ref());
-    let combined;
-    let words = if let Some(ask) = prev.and_then(|o| o.clarify.as_ref()).filter(|_| {
-        lower.chars().next().is_some_and(|c| c.is_ascii_digit()) || lower.starts_with("jam ")
-    }) {
-        combined = format!("{ask} {prompt}");
-        &combined
-    } else {
-        prompt
-    };
-    if let Some(result) = parse_job(s, words, previous_job) {
+    let combined = completed(s, prompt);
+    let words = combined.as_str();
+    if Job::repeats(words)
+        && let Some(bot_actions::ChatOnly::Fully(name)) = bot_actions::chat_only(words)
+    {
+        let msg = t("{0} can’t be scheduled yet. Ask for it in chat when you need it.")
+            .replace("{0}", name);
+        answer(s, prompt, msg, Outcome::default());
+        return true;
+    }
+    if let Some(result) = parse_job_at(s, words, previous_job, now) {
+        let editing = previous_job.cloned();
         match result {
-            Ok(job) => propose(s, prompt, job),
+            Ok(job) => propose_at(s, prompt, job, now),
             Err(msg) => answer(
                 s,
                 prompt,
                 msg,
                 Outcome {
                     clarify: Some(words.to_owned()),
+                    job: editing,
                     ..Default::default()
                 },
             ),
@@ -580,9 +702,19 @@ fn confirm(s: &mut App, turn: usize) {
     let Some(out) = previous(s).filter(|o| o.pending && o.turn == turn).cloned() else {
         return;
     };
+    // The profile may have changed since the card was shown.
+    let web = out.query.is_some()
+        || out.job.as_ref().is_some_and(|j| j.web_url().is_some() || j.searches());
+    for (needed, what) in [(web, Builtin::Web), (out.job.is_some(), Builtin::Schedules)] {
+        if needed && !bot_view::allows(s, what) {
+            s.chat.error = Some(off_words(what));
+            return;
+        }
+    }
     if out.query.is_some() {
         let query = s.chat.web_terms.text.trim().to_owned();
-        if query.is_empty() || private(s, &query) || web::local_only(&query) {
+        // The user sees these words and presses the button, so only secrets stay behind.
+        if query.is_empty() || web::secret(&query) || web::local_only(&query) {
             s.chat.error =
                 Some(t("Use only public terms or a public link. Nothing was sent.").to_owned());
             return;
@@ -601,6 +733,7 @@ fn confirm(s: &mut App, turn: usize) {
             "",
             Outcome {
                 query: Some(query.clone()),
+                offer: offer.clone(),
                 ..Default::default()
             },
         );
@@ -612,6 +745,11 @@ fn confirm(s: &mut App, turn: usize) {
         {
             return;
         }
+        if let Some(why) = super::bot_routine::refused(s, &job) {
+            s.chat.error = Some(why);
+            return;
+        }
+        job.approve(chrono::Local::now());
         if let Some(id) = change(s, |f, db| f.save_job(db, &job)) {
             job.id = id;
             let out = s.chat.outcomes.last_mut().unwrap();
@@ -622,6 +760,18 @@ fn confirm(s: &mut App, turn: usize) {
             save_chats(s);
         }
     }
+}
+/// An answer with the list its buttons show, for copying and saving.
+pub(super) fn full_text(s: &App, turn: usize, said: &str) -> String {
+    let mut text = said.to_owned();
+    if let Some(out) = s.chat.outcomes.iter().find(|o| o.turn == turn) {
+        out.rows.iter().for_each(|row| text.push_str(&format!("\n- {row}")));
+        for found in (0..out.sources.len()).filter_map(|i| local::found(s, out, i)) {
+            text.push_str(&format!("\n- {} ({})", found.title, found.under.unwrap_or_default()));
+            found.lines.iter().for_each(|line| text.push_str(&format!("\n  {line}")));
+        }
+    }
+    text
 }
 fn save_result(s: &mut App, turn: usize) {
     let Some(out) = s
@@ -643,7 +793,7 @@ fn save_result(s: &mut App, turn: usize) {
         .chars()
         .take(80)
         .collect::<String>();
-    let body = body.clone();
+    let body = full_text(s, turn, body);
     if let Some(note) = s.store.write(|db| {
         vestra_core::create_note(
             db,
@@ -702,11 +852,141 @@ fn preview(s: &mut App, turn: usize) {
     }
 }
 
+/// One row of an answer: a title with what stands under it, and a date at the right.
+#[derive(Default)]
+struct Entry {
+    title: String,
+    under: Option<String>,
+    /// What was found in this source.
+    lines: Vec<String>,
+    date: String,
+    late: bool,
+}
+
+impl Entry {
+    fn draw(self, label: String, k: &Kit) -> El {
+        let faint = |words: String| text(words).font(face(12., 400.).lh(17.)).color(k.c.text_muted);
+        let date = (!self.date.is_empty())
+            .then(|| faint(self.date).color(if self.late { k.c.danger.fg } else { k.c.text_muted }));
+        let head = row()
+            .w_full()
+            .gap(16.)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.)
+                    .w(0.)
+                    .gap(1.)
+                    .child(
+                        text(self.title)
+                            .font(face(13., 600.).lh(18.))
+                            .color(k.c.text_base)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .children(self.under.map(|under| faint(under).truncate())),
+            )
+            .children(date);
+        let body = if self.lines.is_empty() {
+            head.min_h(40.).py(8.)
+        } else {
+            let line = |words| text(words).font(face(13., 400.).lh(19.)).color(k.c.text_base).wrap().w_full();
+            col().w_full().py(8.).gap(4.).child(head).children(self.lines.into_iter().map(line))
+        };
+        body.border_sides([0., 0., 1., 0.], k.c.border_muted)
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+    }
+}
+
+/// A task of a list, read from the words the list holds for it.
+fn item(s: &App, source: Source, words: &str) -> Entry {
+    let (mut title, mut under, mut date) = (words, None, "");
+    if let Source::Task(id) = source
+        && let Some(task) = s.store.task(id)
+        && let Some(rest) = words.strip_prefix(task.title.as_str())
+        && (rest.is_empty() || rest.starts_with(" · "))
+    {
+        title = &words[..task.title.len()];
+        date = rest.strip_prefix(" · ").unwrap_or_default();
+        let place = match s.store.project_name(task.project_id) {
+            Some(name) => name.to_owned(),
+            None => format!("#{id}"),
+        };
+        if let Some(rest) = date.strip_prefix(place.as_str())
+            && (rest.is_empty() || rest.starts_with(" · "))
+        {
+            under = Some(place);
+            date = rest.strip_prefix(" · ").unwrap_or_default();
+        }
+    }
+    let late = t("overdue since {0}").split("{0}").next().is_some_and(|start| date.starts_with(start));
+    Entry { title: title.to_owned(), under, date: date.to_owned(), late, ..Default::default() }
+}
+
+/// Two more questions about the same work, under the latest list.
+fn next(out: &Outcome, k: &Kit) -> El {
+    let mut list = col().w_full().pt(8.).gap(8.).child(
+        text(t("Continue with")).font(face(12., 400.)).color(k.c.text_muted),
+    );
+    for (at, words) in out.next.iter().enumerate() {
+        let sent = words.clone();
+        list = list.child(
+            row().child(
+                el().pb(2.)
+                    .border_sides([0., 0., 1., 0.], k.c.text_muted)
+                    .key(format!("bot-next-{at}"))
+                    .role("button")
+                    .label(words.clone())
+                    .focusable(true)
+                    .press_on_return()
+                    .child(text(words.clone()).font(face(13., 600.).lh(18.)).color(k.c.text_base))
+                    .on_press(move |s: &mut App| {
+                        s.chat.prompt = TextEdit::new(&sent);
+                        assistant::ask(s, false);
+                    }),
+            ),
+        );
+    }
+    list
+}
+
+fn long(words: &str, k: &Kit) -> El {
+    let words: String = words.chars().take(300).collect();
+    row()
+        .min_h(28.)
+        .px(10.)
+        .py(6.)
+        .shrink()
+        .center_y()
+        .radius(7.)
+        .border(1., k.c.text_base.alpha(0.16))
+        .hover_fill(k.c.hover)
+        .role("button")
+        .label(words.clone())
+        .focusable(true)
+        .press_on_return()
+        .child(text(words).font(face(12., 600.).lh(16.)).color(k.c.text_base).wrap().shrink())
+}
+
 pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
     let out = s.chat.outcomes.iter().find(|o| o.turn == turn)?;
     let current = turn + 1 == s.chat.thread.len() && !s.chat.busy();
     let mut body = col().w_full().gap(6.);
     let mut actions = row().w_full().flex_wrap().gap(6.);
+    if out.reminder {
+        actions = actions.children(super::bot_remind::answer_buttons(s, k));
+    }
+    if let Some(id) = out.run {
+        let run = s.bot_ui.fleet.runs.iter().find(|run| run.id == id)?;
+        body = body.children(super::bot_remind::live(s, run, k));
+        if !super::bot_remind::is_reminder(run) {
+            actions = actions.children(bot_view::keep_buttons(run, k));
+        }
+    }
     if current && out.pending {
         if out.query.is_some() {
             body = body.child(
@@ -736,18 +1016,25 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                     .on_press(move |s: &mut App| confirm(s, turn)),
             );
         }
-        if out.job.as_ref().is_some_and(|j| j.web_url().is_none()) {
+        if out.job.as_ref().is_some_and(|j| j.web_url().is_none() && j.ask().is_none()) {
             actions = actions.child(
                 btn(None, t("Try now"), Look::Outline, false, k)
                     .key("bot-preview")
                     .on_press(move |s: &mut App| preview(s, turn)),
             );
         }
-        if out.job.is_some() {
+        if let Some(job) = &out.job {
+            let asks = job.ask().is_some();
             actions = actions.child(
                 btn(None, t("Edit"), Look::Outline, false, k)
                     .key("bot-edit")
-                    .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                        if asks {
+                            if let Some(job) = held_job(s) {
+                                super::bot_form::edit_waiting(s, &job);
+                            }
+                            return;
+                        }
                         s.chat.said = Some(t("What would you like to change?").into());
                         tx.focus("chat-input", false);
                     }),
@@ -766,6 +1053,11 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
     {
         let q = out.query.clone().unwrap_or_default();
         actions = actions.child(
+            btn(None, t("Try again"), Look::Outline, false, k)
+                .key("bot-again-web")
+                .on_press(public::again),
+        );
+        actions = actions.child(
             btn(None, t("Edit search"), Look::Outline, false, k)
                 .key("bot-retry-web")
                 .on_press(move |s: &mut App| {
@@ -780,8 +1072,39 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         actions = actions.child(
             btn(None, t("Edit"), Look::Outline, false, k)
                 .key(format!("bot-edit-saved-{turn}"))
-                .on_press(move |s: &mut App| edit_job(s, id)),
+                .on_press(move |s: &mut App| super::bot_form::edit(s, id)),
         );
+    }
+    if let Some(id) = out
+        .dropping
+        .filter(|id| s.bot_ui.fleet.jobs.iter().any(|job| job.id == *id))
+    {
+        actions = actions.child(
+            btn(None, t("Delete this routine"), Look::Danger, false, k)
+                .key("routine-drop")
+                .on_press(move |s: &mut App| {
+                    if change(s, |f, db| f.delete_job(db, id)).is_some() {
+                        s.chat.thread[turn].1 = t("Routine deleted.").into();
+                        save_chats(s);
+                    }
+                }),
+        );
+    }
+    if !out.pending
+        && let Some(id) = out.job.as_ref().filter(|job| job.ask().is_some()).map(|job| job.id)
+        && s.bot_ui.fleet.jobs.iter().any(|job| job.id == id)
+    {
+        actions = actions
+            .child(
+                btn(None, t("Run now"), Look::Outline, false, k)
+                    .key(format!("routine-run-{turn}"))
+                    .on_press(move |s: &mut App| super::bot_routine::run_now(s, id)),
+            )
+            .child(
+                btn(None, t("My work"), Look::Ghost, false, k)
+                    .key(format!("routine-work-{turn}"))
+                    .on_press(|s: &mut App| bot_view::show_work(s, None)),
+            );
     }
     if let Some(id) = out.note {
         actions = actions.child(
@@ -790,15 +1113,38 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                 .on_press(move |s: &mut App| Source::Note(id).open(s)),
         );
     } else if !out.pending
+        && out.clarify.is_none()
         && (out.comparison
+            || !out.rows.is_empty()
             || (out.query.is_some()
                 && !super::assistant_side::sources(&s.chat.thread[turn].1).is_empty())
+            || (0..out.sources.len()).any(|i| local::found(s, out, i).is_some())
             || out.job.as_ref().is_some_and(|j| j.immediate()))
     {
         actions = actions.child(
             btn(None, t("Save to Notes"), Look::Outline, false, k)
                 .key(format!("bot-save-result-{turn}"))
                 .on_press(move |s: &mut App| save_result(s, turn)),
+        );
+        actions = actions.child(
+            btn(None, t("Copy answer"), Look::Ghost, false, k)
+                .key(format!("bot-copy-{turn}"))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    if let Some((false, said)) = s.chat.thread.get(turn) {
+                        tx.copy(full_text(s, turn, said));
+                        s.chat.said = Some(t("Answer copied").to_owned());
+                    }
+                }),
+        );
+    }
+    if out.files || out.skill {
+        actions = actions.children(super::bot_learn::write_button(s, turn, k));
+    }
+    if current && out.profile {
+        actions = actions.child(
+            btn(None, t("Open profile"), Look::Outline, false, k)
+                .key("bot-open-profile")
+                .on_press(bot_view::profile),
         );
     }
     if current && out.choices {
@@ -812,6 +1158,19 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                     assistant::ask(s, false);
                 },
             ));
+        }
+    }
+    if current {
+        for (i, (label, sent)) in out.options.iter().enumerate() {
+            let sent = sent.clone();
+            actions = actions.child(
+                long(label, k)
+                    .key(format!("bot-option-{i}"))
+                    .on_press(move |s: &mut App| {
+                        s.chat.prompt = TextEdit::new(&sent);
+                        assistant::ask(s, false);
+                    }),
+            );
         }
     }
     if let Some(id) = out.paused.filter(|id| {
@@ -841,20 +1200,26 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                 .wrap(),
         );
     }
-    body = body.child(actions);
-    for (i, source) in out.sources.iter().copied().enumerate() {
+    // The choices already show these tasks.
+    let shown = if out.options.is_empty() { out.sources.as_slice() } else { &[] };
+    for (i, source) in shown.iter().copied().enumerate() {
         if let Some((label, _)) = source.describe(s) {
-            if let Some(excerpt) = local::evidence(s, out, i) {
-                body = body.child(
-                    text(excerpt)
-                        .font(face(13., 400.))
-                        .color(k.c.text_base)
-                        .wrap(),
-                );
-            }
-            let title = label.chars().take(56).collect::<String>();
+            let (entry, label) = match local::found(s, out, i) {
+                Some(found) => {
+                    let label = [&[label], found.lines.as_slice()].concat().join(". ");
+                    (found, label)
+                }
+                None => {
+                    body = body.children(local::opened(out, i).map(|lines| {
+                        text(lines.to_owned()).font(face(13., 400.)).color(k.c.text_base).wrap()
+                    }));
+                    let words = out.rows.get(i).unwrap_or(&label);
+                    (item(s, source, words), words.clone())
+                }
+            };
             body = body.child(
-                btn(None, &title, Look::Outline, false, k)
+                entry
+                    .draw(label, k)
                     .key(format!("result-{turn}-{i}"))
                     .on_press(move |s: &mut App| source.open(s)),
             );
@@ -866,23 +1231,28 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             );
         }
     }
+    body = body.child(actions);
+    if current && !out.next.is_empty() {
+        body = body.child(next(out, k));
+    }
     Some(body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::bot_learn;
     #[test]
     fn compare_only_reuses_public_terms() {
         assert_eq!(
-            followup_query("panen kopi 2025", "Bandingkan dengan tahun lalu", 2026),
+            web::followup("panen kopi 2025", "Bandingkan dengan tahun lalu", 2026),
             Some("panen kopi 2024 2025".to_owned())
         );
         assert_eq!(
-            followup_query("current output", "Compare with last year", 2026),
+            web::followup("current output", "Compare with last year", 2026),
             Some("output 2025 2026".to_owned())
         );
-        assert!(followup_query("output", "Monitor this", 2026).is_none());
+        assert!(web::followup("output", "Monitor this", 2026).is_none());
     }
     #[test]
     fn conversational_bot_setup() {
@@ -899,5 +1269,234 @@ mod tests {
             bot_name("Buat Rani buat bantu urusan proyek Toko."),
             Some(("Rani", "buat bantu urusan proyek Toko."))
         );
+    }
+
+    /// Runs one test in its own process, because the workspace folder comes from an env var.
+    fn isolated(name: &str) -> bool {
+        const CHILD: &str = "VESTRA_BOT_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = vestra_core::database_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let db = vestra_core::open_database(&path).unwrap();
+        vestra_core::create_project(&db, "Toko".into(), String::new(), None).unwrap();
+        drop(db);
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("pages::bot_requests::tests::{name}")])
+            .args(["--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .env("VESTRA_WORKSPACE_ROOT", dir.path())
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && out.contains("1 passed"),
+            "{out}\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        false
+    }
+
+    fn start() -> App {
+        let mut app = crate::workspace(false);
+        assert!(app.store.error.is_none(), "{:?}", app.store.error);
+        crate::pages::bot_view::load(&mut app);
+        crate::pages::load_chats(&mut app);
+        app
+    }
+
+    fn active(app: &App) -> usize {
+        app.bot_ui.fleet.jobs.iter().filter(|j| j.enabled).count()
+    }
+
+    fn pending(app: &App) -> Option<usize> {
+        app.chat
+            .outcomes
+            .last()
+            .filter(|o| o.pending)
+            .map(|o| o.turn)
+    }
+
+    #[test]
+    fn weekly_report_follows_the_requested_timing() {
+        if !isolated("weekly_report_follows_the_requested_timing") {
+            return;
+        }
+        for (words, scheduled) in [
+            ("Buat laporan mingguan proyek Toko", false),
+            ("Ringkas perkembangan proyek Toko minggu ini", false),
+            ("Weekly review for project Toko", false),
+            (
+                "Setiap Senin jam 08.45 buat laporan mingguan proyek Toko",
+                true,
+            ),
+            (
+                "Every Monday at 08:45 send a weekly digest for project Toko",
+                true,
+            ),
+            (
+                "Jadwalkan laporan mingguan proyek Toko hari Senin jam 08.45",
+                true,
+            ),
+        ] {
+            let mut app = start();
+            assert!(handle(&mut app, words), "{words}");
+            assert_eq!(app.chat.drafts.is_empty(), scheduled, "{words}");
+            assert_eq!(pending(&app).is_some(), scheduled, "{words}");
+            assert_eq!(active(&app), 0, "{words}");
+        }
+    }
+
+    #[test]
+    fn a_scheduled_weekly_digest_asks_for_its_project() {
+        if !isolated("a_scheduled_weekly_digest_asks_for_its_project") {
+            return;
+        }
+        for reply in ["Toko", "proyek toko."] {
+            let mut app = start();
+            assert!(handle(
+                &mut app,
+                "Setiap Senin jam 08.45 buat laporan mingguan"
+            ));
+            assert!(pending(&app).is_none());
+            assert_eq!(
+                app.chat.thread.last().unwrap().1,
+                t("Which project should I use?")
+            );
+            assert!(handle(&mut app, reply), "{reply}");
+            let turn = pending(&app).unwrap();
+            let card = &app.chat.thread[turn].1;
+            assert!(card.contains("Toko") && card.contains("08:45"), "{card}");
+            assert!(!card.contains(t("Tasks in {0}").split('{').next().unwrap()));
+            preview(&mut app, turn);
+            let shown = app.chat.outcomes.last().unwrap().preview.clone().unwrap();
+            assert!(shown.starts_with(t("Weekly digest")), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_request_for_vestra_is_told_from_a_correction() {
+        if !isolated("a_request_for_vestra_is_told_from_a_correction") {
+            return;
+        }
+        let talked = || {
+            let mut app = start();
+            app.chat.thread = vec![(true, "Hai".into()), (false, "Halo".into())];
+            app
+        };
+        for words in [
+            "Buat bot Kasir yang selalu mencocokkan nomor referensi dulu",
+            "Create a bot named Cashier that always checks the reference first",
+            "Cari catatan gaji karyawan, hanya kalau statusnya aktif",
+            "Cari catatan yang harus dibaca kalau rapat",
+            "Cari invoice Acme, hanya yang belum dibayar, jangan yang lunas",
+            "Find my salary notes, only use the latest if there are two",
+            "Search my notes for the salary list, only the first one",
+            "Cari waktu untuk tugas hari ini, harus pagi kalau bisa",
+            "Ringkas tugas yang telat, jangan yang selesai, hanya proyek ini",
+            "Ringkas tugas yang telat jangan yang selesai hanya minggu ini",
+            "Tugas yang telat, jangan yang selesai, hanya minggu ini",
+            "Which tasks are overdue? Only show the first five, never the done ones",
+            "What should I work on first, if nothing is urgent show what is due, never done tasks",
+            "Halo Vestra, tolong cek tugas hari ini dulu, jangan yang selesai, hanya proyek Toko",
+            "Cek proyek Toko, tugas yang telat saja, jangan yang selesai, hanya minggu ini",
+            "Untuk proyek Toko, tampilkan tugas yang telat, jangan yang selesai, hanya minggu ini",
+            "Setiap Senin jam 08.45 ringkas tugas, jangan yang selesai, hanya yang telat",
+            "Kalau tenggat proyek Toko mundur, kabari aku dan jangan ubah tugasnya",
+            "Buat laporan mingguan proyek Toko, jangan yang selesai, hanya yang telat",
+            "Siapkan bahan rapat besok, jangan terlalu panjang, hanya poin penting",
+            "Urus proyek Toko, jangan ubah tenggat, hanya cek hambatan",
+            "Cari di web harga kopi terbaru, hanya sumber resmi, jangan blog",
+            "Kurs dolar hari ini berapa? Hanya dari bank sentral, jangan blog",
+        ] {
+            let mut app = talked();
+            assert!(bot_learn::correcting(&app, words), "{words}");
+            assert!(command::command(&app, words), "{words}");
+            // A web request would leave this computer, so only the choice is checked.
+            if !words.contains("web") {
+                assert!(handle(&mut app, words), "{words}");
+            }
+        }
+        for words in [
+            "Cocokkan nomor referensi dulu. Kalau kosong, pakai tanggal dan nominal. Tandai kalau ada dua kandidat.",
+            "Untuk rekonsiliasi, pakai nomor referensi dulu. Hanya kalau referensi bank kosong, gunakan tanggal dan nominal.",
+            "Cek nomor referensi dulu. Kalau kosong, pakai tanggal dan nominal.",
+            "Setiap kali rekonsiliasi, pakai nomor referensi dulu",
+            "Kalau kurs beda, selalu pakai kurs tengah",
+            "Kurs tengah bank sentral, jangan kurs jual, harus konsisten",
+            "Periksa tanggal jatuh tempo dulu, kalau kosong pakai tanggal faktur",
+            "Laporan mingguan harus selalu mulai dari hambatan",
+            "Cari referensi dulu, kalau kosong pakai tanggal",
+            "Cari keputusannya, kalau tidak ada tulis tidak ada, jangan menebak",
+            "Stop dan tanya kalau laporan tidak lengkap. Jangan menebak.",
+            "Always list decisions before tasks",
+            "List the decisions first, then the tasks, always",
+            "Kurang tepat, tugas yang telat harus di atas, jangan di bawah",
+            "Kalau tanggal jatuh tempo kosong, beri tahu aku, jangan menebak",
+            "Tampilkan tugas pakai tabel, jangan daftar",
+        ] {
+            let mut app = talked();
+            assert!(bot_learn::correcting(&app, words), "{words}");
+            assert!(!handle(&mut app, words), "{words}");
+        }
+        // With files in the chat, a step that starts with "cari" is about those files.
+        let words = "Cari nomor referensi, kalau kosong pakai tanggal, jangan menebak";
+        let mut app = talked();
+        assert!(command::command(&app, words));
+        app.chat.learn.remember_file("bank.csv", "id,reference\nA1,R11");
+        assert!(!command::command(&app, words));
+    }
+
+    #[test]
+    fn schedules_wait_for_one_approval_across_cancel_and_restart() {
+        if !isolated("schedules_wait_for_one_approval_across_cancel_and_restart") {
+            return;
+        }
+        let words = "Setiap Senin dan Kamis pukul 08.45 ringkas tugas";
+        let mut app = start();
+        assert!(handle(&mut app, words));
+        let turn = pending(&app).unwrap();
+        assert_eq!((active(&app), active(&start())), (0, 0));
+        cancel(&mut app, turn);
+        confirm(&mut app, turn);
+        assert_eq!((active(&app), active(&start())), (0, 0));
+
+        assert!(handle(&mut app, words));
+        let turn = pending(&app).unwrap();
+        confirm(&mut app, turn);
+        confirm(&mut app, turn);
+        cancel(&mut app, turn);
+        assert_eq!((active(&app), active(&start())), (1, 1));
+
+        let mut app = start();
+        assert!(handle(&mut app, words));
+        assert!(pending(&app).is_none());
+        assert_eq!(active(&app), 1);
+    }
+
+    #[test]
+    fn a_day_answer_completes_the_question() {
+        if !isolated("a_day_answer_completes_the_question") {
+            return;
+        }
+        for (words, reply, day) in [
+            ("Setiap minggu jam 08.45 ringkas tugas", "Minggu", "Sunday"),
+            (
+                "Setiap minggu jam 08.45 ringkas tugas",
+                "hari Senin",
+                "Monday",
+            ),
+            ("Every week at 08:45 show my tasks", "Thursday", "Thursday"),
+        ] {
+            let mut app = start();
+            assert!(handle(&mut app, words));
+            assert!(pending(&app).is_none(), "{words}");
+            assert!(handle(&mut app, reply), "{words} / {reply}");
+            let card = &app.chat.thread[pending(&app).unwrap()].1;
+            assert!(card.contains(t(day)) && card.contains("08:45"), "{card}");
+            assert_eq!(active(&app), 0);
+        }
     }
 }

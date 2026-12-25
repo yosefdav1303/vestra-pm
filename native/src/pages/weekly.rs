@@ -62,6 +62,18 @@ pub(super) fn this_week(
     Ok((first, events(db, project, start(first), start(end))?))
 }
 
+/// The seven days before `today` and today so far. A digest that runs on Monday morning
+/// would find the calendar week still empty.
+pub(super) fn last_days(
+    db: &Connection,
+    project: i64,
+    today: NaiveDate,
+) -> rusqlite::Result<(NaiveDate, Vec<Event>)> {
+    let first = today - Duration::days(7);
+    let end = today + Duration::days(1);
+    Ok((first, events(db, project, start(first), start(end))?))
+}
+
 fn bounds(today: NaiveDate, previous: bool) -> (NaiveDate, NaiveDate) {
     let offset = today.weekday().num_days_from_monday() as i64 + if previous { 7 } else { 0 };
     let monday = today - Duration::days(offset);
@@ -109,7 +121,7 @@ fn events(db: &Connection, project: i64, from: i64, until: i64) -> rusqlite::Res
         .collect()
 }
 
-fn entry(s: &App, e: &Event, k: &Kit) -> Option<El> {
+fn entry(s: &App, e: &Event, ruled: bool, k: &Kit) -> Option<El> {
     let id = e.id;
     let date = short_day(ui::day_of(e.at)?);
     let decision = e.kind == "decision";
@@ -143,7 +155,7 @@ fn entry(s: &App, e: &Event, k: &Kit) -> Option<El> {
             .gap(10.)
             .py(10.)
             .hover_fill(k.c.hover)
-            .border_sides([0., 0., 1., 0.], k.c.border_muted)
+            .border_sides([if ruled { 1. } else { 0. }, 0., 0., 0.], k.c.border_muted)
             .role("button")
             .label(label.clone())
             .focusable(true)
@@ -159,7 +171,7 @@ fn entry(s: &App, e: &Event, k: &Kit) -> Option<El> {
             .child(ui::label(date, k).w(58.))
             .child(
                 text(label)
-                    .font(face(13., 520.))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.)
                     .w(0.)
@@ -180,7 +192,7 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
         .gap(8.)
         .child(
             text(t("Weekly digest"))
-                .font(ui::display(26., 750.))
+                .font(ui::display(26., 500.0))
                 .color(k.c.text_base),
         )
         .child(
@@ -232,8 +244,12 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
     if changes.is_empty() {
         timeline = timeline.child(ui::muted(t("No changes in this period."), k));
     }
-    for e in changes.iter().take(100) {
-        timeline = timeline.children(entry(s, e, k));
+    if !changes.is_empty() {
+        let mut list = panel(k).w_full().py(4.);
+        for (index, e) in changes.iter().take(100).enumerate() {
+            list = list.children(entry(s, e, index > 0, k));
+        }
+        timeline = timeline.child(list);
     }
     if changes.len() > 100 {
         timeline = timeline.child(ui::label(t("Showing the latest 100 changes."), k));
@@ -265,7 +281,7 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
                 .child(spacer())
                 .child(
                     text(count.to_string())
-                        .font(face(14., 660.))
+                        .font(face(14.0, 500.0))
                         .color(k.c.text_base),
                 ),
         );
@@ -276,7 +292,12 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
             .on_press(|s: &mut App| go(s, Tab::Board)),
     );
     if previous {
-        return row().w_full().gap(22.).child(timeline).child(progress);
+        return row()
+            .w_full()
+            .items_start()
+            .gap(22.)
+            .child(timeline)
+            .child(progress);
     }
     if let Some((note, questions)) = &digest.questions {
         let note = *note;
@@ -301,7 +322,12 @@ pub(super) fn view(s: &App, id: i64, sum: &Sums, k: &Kit) -> El {
             ),
         );
     }
-    row().w_full().gap(22.).child(timeline).child(progress)
+    row()
+        .w_full()
+        .items_start()
+        .gap(22.)
+        .child(timeline)
+        .child(progress)
 }
 
 #[cfg(test)]

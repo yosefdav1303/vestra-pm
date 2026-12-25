@@ -103,7 +103,10 @@ impl Fleet {
             };
             return self.finish_web(db, running.id, running.lease, Local::now(), result);
         }
-        if !self.jobs.iter().any(|j| j.enabled && j.web_url().is_some()) {
+        if !self
+            .jobs
+            .iter()
+            .any(|j| j.enabled && j.web_url().is_some() && super::scheduled(&self.bots, j)) {
             return Ok(false);
         }
         let now = Local::now().timestamp_millis();
@@ -111,7 +114,11 @@ impl Fleet {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
-        for job in Job::read(&tx)?.into_iter().filter(|j| j.enabled) {
+        let bots = Self::bots(&tx)?;
+        for job in Job::read(&tx)?
+            .into_iter()
+            .filter(|j| j.enabled && super::scheduled(&bots, j))
+        {
             let Some(url) = job.web_url() else { continue };
             if job.validate(&tx).is_err() {
                 continue;

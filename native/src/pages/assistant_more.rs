@@ -3,10 +3,11 @@
 use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
-use super::assistant::{ask, save_chats};
+use super::assistant::save_chats;
 use super::parts::{Look, btn, face};
+use crate::App;
 use crate::i18n::t;
-use crate::{App, ui};
+use crate::ui::{self, Finish};
 
 #[derive(Default)]
 pub enum Edit {
@@ -29,7 +30,7 @@ fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 13.0).color(k.c.text_faint))
 }
 
-fn open(s: &mut App, id: i64) {
+pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
     }
@@ -40,6 +41,8 @@ fn open(s: &mut App, id: i64) {
         s.chat.slots = chat.slots.clone();
         s.chat.drafts = chat.drafts.clone();
         s.chat.outcomes = chat.outcomes.clone();
+        s.chat.learn.open(chat.marks.clone());
+        s.chat.work = None;
         s.chat.web_terms = TextEdit::new(
             s.chat
                 .outcomes
@@ -97,6 +100,8 @@ fn archive(s: &mut App, id: i64) {
     s.chat.slots.clear();
     s.chat.drafts.clear();
     s.chat.outcomes.clear();
+    s.chat.learn = Default::default();
+    s.chat.work = None;
     s.chat.attachments.clear();
     s.chat.context_used = None;
     s.chat.context_size = None;
@@ -144,7 +149,7 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
         return item.child(
             TextInput::new(name)
                 .plain()
-                .text_style(face(12.5, 550.0))
+                .text_style(face(13.0, 500.0))
                 .placeholder(t("Chat title"))
                 .width(None)
                 .on_edit(|s: &mut App| match &mut s.chat.edit {
@@ -169,7 +174,7 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
             .on_press(move |s: &mut App| open(s, id))
             .child(
                 text(title.to_owned())
-                    .font(face(12.5, 550.0))
+                    .font(face(13.0, 500.0))
                     .color(if on { c.text_base } else { c.text_muted })
                     .truncate()
                     .w_full(),
@@ -179,9 +184,42 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
         return item;
     }
     let name = title.to_owned();
-    item = item
+    let open = matches!(s.chat.edit, Edit::Move(open) if open == id);
+    item = item.child(
+        tool(&ui::DOTS, t("Chat options"), k)
+            .size(22.0, 22.0)
+            .key(format!("chat-options-{id}"))
+            .on_press(move |s: &mut App| {
+                s.chat.edit = if open { Edit::Idle } else { Edit::Move(id) };
+            }),
+    );
+    if !open {
+        return item;
+    }
+    let act = |glyph: &'static rune::Icon, label: &'static str| {
+        row()
+            .w_full()
+            .h(26.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .hover_fill(c.hover)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .child(icon(glyph, 13.0).color(c.text_muted))
+            .child(text(label).font(face(12.0, 500.0)).color(c.text_base))
+    };
+    let mut choices = col()
+        .w_full()
+        .my(4.0)
+        .padding(4.0)
+        .radius(9.0)
+        .surface(k)
         .child(
-            tool(&ui::PENCIL, t("Rename chat"), k)
+            act(&ui::PENCIL, t("Rename chat"))
                 .key(format!("chat-rename-{id}"))
                 .on_press_tx(move |s: &mut App, tx: &mut Tx| {
                     let mut edit = TextEdit::new(&name);
@@ -191,24 +229,16 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
                 }),
         )
         .child(
-            tool(&ui::FOLDER, t("Move chat to folder"), k)
-                .key(format!("chat-move-{id}"))
-                .on_press(move |s: &mut App| {
-                    s.chat.edit = match s.chat.edit {
-                        Edit::Move(open) if open == id => Edit::Idle,
-                        _ => Edit::Move(id),
-                    };
-                }),
-        )
-        .child(
-            tool(&ui::ARCHIVE, t("Archive chat"), k)
+            act(&ui::ARCHIVE, t("Archive chat"))
                 .key(format!("chat-archive-{id}"))
                 .on_press(move |s: &mut App| archive(s, id)),
+        )
+        .child(
+            el().px(8.0)
+                .pt(6.0)
+                .pb(2.0)
+                .child(ui::eyebrow(t("Move chat to folder"), k)),
         );
-    if !matches!(s.chat.edit, Edit::Move(open) if open == id) {
-        return item;
-    }
-    let mut choices = col().w_full().pl(14.0).pb(4.0);
     let none = std::iter::once((String::new(), t("No folder").to_owned()));
     let named = s
         .chat
@@ -270,7 +300,7 @@ pub fn archived(s: &App, k: &Kit) -> Option<El> {
                 .center_y()
                 .child(
                     text(chat["title"].as_str().unwrap_or_default().to_owned())
-                        .font(face(12.5, 550.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_faint)
                         .truncate()
                         .grow(1.0)
@@ -313,7 +343,7 @@ fn regenerate(s: &mut App, answer: usize) {
     let question = s.chat.thread[at].1.clone();
     s.chat.prompt = TextEdit::new(&question);
     s.chat.said = None;
-    ask(s, false);
+    super::assistant::send(s, false, false);
 }
 
 fn follow_up(s: &mut App, said: &str) {
@@ -348,8 +378,8 @@ fn export_docx(s: &mut App, said: &str) {
     });
 }
 
-/// The buttons under one answer.
-pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
+/// The buttons under one answer. A report has its own save button and no question to repeat.
+pub fn answer_tools(index: usize, said: &str, report: bool, k: &Kit) -> El {
     let (page, task, copy) = (said.to_owned(), said.to_owned(), said.to_owned());
     let docx = document(said).map(|_| said.to_owned());
     row()
@@ -357,15 +387,15 @@ pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
         .w_full()
         .center_y()
         .flex_wrap()
-        .child(
+        .children((!report).then(|| {
             btn(Some(&ui::NOTES), t("Save as page"), Look::Outline, true, k)
                 .key(format!("chat-save-{index}"))
                 .on_press(move |s: &mut App| {
                     // A document opens with its title as a heading; the page already shows it.
                     let body = document(&page).map_or(page.as_str(), |(_, body)| body);
                     super::new_note(s, &first_line(&page, 60), "Inbox", "", body.trim_start());
-                }),
-        )
+                })
+        }))
         .children(docx.map(|said| {
             btn(Some(&ui::DOWNLOAD), "DOCX", Look::Outline, true, k)
                 .key(format!("chat-docx-{index}"))
@@ -374,7 +404,7 @@ pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
         .child(
             btn(
                 Some(&ui::SQUARE_CHECK),
-                t("Create follow-up task"),
+                t("Follow-up task"),
                 Look::Outline,
                 true,
                 k,
@@ -391,10 +421,10 @@ pub fn answer_tools(index: usize, said: &str, k: &Kit) -> El {
                     s.chat.said = Some(t("Answer copied").to_owned());
                 }),
         )
-        .child(
+        .children((!report).then(|| {
             tool(&ui::REFRESH, t("Regenerate"), k)
                 .size(26.0, 26.0)
                 .key(format!("chat-again-{index}"))
-                .on_press(move |s: &mut App| regenerate(s, index)),
-        )
+                .on_press(move |s: &mut App| regenerate(s, index))
+        }))
 }

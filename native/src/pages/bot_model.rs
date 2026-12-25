@@ -1,0 +1,132 @@
+//! The one way a bot's request reaches its model. Chat, web answers and routines use it.
+
+use std::path::PathBuf;
+
+use super::ai::{self, MAKERS, Route};
+use super::assistant::Answer;
+use crate::App;
+use crate::acp::{self, AiImageInput, StreamHandler};
+use crate::bots::ModelRef;
+use crate::i18n::t;
+
+/// The model picked for this bot, when it has one of its own.
+pub(super) fn own(s: &App, bot: i64) -> Option<&ModelRef> {
+    let bot = s.bot_ui.fleet.bots.iter().find(|held| held.id == bot)?;
+    bot.model.as_ref()
+}
+
+/// The model this bot answers with: its own, else the default from Settings.
+pub(super) fn of(s: &App, bot: i64) -> Option<ModelRef> {
+    own(s, bot).cloned().or_else(|| ai::default_model(s))
+}
+
+/// Why a bot's model cannot be asked.
+#[derive(Debug, PartialEq)]
+pub(super) enum Shut {
+    NoModel,
+    /// The model lost its key, address or account. Another model never takes over.
+    Gone,
+    Failed(String),
+}
+
+impl Shut {
+    /// What the user can do about it.
+    pub fn words(&self, s: &App, bot: i64) -> String {
+        match (self, of(s, bot)) {
+            (Self::Failed(error), _) => t(error).to_owned(),
+            (Self::Gone, Some(to)) => {
+                let maker = MAKERS.iter().find(|maker| maker.id == to.provider);
+                let name = maker.map_or(to.model.as_str(), |maker| maker.name);
+                t("{0} can’t answer right now. Connect it again in Settings or choose another model.")
+                    .replace("{0}", name)
+            }
+            _ => t("Connect an AI in Settings first.").to_owned(),
+        }
+    }
+}
+
+enum Way {
+    Account { root: PathBuf, index: usize },
+    Route(Route),
+}
+
+/// One bot's connection to its model, ready to move into a worker thread. It keeps this
+/// route even when the bot's model changes before the answer arrives.
+pub(super) struct Line {
+    pub to: ModelRef,
+    way: Way,
+}
+
+/// The signed-in account a choice answers through. An account not checked yet is tried.
+fn subscription(s: &App, to: &ModelRef) -> Option<usize> {
+    let index = MAKERS
+        .iter()
+        .position(|maker| to.via == "subscription" && maker.id == to.provider)?;
+    (super::settings_sub::signed(s, index) || !s.set.ai.subs.known(index)).then_some(index)
+}
+
+pub(super) fn line(s: &App, bot: i64) -> Result<Line, Shut> {
+    let to = of(s, bot).ok_or(Shut::NoModel)?;
+    if let Some((index, root)) = subscription(s, &to).zip(super::settings_sub::root()) {
+        let way = Way::Account { root, index };
+        return Ok(Line { to, way });
+    }
+    match ai::route_to(s, &to) {
+        Ok(Some(route)) => Ok(Line {
+            to,
+            way: Way::Route(route),
+        }),
+        Ok(None) => Err(Shut::Gone),
+        Err(error) => Err(Shut::Failed(error)),
+    }
+}
+
+impl Line {
+    /// Whether an account answers. Only accounts report their steps while they work.
+    pub fn account(&self) -> bool {
+        matches!(self.way, Way::Account { .. })
+    }
+
+    /// The provider card that counts this request, when it has one.
+    pub fn maker(&self) -> Option<&'static str> {
+        MAKERS
+            .iter()
+            .find(|maker| maker.id == self.to.provider)
+            .map(|maker| maker.id)
+    }
+
+    /// Waits for the answer, so call it from a worker thread.
+    pub fn ask(
+        &self,
+        system: &str,
+        prompt: &str,
+        images: &[AiImageInput],
+        reasoning: &str,
+        steps: Option<Box<StreamHandler>>,
+    ) -> Result<Answer, String> {
+        match &self.way {
+            Way::Route(route) => {
+                let (text, tokens) = ai::send(route, system, prompt, images)?;
+                Ok(Answer {
+                    text,
+                    tokens,
+                    context_used: tokens,
+                    context_size: route.context_size,
+                })
+            }
+            Way::Account { root, index } => {
+                let provider = MAKERS[*index].id;
+                let words = format!("{system}\n\n{prompt}");
+                let model = &self.to.model;
+                let answer =
+                    acp::ask_stream(root, provider, model, reasoning, &words, images, steps)?;
+                Ok(Answer {
+                    text: answer.text,
+                    tokens: answer.tokens,
+                    context_used: answer.used,
+                    context_size: answer.size,
+                })
+            }
+        }
+    }
+}

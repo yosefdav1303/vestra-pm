@@ -7,17 +7,14 @@ use rune_kit::{Kit, Placement, Popover, TextInput};
 use vestra_core::Task;
 
 use super::task_views;
+use super::parts::{Look, btn};
 use crate::i18n::t;
-use crate::ui::{self, day_of, is_open};
+use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, Page};
 
-const BLUE: &str = "#6bbfe8";
-const AMBER: &str = "#edbe5a";
-const RED: &str = "#f2716b";
-const OK: &str = "#4fcf8c";
-const ROW: f32 = 35.0;
+const ROW: f32 = 38.0;
 
-const WIDTHS: [f32; 7] = [143., 91., 114., 84., 68., 78., 86.];
+const WIDTHS: [f32; 7] = [136., 92., 118., 104., 68., 84., 92.];
 
 #[derive(Default)]
 pub struct TaskView {
@@ -69,7 +66,7 @@ pub fn work_tabs(s: &App, k: &Kit) -> El {
             .focusable(true)
             .press_on_return()
             .child(icon(glyph, 14.0).color(ink))
-            .child(text(t(name)).font(face(12.5, 500.0)).color(ink));
+            .child(text(t(name)).font(face(13.0, 500.0)).color(ink));
         if on {
             item = item.fill(k.c.layer_02);
         }
@@ -91,45 +88,7 @@ pub fn work_tabs(s: &App, k: &Kit) -> El {
 }
 
 fn button(glyph: &'static Icon, words: String, k: &Kit) -> El {
-    row()
-        .h(24.0)
-        .px(8.0)
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .border(1.0, k.c.text_base.alpha(0.16))
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(words.clone())
-        .focusable(true)
-        .press_on_return()
-        .child(icon(glyph, 14.0).color(k.c.text_base))
-        .child(text(words).font(face(11.5, 650.0)).color(k.c.text_base))
-}
-
-fn chip(ink: Color) -> El {
-    row()
-        .h(19.0)
-        .px(7.0)
-        .gap(4.0)
-        .center()
-        .radius(9.5)
-        .fill(ink.alpha(0.14))
-}
-
-fn words(label: String, ink: Color) -> El {
-    text(label).font(face(10.5, 650.0)).color(ink)
-}
-
-fn status_ink(status: &str, k: &Kit) -> Color {
-    match status {
-        "backlog" => ui::rgb("#8b95a5"),
-        "todo" => ui::rgb(BLUE),
-        "in_progress" => ui::rgb(AMBER),
-        "review" => ui::rgb("#a78bfa"),
-        "done" => ui::rgb(OK),
-        _ => k.c.text_muted,
-    }
+    btn(Some(glyph), &words, Look::Outline, true, k)
 }
 
 fn status_name(status: &str) -> &'static str {
@@ -155,7 +114,7 @@ fn head(s: &App, k: &Kit) -> El {
             .child(icon(glyph, 12.0).color(k.c.text_faint))
             .child(
                 text(label)
-                    .font(face(10.5, 600.0).tracking(0.42))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_faint),
             )
     };
@@ -168,11 +127,7 @@ fn head(s: &App, k: &Kit) -> El {
         (&ui::TIMER, t("Duration")),
         (&ui::REPEAT, "Sprint"),
     ];
-    let mut line = row()
-        .w_full()
-        .h(32.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(cell(34.0, k));
+    let mut line = ui::table_head(k).child(cell(34.0, k));
     if !s.tasks.hidden.contains("id") {
         line = line.child(cell(84.0, k).child(name(&ui::HASH, "ID")));
     }
@@ -235,7 +190,6 @@ fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) 
         .width(170.0);
     for (at, status) in status_choices(&task.status).into_iter().enumerate() {
         let current = status == task.status;
-        let ink = status_ink(status, k);
         let id = task.id;
         let mut line = row()
             .key(format!("{key}-{at}"))
@@ -247,10 +201,10 @@ fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) 
             .radius(7.0)
             .role("menuitemradio")
             .label(ui::status_label(status))
-            .child(el().size(7.0, 7.0).radius(3.5).fill(ink))
+            .child(icon(ui::status_icon(status), 14.0).color(ui::status_tone(status)))
             .child(
                 text(ui::status_label(status))
-                    .font(face(12.5, 500.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.0)
                     .min_w(0.0)
@@ -280,17 +234,17 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     let on = s.tasks.picked.contains(&id);
     let done = task.status == "done";
     let plain =
-        |label: String, ink: Color| text(label).font(face(12., 400.0)).color(ink).truncate();
+        |label: String, ink: Color| text(label).font(face(12.0, 400.0)).color(ink).truncate();
     let code = if task.requirement.is_empty() {
         format!("TSK-{id:03}")
     } else {
         task.requirement.clone()
     };
     let mut tick = el()
-        .size(15.0, 15.0)
+        .size(16.0, 16.0)
         .radius(4.0)
         .center()
-        .border(1.5, c.text_base.alpha(0.28))
+        .border(1.5, c.text_base.alpha(0.3))
         .role("checkbox")
         .label(format!("{} {}", t("Select"), task.title))
         .focusable(true)
@@ -302,13 +256,13 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
         });
     if on {
         tick = tick
-            .fill(c.text_base)
-            .border(1.5, c.text_base)
-            .child(icon(&ui::CHECK, 11.0).color(c.page));
+            .fill(c.bg_contrast)
+            .border(1.5, c.bg_contrast)
+            .child(icon(&ui::CHECK, 11.0).color(c.text_contrast));
     }
     let length = task.title.len();
     let mut title = text(task.title.clone())
-        .font(face(12.5, 700.0))
+        .font(face(13.0, 500.0))
         .color(if done { c.text_muted } else { c.text_base })
         .truncate()
         .role("button")
@@ -319,36 +273,24 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     if done {
         title = title.strike(0, length, None);
     }
-    let ink = status_ink(&task.status, k);
-    let state_trigger = chip(ink)
-        .pr(6.0)
-        .role("button")
-        .label(format!("{} {}", t("Status"), task.title))
-        .focusable(true)
-        .press_on_return()
-        .child(el().size(6.0, 6.0).radius(3.0).fill(ink))
-        .child(words(status_name(&task.status).into(), ink))
-        .child(icon(&ui::CHEVRON_DOWN, 12.0).color(ink))
-        .key(format!("task-status-trigger-{id}"));
+    let tone = (task.status != "backlog").then(|| ui::status_tone(&task.status));
+    let state_trigger = ui::pill_with(
+        Some(ui::status_icon(&task.status)),
+        status_name(&task.status),
+        tone,
+        k,
+    )
+    .role("button")
+    .label(format!("{} {}", t("Status"), task.title))
+    .focusable(true)
+    .press_on_return()
+    .key(format!("task-status-trigger-{id}"));
     let state = status_menu(s, k, layer, task, state_trigger);
-    let priority = match task.priority.as_str() {
-        "urgent" => chip(ui::rgb(RED)).child(words(
-            ui::priority_label(&task.priority).to_owned(),
-            ui::rgb(RED),
-        )),
-        "high" => chip(ui::rgb(AMBER)).child(words(
-            ui::priority_label(&task.priority).to_owned(),
-            ui::rgb(AMBER),
-        )),
-        "medium" => chip(ui::rgb(BLUE)).child(words(
-            ui::priority_label(&task.priority).to_owned(),
-            ui::rgb(BLUE),
-        )),
-        _ => chip(c.text_muted).child(words(
-            ui::priority_label(&task.priority).to_owned(),
-            c.text_muted,
-        )),
-    };
+    let priority = ui::pill(
+        ui::priority_label(&task.priority),
+        ui::priority_tone(&task.priority),
+        k,
+    );
     let today = ui::today();
     let due = match task.due_date.and_then(|at| day_of(at).map(|day| (day, at))) {
         Some((day, at)) => {
@@ -360,7 +302,7 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
             let color = if !is_open(task) {
                 c.text_faint
             } else if day < today {
-                ui::rgb(RED)
+                c.danger.fg
             } else if day == today {
                 c.text_base
             } else {
@@ -373,7 +315,12 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     let owner = if task.owner.is_empty() {
         plain("—".into(), c.text_faint)
     } else {
-        plain(task.owner.clone(), c.text_base)
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(ui::avatar(&task.owner, 20.0, k))
+            .child(plain(task.owner.clone(), c.text_base).grow(1.0).w(0.0))
     };
     let estimate =
         super::estimate::points(&task.estimate).map_or_else(|| "—".into(), |v| v.to_string());
@@ -406,7 +353,7 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_drop_files(move |s: &mut App, paths, tx| super::notch_tray::attach(s, id, paths, tx))
         .w_full()
         .h(ROW)
-        .hover_fill(c.text_base.alpha(0.025))
+        .hover_fill(c.hover)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
         .child(cell(34.0, k).child(tick));
     if !s.tasks.hidden.contains("id") {
@@ -433,7 +380,7 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     line = line.child(last);
     if on || s.detail.as_ref().is_some_and(|d| d.id == id) {
-        line = line.fill(c.text_base.alpha(0.04));
+        line = line.fill(ui::sunk(k));
     }
     line
 }
@@ -593,6 +540,25 @@ fn quick_add(s: &mut App, _: &mut Tx) {
     }
 }
 
+/// The points done and the points in all of a project's tasks.
+fn points(s: &App, project: Option<i64>) -> (f64, f64) {
+    s.store
+        .tasks
+        .iter()
+        .filter(|task| {
+            project.is_some() && task.project_id == project && task.status != "cancelled"
+        })
+        .filter_map(|task| Some((task, super::estimate::points(&task.estimate)?)))
+        .fold((0.0, 0.0), |(done, total), (task, points)| {
+            let done = if task.status == "done" {
+                done + points
+            } else {
+                done
+            };
+            (done, total + points)
+        })
+}
+
 fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let mut table = col().w_full().child(head(s, k));
@@ -600,41 +566,69 @@ fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         let closed = s.tasks.closed.contains(&group.key);
         if s.tasks.group != 2 {
             let key = group.key.clone();
+            let project = s
+                .store
+                .projects
+                .iter()
+                .find(|project| Some(project.id) == group.project);
+            let (done, total) = points(s, group.project);
+            let mut line = row()
+                .key(format!("group-{}", group.key))
+                .w_full()
+                .h(40.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
+                .hover_fill(c.hover)
+                .role("button")
+                .label(group.name.clone())
+                .focusable(true)
+                .press_on_return()
+                .child(
+                    icon(
+                        if closed {
+                            &ui::CHEVRON_RIGHT
+                        } else {
+                            &ui::CHEVRON_DOWN
+                        },
+                        14.0,
+                    )
+                    .color(c.text_muted),
+                )
+                .children(
+                    (project.is_some() || group.key == "p0").then(|| ui::task_tile(project, 20.0)),
+                )
+                .child(
+                    text(group.name.clone())
+                        .font(face(13.0, 500.0))
+                        .color(c.text_base),
+                )
+                .child(
+                    text(group.items.len().to_string())
+                        .font(face(13.0, 400.0))
+                        .color(c.text_faint),
+                )
+                .child(el().grow(1.0));
+            if let Some(project) = project
+                && total > 0.0
+            {
+                let tone = ui::solid(ui::project_tone(project.id, &project.color));
+                line = line
+                    .child(
+                        el().w(100.0)
+                            .child(ui::meter(done as usize, total as usize, tone, k)),
+                    )
+                    .child(
+                        row().w(112.0).child(el().grow(1.0)).child(
+                            text(format!("{done} {} {total} {}", t("of"), t("points")))
+                                .font(face(12.0, 400.0))
+                                .color(c.text_muted),
+                        ),
+                    );
+            }
             table = table.child(
-                row()
-                    .key(format!("group-{}", group.key))
-                    .w_full()
-                    .h(ROW)
-                    .px(10.0)
-                    .gap(8.0)
-                    .center_y()
-                    .fill(ui::rgb("#0c0e11"))
-                    .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
-                    .role("button")
-                    .label(group.name.clone())
-                    .focusable(true)
-                    .press_on_return()
-                    .child(
-                        icon(
-                            if closed {
-                                &ui::CHEVRON_RIGHT
-                            } else {
-                                &ui::CHEVRON_DOWN
-                            },
-                            14.0,
-                        )
-                        .color(c.text_muted),
-                    )
-                    .child(
-                        text(group.name.clone())
-                            .font(face(11.0, 650.0).tracking(0.22))
-                            .color(c.text_muted),
-                    )
-                    .child(
-                        text(group.items.len().to_string())
-                            .font(face(11.0, 500.0))
-                            .color(c.text_faint),
-                    )
+                line
                     .on_press(move |s: &mut App| {
                         if !s.tasks.closed.remove(&key) {
                             s.tasks.closed.insert(key.clone());
@@ -682,7 +676,7 @@ fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .press_on_return()
                 .child(
                     text(t("New task"))
-                        .font(face(12.5, 400.0))
+                        .font(face(13.0, 400.0))
                         .color(c.text_faint),
                 )
                 .on_press(move |s: &mut App| s.tasks.adding = Some(key.clone()))
@@ -705,25 +699,54 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             t("projects")
         },
     );
+    let open = s.store.tasks.iter().filter(|task| is_open(task));
+    let due = |keep: &dyn Fn(chrono::NaiveDate) -> bool| {
+        s.store
+            .tasks
+            .iter()
+            .filter(|task| is_open(task) && task.due_date.and_then(day_of).is_some_and(keep))
+            .count()
+    };
+    let today = ui::today();
+    let late = due(&|day| day < today);
+    let figure = |count: usize, words: &str, ink: Color| {
+        row()
+            .gap(5.0)
+            .center_y()
+            .child(
+                text(count.to_string())
+                    .font(face(13.0, 500.0))
+                    .color(if count == 0 { c.text_faint } else { ink }),
+            )
+            .child(text(words.to_owned()).font(face(12.0, 400.0)).color(c.text_muted))
+    };
     let title = row()
-        .gap(8.0)
+        .w_full()
+        .gap(10.0)
         .center_y()
         .child(
             text("Tasks")
-                .font(ui::display(22.0, 800.0))
+                .font(ui::display(22.0, 500.0))
                 .color(c.text_base),
         )
-        .child(text(count).font(face(12.5, 400.0)).color(c.text_muted));
-    let quick = row()
+        .child(text(count).font(face(13.0, 400.0)).color(c.text_muted))
+        .child(el().grow(1.0))
+        .child(figure(open.count(), t("open"), c.text_base))
+        .child(figure(
+            due(&|day| day == today),
+            t("due today"),
+            c.warning.fg,
+        ))
+        .child(figure(late, t("overdue"), c.danger.fg));
+    let mut quick = row()
         .w_full()
         .min_h(42.0)
-        .px(8.0)
+        .px(12.0)
         .gap(8.0)
         .center_y()
-        .radius(13.0)
-        .fill(c.layer_01)
-        .border(1.0, c.border_muted)
-        .child(icon(&ui::ZAP, 16.0).color(ui::rgb(BLUE)))
+        .radius(12.0)
+        .surface(k)
+        .child(icon(&ui::ZAP, 16.0).color(c.text_muted))
         .child(
             el().grow(1.0).min_w(0.0).child(
                 TextInput::new(&view.quick)
@@ -735,6 +758,37 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .build(k),
             ),
         );
+    // What the line will become, read while it is typed.
+    if !view.quick.text.trim().is_empty() {
+        let read = super::quickadd::parse(&view.quick.text, chrono::Local::now());
+        if let Some((day, at)) = read.due.and_then(|at| Some((day_of(at)?, at))) {
+            quick = quick.child(ui::pill(
+                format!(
+                    "{}, {}",
+                    super::date_picker::short_day(day),
+                    super::calendar::clock(at)
+                ),
+                Some(ui::rgb("#6bbfe8")),
+                k,
+            ));
+        }
+        if read.priority != "medium" {
+            quick = quick.child(ui::pill(
+                ui::priority_label(read.priority),
+                ui::priority_tone(read.priority),
+                k,
+            ));
+        }
+        if !read.repeat.is_empty() {
+            quick = quick.child(ui::pill_with(
+                Some(&ui::REPEAT),
+                t("Repeats"),
+                Some(ui::rgb("#a78bfa")),
+                k,
+            ));
+        }
+    }
+    let quick = quick.child(ui::cap("Enter", k));
     let filter = [t("not done"), t("all"), t("done")][usize::from(view.filter % 3)];
     let sort =
         [t("Due date"), t("Priority"), t("Last modified"), t("Title")][usize::from(view.sort % 4)];
@@ -778,24 +832,8 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             s,
             k,
             layer,
-            row()
+            btn(None, t("Saved views"), Look::Outline, true, k)
                 .key("views")
-                .h(24.0)
-                .px(8.0)
-                .gap(8.0)
-                .center()
-                .radius(7.0)
-                .border(1.0, c.text_base.alpha(0.16))
-                .hover_fill(c.hover)
-                .role("button")
-                .label(t("Saved views"))
-                .focusable(true)
-                .press_on_return()
-                .child(
-                    text(t("Saved views"))
-                        .font(face(12.5, 500.0))
-                        .color(c.text_base),
-                )
                 .child(icon(&ui::CHEVRON_DOWN, 14.0).color(c.text_muted)),
         ))
         .child(task_views::naming(
@@ -808,37 +846,8 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             s,
             k,
             layer,
-            row()
-                .key("properties")
-                .h(24.0)
-                .px(8.0)
-                .gap(6.0)
-                .center()
-                .radius(7.0)
-                .hover_fill(c.hover)
-                .role("button")
-                .label(t("Properties"))
-                .focusable(true)
-                .press_on_return()
-                .child(icon(&ui::SETTINGS, 14.0).color(c.text_muted))
-                .child(
-                    text(t("Properties"))
-                        .font(face(11.5, 650.0))
-                        .color(c.text_muted),
-                ),
+            btn(Some(&ui::SETTINGS), t("Properties"), Look::Ghost, true, k).key("properties"),
         ));
-    let late = s
-        .store
-        .tasks
-        .iter()
-        .filter(|task| {
-            is_open(task)
-                && task
-                    .due_date
-                    .and_then(day_of)
-                    .is_some_and(|day| day < ui::today())
-        })
-        .count();
     let estimate: f64 = s
         .store
         .tasks
@@ -861,12 +870,7 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(8.0)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted)
-        .child(foot_text(if view.picked.is_empty() {
-            t("Tick tasks for bulk actions").into()
-        } else {
-            format!("{} {}", view.picked.len(), t("selected"))
-        }))
-        .children(super::task_bulk::actions(s, k, layer))
+        .child(foot_text(t("Tick tasks for bulk actions").into()))
         .child(el().grow(1.0))
         .child(foot_text(format!(
             "{} {estimate} {} {late} · {}",
@@ -874,7 +878,26 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             t("points · Overdue:"),
             super::estimate::format_minutes(duration)
         )));
-    col()
+    let bulk = super::task_bulk::actions(s, k, layer);
+    let list = ui::bezel(k)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(
+            col()
+                .key("task-list")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(
+                    row()
+                        .w_full()
+                        .scroll_x()
+                        .child(table(s, k, layer).grow(1.0).min_w(840.0)),
+                ),
+        );
+    let mut page = col()
         .key("page")
         .w_full()
         .h_full()
@@ -883,8 +906,8 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             col()
                 .w_full()
                 .px(24.0)
-                .pt(18.0)
-                .gap(10.0)
+                .pt(16.0)
+                .gap(12.0)
                 .child(title)
                 .child(quick)
                 .child(tools.clip_corners([0.0; 4])),
@@ -895,16 +918,49 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .px(24.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(
-                    row()
-                        .w_full()
-                        .scroll_x()
-                        .child(table(s, k, layer).grow(1.0).min_w(840.0)),
-                ),
+                .py(12.0)
+                .child(list),
         )
         .children(super::task_bulk::preview(s, k))
-        .child(foot)
+        .child(foot);
+    if !bulk.is_empty() {
+        let mut bar = row()
+            .h(44.0)
+            .pl(14.0)
+            .pr(8.0)
+            .gap(6.0)
+            .center_y()
+            .radius(12.0)
+            .floating(k);
+        if !view.picked.is_empty() {
+            bar = bar.child(
+                text(format!("{} {}", view.picked.len(), t("selected")))
+                    .font(face(13.0, 500.0))
+                    .color(c.text_base)
+                    .mr(6.0),
+            );
+        }
+        bar = bar.children(bulk);
+        if !view.picked.is_empty() {
+            bar = bar.child(
+                super::parts::tool(&ui::CLOSE, t("Clear selection"), false, k)
+                    .key("bulk-clear")
+                    .on_press(|s: &mut App| {
+                        s.tasks.picked.clear();
+                        s.tasks.bulk = None;
+                    }),
+            );
+        }
+        // Over the list's lower edge, so ticking a row never moves the table.
+        page = page.child(
+            row()
+                .w_full()
+                .h(0.0)
+                .justify_center()
+                .child(bar.mt(-100.0)),
+        );
+    }
+    page
 }
 
 #[cfg(test)]

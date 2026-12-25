@@ -6,19 +6,20 @@ use super::date_picker::{self, Style};
 use chrono::{Datelike, Duration, NaiveDate};
 use rune::{Color, El, TextEdit, col, el, icon, row, text};
 use rune_kit::DateFieldState;
-use rune_kit::{Button, ButtonVariant, Kit, SelectOption, TextInput};
+use rune_kit::{Kit, SelectOption, TextInput};
 use vestra_core::{Sprint, Task};
 
 use super::calendar::{arrow, face, small};
+use super::parts::{Look, btn};
 use crate::i18n::t;
-use crate::ui::{self, day_of};
+use crate::ui::{self, Finish, day_of};
 use crate::{App, select};
 
-const OK: &str = "#4fcf8c";
-const AMBER: &str = "#edbe5a";
-const RED: &str = "#f2716b";
-const BLUE: &str = "#6bbfe8";
 const LEFT: f32 = 272.0;
+/// The day heads, a project's row and any other row.
+const HEAD: f32 = 46.0;
+const TALL: f32 = 46.0;
+const LOW: f32 = 38.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Zoom {
@@ -30,10 +31,15 @@ pub enum Zoom {
 impl Zoom {
     fn weeks(self) -> i64 {
         match self {
-            Zoom::Week => 6,
+            Zoom::Week => 4,
             Zoom::Month => 12,
             Zoom::Quarter => 24,
         }
+    }
+
+    /// The first day shown. Week looks one week back, the wider views two.
+    fn start(self, today: NaiveDate, offset: i64) -> NaiveDate {
+        range_start(today, offset + i64::from(self == Zoom::Week))
     }
 }
 
@@ -120,7 +126,10 @@ enum Line<'a> {
         start: Option<i64>,
         end: Option<i64>,
         percent: usize,
-        tone: &'static str,
+        /// The project's own colour; `None` for tasks without one.
+        tone: Option<u32>,
+        late: bool,
+        project: Option<&'a vestra_core::Project>,
     },
     Sprint {
         sprint: &'a Sprint,
@@ -176,13 +185,13 @@ fn lines<'a>(s: &'a App, today: NaiveDate) -> Vec<Line<'a>> {
         out.extend(task_lines(&live));
         return out;
     }
-    let groups = s
-        .store
-        .projects
-        .iter()
-        .map(|project| (Some(project.id), project.name.clone()))
-        .chain([(None, t("No project").to_owned())]);
-    for (id, name) in groups {
+    let groups = s.store.projects.iter().map(Some).chain([None]);
+    for project in groups {
+        let id = project.map(|project| project.id);
+        let name = project.map_or_else(
+            || t("No project").to_owned(),
+            |project| project.name.clone(),
+        );
         let items: Vec<&Task> = live
             .iter()
             .filter(|task| task.project_id == id)
@@ -220,13 +229,12 @@ fn lines<'a>(s: &'a App, today: NaiveDate) -> Vec<Line<'a>> {
             } else {
                 (done as f32 / items.len() as f32 * 100.0).round() as usize
             },
-            tone: if items.iter().any(|task| overdue(task)) {
-                AMBER
-            } else if id.is_none() {
-                ""
-            } else {
-                OK
-            },
+            tone: Some(project.map_or_else(
+                || ui::tone(5),
+                |project| ui::project_tone(project.id, &project.color),
+            )),
+            late: items.iter().any(|task| overdue(task)),
+            project,
         });
         if shut {
             continue;
@@ -235,25 +243,6 @@ fn lines<'a>(s: &'a App, today: NaiveDate) -> Vec<Line<'a>> {
         out.extend(task_lines(&items));
     }
     out
-}
-
-fn ink(tone: &str, k: &Kit) -> Color {
-    if tone.is_empty() {
-        k.c.text_muted
-    } else {
-        ui::rgb(tone)
-    }
-}
-
-fn status_tone(status: &str) -> &'static str {
-    match status {
-        "backlog" => "#8b95a5",
-        "todo" => BLUE,
-        "in_progress" => AMBER,
-        "review" => "#a78bfa",
-        "done" => OK,
-        _ => "",
-    }
 }
 
 fn at_on_day(day: NaiveDate, before: i64) -> Option<i64> {
@@ -332,7 +321,7 @@ fn save_task_dates(s: &mut App, id: i64, start: Option<i64>, due: Option<i64>) {
 
 fn drag_task(s: &mut App, id: i64, grab: Grab, drag: &mut rune::Drag, tx: &mut rune::Tx) {
     let scale = Scale {
-        start: range_start(ui::today(), s.timeline.offset),
+        start: s.timeline.zoom.start(ui::today(), s.timeline.offset),
         days: s.timeline.zoom.weeks() * 7,
         weeks: s.timeline.zoom.weeks(),
         width: s.timeline.width,
@@ -413,6 +402,7 @@ fn resize_handle(id: i64, grab: Grab, x: f32, k: &Kit) -> El {
             el().w(2.0)
                 .h(10.0)
                 .radius(1.0)
+                .group_opacity(0.0, 1.0)
                 .fill(k.c.text_base.alpha(0.55)),
         )
 }
@@ -557,17 +547,13 @@ fn form(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             layer,
         )));
     line.child(
-        Button::new(t("Add"))
-            .variant(ButtonVariant::Submit)
+        super::parts::btn(None, t("Add"), super::parts::Look::Primary, false, k)
             .on_press(add)
-            .build(k)
             .key("tl-add-go"),
     )
     .child(
-        Button::new(t("Cancel"))
-            .variant(ButtonVariant::Outline)
+        super::parts::btn(None, t("Cancel"), super::parts::Look::Outline, false, k)
             .on_press(|s: &mut App| s.timeline.adding = false)
-            .build(k)
             .key("tl-add-cancel"),
     )
 }
@@ -586,10 +572,10 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
         .center_y()
         .child(
             text("Timeline")
-                .font(ui::display(22.0, 800.0))
+                .font(ui::display(22.0, 500.0))
                 .color(k.c.text_base),
         )
-        .child(text(label).font(face(12.5, 400.0)).color(k.c.text_muted))
+        .child(text(label).font(face(13.0, 400.0)).color(k.c.text_muted))
         .child(
             arrow(&ui::CHEVRON_LEFT, t("Back"), k)
                 .key("tl-back")
@@ -630,43 +616,41 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
             .on_press(|s: &mut App| s.timeline.grouped = !s.timeline.grouped),
     )
     .child(
-        small("Milestone", view.milestones, k)
-            .key("tl-milestone")
-            .on_press(|s: &mut App| s.timeline.milestones = !s.timeline.milestones),
+        super::parts::btn(
+            Some(&ui::DIAMOND),
+            t("Milestone"),
+            if view.milestones {
+                super::parts::Look::Outline
+            } else {
+                super::parts::Look::Ghost
+            },
+            true,
+            k,
+        )
+        .key("tl-milestone")
+        .on_press(|s: &mut App| s.timeline.milestones = !s.timeline.milestones),
     )
     .child(
-        row()
+        btn(Some(&ui::PLUS), t("Add"), Look::Primary, true, k)
             .key("tl-add-open")
-            .h(26.0)
-            .px(10.0)
-            .gap(6.0)
-            .center()
-            .radius(7.0)
-            .fill(k.c.text_base)
-            .role("button")
-            .label(t("Add"))
-            .focusable(true)
-            .press_on_return()
-            .on_press(|s: &mut App| s.timeline.adding = !s.timeline.adding)
-            .child(icon(&ui::PLUS, 13.0).color(k.c.page))
-            .child(text(t("Add")).font(face(11.5, 650.0)).color(k.c.page)),
+            .on_press(|s: &mut App| s.timeline.adding = !s.timeline.adding),
     )
 }
 
 fn name_row(tall: bool, k: &Kit) -> El {
     let mut item = row()
         .w_full()
-        .h(if tall { 44.0 } else { 36.0 })
+        .h(if tall { TALL } else { LOW })
         .pr(14.0)
         .pl(if tall { 14.0 } else { 34.0 })
-        .gap(7.0)
+        .gap(8.0)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.text_base.alpha(0.09))
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .role("button")
         .focusable(true)
         .press_on_return();
     if tall {
-        item = item.fill(k.c.text_base.alpha(0.025));
+        item = item.fill(k.c.text_base.alpha(0.03));
     }
     item
 }
@@ -674,10 +658,16 @@ fn name_row(tall: bool, k: &Kit) -> El {
 fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     match line {
-        Line::Project { key, name, .. } => {
+        Line::Project {
+            key,
+            name,
+            project,
+            late,
+            ..
+        } => {
             let shut = s.timeline.closed.contains(key);
             let toggle = key.clone();
-            name_row(true, k)
+            let mut item = name_row(true, k)
                 .key(format!("tl-name-{key}"))
                 .label(name.clone())
                 .on_press(move |s: &mut App| {
@@ -696,21 +686,28 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
                     )
                     .color(c.text_muted),
                 )
+                .child(ui::task_tile(*project, 20.0))
                 .child(
                     text(name.clone())
-                        .font(face(13.0, 700.0))
+                        .font(face(13.0, 500.0))
                         .color(c.text_base)
-                        .truncate(),
-                )
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
+                );
+            if *late {
+                item = item.child(ui::pill(t("Late"), Some(c.danger.fg), k));
+            }
+            item
         }
         Line::Sprint { sprint, .. } if s.timeline.editing == Some(sprint.id) => row()
             .key(format!("tl-edit-{}", sprint.id))
             .w_full()
-            .h(36.0)
+            .h(LOW)
             .px(8.0)
             .gap(4.0)
             .center_y()
-            .border_sides([0.0, 0.0, 1.0, 0.0], c.text_base.alpha(0.09))
+            .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
             .child(el().grow(1.0).w(0.0).child(date_picker::field(
                 &s.timeline.edit_from,
                 "tl-edit-from",
@@ -741,6 +738,7 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
                     s.timeline.edit_to = date_picker::from_timestamp(to);
                     s.timeline.editing = Some(id);
                 })
+                .child(icon(&ui::SCRUM, 14.0).color(c.text_faint))
                 .child(
                     text(sprint.name.clone())
                         .font(face(13.0, 400.0))
@@ -751,7 +749,7 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
             if from.is_none() || to.is_none() {
                 item = item.child(
                     text(t("set dates"))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(c.text_faint),
                 );
             }
@@ -762,7 +760,9 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
             let mut words = text(task.title.clone())
                 .font(face(13.0, 400.0))
                 .color(c.text_muted)
-                .truncate();
+                .truncate()
+                .grow(1.0)
+                .w(0.0);
             if task.status == "done" {
                 words = words.strike(0, task.title.len(), None);
             }
@@ -770,8 +770,11 @@ fn left(s: &App, line: &Line, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key(format!("tl-name-t{id}"))
                 .label(task.title.clone())
                 .on_press(move |s: &mut App| s.edit_task(id))
-                .child(icon(&ui::DIAMOND, 13.0).color(c.text_muted))
+                .child(
+                    icon(ui::status_icon(&task.status), 14.0).color(ui::status_tone(&task.status)),
+                )
                 .child(words)
+                .children((!task.owner.trim().is_empty()).then(|| ui::avatar(&task.owner, 18.0, k)))
         }
     }
 }
@@ -803,45 +806,32 @@ fn bar_metrics(scale: &Scale, start: Option<i64>, end: Option<i64>) -> Option<(f
     Some((scale.x(from as f32), scale.x((to - from) as f32)))
 }
 
-fn bar(
-    scale: &Scale,
-    start: Option<i64>,
-    end: Option<i64>,
-    tone: &str,
-    tall: bool,
-    k: &Kit,
-) -> Option<El> {
+/// The white bar a task or a sprint sits on.
+fn bar(scale: &Scale, start: Option<i64>, end: Option<i64>, late: bool, k: &Kit) -> Option<El> {
     let (x, width) = bar_metrics(scale, start, end)?;
-    let color = ink(tone, k);
     Some(
         row()
-            .absolute(x, if tall { 11.0 } else { 9.0 })
+            .absolute(x, 6.0)
             .w(width)
-            .h(if tall { 22.0 } else { 18.0 })
+            .h(26.0)
             .center_y()
-            .clip_rounded(6.0)
-            .fill(color.alpha(if tall { 0.26 } else { 0.22 }))
-            .border(1.0, color.alpha(0.45)),
+            .radius(8.0)
+            .clip_rounded(8.0)
+            .raised(k)
+            .hover_group()
+            .border(1.0, if late { k.c.danger.fg } else { k.c.border_base }),
     )
 }
 
-fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
+fn lane(s: &App, line: &Line, scale: &Scale, k: &Kit) -> El {
     let c = &k.c;
     let tall = matches!(line, Line::Project { .. });
     let mut item = row()
         .w_full()
-        .h(if tall { 44.0 } else { 36.0 })
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.text_base.alpha(0.09));
+        .h(if tall { TALL } else { LOW })
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted);
     if tall {
-        item = item.fill(c.text_base.alpha(0.025));
-    }
-    for _ in 0..scale.weeks {
-        item = item.child(
-            el().grow(1.0)
-                .w(0.0)
-                .h_full()
-                .border_sides([0.0, 1.0, 0.0, 0.0], c.text_base.alpha(0.11)),
-        );
+        item = item.fill(c.text_base.alpha(0.03));
     }
     if scale.width <= 0.0 {
         return item;
@@ -849,15 +839,12 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
     let now = (scale.today - scale.start).num_days();
     if (0..scale.days).contains(&now) {
         let at = scale.x(now as f32 + 0.5);
-        item = item.child(el().absolute(at, 0.0).w(1.5).h_full().fill(ui::rgb(AMBER)));
-        if first {
-            item = item.child(
-                text(t("today"))
-                    .font(face(10.0, 700.0))
-                    .color(ui::rgb(AMBER))
-                    .absolute(at + 5.0, 2.0),
-            );
-        }
+        item = item.child(
+            el().absolute(at, 0.0)
+                .w(1.5)
+                .h_full()
+                .fill(ui::rgb("#e8722a").alpha(0.8)),
+        );
     }
     match line {
         Line::Project {
@@ -867,33 +854,51 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
             tone,
             ..
         } => {
-            if let Some(shape) = bar(scale, *start, *end, tone, true, k) {
-                let color = ink(tone, k);
+            if let Some((x, width)) = bar_metrics(scale, *start, *end) {
+                let color = tone.map_or(c.text_faint, ui::solid);
+                // White reads on the filled part, the page's ink on the pale one.
+                let filled = width * *percent as f32 / 100.0;
                 item = item.child(
-                    shape
+                    row()
+                        .absolute(x, 11.0)
+                        .w(width)
+                        .h(24.0)
+                        .clip_rounded(8.0)
+                        .fill(color.alpha(0.22))
                         .child(
                             el().absolute(0.0, 0.0)
                                 .w_frac(*percent as f32 / 100.0)
                                 .h_full()
-                                .fill(color.alpha(0.35)),
+                                .fill(color),
                         )
                         .child(
                             text(format!("{percent}%"))
-                                .font(face(11.0, 650.0))
-                                .color(c.text_base)
-                                .absolute(8.0, 3.0),
+                                .font(face(12.0, 500.0))
+                                .color(if filled > 34.0 {
+                                    Color::WHITE
+                                } else {
+                                    c.text_base
+                                })
+                                .absolute(8.0, 4.0),
                         ),
                 );
             }
         }
         Line::Sprint { sprint, late } => {
-            let tone = if *late { RED } else { "" };
-            if let Some(shape) = bar(scale, sprint.starts_at, sprint.ends_at, tone, false, k) {
-                item = item.child(shape);
+            if let Some(shape) = bar(scale, sprint.starts_at, sprint.ends_at, *late, k) {
+                item = item.child(
+                    shape.child(
+                        text(sprint.name.clone())
+                            .font(face(12.0, 500.0))
+                            .color(if *late { c.danger.fg } else { c.text_muted })
+                            .truncate()
+                            .px(10.0),
+                    ),
+                );
             } else if sprint.starts_at.is_none() || sprint.ends_at.is_none() {
                 item = item.child(
                     text(t("No dates yet. Click the sprint name on the left."))
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(c.text_faint)
                         .absolute(10.0, 10.0),
                 );
@@ -901,7 +906,11 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
         }
         Line::Task(task) => {
             let id = task.id;
-            let tone = status_tone(&task.status);
+            let late = task.status != "done"
+                && task
+                    .due_date
+                    .and_then(day_of)
+                    .is_some_and(|day| day < scale.today);
             let (start, due) = s
                 .timeline
                 .drag
@@ -913,13 +922,12 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
             if let (Some(from), Some(end)) = (start, due)
                 && from <= end
                 && let (Some(shape), Some((_, width))) = (
-                    bar(scale, start, due, tone, false, k),
+                    bar(scale, start, due, late, k),
                     bar_metrics(scale, start, due),
                 )
             {
                 ranged = true;
                 let mut shape = shape
-                    .hover_fill(ink(tone, k).alpha(0.34))
                     .key(format!("tl-bar-{id}"))
                     .role("button")
                     .label(task.title.clone())
@@ -934,11 +942,11 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
                 if width > 62.0 {
                     shape = shape.child(
                         text(task.title.clone())
-                            .font(face(10.5, 650.0))
-                            .color(c.text_base)
+                            .font(face(12.0, 500.0))
+                            .color(if late { c.danger.fg } else { c.text_base })
                             .max_w(width - 22.0)
                             .truncate()
-                            .absolute(11.0, 2.0),
+                            .absolute(11.0, 5.0),
                     );
                 }
                 shape = shape
@@ -948,25 +956,20 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
             }
             let index = due.or(start).and_then(|at| scale.index(at));
             if !ranged && let Some(index) = index.filter(|index| (0..scale.days).contains(index)) {
-                let late = task.status != "done"
-                    && due.and_then(day_of).is_some_and(|day| day < scale.today);
-                let mut mark = el()
-                    .size(13.0, 13.0)
-                    .radius(2.0)
-                    .fill(if tone.is_empty() {
-                        c.text_base
+                let mark = el()
+                    .size(12.0, 12.0)
+                    .radius(3.0)
+                    .fill(if late {
+                        c.danger.fg
                     } else {
-                        ui::rgb(tone)
+                        ui::status_tone(&task.status)
                     })
                     .rotate(std::f32::consts::FRAC_PI_4);
-                if late {
-                    mark = mark.border(2.0, ui::rgb(RED));
-                }
                 item = item.child(
                     row()
                         .key(format!("tl-ms-{id}"))
                         .absolute(scale.x(index as f32) + 3.0, 0.0)
-                        .h(36.0)
+                        .h(LOW)
                         .gap(9.0)
                         .center_y()
                         .role("button")
@@ -982,7 +985,7 @@ fn lane(s: &App, line: &Line, scale: &Scale, first: bool, k: &Kit) -> El {
                         .child(mark)
                         .child(
                             text(task.title.clone())
-                                .font(face(11.5, 400.0))
+                                .font(face(12.0, 400.0))
                                 .color(c.text_muted),
                         ),
                 );
@@ -999,7 +1002,7 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let today = ui::today();
     let weeks = view.zoom.weeks();
     let scale = Scale {
-        start: range_start(today, view.offset),
+        start: view.zoom.start(today, view.offset),
         days: weeks * 7,
         weeks,
         width: view.width,
@@ -1008,35 +1011,60 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let all = lines(s, today);
     let mut names = col()
         .w(LEFT)
+        .fill(ui::side())
         .border_sides([0.0, 1.0, 0.0, 0.0], c.border_muted)
         .child(
-            el().w_full()
-                .h(34.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted),
+            row()
+                .w_full()
+                .h(HEAD)
+                .px(16.0)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
+                .child(ui::eyebrow(
+                    if view.grouped {
+                        t("Project and task")
+                    } else {
+                        t("Task")
+                    },
+                    k,
+                )),
         );
     let mut heads = row()
         .w_full()
-        .h(34.0)
+        .h(HEAD)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted);
     if view.zoom == Zoom::Week {
         for index in 0..scale.days {
             let day = scale.start + Duration::days(index);
-            let week = index % 7 == 0;
+            let rest = index % 7 > 4;
+            let letter = super::calendar::weekday(day)
+                .chars()
+                .next()
+                .unwrap_or(' ')
+                .to_string();
+            let mut number = el().size(20.0, 20.0).center().radius(10.0);
+            let mut ink = if rest { c.text_faint } else { c.text_muted };
+            if day == today {
+                number = number.fill(ui::rgb("#e8722a"));
+                ink = ui::rgb("#171717");
+            }
             heads = heads.child(
-                row()
+                col()
                     .grow(1.0)
                     .w(0.0)
                     .h_full()
                     .center()
-                    .clip_corners([0.0; 4])
-                    .border_sides(
-                        [0.0, 1.0, 0.0, 0.0],
-                        c.text_base.alpha(if week { 0.16 } else { 0.05 }),
+                    .child(
+                        text(letter)
+                            .font(face(11.0, 400.0).lh(14.0))
+                            .color(c.text_faint),
                     )
                     .child(
-                        text(day.day().to_string())
-                            .font(face(10.0, if week { 700.0 } else { 400.0 }))
-                            .color(if week { c.text_muted } else { c.text_faint }),
+                        number.child(
+                            text(day.day().to_string())
+                                .font(face(12.0, 500.0).lh(16.0))
+                                .color(ink),
+                        ),
                     ),
             );
         }
@@ -1057,7 +1085,7 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .center_y()
                     .clip_corners([0.0; 4])
                     .border_sides([0.0, 1.0, 0.0, 0.0], c.border_muted)
-                    .child(text(words).font(face(11.5, 400.0)).color(c.text_faint)),
+                    .child(text(words).font(face(12.0, 400.0)).color(c.text_faint)),
             );
         }
     }
@@ -1068,21 +1096,26 @@ pub fn timeline(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_layout(|s: &mut App, rect| s.timeline.width = rect[2])
         .child(heads);
     if scale.width > 0.0 {
-        for day in 1..scale.days {
-            if day % 7 == 0 {
-                continue;
-            }
-            lanes = lanes.child(
-                el().absolute(scale.x(day as f32), 34.0)
-                    .w(0.5)
-                    .h_full()
-                    .fill(c.text_base.alpha(0.035)),
-            );
+        for week in 0..weeks {
+            let monday = scale.x(week as f32 * 7.0);
+            lanes = lanes
+                .child(
+                    el().absolute(scale.x(week as f32 * 7.0 + 5.0), HEAD)
+                        .w(scale.x(2.0))
+                        .h_full()
+                        .fill(c.text_base.alpha(0.025)),
+                )
+                .child(
+                    el().absolute(monday, 0.0)
+                        .w(1.0)
+                        .h_full()
+                        .fill(c.border_muted),
+                );
         }
     }
-    for (index, line) in all.iter().enumerate() {
+    for line in &all {
         names = names.child(left(s, line, k, layer));
-        lanes = lanes.child(lane(s, line, &scale, index == 0, k));
+        lanes = lanes.child(lane(s, line, &scale, k));
     }
     let mut grid = col()
         .w_full()

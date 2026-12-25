@@ -275,12 +275,12 @@ pub fn name(s: &App, file: &FileAsset, k: &Kit) -> El {
             )
             .child(
                 text(t("Enter to save"))
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(k.c.text_faint),
             ),
         _ => el().w_full().pt(12.0).child(
             text(file.name.clone())
-                .font(ui::display(14.0, 800.0))
+                .font(ui::display(14.0, 500.0))
                 .color(k.c.text_base)
                 .w_full()
                 .wrap(),

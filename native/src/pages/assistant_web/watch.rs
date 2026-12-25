@@ -1,4 +1,5 @@
-use super::{Issue, evidence, local_only, mentions, network, sensitive, t};
+use super::intent::{local_only, mentions, sensitive};
+use super::{Issue, evidence, network, t, text};
 use chrono::{Local, NaiveDate};
 use std::time::{Duration, Instant};
 use url::Url;
@@ -145,11 +146,11 @@ pub(crate) fn observe_deadline(
     body: &str,
     previous: Option<&str>,
 ) -> Result<Deadline, String> {
-    let page = evidence::page(body).map_err(|issue| issue.message().to_owned())?;
+    let page = text::read(body).map_err(|issue| issue.message().to_owned())?;
     let unknown =
         || t("Could not confirm a single registration deadline. Check the public page.").to_owned();
     let mut matches = page
-        .quotes
+        .lines
         .iter()
         .filter_map(|text| closing_date(text).map(|date| (date, text)));
     let (new, quote) = matches.next().ok_or_else(unknown)?;
@@ -164,9 +165,9 @@ pub(crate) fn observe_deadline(
     let changed = old.is_some_and(|old| old != new);
     let evidence = format!(
         "{}\n\n{} · {}",
-        page.citation(url, quote),
+        evidence::cite(url, &page, quote, false),
         t("Checked"),
-        Local::now().format("%Y-%m-%d %H:%M %:z")
+        crate::pages::date_picker::stamp(Local::now())
     );
     Ok(Deadline {
         date,

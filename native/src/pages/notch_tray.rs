@@ -14,7 +14,8 @@ use vestra_core::Destination;
 use super::{
     island,
     notch::{
-        AMBER, Detail, action, boxed, face, heading, hint, ink, scroll, title_of, tool,
+        AMBER, Detail, GREEN, RED, action, boxed, button as button_with, face, heading, hint, ink,
+        scroll, title_of, tool,
     },
 };
 use crate::{App, i18n::t, ui};
@@ -90,7 +91,12 @@ pub(super) struct Tray {
     notice: Option<(String, Instant)>,
     pub(super) hovering: bool,
     missing: Vec<PathBuf>,
+    /// Bytes of each file, read with `missing`.
+    sizes: Vec<(PathBuf, u64)>,
     checked: Option<Instant>,
+    /// Files on their way to a task, then the ones that got there.
+    sending: Vec<PathBuf>,
+    attached: Vec<PathBuf>,
     pending: Option<mpsc::Receiver<Result<usize, String>>>,
 }
 
@@ -140,6 +146,11 @@ fn open(s: &mut App) {
     }
     s.island.tray.show(Page::Files);
     s.island.tray.sync();
+}
+
+/// Whether the tray shows a step past its files, with a way back to them.
+pub(super) fn nested(s: &App) -> bool {
+    s.island.tray.page != Page::Files
 }
 
 pub(super) fn leave(s: &mut App) {
@@ -205,6 +216,7 @@ fn import(s: &mut App, dest: Destination, paths: Vec<PathBuf>, tx: &mut Tx) {
     }
     let (send, recv) = mpsc::channel();
     s.island.tray.pending = Some(recv);
+    s.island.tray.sending = paths.clone();
     std::thread::spawn(move || {
         let db_path = vestra_core::database_path(&root);
         let result = if db_path.is_file() {
@@ -249,8 +261,12 @@ pub(crate) fn tick(s: &mut App, tx: &mut Tx) -> bool {
             result => {
                 tray.pending = None;
                 changed = true;
+                let sent = std::mem::take(&mut tray.sending);
                 match result.unwrap_or_else(|_| Err("Import failed. Try again.".into())) {
                     Ok(count) => {
+                        if count == sent.len() {
+                            tray.attached.extend(sent);
+                        }
                         if s.notch {
                             if matches!(tray.page, Page::Confirm(_)) {
                                 tray.show(Page::Files);
@@ -285,6 +301,14 @@ pub(crate) fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 .collect();
             changed |= missing != tray.missing;
             tray.missing = missing;
+            let sizes: Vec<_> = tray
+                .snapshot
+                .paths
+                .iter()
+                .filter_map(|path| Some((path.clone(), std::fs::metadata(path).ok()?.len())))
+                .collect();
+            changed |= sizes != tray.sizes;
+            tray.sizes = sizes;
             tray.checked = Some(Instant::now());
         }
         tx.wake_after(interval);

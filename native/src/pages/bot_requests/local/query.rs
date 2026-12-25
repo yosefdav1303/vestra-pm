@@ -3,6 +3,9 @@ use vestra_core::Project;
 
 pub(super) type Rank = (Kind, i64, usize, i64);
 
+/// Most decisions shown of one source.
+const MOST_DECISIONS: usize = 8;
+
 pub(super) struct Query {
     pub project: Option<i64>,
     pub files: bool,
@@ -11,6 +14,8 @@ pub(super) struct Query {
     tasks: bool,
     projects: bool,
     latest: bool,
+    /// The user asked for the last one, so a source answers with its last line only.
+    last: bool,
     terms: Vec<String>,
 }
 
@@ -173,6 +178,20 @@ pub(super) fn secret(lower: &str) -> bool {
 }
 
 impl Query {
+    pub fn of(wanted: Wanted) -> Self {
+        Self {
+            project: wanted.project,
+            terms: wanted.terms,
+            notes: wanted.notes,
+            files: wanted.files,
+            decision: false,
+            tasks: false,
+            projects: false,
+            latest: false,
+            last: false,
+        }
+    }
+
     pub fn parse(prompt: &str, projects: &[Project], allowed: Option<i64>) -> Result<Self, String> {
         let mut tokens = words(prompt);
         let project = project(&mut tokens, projects, allowed)?;
@@ -183,6 +202,7 @@ impl Query {
         let projects = has(&["projects"]);
         let all = !(notes || tasks || files || projects);
         let decision = has(&["keputusan", "decision", "decisions", "decide"]);
+        let last = has(&["latest", "last", "terakhir", "terbaru"]);
         let terms = keywords(&tokens);
         if terms.is_empty() && all && !decision && project.is_none() {
             return Err(t("No matching sources in Vestra. Try a different name or phrase.").into());
@@ -195,7 +215,8 @@ impl Query {
             tasks: all || tasks,
             files: all || files,
             projects: all || projects,
-            latest: decision || has(&["latest", "last", "terakhir", "terbaru"]),
+            latest: decision || last,
+            last,
         })
     }
 
@@ -218,6 +239,7 @@ impl Query {
         let title_only = title_hits == self.terms.len() && !self.decision;
         let mut best = title_only.then_some((Kind::Title, 0, 0, ""));
         let mut section = Kind::Text;
+        let mut decisions = Vec::new();
         for (index, line) in item.body.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() {
@@ -260,9 +282,11 @@ impl Query {
             if found.is_none() && !self.terms.is_empty() && kind == Kind::Text {
                 continue;
             }
-            if best.is_none_or(|(previous, ..)| kind > previous || self.latest && kind == previous)
-            {
+            if best.is_none_or(|(previous, ..)| kind > previous || self.last && kind == previous) {
                 best = Some((kind, index + 1, found.unwrap_or(0), line));
+            }
+            if kind == Kind::Decision && !self.last {
+                decisions.push(excerpt(line, found.unwrap_or(0)));
             }
             if !self.latest && !self.decision {
                 break;
@@ -286,6 +310,8 @@ impl Query {
                 kind,
                 line,
                 excerpt: excerpt(text, at),
+                rest: decisions.len().saturating_sub(MOST_DECISIONS),
+                more: decisions.into_iter().take(MOST_DECISIONS).skip(1).collect(),
                 project: item.project,
                 updated: item.updated,
                 ..Default::default()

@@ -7,16 +7,10 @@ use vestra_core::{Sprint, Task};
 use super::parts::{Look, btn};
 use crate::App;
 use crate::i18n::t;
-use crate::ui::{self, day_of};
+use crate::ui::{self, Finish, day_of};
 
-pub(crate) const BLUE: &str = "#6bbfe8";
-const BACKLOG: &str = "#8b95a5";
-const AMBER: &str = "#edbe5a";
-const RED: &str = "#f2716b";
-const REVIEW: &str = "#a78bfa";
-pub(crate) const OK: &str = "#4fcf8c";
-/// Every board column keeps this width; the board scrolls sideways past the window.
-const COLUMN: f32 = 300.0;
+/// A column never gets narrower than this; past it the board scrolls sideways.
+const COLUMN: f32 = 212.0;
 
 #[derive(Default)]
 pub struct ScrumView {
@@ -42,26 +36,6 @@ pub(super) fn face(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
 
-fn ink_of(status: &str) -> Color {
-    ui::rgb(match status {
-        "backlog" => BACKLOG,
-        "todo" => BLUE,
-        "in_progress" => AMBER,
-        "review" => REVIEW,
-        _ => OK,
-    })
-}
-
-fn glyph_of(status: &str) -> &'static Icon {
-    match status {
-        "backlog" => &ui::STATUS_BACKLOG,
-        "todo" => &ui::STATUS_TODO,
-        "in_progress" => &ui::STATUS_PROGRESS,
-        "review" => &ui::STATUS_REVIEW,
-        _ => &ui::STATUS_DONE,
-    }
-}
-
 fn name_of(status: &str) -> &'static str {
     match status {
         "backlog" => "Backlog",
@@ -82,33 +56,8 @@ fn next_status(status: &str) -> &'static str {
     }
 }
 
-fn chip(label: String, ink: Color) -> El {
-    row()
-        .h(19.0)
-        .px(7.0)
-        .gap(4.0)
-        .center()
-        .radius(9.5)
-        .fill(ink.alpha(0.14))
-        .child(text(label).font(face(10.5, 650.0)).color(ink))
-}
-
-fn button(glyph: &'static Icon, label: String, height: f32, k: &Kit) -> El {
-    let size = if height > 24.0 { 12.0 } else { 11.5 };
-    row()
-        .h(height)
-        .px(if height > 24.0 { 10.0 } else { 8.0 })
-        .gap(6.0)
-        .center()
-        .radius(7.0)
-        .border(1.0, k.c.text_base.alpha(0.16))
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .press_on_return()
-        .child(icon(glyph, 14.0).color(k.c.text_base))
-        .child(text(label).font(face(size, 650.0)).color(k.c.text_base))
+fn button(glyph: &'static Icon, label: String, small: bool, k: &Kit) -> El {
+    btn(Some(glyph), &label, Look::Outline, small, k)
 }
 
 fn points(tasks: &[&Task]) -> f64 {
@@ -118,177 +67,247 @@ fn points(tasks: &[&Task]) -> f64 {
         .fold(0.0, |sum, value| sum + value)
 }
 
-pub(super) fn priority_bars(priority: &str, k: &Kit) -> El {
-    let tone = match priority {
-        "urgent" => ui::rgb(RED),
-        "high" => ui::rgb(AMBER),
-        "medium" => ui::rgb(BLUE),
-        _ => k.c.text_muted,
-    };
-    let level = match priority {
-        "urgent" | "high" => 3,
-        "medium" => 2,
-        _ => 1,
-    };
-    let mut bars = row()
-        .h(11.0)
-        .gap(1.5)
-        .items_end()
-        .role("img")
-        .label(format!("{} {}", t("Priority"), priority));
-    for step in 1..=3 {
-        bars = bars.child(el().size(2.5, 3.0 + 2.5 * step as f32).radius(1.0).fill(
-            if step <= level {
-                tone
-            } else {
-                k.c.text_faint.alpha(0.35)
-            },
-        ));
-    }
-    bars
-}
-
 fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
     let c = &k.c;
     let id = task.id;
     let done = task.status == "done";
-    let fade = if done { 0.6 } else { 1.0 };
     let held = matches!(s.scrum.carry, super::scrum_drag::Carry::Held { id: carried, .. } if carried == id);
-    let code = if task.requirement.is_empty() {
-        format!("TSK-{id:03}")
-    } else {
-        task.requirement.clone()
-    };
-    let bars = priority_bars(&task.priority, k);
     let today = ui::today();
     let due = task.due_date.and_then(day_of);
     let (when, ink) = match (done, task.completed_at.and_then(day_of), due) {
-        (true, Some(day), _) => (
-            format!("{} {}", t("done"), super::date_picker::short_day(day)),
-            c.text_muted,
-        ),
+        (true, Some(day), _) => (super::date_picker::short_day(day), c.text_muted),
         (_, _, None) => (t("no due date").to_owned(), c.text_muted),
         (false, _, Some(day)) if day < today => (
-            format!("{} {}", (today - day).num_days(), t("days overdue")),
-            ui::rgb(RED),
+            match (today - day).num_days() {
+                1 => t("1 day late").to_owned(),
+                days => format!("{days} {}", t("days late")),
+            },
+            c.danger.fg,
         ),
-        (false, _, Some(day)) if day == today => (t("today").to_owned(), ui::rgb(AMBER)),
+        (false, _, Some(day)) if day == today => (t("today").to_owned(), c.text_base),
         (_, _, Some(day)) => (super::date_picker::short_day(day), c.text_muted),
+    };
+    let mark = if done {
+        icon(&ui::CHECK, 14.0).color(c.success.fg)
+    } else {
+        icon(&ui::CALENDAR, 13.0).color(ink)
     };
     let mut foot = row()
         .w_full()
-        .min_h(20.0)
+        .h(32.0)
+        .px(8.0)
         .gap(8.0)
         .center_y()
-        .child(text(code).font(face(10.5, 600.0)).color(c.text_faint))
-        .child(bars)
-        .child(text(when).font(face(11.5, 400.0)).color(ink))
-        .child(el().grow(1.0));
-    if !super::estimate::summary(task).is_empty() {
+        .radius(10.0)
+        .fill(ui::sunk(k))
+        .child(mark)
+        .child(
+            text(when)
+                .font(face(12.0, 400.0))
+                .color(ink)
+                .truncate()
+                .grow(1.0)
+                .w(0.0),
+        );
+    let steps = steps(s, id);
+    if !steps.is_empty() {
+        let ready = steps.iter().filter(|step| step.status == "done").count();
         foot = foot.child(
-            text(super::estimate::summary(task))
-                .font(face(11.5, 400.0))
-                .color(c.text_muted),
+            text(format!("{ready} {} {}", t("of"), steps.len()))
+                .font(face(12.0, 400.0))
+                .color(c.text_faint),
         );
     }
-    if let Some(initial) = task.owner.trim().chars().next() {
+    if let Some(points) = super::estimate::points(&task.estimate) {
         foot = foot.child(
-            el().size(20.0, 20.0)
-                .center()
-                .radius(10.0)
-                .fill(c.text_base.alpha(0.1))
-                .role("img")
-                .label(task.owner.clone())
-                .child(
-                    text(initial.to_uppercase().to_string())
-                        .font(face(9.5, 700.0))
-                        .color(c.text_base),
-                ),
+            text(format!("{points} pt"))
+                .font(face(12.0, 400.0))
+                .color(c.text_faint),
+        );
+    } else if let Some(minutes) = super::estimate::duration(task) {
+        foot = foot.child(
+            text(super::estimate::format_minutes(minutes))
+                .font(face(12.0, 400.0))
+                .color(c.text_faint),
         );
     }
-    let mut body = col()
+    if !task.owner.trim().is_empty() {
+        foot = foot.child(ui::avatar(&task.owner, 20.0, k).label(task.owner.clone()));
+    }
+    let body = ui::bezel(k)
         .key(format!("card-{id}"))
         .w_full()
-        .px(11.0)
-        .py(10.0)
-        .gap(8.0)
-        .radius(12.0)
-        .fill(c.layer_02)
-        .border(1.0, c.border_muted)
-        .opacity(if held { 0.35 } else { fade })
+        .hover_group()
+        .hover_border(c.border_strong)
+        .opacity(if held { 0.35 } else { 1.0 })
         .role("button")
         .label(task.title.clone())
         .focusable(true)
         .press_on_return()
-        .hover_fill(c.hover)
         .on_press(move |s: &mut App| s.edit_task(id))
         .on_drag(move |s: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
             super::scrum_drag::drag_card(s, id, drag, tx)
         });
-    if mixed
-        && let Some(project) = s
-            .store
-            .projects
-            .iter()
-            .find(|project| Some(project.id) == task.project_id)
-    {
-        body = body.child(
-            row().child(
-                row()
-                    .h(20.0)
-                    .px(7.0)
-                    .gap(6.0)
-                    .center_y()
-                    .radius(6.0)
-                    .border(1.0, c.border_muted)
-                    .child(
-                        el().size(6.0, 6.0)
-                            .radius(2.0)
-                            .fill(ui::rgb(&project.color)),
-                    )
-                    .child(
-                        text(project.name.clone())
-                            .font(face(11.0, 500.0))
-                            .color(c.text_muted),
-                    ),
-            ),
+    let project = s
+        .store
+        .projects
+        .iter()
+        .find(|project| Some(project.id) == task.project_id);
+    let next = next_status(&task.status);
+    let picture = super::notes_images::cover(s, id).map(|(image, name)| {
+        el().w_full()
+            .h(96.0)
+            .clip_corners([10.0, 10.0, 4.0, 4.0])
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
+            .role("img")
+            .label(name)
+    });
+    let code = if task.requirement.trim().is_empty() {
+        format!("TSK-{id:03}")
+    } else {
+        task.requirement.clone()
+    };
+    let quiet = |words: String| text(words).font(face(12.0, 400.0)).color(c.text_faint);
+    let files = s
+        .store
+        .attachments
+        .iter()
+        .filter(|(owner, _)| *owner == id)
+        .count();
+    // What the task is at a glance: its priority by name, its code, its project, its files.
+    let about = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(ui::pill(
+            ui::priority_label(&task.priority),
+            if done {
+                None
+            } else {
+                ui::priority_tone(&task.priority)
+            },
+            k,
+        ))
+        .child(quiet(code).truncate())
+        .child(el().grow(1.0))
+        .children((files > 0).then(|| {
+            row()
+                .gap(4.0)
+                .center_y()
+                .role("img")
+                .label(format!("{files} {}", t("attachments")))
+                .child(icon(&ui::PAPERCLIP, 13.0).color(c.text_faint))
+                .child(quiet(files.to_string()))
+        }));
+    let list = (task.status == "in_progress")
+        .then(|| steps_list(&steps, k))
+        .flatten();
+    body.children(picture)
+        .child(
+            row()
+                .w_full()
+                .padding(8.0)
+                .gap(8.0)
+                .items_start()
+                .child(ui::task_tile(project, 20.0))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .w(0.0)
+                        .child(
+                            text(task.title.clone())
+                                .font(face(14.0, 500.0).lh(20.0))
+                                .color(if done { c.text_muted } else { c.text_base })
+                                .wrap()
+                                .w_full(),
+                        )
+                        .children(project.filter(|_| mixed).map(|project| {
+                            text(project.name.clone())
+                                .font(face(12.0, 400.0).lh(17.0))
+                                .color(c.text_faint)
+                                .truncate()
+                                .w_full()
+                        })),
+                )
+                .child(
+                    el().size(20.0, 20.0)
+                        .center()
+                        .radius(5.0)
+                        .hover_fill(c.hover)
+                        .role("button")
+                        .label(format!("{} {}", t("Move to"), name_of(next)))
+                        .focusable(true)
+                        .press_on_return()
+                        .group_opacity(0.5, 1.0)
+                        .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
+                        .on_press(move |s: &mut App| {
+                            if done {
+                                s.scrum.reopen = Some((id, next));
+                                return;
+                            }
+                            s.store.write(|connection| {
+                                vestra_core::set_task_status(connection, id, next.into())
+                            });
+                        }),
+                ),
+        )
+        .child(el().w_full().px(8.0).pb(8.0).child(about))
+        .children(list)
+        .child(foot)
+}
+
+fn steps(s: &App, id: i64) -> Vec<&Task> {
+    s.store
+        .tasks
+        .iter()
+        .filter(|task| task.parent_id == Some(id))
+        .collect()
+}
+
+/// The first subtasks of a card in progress, each with where it stands.
+fn steps_list(steps: &[&Task], k: &Kit) -> Option<El> {
+    if steps.is_empty() {
+        return None;
+    }
+    let c = &k.c;
+    let mut list = col()
+        .w_full()
+        .px(8.0)
+        .radius(10.0)
+        .border(1.0, c.border_muted);
+    for (place, step) in steps.iter().take(3).enumerate() {
+        let done = step.status == "done";
+        list = list.child(
+            row()
+                .w_full()
+                .h(28.0)
+                .gap(8.0)
+                .center_y()
+                .border_sides(
+                    [if place == 0 { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0],
+                    c.border_muted,
+                )
+                .child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(ui::status_tone(&step.status)),
+                )
+                .child(
+                    text(step.title.clone())
+                        .font(face(12.0, 500.0))
+                        .color(c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
+                )
+                .child(
+                    text(t(if done { "done" } else { "open" }))
+                        .font(face(12.0, 400.0))
+                        .color(c.text_faint),
+                ),
         );
     }
-    let next = next_status(&task.status);
-    body = body.child(
-        row()
-            .w_full()
-            .gap(6.0)
-            .child(
-                text(task.title.clone())
-                    .font(face(13.0, 600.0).lh(18.0))
-                    .color(c.text_base)
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(
-                el().size(20.0, 20.0)
-                    .center()
-                    .radius(5.0)
-                    .hover_fill(c.hover)
-                    .role("button")
-                    .label(format!("{} {}", t("Move to"), name_of(next)))
-                    .focusable(true)
-                    .press_on_return()
-                    .child(icon(&ui::GRIP, 14.0).color(c.text_faint))
-                    .on_press(move |s: &mut App| {
-                        if done {
-                            s.scrum.reopen = Some((id, next));
-                            return;
-                        }
-                        s.store.write(|connection| {
-                            vestra_core::set_task_status(connection, id, next.into())
-                        });
-                    }),
-            ),
-    );
-    body.child(foot)
+    Some(el().w_full().px(8.0).pb(8.0).child(list))
 }
 
 fn add_to(s: &mut App, index: usize) {
@@ -336,30 +355,42 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
     let list: Vec<&&Task> = items.iter().filter(|task| task.status == status).collect();
     let mut head = row()
         .w_full()
-        .px(2.0)
-        .pt(2.0)
-        .pb(4.0)
-        .gap(8.0)
+        .h(24.0)
+        .px(4.0)
+        .gap(6.0)
         .center_y()
-        .child(icon(glyph_of(status), 15.0).color(ink_of(status)))
+        .child(icon(ui::status_icon(status), 15.0).color(ui::status_tone(status)))
         .child(
             text(name_of(status))
-                .font(face(13.0, 700.0))
+                .font(face(14.0, 500.0))
                 .color(c.text_base),
-        )
+        );
+    // In progress shows its limit of three beside the count.
+    let limited = status == "in_progress";
+    let count = if limited {
+        format!("{}/3", list.len())
+    } else {
+        list.len().to_string()
+    };
+    let over = limited && list.len() > 3;
+    head = head
         .child(
-            text(list.len().to_string())
-                .font(face(13.0, 400.0))
+            ui::pill(count, over.then_some(c.danger.fg), k)
+                .h(20.0)
+                .label(if limited {
+                    format!("{} {} / 3", t("Limit"), list.len())
+                } else {
+                    list.len().to_string()
+                }),
+        )
+        .child(el().grow(1.0));
+    let sum = points(&list.iter().map(|task| **task).collect::<Vec<_>>());
+    if sum > 0.0 {
+        head = head.child(
+            text(format!("{sum} pt"))
+                .font(face(12.0, 400.0))
                 .color(c.text_faint),
         );
-    head = head.child(el().grow(1.0));
-    if status == "in_progress" {
-        let ink = if list.len() > 3 {
-            ui::rgb(RED)
-        } else {
-            c.text_muted
-        };
-        head = head.child(chip(format!("{} {} / 3", t("Limit"), list.len()), ink));
     }
     head = head.child(
         el().size(22.0, 22.0)
@@ -376,28 +407,31 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                 tx.focus(format!("add-{status}"), false)
             }),
     );
-    let (lane_fill, lane_edge) = match super::scrum_drag::verdict(s, index) {
-        super::scrum_drag::Verdict::Elsewhere => (c.layer_01, c.border_muted),
-        super::scrum_drag::Verdict::Accepts => (c.hover, c.border_strong),
-        super::scrum_drag::Verdict::Denies => (c.layer_01, ui::rgb(RED)),
+    let lane = if ui::theme().light {
+        ui::blend(c.page, c.text_base, 0.05)
+    } else {
+        ui::side()
     };
-    // Columns hug their cards and stop at the board's height, where the cards scroll.
+    let (lane_fill, lane_edge) = match super::scrum_drag::verdict(s, index) {
+        super::scrum_drag::Verdict::Elsewhere => (lane, Color::TRANSPARENT),
+        super::scrum_drag::Verdict::Accepts => (lane, c.border_strong),
+        super::scrum_drag::Verdict::Denies => (lane, c.danger.fg),
+    };
+    // Columns fill the board's height; the cards scroll inside them.
     let height = s.scrum.lanes.board[3];
-    let room = if height > 0.0 { height } else { f32::MAX };
     let body = col()
         .key(format!("column-{status}"))
-        .w(COLUMN)
-        .shrink_by(0.0)
-        .max_h(room)
-        .self_start()
-        .px(10.0)
-        .py(10.0)
+        .w(0.0)
+        .min_w(COLUMN)
+        .grow(1.0)
+        .padding(8.0)
         .gap(8.0)
-        .radius(15.0)
+        .radius(16.0)
         .fill(lane_fill)
         .border(1.0, lane_edge)
         .on_layout(move |s: &mut App, rect| s.scrum.lanes.columns[index] = rect)
         .child(head);
+    let body = if height > 0.0 { body.h(height) } else { body };
     let shown = if status == "done" && !s.scrum.all_done {
         list.len().min(3)
     } else {
@@ -423,7 +457,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
                 .label(more.clone())
                 .focusable(true)
                 .press_on_return()
-                .child(text(more).font(face(11.5, 400.0)).color(c.text_faint))
+                .child(text(more).font(face(12.0, 400.0)).color(c.text_faint))
                 .on_press(|s: &mut App| s.scrum.all_done = !s.scrum.all_done),
         );
     }
@@ -463,7 +497,7 @@ pub(super) fn board(s: &App, items: &[&Task], k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(14.0)
+        .gap(12.0)
         .scroll_x()
         .scroll_drag_auto_scroll(rune::DragAutoScroll::default().on_pointer_drag(true));
     for index in 0..ui::STATUSES.len() {
@@ -511,7 +545,7 @@ pub fn reopen_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         dialog = dialog.child(
             col().w_full().padding(16.0).child(
                 text(task.title.clone())
-                    .font(face(12.5, 650.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .wrap(),
             ),
@@ -615,18 +649,19 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
             .center_y()
             .radius(8.0)
             .border(1.0, c.border_muted)
+            .hover_fill(c.hover)
             .role("button")
             .focusable(true)
             .press_on_return();
         if on {
-            item = item.fill(c.hover).border(1.0, c.text_base.alpha(0.16));
+            item = item.surface(k).border(1.0, c.border_base);
         }
         item
     };
     let name = |label: String, on: bool| {
         text(label)
-            .font(face(12.5, 400.0))
-            .color(if on { c.text_base } else { c.text_faint })
+            .font(face(13.0, 400.0))
+            .color(if on { c.text_base } else { c.text_muted })
     };
     let open = |project: Option<Option<i64>>| {
         all.iter()
@@ -636,7 +671,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
     };
     let count = |n: usize| {
         text(format!("{n} {}", t("open")))
-            .font(face(11.0, 400.0))
+            .font(face(12.0, 400.0))
             .color(c.text_faint)
     };
     let on = s.scrum.project.is_none();
@@ -661,11 +696,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
             pill(on)
                 .key(format!("project-{id}"))
                 .label(project.name.clone())
-                .child(
-                    el().size(9.0, 9.0)
-                        .radius(3.0)
-                        .fill(ui::rgb(&project.color)),
-                )
+                .child(ui::project_tile(project, 18.0))
                 .child(name(project.name.clone(), on))
                 .child(count(open(Some(Some(id)))))
                 .on_press(move |s: &mut App| s.scrum.project = Some(Some(id))),
@@ -737,7 +768,6 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             task.id,
         )
     });
-    let (shown, _) = scrum_crumbs(s);
     let sprint_menu = super::menu::menu(
         s,
         k,
@@ -752,10 +782,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .press_on_return()
             .child(
                 text(sprint.map_or_else(|| t("No sprint yet").to_owned(), |x| x.name.clone()))
-                    .font(TextStyle {
-                        tracking: -0.39,
-                        ..face(13.0, 600.0)
-                    })
+                    .font(ui::display(17.0, 500.0))
                     .color(c.text_base),
             )
             .child(icon(&ui::CHEVRON_DOWN, 15.0).color(c.text_muted)),
@@ -776,31 +803,17 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             pick: |s, at| s.sprint = s.store.sprints.get(at).map(|sprint| sprint.id),
         },
     );
-    let mut pick = row()
-        .min_h(26.0)
-        .gap(8.0)
-        .center_y()
-        .child(sprint_menu)
-        .child(
-            row()
-                .h(19.0)
-                .px(7.0)
-                .gap(4.0)
-                .center()
-                .radius(9.5)
-                .fill(ui::rgb(BLUE).alpha(0.14))
-                .child(icon(&ui::PROJECTS, 11.0).color(ui::rgb(BLUE)))
-                .child(text(shown).font(face(10.5, 650.0)).color(ui::rgb(BLUE))),
-        );
+    let mut pick = row().min_h(26.0).gap(8.0).center_y().child(sprint_menu);
     if let Some(sprint) = sprint {
         let active = sprint.status == "active";
-        pick = pick.child(chip(
+        pick = pick.child(ui::pill(
             if active {
                 t("active").to_owned()
             } else {
                 sprint.status.clone()
             },
-            if active { ui::rgb(OK) } else { c.text_muted },
+            active.then_some(c.success.fg),
+            k,
         ));
         if let (Some(from), Some(to)) = (
             sprint.starts_at.and_then(day_of),
@@ -818,7 +831,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     super::date_picker::short_day(from),
                     super::date_picker::short_day(to)
                 ))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
             );
         }
@@ -833,8 +846,8 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         t("tasks")
     };
     let progress = col()
-        .w(190.0)
-        .gap(5.0)
+        .w(260.0)
+        .gap(8.0)
         .child(
             row()
                 .w_full()
@@ -854,31 +867,26 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(el().grow(1.0))
                 .child(
                     text(format!("{percent}%"))
-                        .font(face(12.0, 700.0))
-                        .color(c.text_base),
+                        .font(face(12.0, 500.0))
+                        .color(c.success.fg),
                 ),
         )
-        .child(
-            el().w_full().h(5.0).radius(2.5).fill(c.layer_02).child(
-                el().size(190.0 * percent as f32 / 100.0, 5.0)
-                    .radius(2.5)
-                    .fill(ui::rgb(OK)),
-            ),
-        );
+        .child(ui::bar(done.len(), in_sprint.len(), k));
     let head = row()
         .w_full()
-        .gap(8.0)
+        .gap(16.0)
+        .center_y()
         .child(
             col().gap(3.0).child(pick).child(
                 text(format!("Goal: {goal}"))
-                    .font(face(12.5, 400.0))
+                    .font(face(13.0, 400.0))
                     .color(c.text_muted),
             ),
         )
         .child(el().grow(1.0))
         .child(progress)
         .child(
-            button(&ui::PLUS, t("New sprint").into(), 28.0, k)
+            button(&ui::PLUS, t("New sprint").into(), false, k)
                 .key("new-sprint")
                 .on_press(|s: &mut App| s.scrum.form = true),
         );
@@ -900,11 +908,11 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 if on { c.text_base } else { Color::TRANSPARENT },
             )
             .child(icon(glyph, 14.0).color(ink))
-            .child(text(label).font(face(12.5, 600.0)).color(ink));
+            .child(text(label).font(face(13.0, 500.0)).color(ink));
         if let Some(count) = count {
             item = item.child(
                 text(count.to_string())
-                    .font(face(12.5, 600.0))
+                    .font(face(13.0, 500.0))
                     .color(c.text_faint),
             );
         }
@@ -926,7 +934,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .pb(5.0)
                 .center_y()
                 .child(
-                    button(&ui::USER, owner, 24.0, k)
+                    button(&ui::USER, owner, true, k)
                         .key("owner")
                         .child(icon(&ui::CHEVRON_DOWN, 13.0).color(c.text_muted))
                         .on_press(|s: &mut App| {
@@ -958,7 +966,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                             "Swimlane: {}",
                             if view.swimlane { "project" } else { t("off") }
                         ),
-                        24.0,
+                        true,
                         k,
                     )
                     .key("swimlane")
@@ -993,9 +1001,8 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .px(10.0)
                 .gap(8.0)
                 .center_y()
-                .radius(13.0)
-                .fill(c.layer_01)
-                .border(1.0, c.border_muted)
+                .radius(12.0)
+                .surface(k)
                 .child(
                     el().w(180.0)
                         .child(input(&view.name, t("Sprint name"), |s| &mut s.scrum.name)),
@@ -1006,54 +1013,23 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     |s| &mut s.scrum.goal,
                 )))
                 .child(
-                    row()
-                        .h(24.0)
-                        .px(8.0)
-                        .center()
-                        .radius(7.0)
-                        .role("button")
-                        .label(t("Cancel"))
-                        .focusable(true)
-                        .press_on_return()
-                        .child(
-                            text(t("Cancel"))
-                                .font(face(11.5, 650.0))
-                                .color(c.text_muted),
-                        )
+                    btn(None, t("Cancel"), Look::Ghost, true, k)
+                        .key("sprint-cancel")
                         .on_press(|s: &mut App| s.scrum.form = false),
                 )
                 .child(
-                    row()
-                        .h(24.0)
-                        .px(8.0)
-                        .center()
-                        .radius(7.0)
-                        .fill(ui::rgb("#e5e5e5"))
-                        .role("button")
-                        .label(t("Create sprint"))
-                        .focusable(true)
-                        .press_on_return()
-                        .child(
-                            text(t("Create sprint"))
-                                .font(face(11.5, 650.0))
-                                .color(ui::rgb("#171717")),
-                        )
+                    btn(None, t("Create sprint"), Look::Primary, true, k)
+                        .key("sprint-create")
                         .on_press_tx(create_sprint),
                 ),
         );
     }
     page = page.child(ribbon(s, &all, k)).child(tabs);
-    let list_card = || {
-        col()
-            .w_full()
-            .radius(14.0)
-            .fill(c.layer_01)
-            .border(1.0, c.border_muted)
-    };
+    let list_card = || ui::bezel(k).w_full();
     let empty = |words: &'static str| {
         el().px(14.0)
             .py(14.0)
-            .child(text(words).font(face(12.5, 400.0)).color(c.text_muted))
+            .child(text(words).font(face(13.0, 400.0)).color(c.text_muted))
     };
     page.child(match view.tab {
         1 => {
@@ -1063,57 +1039,55 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             }
             for task in &backlog {
                 let id = task.id;
-                let tone = match task.priority.as_str() {
-                    "urgent" => ui::rgb(RED),
-                    "high" => ui::rgb(AMBER),
-                    "medium" => ui::rgb(BLUE),
-                    _ => c.text_muted,
-                };
                 let mut line = row()
                     .key(format!("backlog-{id}"))
                     .w_full()
-                    .min_h(38.0)
+                    .min_h(44.0)
                     .px(12.0)
-                    .gap(10.0)
+                    .gap(12.0)
                     .center_y()
                     .hover_fill(c.hover)
                     .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
+                    .children(
+                        s.store
+                            .projects
+                            .iter()
+                            .find(|project| Some(project.id) == task.project_id)
+                            .map(|project| ui::project_tile(project, 20.0)),
+                    )
                     .child(
                         text(format!("TSK-{id:03}"))
-                            .font(face(10.5, 600.0))
+                            .font(face(12.0, 500.0))
                             .color(c.text_faint),
                     )
                     .child(
                         text(task.title.clone())
-                            .font(face(12.5, 400.0))
+                            .font(face(13.0, 400.0))
                             .color(c.text_base)
                             .truncate()
                             .grow(1.0)
                             .on_press(move |s: &mut App| s.edit_task(id)),
                     )
-                    .child(chip(task.priority.clone(), tone));
+                    .child(ui::pill(
+                        ui::priority_label(&task.priority),
+                        ui::priority_tone(&task.priority),
+                        k,
+                    ));
                 if let Some(sprint) = sprint {
                     let to = sprint.id;
                     line = line.child(
-                        row()
-                            .h(24.0)
-                            .px(8.0)
-                            .center()
-                            .radius(7.0)
-                            .border(1.0, c.text_base.alpha(0.16))
-                            .role("button")
-                            .focusable(true)
-                            .press_on_return()
-                            .child(
-                                text(format!("{} {}", t("To"), sprint.name))
-                                    .font(face(11.5, 650.0))
-                                    .color(c.text_base),
-                            )
-                            .on_press(move |s: &mut App| {
-                                s.store.write(|connection| {
-                                    vestra_core::set_task_sprint(connection, id, Some(to))
-                                });
-                            }),
+                        btn(
+                            None,
+                            &format!("{} {}", t("To"), sprint.name),
+                            Look::Outline,
+                            true,
+                            k,
+                        )
+                        .on_press(move |s: &mut App| {
+                            s.store.write(|connection| {
+                                vestra_core::set_task_sprint(connection, id, Some(to))
+                            });
+                        }),
                     );
                 }
                 list = list.child(line);
@@ -1122,7 +1096,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         2 => el().child(
             text(t("Create a sprint to attach files to it."))
-                .font(face(12.5, 400.0))
+                .font(face(13.0, 400.0))
                 .color(c.text_muted),
         ),
         3 => {
@@ -1158,22 +1132,22 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .press_on_return()
                         .child(
                             text(item.name.clone())
-                                .font(face(12.5, 700.0))
+                                .font(face(13.0, 500.0))
                                 .color(c.text_base),
                         )
                         .child(
                             text(item.goal.clone())
-                                .font(face(12.5, 400.0))
+                                .font(face(13.0, 400.0))
                                 .color(c.text_muted)
                                 .truncate()
                                 .grow(1.0),
                         )
                         .child(
                             text(format!("{finished} / {} {}", items.len(), t("tasks")))
-                                .font(face(12.5, 400.0))
+                                .font(face(13.0, 400.0))
                                 .color(c.text_muted),
                         )
-                        .child(chip(item.status.clone(), c.text_muted))
+                        .child(ui::pill(item.status.clone(), None, k))
                         .on_press(move |s: &mut App| {
                             s.sprint = Some(id);
                             s.scrum.tab = 0;

@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const DAILY: u8 = 0b1111111;
 pub(super) const WEEKDAYS: u8 = 0b0011111;
-pub(super) const DAYS: [&str; 7] = [
+pub(super) const WEEKEND: u8 = 0b1100000;
+pub const DAYS: [&str; 7] = [
     "Monday",
     "Tuesday",
     "Wednesday",
@@ -31,6 +32,10 @@ pub(super) enum Output {
     Priorities,
     Overdue,
     Due(String, Option<u32>),
+    /// What changed in one project during the last seven days.
+    Weekly,
+    /// Written by the bot's model.
+    Ask(super::routine::Ask),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,8 +74,24 @@ pub struct Job {
     period: Option<String>,
 }
 
-fn clock(minute: u32) -> String {
+pub(super) fn clock_text(minute: u32) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+pub(super) fn day_names(days: u8) -> String {
+    match days {
+        DAILY => t("Every day").to_owned(),
+        WEEKDAYS => t("Weekdays").to_owned(),
+        _ => {
+            let names: Vec<_> = DAYS
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| days & (1 << i) != 0)
+                .map(|(_, name)| t(name))
+                .collect();
+            t("Every {0}").replace("{0}", &names.join(", "))
+        }
+    }
 }
 
 impl Job {
@@ -133,6 +154,19 @@ impl Job {
         self.reference = if let [id] = tasks { Some(*id) } else { None };
     }
 
+    /// Makes this job report the weekly digest. It covers one project and all of its tasks;
+    /// false when the project is not known.
+    pub fn report_weekly(&mut self) -> bool {
+        if self.project.is_none() {
+            return false;
+        }
+        self.output = Output::Weekly;
+        (self.task, self.reference, self.priority) = (None, None, None);
+        self.task_name.clear();
+        self.filter.clear();
+        true
+    }
+
     pub fn immediate(&self) -> bool {
         matches!(self.trigger, Trigger::Now)
     }
@@ -163,6 +197,15 @@ impl Job {
         }
     }
 
+    /// Counts the first run from the approval, so a card left open never reports a missed time.
+    pub fn approve(&mut self, now: DateTime<Local>) {
+        let planned = self.start.clone();
+        self.plan_start(now, false);
+        if matches!(self.trigger, Trigger::Regular(..)) {
+            self.start = std::mem::take(&mut self.start).max(planned);
+        }
+    }
+
     fn next(&self, days: u8, minute: Option<u32>) -> String {
         let now = self.local(Local::now());
         let first = self
@@ -186,7 +229,7 @@ impl Job {
     }
 
     pub fn apply_instructions(&mut self, instructions: &str) {
-        if self.id != 0 || instructions.trim().is_empty() {
+        if self.id != 0 || instructions.trim().is_empty() || self.ask().is_some() {
             return;
         }
         let role = instructions.to_lowercase();
@@ -201,6 +244,9 @@ impl Job {
             "bahasa inggris",
             "pakai inggris",
         ]);
+        if self.output == Output::Weekly {
+            return;
+        }
         if has(&[
             "only urgent",
             "urgent tasks only",
@@ -242,6 +288,9 @@ impl Job {
     }
 
     pub fn summary(&self) -> String {
+        if let Some(ask) = self.ask() {
+            return format!("{}\n{}", ask.what, self.timing());
+        }
         let zone = match self.zone {
             Some(420) => "WIB".to_owned(),
             Some(480) => "WITA".to_owned(),
@@ -291,23 +340,12 @@ impl Job {
                 }
             }
             Trigger::Once(date, minute) => timing
-                .push(t("At {0}").replace("{0}", &format!("{date} {} {zone}", clock(*minute)))),
+                .push(t("At {0}").replace("{0}", &format!("{date} {} {zone}", clock_text(*minute)))),
             Trigger::Regular(days, minute) => {
-                let frequency = match *days {
-                    DAILY => t("Every day").to_owned(),
-                    WEEKDAYS => t("Weekdays").to_owned(),
-                    _ => t("Every {0}").replace(
-                        "{0}",
-                        t(DAYS
-                            .get(days.trailing_zeros() as usize)
-                            .copied()
-                            .unwrap_or("?")),
-                    ),
-                };
-                timing.push(frequency);
+                timing.push(day_names(*days));
                 timing.push(minute.map_or_else(
                     || t("When you first open Vestra").to_owned(),
-                    |m| format!("{} {zone}", clock(m)),
+                    |m| format!("{} {zone}", clock_text(m)),
                 ));
                 if self.enabled {
                     timing.push(t("Next check on {0}.").replace("{0}", &self.next(*days, *minute)));
@@ -319,7 +357,9 @@ impl Job {
             Trigger::Now => {}
         }
         if !self.monitoring() {
-            let target = if self.filter.is_empty() {
+            let target = if self.output == Output::Weekly {
+                self.project_name.clone()
+            } else if self.filter.is_empty() {
                 source
             } else {
                 format!("{source} ({})", self.filter)
@@ -335,9 +375,14 @@ impl Job {
                 Output::Overdue => {
                     t("I’ll check {0} and show overdue tasks in Vestra Bot.").to_owned()
                 }
+                Output::Weekly => t(
+                    "I’ll prepare a weekly digest of {0} in Vestra Bot: overdue tasks and what changed in the last seven days.",
+                )
+                .to_owned(),
+                Output::Ask(ask) => ask.what.clone(),
                 Output::Due(date, time) => {
                     let stamp = time
-                        .map_or_else(|| date.clone(), |m| format!("{date} {} {zone}", clock(m)));
+                        .map_or_else(|| date.clone(), |m| format!("{date} {} {zone}", clock_text(m)));
                     t("I’ll check {0} and show tasks due {1} in Vestra Bot.").replace("{1}", &stamp)
                 }
             };
@@ -483,7 +528,15 @@ impl Job {
         Ok(saved.id)
     }
 
-    fn period_due(&self, now: DateTime<Local>, opened: NaiveDate) -> Option<String> {
+    /// Whether this period was dealt with. A clock that ran ahead must not silence later days.
+    pub(super) fn settled(&self, period: &str, now: DateTime<Local>) -> bool {
+        let tomorrow = (self.local(now).date() + Duration::days(1)).to_string();
+        self.period.as_deref().is_some_and(|last| {
+            last >= period && !(matches!(self.trigger, Trigger::Regular(..)) && last > &*tomorrow)
+        })
+    }
+
+    pub(super) fn period_due(&self, now: DateTime<Local>, opened: NaiveDate) -> Option<String> {
         let local = self.local(now);
         let today = local.date();
         let minute = local.hour() * 60 + local.minute();
@@ -495,7 +548,8 @@ impl Job {
                 if at.is_none() && opened != now.date_naive() {
                     return None;
                 }
-                let length = if days.count_ones() == 1 { 8 } else { 1 };
+                let far = days.count_ones() < 5 || self.ask().is_some();
+                let length = if far { 8 } else { 1 };
                 for delta in 0..length {
                     let date = today - Duration::days(delta);
                     if date.to_string() < self.start {

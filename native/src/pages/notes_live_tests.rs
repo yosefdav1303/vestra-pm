@@ -1,0 +1,408 @@
+//! The page as it runs: keys and clicks through the window, with the note in a real workspace.
+
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use super::FIELD;
+use crate::pages::notes_text::{What, parts};
+use crate::{App, Page};
+
+const EVERYTHING: &str = "# Satu\n## Dua\n### Tiga\nBiasa **tebal**, *miring*, `kode` dan [[Lain]]\n- butir\n- [ ] buka\n- [x] tutup\n1. satu\n1. dua\n> 💡 ingat\n> kutipan\n```sql\nSELECT 1\n\nFROM t;\n```\n``` satu\n```rust fn x() {}\n---\n| a | b |\n|:--|---|\n| 1 | c \\| d |\n|2|\n![foto.png](vestra-file:3)\n[spec.pdf](vestra-file:4)\n[Lain](vestra-note:2)\n```sql SELECT 1\n```sql ```sql FROM t\n\n  - anak\n*\n\t\nakhir ";
+
+struct Window {
+    rt: Runtime<App>,
+    _root: tempfile::TempDir,
+    id: i64,
+}
+
+impl Window {
+    fn open(body: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        assert_eq!(app.store.error, None);
+        let mut made = |title: &str, body: &str| {
+            let (title, body) = (title.to_owned(), body.to_owned());
+            app.store
+                .write(|db| {
+                    vestra_core::create_note(
+                        db,
+                        title,
+                        String::new(),
+                        String::new(),
+                        body,
+                        None,
+                        None,
+                    )
+                })
+                .unwrap()
+                .id
+        };
+        let id = made("Catatan", body);
+        made("Lain", "");
+        app.page = Page::Notes;
+        crate::pages::open_note(&mut app, id);
+        let env = Env::new(true, 1.0);
+        let rt = Runtime::new(app, crate::view, (1440.0, 2400.0), env);
+        let mut window = Self {
+            rt,
+            _root: root,
+            id,
+        };
+        window.settle();
+        window
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..4 {
+            self.rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn body(&self) -> &str {
+        &self.rt.state.note_body.text
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        self.rt.pointer_move(x, y);
+        self.settle();
+        self.rt.pointer_down(x, y);
+        self.rt.pointer_up(x, y);
+        // The next click is a click of its own, not half a double one.
+        for _ in 0..40 {
+            self.rt.frame(1.0 / 60.0);
+        }
+    }
+
+    /// Clicks in the middle of the line that holds `byte`, `across` points in.
+    fn click_line(&mut self, byte: usize, across: f32) {
+        let line = self.rt.text_line(FIELD, byte).unwrap().rect;
+        self.click(line[0] + across, line[1] + line[3] / 2.0);
+    }
+
+    fn press(&mut self, key: Key, mods: Mods) {
+        self.rt.key(KeyEvent { key, mods });
+        self.settle();
+    }
+
+    fn keys(&mut self, keys: &[Key]) {
+        for key in keys {
+            self.press(key.clone(), Mods::default());
+        }
+    }
+
+    fn ctrl(&mut self, letter: char) {
+        let mods = Mods {
+            cmd: true,
+            ..Mods::default()
+        };
+        self.press(Key::Command(letter), mods);
+    }
+
+    fn type_in(&mut self, words: &str) {
+        for letter in words.chars() {
+            self.press(Key::Text(letter.to_string()), Mods::default());
+        }
+    }
+
+    fn saved(&mut self) -> String {
+        crate::pages::flush_note(&mut self.rt.state);
+        self.rt.state.store.note(self.id).unwrap().body.clone()
+    }
+}
+
+#[test]
+fn reading_and_walking_through_a_note_never_changes_it() {
+    let mut window = Window::open(EVERYTHING);
+    let spots: Vec<usize> = parts(EVERYTHING)
+        .iter()
+        .map(|part| part.range.start)
+        .collect();
+    for byte in spots {
+        window.click_line(byte, 200.0);
+        window.rt.state.nv.zoom = None;
+        if window.rt.state.note != Some(window.id) {
+            // That was the link to the other page.
+            let id = window.id;
+            crate::pages::open_note(&mut window.rt.state, id);
+            window.settle();
+        }
+        window.keys(&[
+            Key::Right,
+            Key::Down,
+            Key::Left,
+            Key::End,
+            Key::Home,
+            Key::Up,
+        ]);
+    }
+    assert_eq!(window.body(), EVERYTHING);
+    assert!(window.rt.state.note_dirty.is_none(), "nothing to save");
+    assert_eq!(window.saved(), EVERYTHING);
+}
+
+#[test]
+fn an_edit_leaves_every_other_byte_as_it_was() {
+    let mut window = Window::open(EVERYTHING);
+    window.click_line(EVERYTHING.find("butir").unwrap(), 600.0);
+    window.type_in("!");
+    let edited = EVERYTHING.replace("- butir", "- butir!");
+    assert_eq!(window.saved(), edited);
+    window.ctrl('z');
+    assert_eq!(window.saved(), EVERYTHING);
+}
+
+#[test]
+fn a_page_is_typed_from_top_to_bottom_without_the_mouse() {
+    let mut window = Window::open("");
+    window.click(400.0, 1200.0);
+    window.type_in("## Rapat");
+    window.keys(&[Key::Enter]);
+    window.type_in("Bawa *angka* ya");
+    window.keys(&[Key::Enter]);
+    window.type_in("[] beli kopi");
+    window.keys(&[Key::Enter]);
+    window.type_in("undang tim");
+    window.keys(&[Key::Enter, Key::Enter]);
+    window.type_in("---selesai");
+    assert_eq!(
+        window.saved(),
+        "## Rapat\nBawa *angka* ya\n- [ ] beli kopi\n- [ ] undang tim\n---\nselesai"
+    );
+}
+
+#[test]
+fn the_slash_menu_makes_blocks_and_keeps_the_words() {
+    let mut window = Window::open("satu");
+    window.click_line(0, 600.0);
+    window.type_in(" /callout");
+    window.keys(&[Key::Enter]);
+    assert_eq!(window.body(), "> 💡 satu ");
+    window.keys(&[Key::Enter]);
+    window.type_in("/tabel");
+    window.keys(&[Key::Enter]);
+    // The new table is typed in straight away.
+    window.type_in("Nama");
+    assert!(
+        window
+            .body()
+            .starts_with("> 💡 satu \n| Column 1Nama | Column 2 |\n| --- | --- |\n")
+    );
+}
+
+#[test]
+fn escape_leaves_a_slash_as_text() {
+    let mut window = Window::open("");
+    window.click(400.0, 1200.0);
+    window.type_in("/he");
+    assert!(window.rt.find("note-menu").is_some());
+    window.keys(&[Key::Escape]);
+    assert!(window.rt.find("note-menu").is_none());
+    window.type_in("ad");
+    assert!(window.rt.find("note-menu").is_none());
+    window.keys(&[Key::Enter]);
+    assert_eq!(window.body(), "/head\n");
+}
+
+#[test]
+fn a_box_is_ticked_in_place() {
+    let mut window = Window::open("a\n- [ ] b\n- [x] c");
+    window.rt.click("block-check-1");
+    window.settle();
+    window.rt.click("block-check-2");
+    window.settle();
+    assert_eq!(window.saved(), "a\n- [x] b\n- [ ] c");
+}
+
+#[test]
+fn typing_over_bold_words_leaves_no_stars() {
+    let mut window = Window::open("**satu** dua");
+    window.click_line(0, 600.0);
+    window.keys(&[Key::Home]);
+    for _ in 0..4 {
+        window.press(
+            Key::Right,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+    }
+    window.type_in("tiga");
+    assert_eq!(window.body(), "tiga dua");
+}
+
+#[test]
+fn a_cell_is_typed_in_and_the_text_goes_on_after() {
+    let mut window = Window::open("| a | b |\n| --- | --- |\n| c | d |\nbawah");
+    window.rt.click("cell-2-1");
+    window.settle();
+    window.type_in("!");
+    window.click_line(EVERYTHING.len().min(35), 600.0);
+    window.type_in("?");
+    assert_eq!(
+        window.saved(),
+        "| a | b |\n| --- | --- |\n| c | d! |\nbawah?"
+    );
+}
+
+#[test]
+fn a_page_link_opens_its_page_with_one_click() {
+    let mut window = Window::open("[Lain](vestra-note:2)\nlihat [[Lain]]");
+    window.click_line(0, 10.0);
+    assert_ne!(window.rt.state.note, Some(window.id));
+}
+
+#[test]
+fn find_goes_from_match_to_match_and_replaces_them_all() {
+    let mut window = Window::open("- satu dua\n## dua\nsatu");
+    window.click_line(0, 600.0);
+    window.ctrl('f');
+    window.type_in("dua");
+    window.keys(&[Key::Enter]);
+    assert_eq!(window.rt.state.note_body.range(), (14, 17));
+    window.rt.click("note-replacement");
+    window.settle();
+    window.type_in("2");
+    window.rt.click("note-replace-all");
+    window.settle();
+    assert_eq!(window.saved(), "- satu 2\n## 2\nsatu");
+}
+
+#[test]
+fn a_block_is_dragged_by_its_grip() {
+    let mut window = Window::open("- a\n- b\n- c\n- d");
+    let from = window.rt.text_line(FIELD, 4).unwrap().rect;
+    let to = window.rt.text_line(FIELD, 12).unwrap().rect;
+    window.rt.pointer_move(from[0] + 100.0, from[1] + 12.0);
+    window.settle();
+    let grip = window
+        .rt
+        .find("block-grip")
+        .expect("the grip shows beside the line");
+    window.rt.pointer_move(grip.0, grip.1);
+    window.rt.pointer_down(grip.0, grip.1);
+    for step in 1..=8 {
+        let y = grip.1 + (to[1] - from[1]) * step as f32 / 8.0;
+        window.rt.pointer_move(grip.0, y);
+        window.settle();
+    }
+    window.rt.pointer_up(grip.0, grip.1 + to[1] - from[1]);
+    window.settle();
+    assert_eq!(window.saved(), "- a\n- c\n- d\n- b");
+}
+
+#[test]
+fn everything_an_object_holds_stays_when_words_are_typed_beside_it() {
+    let mut window = Window::open("a\n---\nb");
+    window.click_line(2, 200.0);
+    let all = parts(window.body());
+    assert_eq!(all[1].what, What::Divider);
+    window.type_in("x");
+    assert_eq!(window.body(), "a\n---\nx\nb");
+}
+
+#[test]
+fn a_long_page_is_drawn_where_it_is_looked_at() {
+    let body: Vec<String> = (0..400)
+        .map(|at| match at % 8 {
+            0 => format!("## Bagian {at}"),
+            1 => format!("- [ ] tugas {at}"),
+            2 => format!("> 💡 ingat {at}"),
+            3 => "---".to_owned(),
+            _ => format!("- butir {at}"),
+        })
+        .collect();
+    let body = body.join("\n");
+    let starts: Vec<usize> = parts(&body).iter().map(|part| part.range.start).collect();
+    let mut window = Window::open(&body);
+    let line = |window: &Window, at: usize| window.rt.text_line(FIELD, starts[at]).unwrap().rect;
+    assert!(window.rt.find("block-check-1").is_some());
+    assert!(
+        window.rt.find("block-check-201").is_none(),
+        "far away, so not drawn"
+    );
+
+    window.rt.wheel(400.0, 1200.0, -5000.0);
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    let shown: Vec<usize> = (0..starts.len())
+        .filter(|at| at % 8 == 1 && (0.0..2400.0).contains(&line(&window, *at)[1]))
+        .collect();
+    assert!(shown.len() > 5 && shown[0] > 1, "{shown:?}");
+    for at in &shown {
+        let tick = window
+            .rt
+            .find(&format!("block-check-{at}"))
+            .expect("its box shows");
+        let line = line(&window, *at);
+        assert!(
+            (tick.1 - line[1] - line[3] / 2.0).abs() < 2.0,
+            "beside its words"
+        );
+    }
+
+    // A heading in the contents brings its own part of the page in.
+    window.rt.click("toc-392");
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    assert!((0.0..2400.0).contains(&line(&window, 392)[1]));
+    assert!(window.rt.find("block-check-393").is_some());
+    window.type_in("!");
+    assert!(window.body().contains("## Bagian 392!\n"));
+}
+
+#[test]
+fn an_input_method_composes_and_commits_in_place() {
+    let mut window = Window::open("- satu\n## dua");
+    window.click_line(8, 600.0);
+    for step in ["n", "ni", "に"] {
+        let end = step.len();
+        window.rt.ime(rune::Ime::Preedit(
+            step.to_owned(),
+            Some((end, end)),
+            Vec::new(),
+        ));
+        window.settle();
+        assert_eq!(window.body(), "- satu\n## dua", "not part of the note yet");
+    }
+    window.rt.ime(rune::Ime::Commit("日".to_owned()));
+    window.settle();
+    window.keys(&[Key::Enter]);
+    window.rt.ime(rune::Ime::Commit("[] ".to_owned()));
+    window.settle();
+    window.rt.ime(rune::Ime::Commit("本".to_owned()));
+    window.settle();
+    assert_eq!(window.saved(), "- satu\n## dua日\n- [ ] 本");
+}
+
+#[test]
+fn many_lines_are_pasted_cut_and_put_back() {
+    let mut window = Window::open("atas\nbawah");
+    window.click_line(0, 600.0);
+    window.rt.paste("\r\n## Judul\r\n- a\r\n- b");
+    window.settle();
+    assert_eq!(window.body(), "atas\n## Judul\n- a\n- b\nbawah");
+    window.ctrl('z');
+    assert_eq!(window.body(), "atas\nbawah");
+    window.ctrl('a');
+    window.keys(&[Key::Backspace]);
+    assert_eq!(window.saved(), "");
+    window.ctrl('z');
+    assert_eq!(window.saved(), "atas\nbawah");
+}
+
+#[test]
+fn a_source_opens_the_page_at_its_line() {
+    let body: Vec<String> = (1..=300).map(|at| format!("baris {at}")).collect();
+    let mut window = Window::open(&body.join("\n"));
+    window.rt.update(|s, _| super::go_to_line(s, 250));
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    let at = window.body().find("baris 250").unwrap();
+    let line = window.rt.text_line(FIELD, at).unwrap().rect;
+    assert!((0.0..2400.0).contains(&line[1]), "{line:?}");
+    window.type_in("!");
+    assert!(window.body().contains("baris 250!\n"));
+}

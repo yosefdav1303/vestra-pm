@@ -1,14 +1,15 @@
 //! Task editor and discussion.
 
 use chrono::{Local, TimeZone};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, DateValue, Kit, SelectOption, TextArea, TextInput};
+use rune::{El, Icon, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, spacer, text};
+use rune_kit::{DateValue, Kit, SelectOption, TextArea, TextInput};
 use vestra_core::{Task, TaskComment};
 
 use super::date_picker::{self, Style, naive_date};
+use super::parts::{Look, btn, tool};
 use super::project_options;
 use crate::i18n::t;
-use crate::ui;
+use crate::ui::{self, Finish};
 use crate::{App, select};
 
 const STATUSES: [&str; 5] = ["backlog", "todo", "in_progress", "review", "done"];
@@ -39,6 +40,8 @@ pub struct Edits {
     pub comments: Vec<TaskComment>,
     description_images: Vec<DraftImage>,
     comment_images: Vec<DraftImage>,
+    /// The attached picture being looked at large.
+    pub(super) zoom: Option<super::notes_images::Zoom>,
 }
 
 struct DraftImage {
@@ -95,7 +98,11 @@ fn drafts(images: &[DraftImage], comment: bool, k: &Kit) -> Option<El> {
     Some(strip)
 }
 
-fn picture(s: &App, id: i64) -> Option<El> {
+/// Widest and tallest an attached picture is drawn in the task.
+const PICTURE: (f32, f32) = (568.0, 460.0);
+
+/// An attached picture across the column it sits in, in its own shape; a press shows it whole.
+fn picture(s: &App, id: i64, wide: f32) -> Option<El> {
     let task = s.detail.as_ref()?.id;
     if !s.store.attachments.contains(&(task, id)) {
         return None;
@@ -104,20 +111,66 @@ fn picture(s: &App, id: i64) -> Option<El> {
         .store
         .files
         .iter()
-        .find(|f| f.id == id && f.mime_type == "image/png")?;
+        .find(|f| f.id == id && super::notes_images::is_picture(&f.name))?;
     let path = asset.disk_path(s.store.root.as_ref()?).ok()?;
-    let preview = super::notes_images::cache().file_scaled(path, 360., 1.);
-    let relative = asset.relative_path.clone();
+    let shape = super::notes_images::shape(&path);
+    let tall = (wide * shape).min(PICTURE.1);
+    // Scaling limits the longest side, so a tall picture needs more to keep its width sharp.
+    let preview = super::notes_images::cache().file_scaled(path, wide * shape.clamp(1.0, 2.0), 2.0);
     Some(
         el().w_full()
-            .h(116.)
+            .h(tall)
+            .clip_rounded(10.0)
             .pixels_fit(preview.pixels(), rune::SurfaceFit::Fit)
+            .key(format!("detail-picture-{id}"))
             .role("button")
             .label(asset.name.clone())
             .focusable(true)
             .press_on_return()
-            .on_press(move |s: &mut App| super::files::open_file(s, &relative, false)),
+            .on_press(move |s: &mut App| {
+                s.edits.zoom = Some(super::notes_images::Zoom::open(s, id));
+            }),
     )
+}
+
+/// The picture of the task shown large, with a way to open its file.
+fn zoomed(s: &App, open: &super::notes_images::Zoom, room: f32, k: &Kit, layer: &mut Vec<El>) {
+    let Some(file) = s.store.files.iter().find(|file| file.id == open.id) else {
+        return;
+    };
+    let relative = file.relative_path.clone();
+    let tall = open
+        .full()
+        .and_then(rune::Image::intrinsic_size)
+        .map_or(320.0, |[w, h]| 860.0 * h / w.max(1.0))
+        .min((room - 220.0).max(160.0));
+    let body = open.full().map_or_else(
+        || ui::muted(file.name.clone(), k),
+        |image| {
+            el().key("task-picture-full")
+                .w_full()
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                .h(tall)
+        },
+    );
+    rune_kit::Dialog::new("task-picture", file.name.clone())
+        .open(true)
+        .width(900.0)
+        .fit()
+        .on_close(|s: &mut App| s.edits.zoom = None)
+        .child(body)
+        .footer(
+            btn(
+                Some(&ui::ARROW_UP_RIGHT),
+                t("Open file"),
+                Look::Outline,
+                true,
+                k,
+            )
+            .key("task-picture-open")
+            .on_press(move |s: &mut App| super::files::open_file(s, &relative, false)),
+        )
+        .build(k, layer);
 }
 
 fn description_pictures(s: &App, task: i64) -> Vec<El> {
@@ -133,7 +186,7 @@ fn description_pictures(s: &App, task: i64) -> Vec<El> {
         .attachments
         .iter()
         .filter(|(owner, id)| *owner == task && !in_comments.contains(id))
-        .filter_map(|&(_, id)| picture(s, id))
+        .filter_map(|&(_, id)| picture(s, id, PICTURE.0))
         .collect()
 }
 
@@ -151,9 +204,8 @@ fn comment_body(s: &App, body: &str, k: &Kit) -> El {
     let mut content = col().w_full().gap(4.);
     for line in body.split('\n') {
         content = content.child(match super::notes_images::reference(line) {
-            Some((name, id)) => {
-                picture(s, id).unwrap_or_else(|| plain(&format!("{} · {name}", t("File missing"))))
-            }
+            Some((name, id)) => picture(s, id, 296.0)
+                .unwrap_or_else(|| plain(&format!("{} · {name}", t("File missing")))),
             None => plain(line),
         });
     }
@@ -385,32 +437,93 @@ fn post(s: &mut App, tx: &mut Tx) {
     }
 }
 
-fn field(name: &str, control: El, k: &Kit) -> El {
+/// One property: its glyph and name, then the control that changes it.
+fn property(glyph: &'static Icon, name: &str, control: El, k: &Kit) -> El {
+    row()
+        .w_full()
+        .min_h(32.0)
+        .gap(8.0)
+        .center_y()
+        .child(icon(glyph, 14.0).color(k.c.text_muted))
+        .child(
+            text(name.to_owned())
+                .font(rune::TextStyle::new(13.0, 400.0))
+                .color(k.c.text_muted)
+                .w(84.0),
+        )
+        .child(
+            row()
+                .grow(1.0)
+                .w(0.0)
+                .center_y()
+                .child(control.shrink().min_w(0.0)),
+        )
+}
+
+/// A property's own colour in front of its choice.
+fn marked(mark: El, control: El) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .child(mark)
+        .child(control.shrink().min_w(0.0))
+}
+
+/// A section of the task: its small heading over what it holds.
+fn part(name: &str, control: El, k: &Kit) -> El {
     col()
-        .grow(1.0)
-        .w(0.0)
-        .min_w(0.0)
-        .gap(6.0)
-        .child(ui::label(name, k))
+        .w_full()
+        .gap(8.0)
+        .child(ui::eyebrow(name, k))
         .child(control)
 }
 
-fn pair(left: El, right: El) -> El {
-    row().w_full().gap(12.0).child(left).child(right)
-}
-
-fn chip(words: String, k: &Kit) -> El {
-    row()
-        .h(20.0)
-        .px(8.0)
-        .center_y()
-        .radius(10.0)
-        .fill(k.c.hover)
-        .child(
-            text(words)
-                .font(rune::TextStyle::new(9.5, 700.0))
-                .color(k.c.text_muted),
-        )
+/// The tasks that wait for this one to finish.
+fn waiting(s: &App, id: i64, k: &Kit) -> Option<El> {
+    let mut list = col().w_full().gap(6.0);
+    let mut any = false;
+    for task in s.store.tasks.iter().filter(|task| {
+        ui::is_open(task)
+            && task
+                .depends_on
+                .split(|at: char| !at.is_ascii_digit())
+                .any(|part| part.parse() == Ok(id))
+    }) {
+        any = true;
+        list = list.child(
+            row()
+                .w_full()
+                .h(38.0)
+                .px(12.0)
+                .gap(8.0)
+                .center_y()
+                .radius(9.0)
+                .fill(ui::sunk(k))
+                .border(1.0, k.c.border_muted)
+                .child(
+                    icon(ui::status_icon(&task.status), 14.0).color(ui::status_tone(&task.status)),
+                )
+                .child(
+                    text(format!("TSK-{:03}", task.id))
+                        .font(rune::TextStyle::new(12.0, 400.0))
+                        .color(k.c.text_faint),
+                )
+                .child(
+                    text(task.title.clone())
+                        .font(rune::TextStyle::new(13.0, 500.0))
+                        .color(k.c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
+                )
+                .child(
+                    text(task.owner.clone())
+                        .font(rune::TextStyle::new(12.0, 400.0))
+                        .color(k.c.text_muted),
+                ),
+        );
+    }
+    any.then(|| part(t("Waiting on this"), list, k))
 }
 
 fn subtasks(s: &App, task: &Task, k: &Kit) -> El {
@@ -421,32 +534,18 @@ fn subtasks(s: &App, task: &Task, k: &Kit) -> El {
         .filter(|item| item.parent_id == Some(task.id) && item.status != "cancelled")
         .collect();
     let done = children.iter().filter(|item| item.status == "done").count();
-    let mut list = col().w_full().gap(4.0);
+    let mut list = col().w_full().gap(2.0);
     for item in &children {
         let (id, finished) = (item.id, item.status == "done");
         list = list.child(
             row()
                 .w_full()
+                .h(28.0)
                 .gap(8.0)
                 .center_y()
                 .child(
-                    el().key(format!("subtask-{id}"))
-                        .size(14.0, 14.0)
-                        .radius(7.0)
-                        .border(
-                            1.0,
-                            if finished {
-                                ui::rgb("#34d399")
-                            } else {
-                                k.c.text_faint
-                            },
-                        )
-                        .fill(if finished {
-                            ui::rgb("#34d399")
-                        } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .role("checkbox")
+                    ui::tick(finished, k)
+                        .key(format!("subtask-{id}"))
                         .label(item.title.clone())
                         .on_press(move |s: &mut App| {
                             let next = if finished { "todo" } else { "done" }.to_owned();
@@ -457,7 +556,7 @@ fn subtasks(s: &App, task: &Task, k: &Kit) -> El {
                 )
                 .child(
                     text(item.title.clone())
-                        .font(k.ty.ui)
+                        .font(rune::TextStyle::new(13.0, 400.0))
                         .color(if finished {
                             k.c.text_faint
                         } else {
@@ -469,9 +568,6 @@ fn subtasks(s: &App, task: &Task, k: &Kit) -> El {
                 ),
         );
     }
-    if children.is_empty() {
-        list = list.child(ui::muted(t("No subtasks yet"), k));
-    }
     col()
         .w_full()
         .gap(8.0)
@@ -480,8 +576,18 @@ fn subtasks(s: &App, task: &Task, k: &Kit) -> El {
                 .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(ui::label(t("Subtasks"), k))
-                .child(ui::muted(format!("{done}/{}", children.len()), k)),
+                .child(ui::eyebrow(t("Subtasks"), k))
+                .children((!children.is_empty()).then(|| {
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(row().w(120.0).child(ui::bar(done, children.len(), k)))
+                        .child(
+                            text(format!("{done}/{}", children.len()))
+                                .font(rune::TextStyle::new(12.0, 500.0))
+                                .color(k.c.text_muted),
+                        )
+                })),
         )
         .child(list)
         .child(
@@ -501,17 +607,15 @@ fn subtasks(s: &App, task: &Task, k: &Kit) -> El {
                         .min_w(0.0),
                 )
                 .child(
-                    Button::new(t("Add"))
-                        .variant(ButtonVariant::Outline)
-                        .on_press_tx(add_subtask)
-                        .build(k)
-                        .key("detail-subtask-add"),
+                    btn(None, t("Add"), Look::Outline, false, k)
+                        .key("detail-subtask-add")
+                        .on_press_tx(add_subtask),
                 ),
         )
 }
 
 fn moves(s: &App, task: &Task, k: &Kit) -> El {
-    let mut chips = row().w_full().gap(6.0).wrap();
+    let mut chips = row().w_full().gap(8.0);
     for status in STATUSES {
         let active = s.edits.status == status;
         let allowed = active
@@ -519,46 +623,50 @@ fn moves(s: &App, task: &Task, k: &Kit) -> El {
             || vestra_core::transition_allowed(&task.status, status);
         let mut button = row()
             .key(format!("detail-move-{status}"))
-            .h(28.0)
-            .px(10.0)
-            .center_y()
-            .radius(7.0)
+            .grow(1.0)
+            .w(0.0)
+            .h(32.0)
+            .gap(6.0)
+            .center()
+            .radius(8.0)
             .border(
                 1.0,
                 if active {
-                    k.c.text_muted
+                    k.c.text_base
                 } else {
                     k.c.border_muted
                 },
             )
             .role("button")
             .label(ui::status_label(status))
+            .child(icon(ui::status_icon(status), 14.0).color(ui::status_tone(status)))
             .child(
                 text(ui::status_label(status))
-                    .font(rune::TextStyle::new(12.0, 600.0))
+                    .font(rune::TextStyle::new(12.0, 500.0))
                     .color(if active {
                         k.c.text_base
-                    } else if allowed {
-                        k.c.text_muted
                     } else {
-                        k.c.text_faint
-                    }),
+                        k.c.text_muted
+                    })
+                    .truncate(),
             );
         if active {
-            button = button.fill(k.c.hover);
+            button = button.fill(ui::sunk(k));
         } else if allowed {
             button = button
                 .focusable(true)
                 .press_on_return()
                 .hover_fill(k.c.hover)
                 .on_press(move |s: &mut App| s.edits.status = status.to_owned());
+        } else {
+            button = button.opacity(0.45);
         }
         chips = chips.child(button);
     }
     chips
 }
 
-fn comments(s: &App, k: &Kit, height: f32) -> El {
+fn comments(s: &App, k: &Kit) -> El {
     let mut list = col()
         .key("detail-comments")
         .w_full()
@@ -591,23 +699,21 @@ fn comments(s: &App, k: &Kit, height: f32) -> El {
                 .w_full()
                 .padding(10.0)
                 .gap(4.0)
-                .radius(8.0)
+                .radius(9.0)
                 .border(1.0, k.c.border_muted)
-                .fill(if activity { k.c.hover } else { k.c.layer_01 })
+                .fill(ui::sunk(k))
                 .child(comment_body(s, &comment.body, k))
                 .child(ui::muted(when, k)),
         );
     }
     col()
         .w_full()
-        .h(height)
-        .padding(16.0)
-        .gap(12.0)
+        .gap(10.0)
         .child(
             row()
                 .gap(8.0)
                 .center_y()
-                .child(ui::label(t("Comments"), k))
+                .child(ui::eyebrow(t("Comments"), k))
                 .child(ui::muted(s.edits.comments.len().to_string(), k)),
         )
         .child(list)
@@ -632,12 +738,10 @@ fn comments(s: &App, k: &Kit, height: f32) -> El {
                 .w_full(),
         )
         .child(
-            row().w_full().child(el().grow(1.0)).child(
-                Button::new(t("Post"))
-                    .variant(ButtonVariant::Submit)
-                    .on_press_tx(post)
-                    .build(k)
-                    .key("detail-post"),
+            row().w_full().child(spacer()).child(
+                btn(None, t("Post"), Look::Primary, true, k)
+                    .key("detail-post")
+                    .on_press_tx(post),
             ),
         )
 }
@@ -655,6 +759,27 @@ fn input(
         .on_edit(on)
         .build(k)
         .key(key)
+}
+
+/// A property typed in place: bare until it holds the caret.
+fn value(
+    edit: &TextEdit,
+    key: &'static str,
+    hint: &str,
+    on: fn(&mut App) -> &mut TextEdit,
+    k: &Kit,
+) -> El {
+    TextInput::new(edit)
+        .plain()
+        .text_style(rune::TextStyle::new(12.0, 500.0))
+        .width(None)
+        .placeholder(hint)
+        .on_edit(on)
+        .build(k)
+        .key(key)
+        .w_full()
+        .radius(7.0)
+        .hover_fill(k.c.hover)
 }
 
 pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
@@ -682,17 +807,65 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .iter()
         .map(|(value, name)| SelectOption::new(*value, t(name)))
         .collect();
-    let mut chips = row().gap(6.0).child(chip(format!("TASK-{id}"), k));
+    let mark = |words: String| {
+        row()
+            .h(22.0)
+            .px(8.0)
+            .gap(6.0)
+            .center_y()
+            .radius(6.0)
+            .border(1.0, k.c.border_muted)
+            .child(el().size(4.0, 4.0).radius(1.0).fill(k.c.text_base))
+            .child(
+                text(words)
+                    .font(rune::TextStyle::new(12.0, 500.0))
+                    .color(k.c.text_base),
+            )
+    };
+    let mut chips = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(mark(format!("TSK-{id:03}")));
     if !task.requirement.is_empty() {
-        chips = chips.child(chip(task.requirement.clone(), k));
+        chips = chips.child(mark(task.requirement.clone()));
     }
-    let mut fields = col().w_full().gap(14.0).child(chips).child(
+    let late = task
+        .due_date
+        .and_then(ui::day_of)
+        .map_or(0, |day| (ui::today() - day).num_days());
+    if late > 0 && ui::is_open(task) {
+        chips = chips.child(ui::pill(
+            if late == 1 {
+                t("1 day late").to_owned()
+            } else {
+                format!("{late} {}", t("days late"))
+            },
+            Some(ui::rgb("#f2716b")),
+            k,
+        ));
+    }
+    chips = chips.child(spacer());
+    if ui::is_open(task) {
+        chips = chips.child(
+            btn(Some(&ui::TIMER), t("Start focus"), Look::Outline, true, k)
+                .key("detail-focus")
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    close(s);
+                    super::notch::start_focus(s, Some(id), tx);
+                    s.page = crate::Page::Focus;
+                }),
+        );
+    }
+    let mut fields = col().w_full().gap(16.0).child(chips).child(
         TextInput::new(&s.detail_title)
-            .large()
+            .plain()
+            .text_style(ui::display(21.0, 500.0))
             .width(None)
             .on_edit(|s: &mut App| &mut s.detail_title)
             .build(k)
-            .key("detail-title"),
+            .key("detail-title")
+            .ml(-8.0),
     );
     if s.detail_title.text.trim().is_empty() {
         fields = fields.child(ui::muted(
@@ -707,11 +880,12 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         ));
     }
     let fields = fields
+        .child(part(t("Move to"), moves(s, task, k), k))
         .child(
             col()
                 .w_full()
-                .gap(6.0)
-                .child(ui::label(t("Description"), k))
+                .gap(8.0)
+                .child(ui::eyebrow(t("Description"), k))
                 .child(
                     TextArea::new(&s.detail_description)
                         .rows(3)
@@ -728,91 +902,132 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                 .children(description_pictures(s, id)),
         )
         .children(super::checklist::source(s, id, k))
-        .child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(ui::label(t("Move to"), k))
-                .child(moves(s, task, k)),
-        )
-        .child(pair(
-            field(
-                t("Priority"),
-                row()
-                    .gap(8.0)
-                    .center_y()
-                    .child(super::scrum::priority_bars(&detail.priority, k))
-                    .child(
-                        select(
-                            s,
-                            "detail-priority",
-                            priorities,
-                            Some(&detail.priority),
-                            |s, value| {
-                                if let Some(detail) = &mut s.detail {
-                                    detail.priority = value.to_owned();
-                                }
-                            },
-                        )
-                        .build(k, &mut menus),
-                    ),
-                k,
-            ),
-            field(
-                t("Repeat"),
+        .child(subtasks(s, task, k))
+        .children(waiting(s, id, k))
+        .child(super::notch_tray::attachments(s, id, k));
+    let extra = |name: &str, control: El| {
+        col()
+            .grow(1.0)
+            .w(0.0)
+            .gap(8.0)
+            .child(ui::eyebrow(name, k))
+            .child(control)
+    };
+    let fields = fields.child(
+        row()
+            .w_full()
+            .gap(12.0)
+            .child(extra(
+                t("Requirement"),
+                input(
+                    &s.edits.requirement,
+                    "detail-requirement",
+                    "REQ-014",
+                    |s| &mut s.edits.requirement,
+                    k,
+                ),
+            ))
+            .child(extra(
+                t("Custom fields"),
+                TextArea::new(&s.edits.custom)
+                    .rows(2)
+                    .placeholder(t("One per line: client: Acme"))
+                    .on_edit(|s: &mut App| &mut s.edits.custom)
+                    .build(k)
+                    .key("detail-custom")
+                    .w_full(),
+            )),
+    );
+    let date = |key: &'static str,
+                label: &'static str,
+                state: &rune_kit::DateFieldState,
+                access: fn(&mut App) -> &mut rune_kit::DateFieldState,
+                menus: &mut Vec<El>| {
+        date_picker::field(state, key, label, Style::Plain, access, k, menus)
+    };
+    let mut properties = col()
+        .w_full()
+        .gap(2.0)
+        .child(el().pb(6.0).child(ui::eyebrow(t("Properties"), k)))
+        .child(property(
+            &ui::FLAG,
+            t("Priority"),
+            marked(
+                el().size(8.0, 8.0)
+                    .radius(4.0)
+                    .fill(ui::priority_tone(&detail.priority).unwrap_or(k.c.text_faint)),
                 select(
                     s,
-                    "detail-repeat",
-                    repeats,
-                    Some(&s.edits.recurrence),
-                    |s, value| s.edits.recurrence = value.to_owned(),
+                    "detail-priority",
+                    priorities,
+                    Some(&detail.priority),
+                    |s, value| {
+                        if let Some(detail) = &mut s.detail {
+                            detail.priority = value.to_owned();
+                        }
+                    },
                 )
                 .build(k, &mut menus),
-                k,
             ),
+            k,
         ))
-        .child(pair(
-            field(
-                t("Start date"),
-                date_picker::field(
-                    &s.edits.start,
-                    "detail-start",
-                    t("Start date"),
-                    Style::Optional,
-                    |s| &mut s.edits.start,
-                    k,
-                    &mut menus,
-                ),
+        .child(property(
+            &ui::USER,
+            t("Owner"),
+            value(
+                &s.edits.owner,
+                "detail-owner",
+                t("not set"),
+                |s| &mut s.edits.owner,
                 k,
             ),
-            field(
-                t("Due date"),
-                date_picker::field(
-                    &s.edits.due,
+            k,
+        ))
+        .child(property(
+            &ui::CALENDAR,
+            t("Start date"),
+            date(
+                "detail-start",
+                t("Start date"),
+                &s.edits.start,
+                |s| &mut s.edits.start,
+                &mut menus,
+            ),
+            k,
+        ))
+        .child(property(
+            &ui::CALENDAR_CHECK,
+            t("Due date"),
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(el().child(date(
                     "detail-due",
                     t("Due date"),
-                    Style::Optional,
+                    &s.edits.due,
                     |s| &mut s.edits.due,
-                    k,
                     &mut menus,
-                ),
-                k,
-            ),
-        ))
-        .child(pair(
-            field(
-                t("Owner"),
-                input(
-                    &s.edits.owner,
-                    "detail-owner",
-                    t("not set"),
-                    |s| &mut s.edits.owner,
+                )))
+                .child(el().w(64.0).child(value(
+                    &s.edits.due_time,
+                    "detail-due-time",
+                    "HH:MM",
+                    |s| &mut s.edits.due_time,
                     k,
+                ))),
+            k,
+        ))
+        .child(property(
+            &ui::PROJECTS,
+            t("Project"),
+            marked(
+                ui::task_tile(
+                    s.store
+                        .projects
+                        .iter()
+                        .find(|project| Some(project.id) == detail.project_id),
+                    18.0,
                 ),
-                k,
-            ),
-            field(
-                t("Project"),
                 select(
                     s,
                     "detail-project",
@@ -825,104 +1040,109 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                     },
                 )
                 .build(k, &mut menus),
-                k,
             ),
+            k,
         ))
-        .child(pair(
-            field(
-                "Sprint",
-                select(
-                    s,
-                    "detail-sprint",
-                    sprints,
-                    Some(sprint.as_deref().unwrap_or("")),
-                    |s, value| {
-                        if let Some(detail) = &mut s.detail {
-                            detail.sprint_id = value.parse().ok();
-                        }
-                    },
-                )
-                .build(k, &mut menus),
-                k,
-            ),
-            field(
-                t("Due time"),
-                input(
-                    &s.edits.due_time,
-                    "detail-due-time",
-                    "HH:MM",
-                    |s| &mut s.edits.due_time,
-                    k,
-                ),
-                k,
-            ),
-        ))
-        .child(pair(
-            field(
-                t("Scrum points"),
-                input(
-                    &s.edits.estimate,
-                    "detail-estimate",
-                    "—",
-                    |s| &mut s.edits.estimate,
-                    k,
-                ),
-                k,
-            ),
-            field(
-                t("Duration (minutes)"),
-                input(
-                    &s.edits.duration,
-                    "detail-duration",
-                    "—",
-                    |s| &mut s.edits.duration,
-                    k,
-                ),
-                k,
-            ),
-        ))
-        .children(
-            (!task.estimate.is_empty() && super::estimate::points(&task.estimate).is_none()).then(
-                || {
-                    ui::muted(format!("{} · {}", t("Previous estimate"), task.estimate), k)
-                        .wrap()
-                        .w_full()
+        .child(property(
+            &ui::KANBAN,
+            "Sprint",
+            select(
+                s,
+                "detail-sprint",
+                sprints,
+                Some(sprint.as_deref().unwrap_or("")),
+                |s, value| {
+                    if let Some(detail) = &mut s.detail {
+                        detail.sprint_id = value.parse().ok();
+                    }
                 },
-            ),
-        )
-        .child(pair(
-            field(
-                t("Requirement"),
-                input(
-                    &s.edits.requirement,
-                    "detail-requirement",
-                    "REQ-014",
-                    |s| &mut s.edits.requirement,
-                    k,
-                ),
+            )
+            .build(k, &mut menus),
+            k,
+        ))
+        .child(property(
+            &ui::GAUGE,
+            t("Points"),
+            value(
+                &s.edits.estimate,
+                "detail-estimate",
+                "—",
+                |s| &mut s.edits.estimate,
                 k,
             ),
-            field(
-                t("Custom fields"),
-                TextArea::new(&s.edits.custom)
-                    .rows(2)
-                    .placeholder(t("One per line: client: Acme"))
-                    .on_edit(|s: &mut App| &mut s.edits.custom)
-                    .build(k)
-                    .key("detail-custom")
-                    .w_full(),
+            k,
+        ))
+        .child(property(
+            &ui::TIMER,
+            t("Minutes"),
+            value(
+                &s.edits.duration,
+                "detail-duration",
+                "—",
+                |s| &mut s.edits.duration,
                 k,
             ),
+            k,
+        ))
+        .child(property(
+            &ui::REPEAT,
+            t("Repeat"),
+            select(
+                s,
+                "detail-repeat",
+                repeats,
+                Some(&s.edits.recurrence),
+                |s, value| s.edits.recurrence = value.to_owned(),
+            )
+            .build(k, &mut menus),
+            k,
         ));
-    let manage = row()
+    if !task.estimate.is_empty() && super::estimate::points(&task.estimate).is_none() {
+        properties = properties.child(
+            ui::muted(format!("{} · {}", t("Previous estimate"), task.estimate), k)
+                .wrap()
+                .w_full(),
+        );
+    }
+    let width = (window.0 - 48.0).clamp(280.0, 940.0);
+    let height = (window.1 - 64.0).clamp(250.0, 760.0);
+    let wide = width >= 810.0 && height >= 450.0;
+    let rule = || el().w_full().h(1.0).fill(k.c.border_muted);
+    let (fields, side) = if wide {
+        let side = col()
+            .w(328.0)
+            .h_full()
+            .px(16.0)
+            .pt(18.0)
+            .pb(12.0)
+            .gap(12.0)
+            .fill(ui::side())
+            .clip_corners([0.0, 17.0, 0.0, 0.0])
+            .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted)
+            .child(properties)
+            .child(rule())
+            .child(comments(s, k).grow(1.0).min_h(0.0));
+        (fields, Some(side))
+    } else {
+        (
+            fields
+                .child(rule())
+                .child(properties)
+                .child(rule())
+                .child(comments(s, k).h(360.0)),
+            None,
+        )
+    };
+    let actions = row()
         .w_full()
-        .px(16.0)
-        .py(10.0)
+        .h(60.0)
+        .px(12.0)
         .gap(8.0)
         .center_y()
+        .border_sides([1., 0., 0., 0.], k.c.border_muted)
         .child(
-            Button::new(t("Move to trash"))
-                .variant(ButtonVariant::Danger)
+            tool(&ui::TRASH, t("Move to trash"), false, k)
+                .key("detail-trash")
                 .on_press(move |s: &mut App| {
                     if s.store
                         .write(|connection| vestra_core::delete_task(connection, id))
@@ -930,12 +1150,11 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                     {
                         dismiss(s);
                     }
-                })
-                .build(k),
+                }),
         )
         .child(
-            Button::new(t("Archive"))
-                .variant(ButtonVariant::Outline)
+            btn(Some(&ui::ARCHIVE), t("Archive"), Look::Ghost, false, k)
+                .key("detail-archive")
                 .on_press(move |s: &mut App| {
                     if s.store
                         .write(|connection| vestra_core::archive_task(connection, id))
@@ -943,45 +1162,24 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                     {
                         dismiss(s);
                     }
-                })
-                .build(k),
-        );
-    let width = (window.0 - 48.0).clamp(280.0, 940.0);
-    let height = (window.1 - 64.0).clamp(250.0, 760.0);
-    let wide = width >= 810.0 && height >= 450.0;
-    let fields = fields
-        .child(super::notch_tray::attachments(s, id, k))
-        .child(subtasks(s, task, k))
-        .children((!wide).then(|| comments(s, k, 380.0)))
-        .child(manage);
-    let actions = row()
-        .w_full()
-        .gap(8.)
-        .padding(16.)
-        .border_sides([1., 0., 0., 0.], k.c.border_muted)
+                }),
+        )
+        .child(spacer())
         .child(
-            super::parts::btn(None, t("Cancel"), super::parts::Look::Ghost, false, k)
+            btn(None, t("Cancel"), Look::Outline, false, k)
                 .key("detail-cancel")
                 .on_press(dismiss),
         )
-        .child(el().grow(1.))
         .child(
-            super::parts::btn(
-                Some(&ui::CHECK),
-                t("Save changes"),
-                super::parts::Look::Primary,
-                false,
-                k,
-            )
-            .key("detail-done")
-            .on_press(close),
+            btn(None, t("Save changes"), Look::Primary, false, k)
+                .key("detail-done")
+                .on_press(close),
         );
     let panel = col()
         .key("detail-popup")
         .size(width, height)
-        .radius(16.)
-        .fill(k.c.layer_01)
-        .border(1., k.c.border_muted)
+        .radius(18.0)
+        .floating(k)
         .child(
             row()
                 .w_full()
@@ -993,17 +1191,12 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                         .grow(1.)
                         .w(0.)
                         .h_full()
-                        .padding(20.)
+                        .px(22.)
+                        .py(18.)
                         .scroll(rune::ScrollSpec::default())
                         .child(fields),
                 )
-                .children(wide.then(|| {
-                    col()
-                        .w(width * 0.38)
-                        .h_full()
-                        .border_sides([0., 0., 0., 1.], k.c.border_muted)
-                        .child(comments(s, k, height - 72.))
-                })),
+                .children(side),
         )
         .children(
             s.store
@@ -1015,13 +1208,16 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     rune_kit::headless::Dialog::new("task-detail")
         .open(true)
         .label(t("Task details"))
-        .scrim(el().fill(rune::Color::BLACK.alpha(0.55)))
+        .scrim(el().fill(super::quick_sheet::scrim()))
         .layer_box(col().center())
         .content(panel)
         .click_outside(false)
         .on_close(dismiss)
         .build(layer);
     layer.append(&mut menus);
+    if let Some(open) = &s.edits.zoom {
+        zoomed(s, open, window.1, k, layer);
+    }
 }
 
 #[cfg(test)]

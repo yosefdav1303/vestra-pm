@@ -73,7 +73,7 @@ pub fn tick_usage(s: &mut App) -> bool {
     for (index, usage) in read_now {
         s.set.ai.meters[index] = Meter::Read(usage);
     }
-    if s.page == crate::Page::Settings && s.set.section == 6 {
+    if s.page == crate::Page::Settings && s.set.section == super::settings::AI {
         for index in 0..MAKERS.len() {
             if matches!(s.set.ai.meters[index], Meter::Unread)
                 && super::settings_sub::signed(s, index)
@@ -100,9 +100,14 @@ pub fn resets(at: &str, now: DateTime<Local>) -> String {
     let Some(moment) = moment else {
         return String::new();
     };
-    let same_day = moment.date_naive() == now.date_naive();
-    let when = moment.format(if same_day { "%H:%M" } else { "%a %-d %b" });
-    t("Resets {0}").replace("{0}", &when.to_string())
+    let day = moment.date_naive();
+    let when = if day == now.date_naive() {
+        moment.format("%H:%M").to_string()
+    } else {
+        let short = super::date_picker::short_day(day);
+        format!("{} {short}", super::calendar::short_weekday(day))
+    };
+    t("Resets {0}").replace("{0}", &when)
 }
 
 /// The limit's name is translated; a model name after " · " stays as it is.
@@ -145,20 +150,20 @@ fn meters(usage: &AiUsage, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text(label(&window.label))
-                        .font(face(11.5, 500.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_muted)
                         .w(150.0),
                 )
                 .child(bar)
                 .child(
                     text(format!("{}%", percent.round()))
-                        .font(face(11.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_base)
                         .w(36.0),
                 )
                 .child(
                     text(note)
-                        .font(face(11.5, 400.0))
+                        .font(face(12.0, 400.0))
                         .color(k.c.text_faint)
                         .w(110.0),
                 )
@@ -175,7 +180,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
     let usage = meter.last();
     let mut head = row().gap(8.0).center_y().child(
         text(t("Usage"))
-            .font(face(12.5, 600.0))
+            .font(face(13.0, 500.0))
             .color(k.c.text_base),
     );
     if let Some(plan) = usage.and_then(|usage| usage.plan.as_deref()) {
@@ -186,7 +191,7 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
                 .fill(k.c.surface_raised)
                 .child(
                     text(plan.to_owned())
-                        .font(face(11.0, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(k.c.text_muted),
                 ),
         );
@@ -194,18 +199,15 @@ pub(super) fn way(s: &App, index: usize, k: &Kit) -> El {
     let body = match usage {
         Some(usage) if usage.status == "ok" => meters(usage, k),
         _ => {
-            let words = match usage {
-                None => t("Reading usage…").to_owned(),
-                Some(usage) if usage.status == "signed_out" => {
-                    t("Sign in to see usage.").to_owned()
-                }
-                Some(usage) => usage
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| t("This provider did not report usage.").to_owned()),
-            };
+            // The provider's own message is English and technical, so the status decides.
+            let words = t(match usage.map(|usage| usage.status.as_str()) {
+                None => "Reading usage…",
+                Some("signed_out") => "Sign in to see usage.",
+                Some("unavailable") => "This provider did not report usage.",
+                Some(_) => "Could not read the usage. Try Refresh in a moment.",
+            });
             text(words)
-                .font(face(11.5, 400.0).lh(16.0))
+                .font(face(12.0, 400.0).lh(16.0))
                 .color(k.c.text_faint)
                 .wrap()
         }
@@ -301,19 +303,19 @@ pub(super) fn card(s: &App, k: &Kit) -> El {
             .center_y()
             .child(
                 text(t("Used in Vestra"))
-                    .font(face(12.5, 600.0))
+                    .font(face(13.0, 500.0))
                     .color(k.c.text_base)
                     .grow(1.0),
             )
             .child(
                 text(t("This month"))
-                    .font(face(11.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(k.c.text_faint),
             ),
     );
     let faint = |words: String| {
         text(words)
-            .font(face(11.5, 400.0).lh(16.0))
+            .font(face(12.0, 400.0).lh(16.0))
             .color(k.c.text_faint)
             .wrap()
     };
@@ -341,7 +343,7 @@ pub(super) fn card(s: &App, k: &Kit) -> El {
                     } else {
                         t("Tokens not reported").to_owned()
                     })
-                    .font(face(11.5, 600.0))
+                    .font(face(12.0, 500.0))
                     .color(k.c.text_muted)
                     .w(150.0),
                 )

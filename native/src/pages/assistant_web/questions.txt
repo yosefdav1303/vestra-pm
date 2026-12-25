@@ -1,0 +1,21 @@
+# 20 public questions, written before the search was changed. now = about something current.
+now	siapa gubernur bank indonesia sekarang?
+now	harga emas antam hari ini berapa
+now	kurs dolar ke rupiah hari ini
+now	cuaca jakarta besok gimana
+now	kapan libur lebaran 2027
+fixed	berapa tinggi monas
+fixed	siapa penulis laskar pelangi
+fixed	ibu kota australia apa
+fixed	jam buka museum nasional jakarta
+fixed	kapan candi borobudur dibangun
+now	what's the latest stable version of node.js
+now	who is the current ceo of microsoft
+now	when is the next fifa world cup
+now	what's the weather in tokyo today
+now	latest news about openai
+fixed	how tall is mount everest
+fixed	who invented the world wide web
+fixed	when did the titanic sink
+fixed	what does http 429 mean
+fixed	how many moons does mars have

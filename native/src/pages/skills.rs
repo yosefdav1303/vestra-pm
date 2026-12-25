@@ -196,6 +196,8 @@ pub fn stored(skills: &[Skill]) -> String {
     .to_string()
 }
 
+const OFFLINE: &str = "Could not reach GitHub. Check your connection.";
+
 fn github(url: &str) -> Result<ureq::Response, String> {
     ureq::get(url)
         .set("Accept", "application/vnd.github+json")
@@ -203,7 +205,10 @@ fn github(url: &str) -> Result<ureq::Response, String> {
         .timeout(std::time::Duration::from_secs(20))
         .call()
         .map_err(|error| match error {
-            ureq::Error::Status(code, _) => format!("GitHub returned HTTP {code}"),
+            ureq::Error::Status(404, _) => "GitHub has no public repository with that name".to_owned(),
+            ureq::Error::Status(code, _) => {
+                t("GitHub returned HTTP {code}. Try again later.").replace("{code}", &code.to_string())
+            }
             other => other.to_string(),
         })
 }
@@ -332,7 +337,8 @@ pub fn tick_skills(s: &mut App) -> bool {
     let Some(fetched) = FETCHED.lock().ok().and_then(|mut fetched| fetched.take()) else {
         return false;
     };
-    s.set.pack.busy = false;
+    // Vestra also fetches its own packs. Only a press on Install gets an answer on the page.
+    let asked = std::mem::take(&mut s.set.pack.busy);
     let outcome = fetched.and_then(|(slug, files)| {
         if files.is_empty() {
             return Err("No SKILL.md files were found in that repository".to_owned());
@@ -363,10 +369,16 @@ pub fn tick_skills(s: &mut App) -> bool {
                     });
                 }
             }
-            let said = t("{0} skills installed").replace("{0}", &count.to_string());
-            super::settings_ai::say(s, said);
+            if asked {
+                let said = t("{0} skills installed").replace("{0}", &count.to_string());
+                super::settings_ai::say(s, said);
+            }
         }
-        Err(error) => super::settings_ai::tell(s, Err(error)),
+        Err(error) if asked => {
+            let error = if crate::acp::errors::offline(&error) { OFFLINE.to_owned() } else { error };
+            super::settings_ai::tell(s, Err(error));
+        }
+        Err(_) => {}
     }
     if installed {
         auto_install(s);
@@ -402,11 +414,11 @@ pub(super) fn section(s: &App, k: &Kit) -> El {
     let mut body = col()
         .w_full()
         .child(super::settings_ai::sub(
-            t("Assistant skills"),
+            t("Vestra Bot skills"),
             t("Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository."),
             k,
         ))
-        .child(line(
+        .child(super::settings::board(col().child(line(
             t("GitHub repository"),
             t("Example: owner/repo or a GitHub repository URL."),
             Some(
@@ -417,7 +429,7 @@ pub(super) fn section(s: &App, k: &Kit) -> El {
                     .key("skills-repo"),
             ),
             k,
-        ))
+        )), k))
         .child(row().pt(10.0).child(if idle {
             button.on_press(install)
         } else {
@@ -438,7 +450,7 @@ pub(super) fn section(s: &App, k: &Kit) -> El {
                     .fill(k.c.surface_raised)
                     .child(
                         text(format!("/{}", skill.id))
-                            .font(face(11.5, 600.0))
+                            .font(face(12.0, 500.0))
                             .color(k.c.text_base),
                     )
                     .child(

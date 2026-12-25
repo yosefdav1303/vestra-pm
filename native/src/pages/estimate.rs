@@ -61,7 +61,10 @@ pub(super) fn format_minutes(value: i64) -> String {
 pub(super) fn summary(task: &Task) -> String {
     let mut parts = Vec::new();
     if let Some(value) = points(&task.estimate) {
-        parts.push(format!("{value} {}", t("points")));
+        parts.push(format!(
+            "{value} {}",
+            if value == 1.0 { t("point") } else { t("points") }
+        ));
     } else if !task.estimate.is_empty() && minutes(&task.estimate).is_none() {
         parts.push(task.estimate.clone());
     }

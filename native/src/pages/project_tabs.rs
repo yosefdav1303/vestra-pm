@@ -2,7 +2,7 @@
 
 use chrono::NaiveDate;
 use rune::{Color, El, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::Kit;
 use vestra_core::Task;
 
 use super::calendar::{code, face};
@@ -24,7 +24,7 @@ fn chip(words: String, ink: Color) -> El {
         .center()
         .radius(9.5)
         .fill(ink.alpha(0.14))
-        .child(text(words).font(face(10.5, 650.0)).color(ink))
+        .child(text(words).font(face(12.0, 500.0)).color(ink))
 }
 
 fn status_ink(status: &str, k: &Kit) -> Color {
@@ -63,23 +63,27 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
                 .on_press(move |s: &mut App| s.projects.page.filter = id)
                 .child(
                     text(format!("{name} · {count}"))
-                        .font(face(11.5, 600.0))
+                        .font(face(12.0, 500.0))
                         .color(if on { c.text_base } else { c.text_muted }),
                 ),
         );
     }
     picks = picks.child(el().grow(1.0)).child(
-        Button::new(t("Open as board"))
-            .variant(ButtonVariant::Outline)
-            .on_press(|s: &mut App| go(s, Tab::Board))
-            .build(k)
-            .key("pw-as-board"),
+        super::parts::btn(
+            None,
+            t("Open as board"),
+            super::parts::Look::Outline,
+            false,
+            k,
+        )
+        .on_press(|s: &mut App| go(s, Tab::Board))
+        .key("pw-as-board"),
     );
     const WIDTHS: [f32; 6] = [34.0, 84.0, 120.0, 100.0, 100.0, 140.0];
     let cell = |index: usize, child: El| el().w(WIDTHS[index]).px(10.0).child(child);
     let head_text = |words: &str| {
         text(words.to_owned())
-            .font(face(11.5, 600.0))
+            .font(face(12.0, 500.0))
             .color(c.text_muted)
     };
     let head = row()
@@ -128,7 +132,7 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
                 .child(
                     el().grow(1.0).w(0.0).px(10.0).child(
                         text(task.title.clone())
-                            .font(face(12.5, 600.0))
+                            .font(face(13.0, 500.0))
                             .color(c.text_base)
                             .truncate()
                             .on_press(move |s: &mut App| s.edit_task(id)),
@@ -306,8 +310,7 @@ pub(super) fn notes_tab(s: &App, id: i64, k: &Kit) -> El {
                 .child(note(t("Notes in this project."), k))
                 .child(el().grow(1.0))
                 .child(
-                    Button::new(t("New note"))
-                        .variant(ButtonVariant::Outline)
+                    super::parts::btn(None, t("New note"), super::parts::Look::Outline, false, k)
                         .on_press(move |s: &mut App| {
                             super::new_note(s, t("Untitled"), "Notes", "", "");
                             if let Some(note) = s.note {
@@ -316,7 +319,6 @@ pub(super) fn notes_tab(s: &App, id: i64, k: &Kit) -> El {
                                 });
                             }
                         })
-                        .build(k)
                         .key("pw-new-note"),
                 ),
         )

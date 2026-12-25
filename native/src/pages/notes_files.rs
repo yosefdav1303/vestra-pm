@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use super::notes_page::{edit_block, face, lines, set_body};
+use super::notes_page::face;
+use super::notes_text as doc;
 use crate::i18n::t;
 use crate::{App, ui};
 use rune::{El, Tx, col, el, icon, row, text};
@@ -21,38 +22,6 @@ pub fn file_line(name: &str, id: i64) -> String {
     format!("[{name}](vestra-file:{id})")
 }
 
-fn insert_lines(s: &mut App, made: Vec<String>) {
-    if made.is_empty() {
-        return;
-    }
-    let mut all = lines(s);
-    if all.is_empty() {
-        all.push(String::new());
-    }
-    let at =
-        s.nv.block
-            .unwrap_or(all.len().saturating_sub(1))
-            .min(all.len().saturating_sub(1));
-    let mut slot = at;
-    if all.get(at).is_some_and(|line| line.trim().is_empty()) {
-        all.remove(at);
-    } else {
-        slot = at + 1;
-    }
-    let count = made.len();
-    for (offset, line) in made.into_iter().enumerate() {
-        all.insert(slot + offset, line);
-    }
-    let after = slot + count;
-    if all.get(after).is_none_or(|line| {
-        reference(line).is_some() || super::notes_images::reference(line).is_some()
-    }) {
-        all.insert(after, String::new());
-    }
-    set_body(s, &all);
-    edit_block(s, after.min(all.len().saturating_sub(1)));
-}
-
 /// Links picked files without copying them, then inserts one neat document block per file.
 pub fn attach_paths(s: &mut App, paths: &[PathBuf]) {
     let Some(root) = s.store.root.clone() else {
@@ -68,13 +37,12 @@ pub fn attach_paths(s: &mut App, paths: &[PathBuf]) {
     }) else {
         return;
     };
-    insert_lines(
-        s,
-        files
-            .iter()
-            .map(|file| file_line(&file.name, file.id))
-            .collect(),
-    );
+    let made: Vec<String> = files
+        .iter()
+        .map(|file| file_line(&file.name, file.id))
+        .collect();
+    doc::insert_lines(&mut s.note_body, &made);
+    super::notes::edited(s);
 }
 
 /// `VESTRA_PICK_PATHS` (split on `|`) stands in for the dialog in automated tests.
@@ -124,19 +92,11 @@ pub fn menu_pick(s: &mut App, id: &str, _: &rune::FieldMenuContext, tx: &mut Tx)
 
 /// Removes only the note's reference to a file; the Files record and original file stay.
 fn remove_reference(s: &mut App, id: i64) {
-    let mut all = lines(s);
-    let Some(at) = all
-        .iter()
-        .position(|line| reference(line).is_some_and(|(_, file)| file == id))
-    else {
-        return;
-    };
-    all.remove(at);
-    if all.is_empty() {
-        all.push(String::new());
+    let all = doc::parts(&s.note_body.text);
+    if let Some(at) = all.iter().position(|part| part.what == doc::What::File(id)) {
+        doc::remove(&mut s.note_body, at);
+        super::notes::edited(s);
     }
-    set_body(s, &all);
-    edit_block(s, at.min(all.len().saturating_sub(1)));
 }
 
 fn ext(name: &str) -> String {
@@ -243,7 +203,7 @@ pub fn card(s: &App, line: &str, k: &Kit) -> El {
                         .center_y()
                         .child(
                             text(name.to_owned())
-                                .font(face(13.0, 650.0))
+                                .font(face(13.0, 500.0))
                                 .color(if missing {
                                     k.c.text_faint
                                 } else {
@@ -251,11 +211,11 @@ pub fn card(s: &App, line: &str, k: &Kit) -> El {
                                 })
                                 .truncate(),
                         )
-                        .children(
-                            (!ext(name).is_empty()).then(|| {
-                                text(ext(name)).font(face(9.5, 750.0)).color(k.c.text_faint)
-                            }),
-                        ),
+                        .children((!ext(name).is_empty()).then(|| {
+                            text(ext(name))
+                                .font(face(11.0, 500.0))
+                                .color(k.c.text_faint)
+                        })),
                 )
                 .child(
                     text(if missing {
@@ -263,7 +223,7 @@ pub fn card(s: &App, line: &str, k: &Kit) -> El {
                     } else {
                         location
                     })
-                    .font(face(10.5, 400.0))
+                    .font(face(12.0, 400.0))
                     .color(k.c.text_faint)
                     .truncate(),
                 ),

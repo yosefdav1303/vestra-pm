@@ -1,31 +1,47 @@
-//! Settings → AI provider: a card per provider with its API key and model, and Other
+//! Settings → AI provider: the choice every bot follows, the stored API keys, and Other
 //! provider for Ollama or a custom address.
 
 use std::time::{Duration, Instant};
 
-use rune::{El, TextEdit, Tx, col, el, icon, row, text};
+use rune::{El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Kit, TextInput};
 
 use super::ai::{self, CHOICE, CUSTOM_KEY, KINDS, MAKERS};
 use super::parts::{Look, btn, face};
-use super::settings::{chip, head, line};
+use super::settings::{board, chip, head, line, tint, toggle};
+use super::settings_models::{ModelInfo, NoList, Offer};
+use super::settings_sub::{UPDATES, look_for_newer};
 use crate::i18n::t;
-use crate::{App, ui};
+use crate::{App, Page, ui};
 
 const OK: &str = "#4ade80";
+/// The choice that leaves bots without an AI until one is made the default again.
+const OFF: &str = "off";
 
 pub struct Form {
     loaded: bool,
-    /// Per provider card: the key being typed, the model, and whether a key is stored.
-    keys: [TextEdit; 3],
-    models: [TextEdit; 3],
+    /// The provider card Settings and Notch use; empty leaves it to Other provider.
+    pub(super) choice: String,
+    /// Per provider card: the key being typed, whether one is stored, and whether the provider
+    /// refused it.
+    pub(super) keys: [TextEdit; 3],
     held: [bool; 3],
+    pub(super) refused: [bool; 3],
+    /// A key was saved a moment ago and the provider has not answered about it.
+    saved: [bool; 3],
+    pub(super) key_said: [Option<(bool, String)>; 3],
+    pub(super) key_open: [bool; 3],
+    pub(super) offers: [Offer; 3],
+    /// The card shows every model it offers.
+    pub(super) all: [bool; 3],
     pub(super) kind: String,
     pub(super) model: TextEdit,
     name: TextEdit,
     pub(super) url: TextEdit,
     pub(super) key: TextEdit,
     custom_held: bool,
+    /// The system's key store refused a read, so a key may exist that is not known here.
+    pub(super) unread: bool,
     /// The provider the Assistant answers through now, by name.
     pub using: Option<String>,
     /// Context window tokens the picked model reported, when known.
@@ -44,15 +60,22 @@ impl Default for Form {
         let blank = || TextEdit::new("");
         Form {
             loaded: false,
+            choice: String::new(),
             keys: [blank(), blank(), blank()],
-            models: [blank(), blank(), blank()],
             held: [false; 3],
+            refused: [false; 3],
+            saved: [false; 3],
+            key_said: Default::default(),
+            key_open: [false; 3],
+            offers: Default::default(),
+            all: [false; 3],
             kind: KINDS[0].0.to_owned(),
             model: blank(),
             name: blank(),
             url: blank(),
             key: blank(),
             custom_held: false,
+            unread: false,
             using: None,
             context_size: None,
             save_dirty: None,
@@ -69,27 +92,13 @@ impl Form {
     pub(super) fn holds_key(&self, index: usize) -> bool {
         self.held[index]
     }
-
-    pub(super) fn set_key_model(&mut self, index: usize, model: &str) {
-        self.models[index] = TextEdit::new(model);
-    }
 }
 
 /// The fallback choice in the Assistant picker: Other provider when it can answer, else local mode.
-pub(super) fn custom_label(s: &App) -> String {
+/// Other provider is saved and has the key it needs.
+pub(super) fn custom_ready(s: &App) -> bool {
     let kind = s.store.setting("provider.kind").unwrap_or_default();
-    let ready = s.set.ai.custom_held || kind == "ollama";
-    if !kind.is_empty() && ready {
-        let name = s.store.setting("provider.name").unwrap_or_default();
-        let model = s.store.setting("provider.model").unwrap_or_default();
-        if model.is_empty() {
-            name
-        } else {
-            format!("{name} · {model}")
-        }
-    } else {
-        t("Local mode").to_owned()
-    }
+    kind == "ollama" || !kind.is_empty() && s.set.ai.custom_held
 }
 
 pub(super) fn write(s: &mut App, key: &str, value: &str) {
@@ -108,14 +117,13 @@ pub fn load_ai(s: &mut App) {
         ..Form::default()
     };
     for (index, maker) in MAKERS.iter().enumerate() {
-        form.held[index] = matches!(ai::key(maker.id), Ok(Some(_)));
-        let model = s
-            .store
-            .setting(&ai::model_setting(maker.id))
-            .unwrap_or_else(|| maker.model.to_owned());
-        form.models[index] = TextEdit::new(&model);
+        let key = ai::key(maker.id);
+        form.unread |= key.is_err();
+        form.held[index] = matches!(key, Ok(Some(_)));
     }
-    form.custom_held = matches!(ai::key(CUSTOM_KEY), Ok(Some(_)));
+    let key = ai::key(CUSTOM_KEY);
+    form.unread |= key.is_err();
+    form.custom_held = matches!(key, Ok(Some(_)));
     let kind = s
         .store
         .setting("provider.kind")
@@ -137,31 +145,36 @@ pub fn load_ai(s: &mut App) {
         .setting("provider.context")
         .and_then(|size| size.parse::<u64>().ok())
         .filter(|size| *size > 0);
+    s.set.ai = form;
+    read_choice(s);
+}
+
+/// Reads the choice that answers for every bot without a model of its own.
+pub(super) fn read_choice(s: &mut App) {
     // A key saved before the choice existed keeps answering.
-    s.chat.provider = s.store.setting(CHOICE).unwrap_or_else(|| {
+    s.set.ai.choice = s.store.setting(CHOICE).unwrap_or_else(|| {
         MAKERS
             .iter()
-            .zip(form.held)
+            .zip(s.set.ai.held)
             .find(|(_, held)| *held)
             .map_or("", |(maker, _)| maker.id)
             .to_owned()
     });
-    s.set.ai = form;
     name_route(s);
 }
 
 pub(super) fn name_route(s: &mut App) {
-    if let Some(index) = super::settings_sub::chosen(&s.chat.provider) {
+    if let Some(index) = super::settings_sub::chosen(&s.set.ai.choice) {
         s.set.ai.using = Some(MAKERS[index].name.to_owned());
         return;
     }
     let chosen = MAKERS
         .iter()
         .zip(s.set.ai.held)
-        .find(|(maker, held)| *held && maker.id == s.chat.provider);
+        .find(|(maker, held)| *held && maker.id == s.set.ai.choice);
     s.set.ai.using = if let Some((maker, _)) = chosen {
         Some(maker.name.to_owned())
-    } else if !s.chat.provider.is_empty() {
+    } else if !s.set.ai.choice.is_empty() {
         None
     } else {
         s.store
@@ -185,33 +198,84 @@ pub(super) fn say(s: &mut App, words: String) {
 }
 
 pub(super) fn choose(s: &mut App, id: &str) {
-    s.chat.provider = id.to_owned();
+    s.set.ai.choice = id.to_owned();
     write(s, CHOICE, id);
 }
 
-fn save_card_key(s: &mut App, index: usize) {
-    let key = s.set.ai.keys[index].text.clone();
-    let outcome = ai::save_key(MAKERS[index].id, &key).map(|()| {
-        s.set.ai.keys[index] = TextEdit::new("");
-        s.set.ai.held[index] = true;
-        "API key saved"
-    });
-    tell(s, outcome);
-}
-
-fn save_card_model(s: &mut App, index: usize) -> bool {
-    let model = s.set.ai.models[index].text.trim().to_owned();
-    if model.is_empty() {
-        return false;
+/// Makes this the default when no other connection can answer bots yet. Returns whether it
+/// is the default now.
+pub(super) fn choose_first(s: &mut App, id: &str) -> bool {
+    if ai::default_model(s).is_none() {
+        make_default(s, id);
     }
-    write(s, &ai::model_setting(MAKERS[index].id), &model);
-    true
+    s.set.ai.choice == id
 }
 
-fn use_card(s: &mut App, index: usize) {
-    if s.set.ai.held[index] && save_card_model(s, index) {
-        choose(s, MAKERS[index].id);
-        tell(s, Ok("Assistant now uses this provider"));
+pub(super) fn make_default(s: &mut App, id: &str) {
+    choose(s, id);
+    name_route(s);
+}
+
+/// Shows this page from anywhere.
+pub(super) fn open(s: &mut App) {
+    super::settings::select_settings(s, super::settings::AI);
+    (s.set.ai.said, s.set.ai.error) = (None, None);
+    s.page = Page::Settings;
+}
+
+/// The model a stored key answers with.
+pub(super) fn key_model(s: &App, index: usize) -> String {
+    s.store
+        .setting(&ai::model_setting(MAKERS[index].id))
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| MAKERS[index].model.to_owned())
+}
+
+/// Stores the key, then asks the provider for its models, which also proves the key.
+pub(super) fn save_card_key(s: &mut App, index: usize) {
+    let key = s.set.ai.keys[index].text.clone();
+    let words = match ai::save_key(MAKERS[index].id, &key) {
+        Ok(()) => {
+            s.set.ai.keys[index] = TextEdit::new("");
+            s.set.ai.held[index] = true;
+            s.set.ai.refused[index] = false;
+            s.set.ai.saved[index] = true;
+            super::settings_models::read_offer(s, index);
+            (true, "Checking the key…".to_owned())
+        }
+        Err(error) => (false, error),
+    };
+    s.set.ai.key_said[index] = Some((words.0, t(&words.1).to_owned()));
+}
+
+/// Takes over what a provider says about its stored key.
+pub(super) fn offered(s: &mut App, index: usize, found: Result<Vec<ModelInfo>, NoList>) {
+    let maker = &MAKERS[index];
+    let saved = std::mem::take(&mut s.set.ai.saved[index]);
+    s.set.ai.refused[index] = found == Err(NoList::Key);
+    if s.set.ai.refused[index] {
+        let words = "The provider did not accept this key. Check it and save it again.";
+        s.set.ai.key_said[index] = Some((false, t(words).to_owned()));
+        return;
+    }
+    if let Ok(list) = found {
+        let setting = ai::model_setting(maker.id);
+        let unset = s
+            .store
+            .setting(&setting)
+            .is_none_or(|model| model.trim().is_empty());
+        if unset && let Some(model) = super::settings_models::starting(maker.kind, &list) {
+            write(s, &setting, &model);
+        }
+        s.set.ai.offers[index].list = list;
+    }
+    if saved {
+        let words = if choose_first(s, maker.id) {
+            "Key saved. Every bot can use it now."
+        } else {
+            "Key saved. Press Make default if every bot should use it."
+        };
+        s.set.ai.key_said[index] = Some((true, t(words).to_owned()));
     }
 }
 
@@ -300,160 +364,6 @@ pub(super) fn input(edit: &TextEdit, hint: &str, width: f32) -> TextInput {
     TextInput::new(edit).placeholder(hint).width(Some(width))
 }
 
-fn note(words: String, k: &Kit) -> El {
-    text(words)
-        .font(face(11.5, 400.0).lh(16.0))
-        .color(k.c.text_faint)
-        .wrap()
-}
-
-fn card(s: &App, index: usize, k: &Kit) -> El {
-    let maker = &MAKERS[index];
-    let form = &s.set.ai;
-    let held = form.held[index];
-    let by_account = super::settings_sub::chosen(&s.chat.provider) == Some(index);
-    let active = by_account || held && s.chat.provider == maker.id;
-    let active_key = held && s.chat.provider == maker.id;
-    let mut title = row().w_full().gap(8.0).center_y().child(
-        text(maker.name)
-            .font(face(13.5, 700.0))
-            .color(k.c.text_base),
-    );
-    if active {
-        title = title.child(
-            row()
-                .h(19.0)
-                .px(7.0)
-                .gap(4.0)
-                .center_y()
-                .radius(10.0)
-                .fill(ui::rgb(OK).alpha(0.14))
-                .child(icon(&ui::CHECK, 11.0).color(ui::rgb(OK)))
-                .child(
-                    text(t("Used by Assistant"))
-                        .font(face(10.5, 600.0))
-                        .color(ui::rgb(OK)),
-                ),
-        );
-    }
-    let words = row()
-        .gap(6.0)
-        .center_y()
-        .child(note(
-            t(if held {
-                "Saved in this computer's credential store."
-            } else {
-                "Pay per use. Stored in this computer's credential store."
-            })
-            .to_owned(),
-            k,
-        ))
-        .child(
-            row()
-                .gap(3.0)
-                .center_y()
-                .child(
-                    text(t("Get a key"))
-                        .font(face(11.5, 600.0))
-                        .color(k.c.text_base),
-                )
-                .child(icon(&ui::EXTERNAL, 11.0).color(k.c.text_weak))
-                .key(format!("ai-get-{}", maker.id))
-                .on_press(move |s: &mut App| {
-                    if let Err(error) =
-                        vestra_core::open_in_os(std::path::Path::new(MAKERS[index].key_url))
-                    {
-                        s.set.ai.error = Some(error);
-                    }
-                }),
-        );
-    let controls = if held {
-        // The saved key keeps its own masked field — swapping it for the model input made
-        // users think their key had turned into a model name. Both stay editable here.
-        row()
-            .gap(6.0)
-            .center_y()
-            .child(
-                input(&form.keys[index], "********", 130.0)
-                    .secure()
-                    .on_edit(move |s: &mut App| &mut s.set.ai.keys[index])
-                    .on_submit(move |s: &mut App, _: &mut Tx| save_card_key(s, index))
-                    .build(k)
-                    .key(format!("ai-key-{}", maker.id)),
-            )
-            .child(
-                input(&form.models[index], maker.model, 150.0)
-                    .on_edit(move |s: &mut App| &mut s.set.ai.models[index])
-                    .on_submit(move |s: &mut App, _: &mut Tx| {
-                        save_card_model(s, index);
-                    })
-                    .build(k)
-                    .key(format!("ai-model-{}", maker.id)),
-            )
-    } else {
-        row()
-            .gap(6.0)
-            .center_y()
-            .child(
-                input(&form.keys[index], t("Paste the key here"), 260.0)
-                    .secure()
-                    .on_edit(move |s: &mut App| &mut s.set.ai.keys[index])
-                    .on_submit(move |s: &mut App, _: &mut Tx| save_card_key(s, index))
-                    .build(k)
-                    .key(format!("ai-key-{}", maker.id)),
-            )
-            .child(
-                btn(
-                    None,
-                    t("Save"),
-                    Look::Outline,
-                    form.keys[index].text.trim().is_empty(),
-                    k,
-                )
-                .key(format!("ai-save-{}", maker.id))
-                .on_press(move |s: &mut App| save_card_key(s, index)),
-            )
-    };
-    let way = row()
-        .w_full()
-        .gap(12.0)
-        .center_y()
-        .child(
-            col()
-                .grow(1.0)
-                .w(0.0)
-                .gap(4.0)
-                .child(
-                    text(maker.key_label)
-                        .font(face(12.5, 600.0))
-                        .color(k.c.text_base),
-                )
-                .child(words)
-                .child(el().pt(2.0).child(controls)),
-        )
-        .child(
-            btn(None, t("Use"), Look::Outline, true, k)
-                .opacity(if !held || active_key { 0.5 } else { 1.0 })
-                .key(format!("ai-use-{}", maker.id))
-                .on_press(move |s: &mut App| use_card(s, index)),
-        );
-    let keyed = maker.id != "antigravity" || held;
-    let mut body = ui::card(k)
-        .w_full()
-        .px(14.0)
-        .py(12.0)
-        .gap(10.0)
-        .child(title)
-        .child(super::settings_sub::way(s, index, k));
-    if super::settings_sub::signed(s, index) {
-        body = body.child(super::settings_usage::way(s, index, k));
-    }
-    if keyed {
-        body = body.child(way);
-    }
-    body.key(format!("ai-card-{}", maker.id))
-}
-
 pub(super) fn sub(title: &str, about: &str, k: &Kit) -> El {
     col()
         .w_full()
@@ -462,40 +372,107 @@ pub(super) fn sub(title: &str, about: &str, k: &Kit) -> El {
         .gap(2.0)
         .child(
             text(title.to_owned())
-                .font(face(15.0, 700.0))
+                .font(face(15.0, 500.0))
                 .color(k.c.text_base),
         )
         .child(
             text(about.to_owned())
-                .font(face(12.5, 400.0).lh(18.0))
+                .font(face(13.0, 400.0).lh(18.0))
                 .color(k.c.text_weak)
                 .wrap(),
         )
 }
 
+/// Looks for newer connectors and reads every model list again.
+fn look_now(s: &mut App) {
+    for index in 0..MAKERS.len() {
+        let seen = &s.set.ai.subs.account(index).seen;
+        if seen.installed && !seen.connecting && !seen.renewing {
+            look_for_newer(s, index, true);
+        }
+        if s.set.ai.held[index] {
+            super::settings_models::read_offer(s, index);
+        }
+    }
+}
+
+/// How new models arrive, once something is connected that can bring them.
+fn news(s: &App, k: &Kit) -> Option<El> {
+    let subs = &s.set.ai.subs;
+    let accounts = (0..MAKERS.len()).any(|index| subs.account(index).seen.installed);
+    if !accounts && !s.set.ai.held.contains(&true) {
+        return None;
+    }
+    let looking = (0..MAKERS.len()).any(|index| subs.account(index).seen.renewing);
+    let last = MAKERS
+        .iter()
+        .filter_map(|maker| s.store.setting(&format!("ai.looked.{}", maker.id)))
+        .filter_map(|at| at.parse::<i64>().ok())
+        .max();
+    let about = match last {
+        Some(at) => {
+            t("Vestra looks once a day. Last time: {0}.").replace("{0}", &super::parts::ago(at))
+        }
+        None => t("Vestra looks once a day.").to_owned(),
+    };
+    let button = btn(None, t("Check now"), Look::Outline, true, k).key("ai-look");
+    let button = if looking {
+        button.opacity(0.5)
+    } else {
+        button.on_press(look_now)
+    };
+    let lit = super::settings::on(s, UPDATES, true);
+    let switch = toggle(lit, t("Update automatically"), k)
+        .key("ai-updates")
+        .on_press(move |s: &mut App| write(s, UPDATES, if lit { "false" } else { "true" }));
+    Some(board(
+        col()
+            .w_full()
+            .child(line(t("New models"), &about, Some(button), k))
+            .children(accounts.then(|| {
+                line(
+                    t("Update automatically"),
+                    t("At most once a week, about 170 MB for each provider. The version you have keeps answering until the new one works."),
+                    Some(switch),
+                    k,
+                )
+            })),
+        k,
+    ))
+}
+
 pub(super) fn provider(s: &App, k: &Kit) -> El {
     let form = &s.set.ai;
     let mut cards = col().w_full().gap(10.0).pt(4.0);
-    for (index, maker) in MAKERS.iter().enumerate() {
-        // Antigravity answers through a Google account; its key card stays only to remove an old key.
-        let _ = maker;
-        cards = cards.child(card(s, index, k));
+    for index in 0..MAKERS.len() {
+        cards = cards.child(super::settings_card::card(s, index, k));
     }
-    cards = cards.child(super::settings_usage::card(s, k));
-    if !s.chat.provider.is_empty() {
+    cards = cards
+        .children(news(s, k))
+        .child(super::settings_usage::card(s, k));
+    let default = ai::default_model(s);
+    if default.is_some() {
         cards = cards.child(
             row().child(
-                text(t("Stop using these in Assistant"))
-                    .font(face(12.0, 600.0))
-                    .color(k.c.text_weak)
+                btn(None, t("Turn off the default AI"), Look::Ghost, true, k)
                     .key("ai-stop")
-                    .on_press(|s: &mut App| {
-                        choose(s, "");
-                        tell(s, Ok("Assistant no longer uses these providers"));
-                    }),
+                    .on_press(|s: &mut App| make_default(s, OFF)),
             ),
         );
     }
+    let own = default.as_ref().is_some_and(|to| to.via == "custom");
+    let ready = custom_ready(s) && !own;
+    let states = row()
+        .gap(6.0)
+        .pb(8.0)
+        .center_y()
+        .children(custom_ready(s).then(|| tint(t("Connected").to_owned(), k.c.success.fg)))
+        .children(own.then(|| tint(t("Default").to_owned(), k.c.text_muted)))
+        .children(ready.then(|| {
+            btn(None, t("Make default"), Look::Outline, true, k)
+                .key("ai-custom-default")
+                .on_press(|s: &mut App| make_default(s, ""))
+        }));
     let kinds = KINDS
         .iter()
         .fold(row().gap(5.0).center_y(), |line, (kind, name, ..)| {
@@ -521,12 +498,14 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
     let key_row = row()
         .gap(6.0)
         .center_y()
+        .flex_wrap()
         .child(
             input(&form.key, key_hint, 260.0)
                 .secure()
                 .on_edit(|s: &mut App| &mut s.set.ai.key)
                 .on_submit(save_custom)
                 .build(k)
+                .shrink()
                 .key("ai-custom-key"),
         )
         .child(
@@ -538,7 +517,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
         .w_full()
         .child(head(
             t("AI provider"),
-            t("Only used by Assistant. Each API key is stored in this computer's credential store."),
+            t("Connect once here and every bot can use it. In the chat you can still give a bot its own model."),
             k,
         ))
         .child(cards)
@@ -547,6 +526,9 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             t("For Ollama or a custom URL. This API key is stored in this computer's credential store."),
             k,
         ))
+        .children(custom_ready(s).then_some(states))
+        .child(board(
+            col()
         .child(line("Provider", "", Some(kinds), k))
         .child(line(
             "Model",
@@ -600,7 +582,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
             t("Saved in this computer's credential store."),
             Some(key_row),
             k,
-        ));
+        )), k));
     let (words, color) = match (&form.error, &form.said) {
         (Some(error), _) => (error.clone(), k.c.danger.fg),
         (None, Some(said)) => (said.clone(), ui::rgb(OK)),
@@ -617,3 +599,7 @@ pub(super) fn provider(s: &App, k: &Kit) -> El {
     )
     .child(super::skills::section(s, k))
 }
+
+#[cfg(test)]
+#[path = "settings_ai_tests.rs"]
+mod tests;

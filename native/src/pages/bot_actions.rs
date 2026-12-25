@@ -2,7 +2,13 @@
 use super::{
     assistant, bot_view, checklist, meeting_data as meeting, notes_page, planning, weekly,
 };
-use crate::{App, i18n::t, ui};
+use crate::{
+    App,
+    bots::{Builtin, Job},
+    i18n::t,
+    ui,
+};
+use chrono::NaiveDate;
 use rune::TextEdit;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -13,7 +19,7 @@ use vestra_core::Note;
 mod brief;
 #[cfg(test)]
 mod tests;
-mod view;
+pub(super) mod view;
 pub(super) use view::card;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -381,70 +387,14 @@ impl Draft {
             return Err(changed());
         }
         let mut draft = Self::new(Source::Week, Some(project));
-        let (start, events) = weekly::this_week(db, project).map_err(|e| e.to_string())?;
+        let today = ui::today();
+        let (first, events) = weekly::this_week(db, project).map_err(|e| e.to_string())?;
         draft.evidence.push(Evidence {
-            text: format!("{} · {start} / {}", t("Weekly digest"), ui::today()),
+            text: format!("{} · {first} / {today}", t("Weekly digest")),
             note: None,
             task: None,
         });
-        let mut overdue = db
-            .prepare(
-                "SELECT id,title,due_date FROM tasks WHERE project_id=?1 AND deleted_at IS NULL
-             AND status NOT IN ('done','cancelled') AND due_date IS NOT NULL
-             ORDER BY due_date,id LIMIT 5",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = overdue
-            .query_map([project], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        for row in rows {
-            let (id, title, due) = row.map_err(|e| e.to_string())?;
-            if let Some(date) = ui::day_of(due).filter(|date| *date < ui::today()) {
-                draft.evidence.push(Evidence {
-                    text: format!("{} · {date} · {title}", t("Overdue")),
-                    note: None,
-                    task: Some(id),
-                });
-            }
-        }
-        for event in events.into_iter().take(10) {
-            let Some(date) = ui::day_of(event.at) else {
-                continue;
-            };
-            let id = event.id;
-            if event.kind == "decision" {
-                let note = vestra_core::get_note(db, id)?;
-                if visible(&note, Some(project)) {
-                    let decision = meeting::parse(&note.body)
-                        .decisions
-                        .into_iter()
-                        .next()
-                        .unwrap_or(note.title);
-                    draft.evidence.push(Evidence {
-                        text: format!("{date} · {} · {decision}", t("Meeting decisions")),
-                        note: Some(id),
-                        task: None,
-                    });
-                }
-            } else {
-                let task = vestra_core::get_task(db, id)?;
-                let status = match event.kind.as_str() {
-                    "new" => t("New task"),
-                    key => ui::status_label(key.rsplit_once(" to ").map_or(key, |(_, to)| to)),
-                };
-                draft.evidence.push(Evidence {
-                    text: format!("{date} · {status} · {}", task.title),
-                    note: None,
-                    task: Some(id),
-                });
-            }
-        }
+        draft.evidence.extend(changes(db, project, today, events, [5, 10], &t)?);
         if draft.evidence.len() == 1 {
             draft.evidence.push(Evidence {
                 text: t("No overdue tasks or recorded changes this week.").into(),
@@ -669,6 +619,9 @@ pub(super) fn pasted(s: &mut App, prompt: &str) -> bool {
     let Some(body) = meeting_prompt(prompt).filter(|body| !body.is_empty()) else {
         return false;
     };
+    if super::bot_requests::turned_off(s, prompt, Builtin::Reports) {
+        return true;
+    }
     let result = s
         .store
         .reader()
@@ -678,8 +631,168 @@ pub(super) fn pasted(s: &mut App, prompt: &str) -> bool {
     true
 }
 
-pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
+type Say<'a> = &'a dyn Fn(&'static str) -> &'static str;
+
+/// A project's overdue tasks and what changed in it, each cut at its own limit.
+fn changes(
+    db: &Connection,
+    project: i64,
+    today: NaiveDate,
+    events: Vec<weekly::Event>,
+    [most_late, most_events]: [usize; 2],
+    say: Say,
+) -> Result<Vec<Evidence>, String> {
+    let fail = |e: rusqlite::Error| e.to_string();
+    let line = |text: String, task: Option<i64>| Evidence {
+        text,
+        note: None,
+        task,
+    };
+    let mut evidence = Vec::new();
+    let mut late = 0;
+    let mut open = db
+        .prepare(
+            "SELECT id,title,due_date FROM tasks WHERE project_id=?1 AND deleted_at IS NULL
+             AND status NOT IN ('done','cancelled') AND due_date IS NOT NULL
+             ORDER BY due_date,id",
+        )
+        .map_err(fail)?;
+    let mut rows = open.query([project]).map_err(fail)?;
+    while let Some(row) = rows.next().map_err(fail)? {
+        let Some(date) = ui::day_of(row.get(2).map_err(fail)?).filter(|date| *date < today) else {
+            break;
+        };
+        late += 1;
+        if late <= most_late {
+            let title: String = row.get(1).map_err(fail)?;
+            let text = format!("{} · {date} · {title}", say("Overdue"));
+            evidence.push(line(text, Some(row.get(0).map_err(fail)?)));
+        }
+    }
+    if late > most_late {
+        let cut = say("Showing {0} of {1} tasks. See the rest in Tasks.")
+            .replace("{0}", &most_late.to_string())
+            .replace("{1}", &late.to_string());
+        evidence.push(line(format!("{} · {cut}", say("Overdue")), None));
+    }
+    let more = events.len() > most_events;
+    for event in events.into_iter().take(most_events) {
+        let Some(date) = ui::day_of(event.at) else {
+            continue;
+        };
+        let id = event.id;
+        if event.kind == "decision" {
+            let note = vestra_core::get_note(db, id)?;
+            if visible(&note, Some(project)) {
+                let decision = meeting::parse(&note.body)
+                    .decisions
+                    .into_iter()
+                    .next()
+                    .unwrap_or(note.title);
+                evidence.push(Evidence {
+                    text: format!("{date} · {} · {decision}", say("Meeting decisions")),
+                    note: Some(id),
+                    task: None,
+                });
+            }
+        } else {
+            let task = vestra_core::get_task(db, id)?;
+            let status = say(match event.kind.as_str() {
+                "new" => "New task",
+                key => ui::status_name(key.rsplit_once(" to ").map_or(key, |(_, to)| to)),
+            });
+            evidence.push(line(format!("{date} · {status} · {}", task.title), Some(id)));
+        }
+    }
+    if more {
+        let cut = say("Showing the latest {0} changes.").replace("{0}", &most_events.to_string());
+        evidence.push(line(cut, None));
+    }
+    Ok(evidence)
+}
+
+/// The weekly digest a saved job reports: its text, and the tasks it mentions.
+pub(crate) fn scheduled_digest(
+    db: &Connection,
+    project: i64,
+    today: NaiveDate,
+    say: Say,
+) -> Result<(String, Vec<i64>), String> {
+    let (first, events) = weekly::last_days(db, project, today).map_err(|e| e.to_string())?;
+    let evidence = changes(db, project, today, events, [30, 30], say)?;
+    let mut lines = vec![format!("{} · {first} / {today}", say("Weekly digest"))];
+    if evidence.is_empty() {
+        lines.push(say("No overdue tasks or recorded changes in the last seven days.").into());
+    }
+    let mut tasks = Vec::new();
+    for item in evidence {
+        lines.push(item.text.replace(['\n', '\r'], " "));
+        if let Some(id) = item.task.filter(|id| !tasks.contains(id)) {
+            tasks.push(id);
+        }
+    }
+    Ok((lines.join("\n"), tasks))
+}
+
+fn weekly_request(words: &str) -> bool {
+    let has = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
+    has(&[
+        "weekly digest",
+        "weekly review",
+        "weekly report",
+        "laporan mingguan",
+        "ringkasan mingguan",
+    ]) || (has(&["minggu ini", "this week"])
+        && has(&["project", "proyek"])
+        && has(&[
+            "rangkum",
+            "ringkas",
+            "hambat",
+            "laporan",
+            "perkembangan",
+            "summary",
+            "summarize",
+            "block",
+            "progress",
+        ]))
+}
+
+/// Reports that only run in chat. A saved job cannot produce them.
+pub(super) enum ChatOnly {
+    /// A task check covers part of it.
+    Partly(&'static str),
+    Fully(&'static str),
+}
+
+pub(super) fn chat_only(prompt: &str) -> Option<ChatOnly> {
     let words = prompt.trim().to_lowercase();
+    if weekly_request(&words) {
+        return Some(ChatOnly::Partly(t("Weekly digest")));
+    }
+    // brief::request ignores repeating requests, so ask it about a single run.
+    let once: Vec<_> = words
+        .split_whitespace()
+        .filter(|w| !matches!(*w, "every" | "tiap" | "setiap"))
+        .collect();
+    match brief::request(&once.join(" ")) {
+        Some(brief::Request::Risk { .. }) => Some(ChatOnly::Fully(t("Project risks"))),
+        Some(brief::Request::Meeting { .. }) => Some(ChatOnly::Fully(t("Meeting brief"))),
+        None if meeting_prompt(prompt) == Some("") => Some(ChatOnly::Fully(t("Follow-ups"))),
+        None => None,
+    }
+}
+
+pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
+    if Job::repeats(prompt) {
+        return false;
+    }
+    let words = prompt.trim().to_lowercase();
+    let wanted = brief::request(&words).is_some()
+        || meeting_prompt(prompt) == Some("")
+        || weekly_request(&words);
+    if wanted && super::bot_requests::turned_off(s, prompt, Builtin::Reports) {
+        return true;
+    }
     let scope = bot_view::scope(s);
     if let Some(request) = brief::request(&words) {
         let result = s
@@ -701,26 +814,7 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
         answer(s, prompt, result);
         return true;
     }
-    let has = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
-    if has(&[
-        "weekly digest",
-        "weekly review",
-        "laporan mingguan",
-        "ringkasan mingguan",
-    ]) || (has(&["minggu ini", "this week"])
-        && has(&["project", "proyek"])
-        && has(&[
-            "rangkum",
-            "ringkas",
-            "hambat",
-            "laporan",
-            "perkembangan",
-            "summary",
-            "summarize",
-            "block",
-            "progress",
-        ]))
-    {
+    if weekly_request(&words) {
         let mut projects = s.store.projects.iter().filter(|p| {
             allowed(scope, Some(p.id)) && !p.name.trim().is_empty() && mentions(&words, &p.name)
         });

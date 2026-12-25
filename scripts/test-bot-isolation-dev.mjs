@@ -45,6 +45,8 @@ try {
   set("provider.model","contract-test");
   db.exec("INSERT INTO projects(id,name,created_at,updated_at) VALUES(101,'Amber',1,1),(102,'Blue',1,1)");
   db.exec("INSERT INTO bots(id,name,instructions,project) VALUES(5,'Rani','ALPHA_RULE',101),(6,'Budi','BETA_RULE',102)");
+  // Bots made after the upgrade start without a model, so each one is given its own.
+  db.prepare("UPDATE bots SET model=? WHERE id IN (5,6)").run(JSON.stringify({provider:"custom",via:"custom",model:"contract-test",base:"http://127.0.0.1:"+endpoint.address().port}));
   db.exec("INSERT INTO notes(title,body,updated_at,project_id) VALUES('Forecast','ALPHA_SOURCE',1,101),('Forecast','BETA_SOURCE',1,102),('Confidential','LOCAL_ONLY',1,101)");
   set("assistant.project_memory.bot.5",JSON.stringify([{id:"a",projectId:101,text:"ALPHA_MEMORY"},{id:"b",projectId:102,text:"NEVER_ALLOW"}]));
   set("assistant.project_memory.bot.6",JSON.stringify([{id:"c",projectId:102,text:"BETA_MEMORY"}]));
@@ -52,7 +54,7 @@ try {
   await screen("private",["bot-5",...send("Cari di catatanku Confidential, jangan pakai internet")]);
   assert.equal(calls.length,0);
   await screen("parallel",[
-    "bot-5","chat-open-1",...send("Explain the forecast in one sentence"),
+    "bot-5","chat-history", "chat-open-1",...send("Explain the forecast in one sentence"),
     "bot-6","chat-input",{paste:"Describe the forecast"},"bot-5","bot-6","ask",
     ...Array(22).fill("chat-input")
   ]);
