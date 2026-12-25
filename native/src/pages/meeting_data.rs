@@ -161,7 +161,7 @@ fn fingerprint(note: &Note) -> Vec<u8> {
     Sha256::digest(note.body.as_bytes()).to_vec()
 }
 
-fn project_tasks(
+pub(super) fn project_tasks(
     db: &Connection,
     project: Option<i64>,
 ) -> Result<HashMap<String, Vec<i64>>, String> {
@@ -184,7 +184,7 @@ fn project_tasks(
     Ok(map)
 }
 
-fn links(db: &Connection, note: i64) -> Result<Vec<(String, i64)>, String> {
+pub(super) fn links(db: &Connection, note: i64) -> Result<Vec<(String, i64)>, String> {
     let mut query = db
         .prepare(
             "SELECT item,task_id FROM meeting_tasks WHERE note_id=?1

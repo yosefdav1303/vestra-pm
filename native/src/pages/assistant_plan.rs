@@ -56,6 +56,10 @@ pub fn proposing(kind: &Kind) -> Plan {
             "Understand the workspace change request",
             "Parse the schedule",
         ],
+        Kind::Note { .. } | Kind::Edit { .. } => vec![
+            "Understand the workspace change request",
+            "Prepare the change",
+        ],
         Kind::Create { .. } => vec![
             "Understand the workspace change request",
             "Parse task details",
@@ -73,6 +77,8 @@ pub fn applied(kind: &Kind) -> Plan {
         Kind::Schedule { .. } => "Update the task schedule",
         Kind::Tidy { .. } => "Update Canvas layout",
         Kind::Create { .. } => "Create task in workspace",
+        Kind::Note { .. } => "Create note in workspace",
+        Kind::Edit { .. } => "Change the task",
     };
     Plan {
         steps: vec!["Approval received", "Create undo checkpoint", write],
@@ -115,7 +121,8 @@ pub fn view(plan: &Plan, k: &Kit) -> El {
                 text(t(step).to_owned())
                     .font(face(12.0, if index == plan.at { 500.0 } else { 400.0 }).lh(17.0))
                     .color(color)
-                    .wrap(),
+                    .wrap()
+                    .shrink(),
             ),
         );
     }

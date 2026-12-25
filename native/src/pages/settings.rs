@@ -35,25 +35,35 @@ pub struct SettingsView {
     pub pack: super::skills::Pack,
 }
 
-const NAV: [(&str, &[(&str, &Icon)]); 3] = [
+/// The section where an AI is connected.
+pub(super) const AI: usize = 6;
+
+/// Each section keeps its number wherever it stands in the list.
+const NAV: [(&str, &[(usize, &str, &Icon)]); 4] = [
     (
         "App",
         &[
-            ("Appearance", &ui::PALETTE),
-            ("Notch", &ui::MONITOR),
-            ("Shortcuts", &ui::KEYBOARD),
-            ("Widgets", &ui::GRID),
+            (0, "Appearance", &ui::PALETTE),
+            (1, "Notch", &ui::MONITOR),
+            (2, "Shortcuts", &ui::KEYBOARD),
+            (3, "Widgets", &ui::GRID),
         ],
     ),
+    ("AI", &[(AI, "AI provider", &ui::ASSISTANT)]),
     (
         "Data",
         &[
-            ("Workspace", &ui::DATABASE),
-            ("Backup & restore", &ui::DRIVE),
-            ("AI provider", &ui::ASSISTANT),
+            (4, "Workspace", &ui::DATABASE),
+            (5, "Backup & restore", &ui::DRIVE),
         ],
     ),
-    ("Other", &[("Updates", &ui::REFRESH), ("About", &ui::INFO)]),
+    (
+        "Other",
+        &[
+            (7, "Updates", &ui::REFRESH),
+            (8, "About", &ui::INFO),
+        ],
+    ),
 ];
 
 /// Desktop palette id, name, dark surface and accent.
@@ -82,8 +92,8 @@ const SHORTCUTS: [(&str, &[&str]); 5] = [
 pub fn section_name(s: &App) -> &'static str {
     NAV.iter()
         .flat_map(|(_, items)| items.iter())
-        .nth(s.set.section)
-        .map_or("", |(name, _)| t(name))
+        .find(|(id, ..)| *id == s.set.section)
+        .map_or("", |(_, name, _)| t(name))
 }
 
 pub(super) fn saved(s: &App, key: &str, fallback: &str) -> String {
@@ -108,8 +118,10 @@ pub(super) fn save(s: &mut App, key: &'static str, value: &str) {
 }
 
 /// The React `.set-row`: a title with a note, then the control.
+/// One setting: its name and note on the left, its control on the right, or below them when
+/// the window is too narrow for both.
 pub(super) fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El {
-    let mut words = col().grow(1.0).w(0.0).child(
+    let mut words = col().grow(1.0).w(0.0).min_w(110.0).child(
         text(title.to_owned())
             .font(face(13.0, 500.0).lh(18.0))
             .color(k.c.text_base),
@@ -128,10 +140,11 @@ pub(super) fn line(title: &str, note: &str, control: Option<El>, k: &Kit) -> El 
         .py(9.0)
         .gap(16.0)
         .center_y()
+        .flex_wrap()
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
         .child(words);
     if let Some(control) = control {
-        item = item.child(control);
+        item = item.child(control.shrink());
     }
     item
 }
@@ -193,6 +206,14 @@ pub(super) fn chip(words: &str, picked: bool, k: &Kit) -> El {
     item
 }
 
+pub(super) fn tint(words: String, ink: Color) -> El {
+    el().h(19.0)
+        .px(7.0)
+        .center()
+        .radius(10.0)
+        .fill(ink.alpha(0.14))
+        .child(text(words).font(face(12.0, 500.0)).color(ink))
+}
 pub(super) fn muted(words: String, k: &Kit) -> El {
     text(words).font(face(13.0, 400.0)).color(k.c.text_muted)
 }
@@ -916,24 +937,26 @@ pub fn select_settings(s: &mut App, section: usize) {
     }
 }
 
+/// `room` is the width beside the sidebar. A small window keeps only the icons of the
+/// section list.
 pub fn settings(s: &App, k: &Kit, room: f32) -> El {
+    let narrow = room < 648.0;
     let mut nav = col()
-        .w(210.0)
+        .w(if narrow { 48.0 } else { 210.0 })
         .h_full()
         .px(10.0)
         .py(16.0)
         .gap(1.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted);
-    let mut index = 0;
     for (place, (group, items)) in NAV.iter().enumerate() {
         nav = nav.child(
             el().px(8.0)
                 .pt(if place == 0 { 0.0 } else { 14.0 })
                 .pb(6.0)
-                .child(ui::eyebrow(t(group), k)),
+                .children((!narrow).then(|| ui::eyebrow(t(group), k))),
         );
-        for (name, glyph) in *items {
-            let here = index;
+        for (here, name, glyph) in *items {
+            let here = *here;
             let picked = s.set.section == here;
             let ink = if picked {
                 ui::active_ink(k)
@@ -952,8 +975,8 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
                 .label(t(name).to_owned())
                 .focusable(true)
                 .press_on_return()
-                .child(icon(glyph, 16.0).color(ink))
-                .child(text(t(name)).font(face(13.0, 500.0)).color(ink));
+                .child(icon(glyph, if narrow { 15.0 } else { 16.0 }).color(ink))
+                .children((!narrow).then(|| text(t(name)).font(face(13.0, 500.0)).color(ink)));
             if picked {
                 item = item.fill(k.c.layer_02);
             }
@@ -963,7 +986,6 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
                     select_settings(s, here);
                 },
             ));
-            index += 1;
         }
     }
     let section = match s.set.section {
@@ -973,7 +995,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
         3 => super::desk_widgets::settings(s, k),
         4 => super::settings_system::workspace(s, k),
         5 => super::settings_backup::backup(s, k),
-        6 => super::settings_ai::provider(s, k),
+        AI => super::settings_ai::provider(s, k),
         7 => super::settings_system::updates(s, k),
         _ => about(k),
     };
@@ -992,7 +1014,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
         .w(0.0)
         .h_full()
         .min_h(0.0)
-        .px(40.0)
+        .px(if narrow { 18.0 } else { 40.0 })
         .py(28.0)
         .scroll(rune::ScrollSpec::default())
         .child(content)

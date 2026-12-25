@@ -10,7 +10,7 @@ mod platform {
     use std::process::Command;
 
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    const VALUE: &str = "Vestra";
+    const VALUE: &str = crate::APP_TITLE;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     fn reg(args: &[&str]) -> Result<bool, String> {

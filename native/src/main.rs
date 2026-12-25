@@ -1,9 +1,10 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, any(not(debug_assertions), feature = "dev-install")), windows_subsystem = "windows")]
 //! Vestra on Rune: a native window over the same SQLite workspace as the Tauri app,
 //! through `vestra-core`. Run `-- --snap out.png [page]` for a headless still.
 
 mod acp;
 mod autostart;
+mod bots;
 mod corners;
 mod hotkey;
 mod desk;
@@ -28,6 +29,8 @@ use rune_kit::{Kit, PaletteSeed, Select, SelectOption};
 
 use i18n::t;
 use store::Store;
+
+const APP_TITLE: &str = if cfg!(feature = "dev-install") { "Vestra Dev" } else { "Vestra" };
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -55,7 +58,7 @@ const PAGES: [(Page, &str, &Icon, &str); 16] = [
     (Page::Home, "Home", &ui::HOME, ""),
     (Page::Notes, "Notes", &ui::NOTES, ""),
     (Page::Today, "Today", &ui::TODAY, ""),
-    (Page::Assistant, "AI Assistant", &ui::ASSISTANT, ""),
+    (Page::Assistant, "Vestra Bot", &ui::ASSISTANT, ""),
     (Page::Projects, "Projects", &ui::PROJECTS, "Work"),
     (Page::Tasks, "Tasks", &ui::TASKS, "Work"),
     (Page::Scrum, "Scrum", &ui::SCRUM, "Work"),
@@ -130,6 +133,7 @@ pub struct App {
     /// Id of the design preset mockups are drawn with.
     pub preset: String,
     pub chat: pages::Chat,
+    pub bot_ui: pages::bot_view::BotUi,
     /// This window is the Notch, not the workspace.
     pub notch: bool,
     pub island: pages::Island,
@@ -208,6 +212,10 @@ fn workspace(notch: bool) -> App {
                 .iter()
                 .any(|arg| arg.eq_ignore_ascii_case(&named(name)))
         })
+        .or_else(|| {
+            let bot = wanted.iter().any(|arg| arg.eq_ignore_ascii_case("assistant"));
+            PAGES.iter().find(|entry| bot && entry.0 == Page::Assistant)
+        })
         .map_or(Page::Home, |(page, _, _, _)| *page);
     // Search is the palette over Home, not a page of its own.
     let searching = page == Page::Search;
@@ -272,6 +280,7 @@ fn workspace(notch: bool) -> App {
         board: pages::Board::default(),
         preset,
         chat: pages::Chat::default(),
+        bot_ui: Default::default(),
         notch,
         // `notch open agenda` on the command line draws that tab of the open panel.
         island: pages::Island::shown(wanted),
@@ -296,6 +305,7 @@ fn workspace(notch: bool) -> App {
         app.set.section = 1;
     }
     pages::load_settings(&mut app);
+    pages::bot_view::load(&mut app);
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
     pages::load_skills(&mut app);
@@ -568,7 +578,8 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
 }
 
 /// `lights` leaves room above the workspace name for macOS's window buttons.
-fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
+fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
+    let slim = s.slim || narrow;
     let row_for = |page: Page, name: &'static str, glyph: &'static Icon| {
         // Scrum is a view of Tasks, so the Tasks row stays lit on it.
         let on = s.page == page
@@ -588,7 +599,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .label(t(name))
             .focusable(true)
             .child(icon(glyph, 15.0).color(ink));
-        item = if s.slim {
+        item = if slim {
             item.px(0.0).center()
         } else {
             item.child(
@@ -599,6 +610,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         };
         let mut item = item.on_press_tx(move |s: &mut App, tx: &mut Tx| {
             tx.instant();
+            s.bot_ui.fleet.interacted();
             if page == Page::Search {
                 return pages::open_palette(s, tx);
             }
@@ -620,9 +632,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         }
         item
     };
-    let mark = icon(&ui::MARK, 22.0);
-    let mark_again = mark.clone();
-    let name = if s.slim {
+    let name = if slim {
         t("Expand sidebar")
     } else {
         t("Collapse sidebar")
@@ -641,7 +651,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .on_press(|s: &mut App| s.slim = !s.slim);
     let kbd = ui::cap("Ctrl K", k);
     // The brand sits above the scrollable nav so it stays put while the menu scrolls.
-    let brand = if s.slim {
+    let brand = if slim {
         col()
             .w_full()
             .py(5.0)
@@ -649,24 +659,18 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             .gap(8.0)
             .items_center()
             .window_drag()
-            .child(mark_again)
-            .child(fold)
+            .child(pages::switcher::button(s, true, k))
+            .children((!narrow).then_some(fold))
     } else {
         row()
             .w_full()
-            .px(6.0)
-            .py(5.0)
+            .pr(6.0)
+            .py(1.0)
             .mb(6.0)
             .gap(8.0)
             .center_y()
             .window_drag()
-            .child(mark)
-            .child(
-                text("Vestra")
-                    .font(ui::display(13.0, 500.0))
-                    .color(k.c.text_base),
-            )
-            .child(icon(&ui::CHEVRONS, 15.0).color(k.c.text_base))
+            .child(pages::switcher::button(s, false, k))
             .child(spacer())
             .child(fold)
     };
@@ -676,7 +680,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default());
-    if s.slim {
+    if slim {
         nav = col()
             .key("nav")
             .w_full()
@@ -703,9 +707,9 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     let mut group = "";
     for (page, name, glyph, heading) in PAGES
         .iter()
-        .filter(|entry| entry.3 != "System" && !matches!(entry.0, Page::Scrum | Page::Timeline))
+        .filter(|entry| entry.3 != "System" && !matches!(entry.0, Page::Scrum | Page::Timeline | Page::Assistant))
     {
-        if *heading != group && !s.slim {
+        if *heading != group && !slim {
             group = heading;
             nav = nav.child(
                 row()
@@ -716,10 +720,10 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             );
         }
         let mut item = row_for(*page, name, glyph);
-        if *page == Page::Search && !s.slim {
+        if *page == Page::Search && !slim {
             item = item.child(spacer()).child(kbd.clone());
         }
-        if *page == Page::Today && due > 0 && !s.slim {
+        if *page == Page::Today && due > 0 && !slim {
             item = item.child(spacer()).child(
                 ui::pill(due.to_string(), Some(ui::rgb("#6bbfe8")), k)
                     .h(18.0)
@@ -727,7 +731,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
             );
         }
         nav = nav.child(item);
-        if *page == Page::Assistant && !s.slim {
+        if *page == Page::Today && !slim {
             nav = pages_tree(s, k, nav);
         }
     }
@@ -756,8 +760,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         .pt(8.0)
         .gap(2.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
-    let card = if s.slim { None } else { pages::update_card(s, k) };
-    if !s.slim
+    let card = if slim { None } else { pages::update_card(s, k) };
+    if !slim
         && card.is_none()
         && let Some(info) = s.set.update.info().filter(|info| info.available)
     {
@@ -804,7 +808,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
     foot = foot
         .children(card)
         .child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
-    let foot = if s.slim {
+    let foot = if slim {
         foot
     } else {
         foot.child(
@@ -822,7 +826,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool) -> El {
         )
     };
     col()
-        .w(if s.slim { 52.0 } else { 236.0 })
+        .w(if slim { 52.0 } else { 236.0 })
         .h_full()
         .px(8.0)
         .pb(10.0)
@@ -914,7 +918,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         body = body.child(head.center_y());
     }
-    let room = cx.window_size().0 - if s.slim { 52.0 } else { 236.0 };
+    // Two menus and a page do not fit beside each other in a small window.
+    let narrow = cx.window_size().0 < 900.0;
+    let room = cx.window_size().0 - if s.slim || narrow { 52.0 } else { 236.0 };
     body = match s.page {
         Page::Search => pages::home(s, &k, body, room),
         Page::Templates => pages::templates(s, &k, room, &mut layer),
@@ -928,7 +934,16 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Focus => pages::focus(s, &k, &mut layer),
         Page::Notes => pages::notes(s, &k, &mut layer, cx.window_size()),
         Page::Canvas => pages::canvas(s, &k),
-        Page::Assistant => pages::assistant(s, &k, &mut layer),
+        Page::Assistant => {
+            let mut controls = row()
+                .h_full()
+                .child(el().w((cx.chrome_insets().trailing - 12.0).max(0.0)));
+            if OWN_CONTROLS {
+                controls = controls.child(window_controls(&k, cx.is_maximized()).mr(-12.0));
+            }
+            let lead = cx.chrome_insets().leading;
+            pages::assistant(s, &k, &mut layer, cx.window_size().0, (lead, controls))
+        }
         Page::Files => pages::files(s, &k),
         Page::Archive => pages::archive(s, &k, body),
         Page::Settings => pages::settings(s, &k, room),
@@ -938,6 +953,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
+    pages::switcher::menu(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
         text(words.to_owned())
@@ -970,12 +986,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
         }
         Page::Archive => "Archive & Trash".to_owned(),
-        Page::Assistant => {
-            crumbs = crumbs
-                .child(crumb("AI Assistant", k.c.text_muted))
-                .child(icon(&ui::CHEVRON_RIGHT, 13.0).color(k.c.text_faint));
-            pages::chat_name(s)
-        }
         Page::Settings => {
             crumbs = crumbs
                 .child(crumb("Settings", k.c.text_muted))
@@ -986,7 +996,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     let notch_hidden = s.store.setting("notch.hidden").as_deref() == Some("true");
     let available = room;
-    let compact_search = s.page == Page::Notes && available < 1110.;
+    let compact_notes = s.page == Page::Notes && available < 1110.;
     let top = row()
         .w_full()
         .h(44.0)
@@ -996,14 +1006,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .window_drag()
         .fill(ui::side())
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(if compact_search {
+        .child(if compact_notes {
             el()
         } else {
             crumbs.child(crumb(&title, k.c.text_base))
         })
         .child(spacer())
         .child(pages::notes_actions(s, &k, &mut layer, available))
-        .child(if compact_search {
+        .child(if compact_notes || narrow {
             el().key("top-search")
                 .size(28., 28.)
                 .center()
@@ -1127,16 +1137,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             | Page::Files
             | Page::Settings
             | Page::Templates
+            | Page::Assistant
     ) {
         body
     } else {
         body.scroll(rune::ScrollSpec::default())
     };
     let main = col()
+        .key("workspace-main")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(top)
+        // The bot page has a header of its own.
+        .children((s.page != Page::Assistant).then_some(top))
         .child(body.grow(1.0).min_h(0.0));
     // Pages and sections change in place: nothing the window gains or loses fades.
     let shell = row()
@@ -1145,6 +1158,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .fill(k.c.page)
         .instant_changes()
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+            s.bot_ui.fleet.interacted();
+            if matches!(key.key, rune::Key::Escape) && pages::switcher::escape(s) {
+                return true;
+            }
+            if matches!(key.key, rune::Key::Escape) && s.page==Page::Assistant && s.ctx_menu.is_none() && !s.palette.open && s.open.is_none() && !s.sheet.open && s.detail.is_none() && pages::bot_view::escape(s) {return true;}
             if matches!(key.key, rune::Key::Escape) && s.ctx_menu.is_some() {
                 s.ctx_menu = None;
                 return true;
@@ -1172,7 +1190,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
             true
         })
-        .child(sidebar(s, &k, cfg!(target_os = "macos")))
+        .children((s.page != Page::Assistant).then(|| sidebar(s, &k, cfg!(target_os = "macos"), narrow)))
         .child(main);
     let root = rune_kit::root(shell, layer);
     if s.page == Page::Notes && s.detail.is_none() {
@@ -1219,6 +1237,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if !s.notch {
+        changed |= pages::bot_view::poll(s, tx);
         if s.page != Page::Notes {
             changed |= pages::discard_untouched_note(s);
         }
@@ -1240,6 +1259,9 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     changed |= pages::tick_focus(s, tx);
     if s.notch {
         changed |= pages::tick_notch(s, tx);
+        if s.island.key == "notch" {
+            changed |= tick_bots_in_tray(s, tx);
+        }
         if s.refreshed.elapsed() >= pages::NOTCH_REFRESH {
             s.refreshed = Instant::now();
             if s.store.external_changes() {
@@ -1262,12 +1284,29 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         match action {
             tray::Action::Open => show_main(tx),
             tray::Action::Quit => quit_on_close(s, tx),
+            tray::Action::Reports => open_in_main(NotchJump::Reports, tx),
         }
         changed = true;
     }
     changed |= pages::tick_alerts(s, tx);
     changed |= pages::desk_widgets::tick_note_alerts(s, tx);
     changed
+}
+
+/// Checks the bots' schedules from the primary Notch while no main window is there to do it.
+fn tick_bots_in_tray(s: &mut App, tx: &mut Tx) -> bool {
+    let loaded = !s.bot_ui.fleet.bots.is_empty();
+    if MAIN_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+        if loaded {
+            s.bot_ui = Default::default();
+        }
+        return false;
+    }
+    if !loaded {
+        pages::bot_view::load(s);
+        s.bot_ui.fleet.in_background();
+    }
+    pages::bot_view::poll(s, tx)
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
@@ -1489,6 +1528,8 @@ pub enum NotchJump {
     Note(i64),
     File(i64),
     Settings(usize),
+    /// The newest bot report nobody opened yet.
+    Reports,
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1502,6 +1543,7 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
     s.store.refresh_on_focus();
     let Some(jump) = jump else { return };
     match jump {
+        NotchJump::Page(Page::Assistant) => pages::bot_view::enter(s, true),
         NotchJump::Page(page) => {
             s.page = page;
         }
@@ -1521,11 +1563,13 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
             s.page = Page::Settings;
             pages::select_settings(s, section);
         }
+        NotchJump::Reports => pages::bot_remind::open_newest(s),
     }
 }
 
 /// Picks up what the Notch saved while the main window was in the background.
 fn reread(s: &mut App, focused: bool, _: &mut Tx) {
+    s.bot_ui.away = !focused;
     if focused {
         refresh_main(s, take_notch_jump());
     }
@@ -1543,7 +1587,7 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
 
 /// An Assistant reply still on its way is saved only by this window, so it minimizes instead.
 fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
-    if s.chat.busy() {
+    if s.chat.busy() || s.bot_ui.parked.values().any(|chat|chat.busy()) {
         tx.minimize();
         rune::CloseResponse::Defer
     } else {
@@ -1556,14 +1600,14 @@ fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
 fn close_main(s: &mut App, tx: &mut Tx) {
     MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
     pages::flush_note(s);
-    if !cfg!(windows) {
+    if !cfg!(windows) || cfg!(feature = "dev-install") {
         quit_on_close(s, tx);
     }
 }
 
 fn main_window() -> WindowSpec<App> {
     MAIN_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
-    WindowSpec::new("main", spec("Vestra", MAIN_SIZE))
+    WindowSpec::new("main", spec(APP_TITLE, MAIN_SIZE))
         .centered()
         .titlebar(bar())
         .state(workspace(false))
@@ -1650,6 +1694,9 @@ fn main() {
     let claim = single_instance::claim();
     if matches!(claim, single_instance::Claim::Duplicate) {
         return;
+    }
+    if cfg!(feature = "dev-install") {
+        return rune::run_windows(|displays| vec![centered_main_window(displays)]);
     }
     tray::start();
     hotkey::start();
