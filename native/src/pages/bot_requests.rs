@@ -1499,4 +1499,43 @@ mod tests {
             assert_eq!(active(&app), 0);
         }
     }
+
+    #[test]
+    fn reminder_routine_keeps_prompt_and_later_question_passes_to_chat() {
+        if !isolated("reminder_routine_keeps_prompt_and_later_question_passes_to_chat") {
+            return;
+        }
+        let mut app = start();
+        let prompt = "ingetin saya tiap senin jam 9 soal apa aja yang perlu di siapkan di hari itu , informasi kurs, harga bonds, harga mm dll ya";
+        assert!(handle(&mut app, prompt));
+        let turn = pending(&app).expect("expected pending routine card");
+        let job = held_job(&app).expect("expected held routine job");
+        let ask = job.ask().expect("expected AI routine with user instruction, not generic task report");
+        let what = ask.what.to_lowercase();
+        assert!(
+            what.contains("kurs") && what.contains("bonds") && what.contains("mm"),
+            "expected instruction preserved, got: {}",
+            ask.what
+        );
+        confirm(&mut app, turn);
+        assert!(pending(&app).is_none());
+        assert_eq!(active(&app), 1);
+
+        assert!(
+            !handle(&mut app, "anda tau apa aja tentang trasury system analyst"),
+            "ordinary question after saved AI routine must pass to chat"
+        );
+        assert!(pending(&app).is_none());
+
+        // Also verify after a saved local task routine:
+        let mut app2 = start();
+        assert!(handle(&mut app2, "Setiap Senin jam 09:00 ringkas tugas"));
+        let turn2 = pending(&app2).unwrap();
+        confirm(&mut app2, turn2);
+        assert!(
+            !handle(&mut app2, "anda tau apa aja tentang trasury system analyst"),
+            "ordinary question after saved local routine must pass to chat"
+        );
+        assert!(pending(&app2).is_none());
+    }
 }
