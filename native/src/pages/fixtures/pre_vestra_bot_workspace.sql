@@ -177,3 +177,8 @@ INSERT INTO notes(id,title,folder,tags,body,updated_at,project_id) VALUES
 INSERT INTO settings(key,value,updated_at) VALUES
   ('native.language','en',1700000000),
   ('native.chats','{"folders":["Weekly"],"chats":[{"id":1,"title":"Launch plan","folder":"Weekly","turns":[[true,"Plan the launch"],[false,"Here is a plan."]]},{"id":2,"title":"Greeting","folder":"","turns":[[true,"Hello"],[false,"Hi there."]]}],"archived":[]}',1700000000);
+INSERT INTO canvases(id,name,created_at) VALUES(1,'Launch board',1700000000);
+INSERT INTO canvas_items(id,kind,x,y,w,h,text,color,from_id,to_id,updated_at,canvas_id) VALUES
+  (1,'sticky',40,40,170,80,'Book the venue','amber',NULL,NULL,1700000100,1),
+  (2,'sticky',280,40,170,80,'Send the brief','blue',NULL,NULL,1700000200,1),
+  (3,'arrow',0,0,0,0,'','amber',1,2,1700000300,1);

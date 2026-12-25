@@ -54,8 +54,8 @@ fn rows(db: &Connection, sql: &str) -> Rows {
     .unwrap()
 }
 
-/// Old Tasks, Notes and settings, including the old Vestra chat.
-fn old_data(db: &Connection) -> [Rows; 3] {
+/// Old Tasks, Notes, settings (including the old Vestra chat), projects, workspace meta and canvas.
+fn old_data(db: &Connection) -> [Rows; 7] {
     [
         rows(db, "SELECT * FROM tasks ORDER BY id"),
         rows(db, "SELECT * FROM notes ORDER BY id"),
@@ -63,11 +63,56 @@ fn old_data(db: &Connection) -> [Rows; 3] {
             db,
             "SELECT * FROM settings WHERE key NOT LIKE 'native.chats.bot.%' ORDER BY key",
         ),
+        rows(db, "SELECT * FROM projects ORDER BY id"),
+        rows(db, "SELECT * FROM workspace_meta ORDER BY key"),
+        rows(db, "SELECT * FROM canvases ORDER BY id"),
+        rows(db, "SELECT * FROM canvas_items ORDER BY id"),
     ]
 }
 
-fn chat_titles(app: &App) -> Vec<String> {
-    app.chat.chats.iter().map(|c| c.title.clone()).collect()
+/// Every saved chat of the open bot: title, folder and each message (who spoke, text) in order.
+type Chats = Vec<(String, String, Vec<(bool, String)>)>;
+
+fn chats(app: &App) -> Chats {
+    app.chat
+        .chats
+        .iter()
+        .map(|c| (c.title.clone(), c.folder.clone(), c.turns.clone()))
+        .collect()
+}
+
+fn chat(
+    title: &str,
+    folder: &str,
+    turns: &[(bool, &str)],
+) -> (String, String, Vec<(bool, String)>) {
+    (
+        title.to_owned(),
+        folder.to_owned(),
+        turns
+            .iter()
+            .map(|(me, text)| (*me, (*text).to_owned()))
+            .collect(),
+    )
+}
+
+fn said(text: &str) -> (String, String, Vec<(bool, String)>) {
+    chat(
+        text,
+        "",
+        &[(true, text), (false, &format!("Reply: {text}"))],
+    )
+}
+
+fn old_vestra_chats() -> Chats {
+    vec![
+        chat(
+            "Launch plan",
+            "Weekly",
+            &[(true, "Plan the launch"), (false, "Here is a plan.")],
+        ),
+        chat("Greeting", "", &[(true, "Hello"), (false, "Hi there.")]),
+    ]
 }
 
 pub(super) fn add_bot(app: &mut App, name: &str) -> i64 {
@@ -88,6 +133,14 @@ fn say(app: &mut App, text: &str) {
     crate::pages::assistant::save_chats(app);
 }
 
+fn bot_tables(db: &Connection) -> [Rows; 3] {
+    [
+        rows(db, "SELECT * FROM bots ORDER BY id"),
+        rows(db, "SELECT * FROM bot_jobs ORDER BY id"),
+        rows(db, "SELECT * FROM bot_runs ORDER BY id"),
+    ]
+}
+
 #[test]
 fn migration_keeps_old_workspace_data_and_is_idempotent() {
     let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -96,23 +149,74 @@ fn migration_keeps_old_workspace_data_and_is_idempotent() {
     let before = old_data(&Connection::open(&path).unwrap());
     assert_eq!(before[0].len(), 3);
     assert_eq!(before[1].len(), 2);
+    assert_eq!(before[3].len(), 1, "fixture has a project");
+    assert_eq!(before[4].len(), 1, "fixture has workspace meta");
+    assert_eq!(before[5].len(), 1, "fixture has a canvas");
+    assert_eq!(before[6].len(), 3, "fixture has canvas items");
 
     let mut snapshots = Vec::new();
     for _ in 0..3 {
         let app = start();
         let db = app.store.reader().unwrap();
-        assert_eq!(old_data(db), before, "old Tasks/Notes/chat changed");
+        assert_eq!(
+            old_data(db),
+            before,
+            "old Tasks/Notes/chat/projects/meta/canvas changed"
+        );
         assert_eq!(
             rows(db, "SELECT id, name FROM bots ORDER BY id"),
             [vec!["0".to_owned(), "Vestra".to_owned()]]
         );
-        snapshots.push((
-            rows(db, "SELECT * FROM bots ORDER BY id"),
-            rows(db, "SELECT * FROM bot_jobs ORDER BY id"),
-            rows(db, "SELECT * FROM bot_runs ORDER BY id"),
-        ));
+        snapshots.push(bot_tables(db));
     }
     assert!(snapshots.windows(2).all(|w| w[0] == w[1]), "{snapshots:?}");
+}
+
+/// bot_jobs and bot_runs that already hold data survive reopening without duplicates or edits.
+#[test]
+fn filled_bot_jobs_and_runs_stay_the_same_when_reopened() {
+    let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let path = vestra_core::database_path(dir.path());
+    let before = old_data(&Connection::open(&path).unwrap());
+
+    let mut app = start();
+    let a = add_bot(&mut app, "Alpha");
+    // A job written by the first Vestra Bot version, and a report saved to Notes.
+    let old_job = r#"{"id":0,"bot":0,"enabled":true,"request":"Tasks","project":null,"task":null,"last":null,"original":"Tasks","project_name":"","task_name":"","trigger":{"Regular":[127,540]},"output":"Brief","filter":"","draft":false,"start":"2026-06-01","zone":null,"legacy":false,"period":null}"#;
+    app.store
+        .write(|db| {
+            db.execute(
+                "INSERT INTO bot_jobs(bot,config,identity,enabled,period) VALUES(0,?1,'old',1,'2026-06-01')",
+                [old_job],
+            )
+            .map_err(|e| e.to_string())
+        })
+        .expect("old job seeded");
+    app.store
+        .write(|db| {
+            db.execute_batch(&format!(
+                "INSERT INTO bot_runs(bot,title,body,at,status) VALUES
+                   (0,'Daily review','Old review',1700000500,'saved'),
+                   ({a},'Daily review','Alpha review',1700000600,'pending'),
+                   ({a},'Due date changes','Alpha watch',1700000700,'dismissed');"
+            ))
+            .map_err(|e| e.to_string())
+        })
+        .expect("runs seeded");
+    drop(app);
+
+    let seeded = bot_tables(&Connection::open(&path).unwrap());
+    assert_eq!(seeded[0].len(), 2, "Vestra and Alpha");
+    assert_eq!(seeded[1].len(), 1, "one seeded job");
+    assert_eq!(seeded[2].len(), 3, "three seeded runs");
+
+    for _ in 0..2 {
+        let app = start();
+        let db = app.store.reader().unwrap();
+        assert_eq!(bot_tables(db), seeded, "bots/bot_jobs/bot_runs changed");
+        assert_eq!(old_data(db), before, "old workspace data changed");
+    }
 }
 
 #[test]
@@ -122,7 +226,7 @@ fn old_chat_stays_with_vestra_and_bot_chats_stay_separate() {
     let before = old_data(&Connection::open(vestra_core::database_path(dir.path())).unwrap());
     let mut app = start();
     assert_eq!(app.bot_ui.active, 0);
-    assert_eq!(chat_titles(&app), ["Launch plan", "Greeting"]);
+    assert_eq!(chats(&app), old_vestra_chats());
 
     let a = add_bot(&mut app, "Alpha");
     let b = add_bot(&mut app, "Beta");
@@ -134,21 +238,21 @@ fn old_chat_stays_with_vestra_and_bot_chats_stay_separate() {
     switch(&mut app, a);
     say(&mut app, "Alpha question");
     switch(&mut app, b);
-    assert!(app.chat.chats.is_empty(), "bot B sees bot A chat");
+    assert!(chats(&app).is_empty(), "bot B sees bot A chat");
     say(&mut app, "Beta question");
     switch(&mut app, a);
-    assert_eq!(chat_titles(&app), ["Alpha question"]);
+    assert_eq!(chats(&app), [said("Alpha question")]);
     switch(&mut app, 0);
-    assert_eq!(chat_titles(&app), ["Launch plan", "Greeting"]);
+    assert_eq!(chats(&app), old_vestra_chats());
     drop(app);
 
-    // Restart: same ownership after reopening the workspace.
+    // Restart: same ownership and same messages after reopening the workspace.
     let mut app = start();
-    assert_eq!(chat_titles(&app), ["Launch plan", "Greeting"]);
+    assert_eq!(chats(&app), old_vestra_chats());
     switch(&mut app, a);
-    assert_eq!(chat_titles(&app), ["Alpha question"]);
+    assert_eq!(chats(&app), [said("Alpha question")]);
     switch(&mut app, b);
-    assert_eq!(chat_titles(&app), ["Beta question"]);
+    assert_eq!(chats(&app), [said("Beta question")]);
     let db = app.store.reader().unwrap();
     assert_eq!(old_data(db), before, "old Tasks/Notes/chat changed");
     let keys = rows(
@@ -169,7 +273,8 @@ fn old_chat_stays_with_vestra_and_bot_chats_stay_separate() {
 fn saved_bot_result_appears_once_in_notes_after_restart() {
     let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = fixture_workspace();
-    let old_notes = old_data(&Connection::open(vestra_core::database_path(dir.path())).unwrap())[1].clone();
+    let old_notes =
+        old_data(&Connection::open(vestra_core::database_path(dir.path())).unwrap())[1].clone();
     let mut app = start();
     let a = add_bot(&mut app, "Alpha");
     let fleet = &mut app.bot_ui.fleet;
@@ -204,4 +309,143 @@ fn saved_bot_result_appears_once_in_notes_after_restart() {
         }
         assert_eq!(notes.len(), old_notes.len() + 1);
     }
+}
+
+fn columns(db: &Connection, table: &str) -> Vec<String> {
+    rows(
+        db,
+        &format!("SELECT name FROM pragma_table_info('{table}')"),
+    )
+    .into_iter()
+    .map(|mut r| r.remove(0))
+    .collect()
+}
+
+/// #261 adds routines, reminders, skills and bot profile columns outside schema_migrations.
+/// A v22 workspace gets them on open, empty and with sane defaults, and reopening changes nothing.
+#[test]
+fn old_workspace_upgrades_to_the_latest_bot_schema() {
+    let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let path = vestra_core::database_path(dir.path());
+    let raw = Connection::open(&path).unwrap();
+    let before = old_data(&raw);
+    for table in ["bot_reminders", "bot_asks", "bot_skills"] {
+        assert!(
+            rows(
+                &raw,
+                &format!("SELECT name FROM sqlite_master WHERE name='{table}'")
+            )
+            .is_empty(),
+            "fixture already has {table}"
+        );
+    }
+    drop(raw);
+
+    let new_tables = [
+        "bots",
+        "bot_jobs",
+        "bot_runs",
+        "bot_reminders",
+        "bot_reminded",
+        "bot_asks",
+        "bot_ask_days",
+        "bot_skills",
+        "bot_skill_versions",
+        "bot_skill_rejections",
+    ];
+    let mut snapshots = Vec::new();
+    for _ in 0..3 {
+        let app = start();
+        let db = app.store.reader().unwrap();
+        for table in new_tables {
+            assert_eq!(
+                rows(
+                    db,
+                    &format!(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='{table}'"
+                    )
+                )
+                .len(),
+                1,
+                "missing table {table}"
+            );
+        }
+        for (table, column) in [
+            ("bots", "project"),
+            ("bots", "archived"),
+            ("bots", "model"),
+            ("bots", "animal"),
+            ("bots", "motion"),
+            ("bots", "builtins_off"),
+            ("bot_runs", "sources"),
+            ("bot_runs", "job"),
+            ("bot_runs", "note"),
+            ("bot_runs", "mark"),
+            ("bot_runs", "extra"),
+        ] {
+            assert!(
+                columns(db, table).iter().any(|c| c == column),
+                "missing column {table}.{column}"
+            );
+        }
+        // Defaults: only Vestra, active, no profile chosen yet, nothing scheduled or reminded.
+        assert_eq!(
+            rows(
+                db,
+                "SELECT id, name, archived, model, animal, motion, builtins_off FROM bots ORDER BY id"
+            ),
+            [vec![
+                "0".to_owned(),
+                "Vestra".to_owned(),
+                "0".to_owned(),
+                "NULL".to_owned(),
+                "NULL".to_owned(),
+                "NULL".to_owned(),
+                "NULL".to_owned()
+            ]]
+        );
+        // Vestra reminds from the start: one default reminder, on, every day at 09:00, stale after 3 days.
+        assert_eq!(
+            rows(
+                db,
+                "SELECT bot, enabled, days, minute, stale, last FROM bot_reminders ORDER BY bot"
+            ),
+            [vec!["0", "1", "127", "540", "3", "NULL"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()]
+        );
+        for table in [
+            "bot_jobs",
+            "bot_runs",
+            "bot_reminded",
+            "bot_asks",
+            "bot_ask_days",
+            "bot_skills",
+            "bot_skill_versions",
+            "bot_skill_rejections",
+        ] {
+            assert!(
+                rows(db, &format!("SELECT * FROM {table}")).is_empty(),
+                "{table} not empty after upgrade"
+            );
+        }
+        assert_eq!(
+            rows(db, "SELECT MAX(version) FROM schema_migrations"),
+            [vec!["22".to_owned()]]
+        );
+        assert_eq!(old_data(db), before, "old workspace data changed");
+        assert_eq!(chats(&app), old_vestra_chats());
+        let mut schema = rows(
+            db,
+            "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
+        );
+        schema.extend(rows(db, "SELECT * FROM schema_migrations ORDER BY version"));
+        snapshots.push(schema);
+    }
+    assert!(
+        snapshots.windows(2).all(|w| w[0] == w[1]),
+        "schema changed on reopen"
+    );
 }
