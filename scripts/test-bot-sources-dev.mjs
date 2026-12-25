@@ -70,7 +70,14 @@ assert.equal(decision.outcomes[0].evidence[0].kind, "Decision");
 const openResult = ["bot-1", "chat-history", "chat-open-" + decision.id];
 const note = screen("note", [...openResult, "result-1-0"]);
 assert.match(note, /note-doc-101/);
-assert.match(note, /block-input-1/);
+// The page opens on the line the answer came from: the caret is in that block, not in the first.
+const spots = new Map();
+(function walk(node) {
+  if (node.key && node.bounds) spots.set(node.key, node.bounds);
+  for (const child of node.children ?? []) walk(child);
+})(JSON.parse(note).accessibility);
+assert.equal(spots.get("block-goal")[1], spots.get("block-1")[1]);
+assert(spots.get("block-goal")[1] > spots.get("note-body")[1]);
 
 db.exec("UPDATE notes SET project_id = 42 WHERE id = 101");
 const revoked = screen("revoked", openResult);
