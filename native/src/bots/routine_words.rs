@@ -232,10 +232,16 @@ pub fn terms(what: &str) -> String {
     .filter(|at| what.is_char_boundary(*at) && lower.len() == what.len())
     .unwrap_or(what.len());
     let mut left: Vec<&str> = what[..end].split_whitespace().collect();
-    const LEAD: &[&str] = &["for", "the", "about", "tentang", "soal", "mengenai", "up", "me", "di", "of"];
+    const REMIND: &[&str] = &["ingatkan", "ingetin", "ingatin", "ingetkan", "remind"];
+    const LEAD: &[&str] = &[
+        "for", "the", "about", "tentang", "soal", "mengenai", "up", "me", "di", "of",
+        "saya", "aku", "gue", "gua", "gw",
+    ];
     let mut verb = false;
     while let Some(first) = left.first().map(|word| clean(word)) {
-        let leads = MAYBE.contains(&first.as_str()) || verb && LEAD.contains(&first.as_str());
+        let leads = MAYBE.contains(&first.as_str())
+            || REMIND.contains(&first.as_str())
+            || verb && LEAD.contains(&first.as_str());
         if !leads || left.len() == 1 {
             break;
         }
@@ -320,10 +326,11 @@ pub fn points_back(words: &str) -> bool {
 pub fn wanted(words: &str, names: &[&str]) -> Option<Result<Wanted, String>> {
     let text = normalize(words);
     let has = |list: &[&str]| contains(&text, list);
+    let reminds = has(&["ingatkan", "ingetin", "ingatin", "ingetkan", "remind"]);
     if !recurs(&text)
         || has(&["setiap kali", "tiap kali", "every time", "each time"])
         || has(&[
-            "ingatkan", "ingetin", "ingatin", "remind", "pantau", "monitor", "awasi", "watch",
+            "pantau", "monitor", "awasi", "watch",
             "kabari", "kabarin", "notify", "alert", "beri tahu", "tell me when", "let me know",
             "stop", "pause", "jeda", "hentikan", "berhenti", "hapus", "delete", "buat bot",
             "create bot", "bot baru",
@@ -351,6 +358,9 @@ pub fn wanted(words: &str, names: &[&str]) -> Option<Result<Wanted, String>> {
             && !timed(word)
     });
     let sure = is(MODEL) || about_finished(&left) || is(MAYBE) && unknown;
+    if reminds && !sure {
+        return None;
+    }
     if !sure && !unknown && !what.is_empty() {
         return None;
     }

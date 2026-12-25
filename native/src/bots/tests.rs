@@ -870,3 +870,26 @@ fn a_bot_with_schedules_off_keeps_its_jobs_but_runs_none() {
     f.set_builtins(&mut db, 0, &[]).unwrap();
     assert!(f.tick_at(&mut db, at(3, 11)).unwrap());
 }
+
+#[test]
+fn ordinary_question_after_routine_does_not_repeat_the_schedule() {
+    let monday = asked("Setiap Senin jam 09:00 ringkas tugas");
+    for words in [
+        "anda tau apa aja tentang trasury system analyst",
+        "apa saja yang dikerjakan treasury system analyst?",
+        "what is the only thing to watch in bond pricing?",
+    ] {
+        assert!(
+            ask(words, Some(&monday)).is_none(),
+            "ordinary question should not repeat schedule: {words}"
+        );
+    }
+    assert!(
+        ask(
+            "ingetin saya tiap senin jam 9 soal apa aja yang perlu di siapkan di hari itu , informasi kurs, harga bonds, harga mm dll ya",
+            None
+        )
+        .is_none(),
+        "non-task reminder prompt should not become a local task report"
+    );
+}

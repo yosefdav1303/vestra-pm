@@ -484,3 +484,22 @@ fn the_card_knows_the_next_run_and_how_many_a_week() {
     assert_eq!(often.next_run(at(3, 10, 45)).unwrap().to_string(), "2026-06-03 11:00:00");
     assert_eq!(often.runs_a_week(), 168);
 }
+
+#[test]
+fn reminder_phrased_ai_routine_keeps_user_instruction() {
+    let prompt = "ingetin saya tiap senin jam 9 soal apa aja yang perlu di siapkan di hari itu , informasi kurs, harga bonds, harga mm dll ya";
+    let found = wanted(prompt, &[]).unwrap().unwrap();
+    assert!(found.sure);
+    assert_eq!(found.when, When::Days(0b0000001, 9 * 60));
+    let what = found.ask.what.to_lowercase();
+    assert!(
+        what.contains("kurs") && what.contains("bonds") && what.contains("mm"),
+        "expected user instruction preserved, got: {}",
+        found.ask.what
+    );
+    assert!(found.ask.web.is_some());
+
+    let morning = "ingetin saya tiap senin jam 9 pagi soal informasi kurs, harga bonds, harga mm";
+    let found_morning = wanted(morning, &[]).unwrap().unwrap();
+    assert_eq!(found_morning.when, When::Days(0b0000001, 9 * 60));
+}
