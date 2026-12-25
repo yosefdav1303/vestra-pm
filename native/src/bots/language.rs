@@ -999,22 +999,34 @@ pub fn parse_at(
             "please review",
             "please tell me",
         ]);
-    if !(monitoring
-        || adjusting
+    let routine_report = has(&[
+        "ringkas",
+        "ringkasan",
+        "laporan",
+        "summary",
+        "report",
+        "review",
+        "tiga poin",
+        "three points",
+        "briefing",
+        "digest",
+        "rangkum",
+    ]);
+    let standalone = monitoring
         || priority
         || overdue
         || (tasks_asked && (routine || report || tomorrow))
-        || (routine
-            && (report || has(&["tiga poin", "three points", "briefing", "digest", "rangkum"]))))
-    {
+        || (routine && routine_report);
+    if !(standalone || adjusting) {
         return None;
     }
-    Some((|| {
+    let parsed: Result<(Job, bool), String> = (|| {
         let mut job = if adjusting || monitoring {
             previous.cloned().unwrap_or_else(|| Job::new(bot, words))
         } else {
             Job::new(bot, words)
         };
+        let mut retimed_any = false;
         job.request = words.to_owned();
         job.english |= has(&[
             "in english",
@@ -1065,7 +1077,7 @@ pub fn parse_at(
             job.draft = has(&[
                 "draf", "draft", "pesan", "message", "balasan", "response", "reply",
             ]) || job.draft;
-            return Ok(job);
+            return Ok((job, true));
         }
         let minute = clock(&text, routine || later || rescheduled)?;
         for (zone, offset) in [("wib", 420), ("wita", 480), ("wit", 540), ("utc", 0)] {
@@ -1129,8 +1141,9 @@ pub fn parse_at(
                 || named.unsure
                 || named.mask != 0
                 || minute.is_some();
+            retimed_any = retimed;
             if !retimed {
-                return Ok(job);
+                return Ok((job, false));
             }
             if let Some(minutes) = interval(&text)? {
                 job.trigger = Trigger::Interval(minutes);
@@ -1174,8 +1187,27 @@ pub fn parse_at(
             }
             job.plan_start(now, tomorrow && !has(DUE_TOMORROW));
         }
-        Ok(job)
-    })())
+        Ok((job, retimed_any))
+    })();
+    match parsed {
+        Err(e) => Some(Err(e)),
+        Ok((job, retimed_any)) => {
+            if !standalone && !once_like_before && !retimed_any
+                && let Some(prev) = previous
+                && job.project == prev.project
+                && job.english == prev.english
+                && job.filter == prev.filter
+                && job.output == prev.output
+                && job.zone == prev.zone
+                && job.trigger == prev.trigger
+                && job.draft == prev.draft
+                && job.task == prev.task
+            {
+                return None;
+            }
+            Some(Ok(job))
+        }
+    }
 }
 
 impl Fleet {

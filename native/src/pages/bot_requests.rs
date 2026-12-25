@@ -692,6 +692,15 @@ fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) ->
         }
         return true;
     }
+    if let Some(out) = s
+        .chat
+        .outcomes
+        .last_mut()
+        .filter(|o| o.turn + 1 == s.chat.thread.len())
+    {
+        out.pending = false;
+        out.clarify = None;
+    }
     false
 }
 
@@ -1537,5 +1546,23 @@ mod tests {
             "ordinary question after saved local routine must pass to chat"
         );
         assert!(pending(&app2).is_none());
+
+        // Switching topic while a routine card is still pending clears pending state:
+        let mut app3 = start();
+        assert!(handle(&mut app3, "Setiap Selasa jam 09:00 ringkas tugas"));
+        assert!(pending(&app3).is_some());
+        assert!(
+            !handle(&mut app3, "anda tau apa aja tentang trasury system analyst"),
+            "switching topic from pending routine must pass to chat"
+        );
+        assert!(pending(&app3).is_none());
+
+        // Cancelling a pending routine also leaves no sticky state:
+        let mut app4 = start();
+        assert!(handle(&mut app4, "Setiap Rabu jam 09:00 ringkas tugas"));
+        let turn4 = pending(&app4).unwrap();
+        cancel(&mut app4, turn4);
+        assert!(!handle(&mut app4, "anda tau apa aja tentang trasury system analyst"));
+        assert!(pending(&app4).is_none());
     }
 }
