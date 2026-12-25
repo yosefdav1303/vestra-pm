@@ -16,7 +16,7 @@ const WIDGETS: [(&str, &str); 6] = [
     ("recent", "Recently opened"),
     ("focus", "Focus"),
     ("agenda", "Agenda"),
-    ("assistant", "Assistant"),
+    ("assistant", "Vestra Bot"),
 ];
 
 pub fn parse(raw: &str) -> Vec<String> {

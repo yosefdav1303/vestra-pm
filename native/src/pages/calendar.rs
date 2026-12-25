@@ -110,6 +110,14 @@ pub(super) fn weekday(day: NaiveDate) -> String {
     }
 }
 
+pub(super) fn short_weekday(day: NaiveDate) -> String {
+    if i18n::is_indonesian() {
+        DAYS_ID[day.weekday().num_days_from_monday() as usize].to_owned()
+    } else {
+        day.format("%a").to_string()
+    }
+}
+
 pub(super) fn long_label(day: NaiveDate) -> String {
     format!("{}, {} {}", weekday(day), day.day(), month_name(day))
 }
@@ -592,11 +600,7 @@ fn agenda(
             }
             lines = lines.child(line);
         }
-        let name = if i18n::is_indonesian() {
-            DAYS_ID[day.weekday().num_days_from_monday() as usize].to_owned()
-        } else {
-            day.format("%a").to_string()
-        };
+        let name = short_weekday(day);
         let month: String = month_name(day).chars().take(3).collect();
         list = list.child(
             row()

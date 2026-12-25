@@ -57,7 +57,10 @@ fn link(words: &str, page: Page, key: &'static str, k: &Kit) -> El {
         .focusable(true)
         .press_on_return()
         .key(key)
-        .on_press(move |s: &mut App| s.page = page)
+        .on_press(move |s: &mut App| match page {
+            Page::Assistant => super::bot_view::enter(s, true),
+            _ => s.page = page,
+        })
 }
 
 fn hours(minutes: i64) -> String {
@@ -887,7 +890,7 @@ pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
 fn assistant(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let send = |s: &mut App| {
-        s.page = Page::Assistant;
+        super::bot_view::enter(s, true);
         if !s.chat.prompt.text.trim().is_empty() {
             super::assistant::ask(s, false);
         }
@@ -899,7 +902,7 @@ fn assistant(s: &App, k: &Kit) -> El {
             .pb(4.0)
             .center_y()
             .child(icon(&ui::ASSISTANT, 16.0).color(c.text_muted))
-            .child(title("AI Assistant", k))
+            .child(title("Vestra Bot", k))
             .child(spacer())
             .child(link(t("Open"), Page::Assistant, "home-assistant", k)),
     );
@@ -934,7 +937,7 @@ fn assistant(s: &App, k: &Kit) -> El {
                 .child(icon(&ui::ARROW_UP_RIGHT, 14.0).color(c.text_faint))
                 .on_press(move |s: &mut App| {
                     s.chat.prompt = rune::TextEdit::new(t(name));
-                    s.page = Page::Assistant;
+                    super::bot_view::enter(s, true);
                     super::assistant::ask(s, false);
                 }),
         );
@@ -969,7 +972,7 @@ fn assistant(s: &App, k: &Kit) -> El {
                     .radius(7.0)
                     .hover_fill(c.hover)
                     .role("button")
-                    .label(t("Ask Assistant"))
+                    .label(t("Ask Vestra"))
                     .focusable(true)
                     .press_on_return()
                     .child(icon(&ui::ARROW_UP, 15.0).color(c.text_muted))

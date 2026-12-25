@@ -1,0 +1,271 @@
+use super::*;
+
+/// Written before anyone looked at how the rules would take them.
+const PUBLIC: &[&str] = &[
+    "berapa lama penerbangan jakarta ke tokyo",
+    "syarat bikin paspor baru apa aja",
+    "jarak bandung ke jogja berapa km",
+    "siapa yang menang pemilu amerika 2024",
+    "harga tiket masuk dufan weekend",
+    "cara hitung pph 21 karyawan tahun 2026",
+    "film apa yang lagi tayang di bioskop",
+    "kode pos menteng jakarta pusat",
+    "what time is it in new york now",
+    "best laptop for video editing 2026",
+    "how much is a tesla model 3",
+    "apakah bank bca buka hari sabtu",
+    "population of indonesia",
+    "is whatsapp down",
+    "tanggal berapa idul adha tahun depan",
+    "nomor call center pln",
+    "resep rendang padang",
+    "kapan apple rilis iphone baru",
+    "siapa pemenang ballon dor terakhir",
+    "arti kata ephemeral",
+];
+
+/// A second list, written after the rules were widened with the first one and before its own
+/// first run. Only this one says how the rules do on questions they have not seen.
+const UNSEEN: &[&str] = &[
+    "berapa ongkos taksi dari soetta ke sudirman",
+    "gimana cara perpanjang sim online",
+    "siapa rektor ui sekarang",
+    "film terbaik sepanjang masa menurut imdb",
+    "kapan gerhana matahari berikutnya",
+    "berapa penduduk surabaya",
+    "nama latin pohon jati",
+    "apa itu stoikisme",
+    "tol cisumdawu udah dibuka belum",
+    "vaksin apa aja buat umroh",
+    "who won the 2022 world cup",
+    "how far is the moon",
+    "do i need a visa for japan",
+    "cheapest flights from jakarta to seoul",
+    "when does daylight saving time end",
+    "what is the tallest building in asia",
+    "is ibuprofen safe during pregnancy",
+    "train times london to paris",
+    "how many calories in a banana",
+    "who is the ceo of nvidia",
+];
+const UNSEEN_OWN: &[&str] = &[
+    "kapan gue terakhir ngerjain desain poster",
+    "udah berapa yang kelar minggu ini",
+    "apa yang harus dikerjain duluan",
+    "siapa yang belum bayar iuran",
+    "cara gue ngatur waktu udah bener belum",
+    "resep buat produktif dong",
+    "berapa jam gue fokus kemarin",
+    "mana yang paling mendesak",
+    "kasih gue semangat",
+    "how do i tell my boss i am late",
+    "when did i finish the landing page",
+    "who is assigned to the login bug",
+    "what did we decide yesterday",
+    "am i on track this week",
+    "thanks, that is all",
+    "perlu beli obat buat ibu",
+    "bikin daftar negara buat dikunjungi",
+    "distance between the logo and the title",
+    "is the war room booked",
+    "urus paspor besok jam 9",
+];
+
+/// The user's own work, small talk and writing. None of it may reach a search page unasked.
+const OWN_WORK: &[&str] = &[
+    "tugas gue yang belum kelar apa aja",
+    "ringkas catatan rapat kemarin",
+    "kapan deadline proposal klien",
+    "buatkan email penawaran untuk pelanggan",
+    "bantu gue bikin rencana minggu ini",
+    "what should I work on next",
+    "terjemahkan ke inggris: selamat pagi semua",
+    "berapa tugas yang selesai bulan ini",
+    "halo, apa kabar",
+    "kasih ide nama toko kopi",
+    "jelasin bedanya rest api sama graphql",
+    "how do I prioritise my day",
+    "siapa yang ngerjain desain homepage",
+    "kenapa kode ini error: undefined is not a function",
+    "write a short birthday message for my mom",
+    "ingatkan gue bayar listrik tanggal 20",
+    "apa isi file laporan keuangan",
+    "harga jual produk gue harusnya berapa",
+    "proyek mana yang paling telat",
+    "tolong rapikan kalimat ini biar lebih sopan",
+];
+
+#[test]
+fn the_twenty_measured_questions_are_searched_without_being_told_to() {
+    let lines = include_str!("questions.txt").lines();
+    for line in lines.filter(|line| !line.starts_with('#')) {
+        let question = line.split_once('\t').unwrap().1;
+        assert_eq!(need(question), Need::Web, "{question}");
+        assert!(!sensitive(question), "{question}");
+        assert!(!query(question).is_empty(), "{question}");
+    }
+}
+
+#[test]
+fn new_questions_never_send_the_users_own_work() {
+    for words in OWN_WORK {
+        assert_eq!(need(words), Need::No, "{words}");
+    }
+    // A question the rules miss still reaches the model, which can ask for a search.
+    let missed: Vec<_> = PUBLIC.iter().filter(|words| need(words) == Need::No).collect();
+    println!("{} of {} recognised, missed: {missed:#?}", PUBLIC.len() - missed.len(), PUBLIC.len());
+    assert!(missed.len() <= PUBLIC.len() * 6 / 10, "{missed:#?}");
+    for words in PUBLIC.iter().chain(UNSEEN) {
+        assert!(!sensitive(words), "{words}");
+    }
+    let missed: Vec<_> = UNSEEN.iter().filter(|words| need(words) == Need::No).collect();
+    println!("unseen: {} of {}, missed: {missed:#?}", UNSEEN.len() - missed.len(), UNSEEN.len());
+    let sent: Vec<_> = UNSEEN_OWN.iter().filter(|w| need(w) == Need::Web && !sensitive(w)).collect();
+    assert!(sent.is_empty(), "would be searched unasked: {sent:#?}");
+    // Whatever the rules miss, the model can have searched in the user's own words.
+    for words in ["berapa penduduk surabaya", "apa itu stoikisme", "how far is the moon"] {
+        assert!(alone(words), "{words}");
+    }
+    for words in ["berapa lama itu?", "tulis dua kalimat tentang teh", "kapan deadline proposal klien",
+        "berapa gaji gue seharusnya", "yang mana?", "udah berapa yang kelar minggu ini, tim?"] {
+        assert!(!alone(words), "{words}");
+    }
+}
+
+#[test]
+fn a_request_for_the_web_can_be_worded_in_many_ways() {
+    for (words, subject) in [
+        ("Cari info beasiswa LPDP 2027 di internet", "info beasiswa LPDP 2027"),
+        ("cari resep rendang di google dong", "resep rendang"),
+        ("Harga kopi arabika, cek internet dong", "Harga kopi arabika"),
+        ("tolong cariin di web jadwal kereta bandung", "jadwal kereta bandung"),
+        ("look up the EU AI act online please", "the EU AI act"),
+        ("Search the web for C++ 20", "C++ 20"),
+    ] {
+        assert!(wants(words), "{words}");
+        assert_eq!(query(words), subject, "{words}");
+    }
+    for words in [
+        "Cari tugas di web project",
+        "find an online course module in my notes",
+        "cek di web klien, tombolnya rusak",
+        "Buat tugas desain web",
+        "kenapa internet di kantor mati",
+    ] {
+        assert!(!wants(words), "{words}");
+    }
+}
+
+#[test]
+fn a_question_about_something_said_before_or_a_routine_is_not_searched() {
+    for words in [
+        "Gunung itu tingginya berapa?",
+        "Is this release stable?",
+        "harga emas setiap pagi",
+        "every monday tell me the gold price",
+        "buat catatan harga emas",
+        "jangan cari di web, harga emas berapa",
+    ] {
+        assert_eq!(need(words), Need::No, "{words}");
+    }
+    assert_eq!(need("What is the latest SQLite version?"), Need::Unsure);
+}
+
+#[test]
+fn private_words_are_told_from_public_ones() {
+    for words in [
+        "harga saham untuk project saya",
+        "gaji karyawan PT Maju",
+        "cek email klien",
+        "apa isi di PDF ini",
+        "berkas terakhir",
+        "my invoice total",
+        "alamat rumahku",
+        "ringkas catatan rapat",
+        "send the numbers from the spreadsheet",
+    ] {
+        assert!(sensitive(words), "{words}");
+    }
+    for words in [
+        "template invoice gratis",
+        "kenapa kita harus tidur",
+        "siapa presiden kita",
+        "apa itu file json",
+        "email marketing tips",
+        "saya mau tahu harga emas",
+        "zoom meeting limit",
+        "kalender 2027",
+    ] {
+        assert!(!sensitive(words), "{words}");
+    }
+}
+
+#[test]
+fn a_secret_is_never_sent_even_after_a_press() {
+    for words in [
+        "sk-abc123",
+        "password wifi kantor: melati88",
+        "0812 3456 7890",
+        "1234567890123456",
+        "laporan-gaji.xlsx",
+        "a@example.com",
+        "https://example.com/?token=abc",
+        "https://127.0.0.1/",
+        "C:\\Users\\x",
+    ] {
+        assert!(secret(words), "{words}");
+    }
+    for words in [
+        "2023 2024 2025",
+        "1.500.000.000 rupiah berapa dolar",
+        "24-12-2026",
+        "http 429",
+        "node.js 24",
+        "https://example.com/berita?id=12",
+    ] {
+        assert!(!secret(words), "{words}");
+    }
+}
+
+#[test]
+fn only_the_public_half_of_a_mixed_request_is_offered() {
+    assert_eq!(public_half("kurs dolar hari ini buat invoice klien").as_deref(), Some("kurs dolar hari ini"));
+    assert_eq!(public_half("harga emas untuk laporan gue").as_deref(), Some("harga emas"));
+    assert_eq!(public_half("ringkas rapat untuk klien"), None);
+    let names = ["toko lestari".to_owned()];
+    assert_eq!(without_private("harga kopi Toko Lestari di PDF klien", &names), "harga kopi");
+    assert_eq!(without_private("gaji saya", &[]), "gaji");
+}
+
+#[test]
+fn a_link_loses_its_campaign_tags_and_nothing_else() {
+    assert_eq!(
+        query("ringkas https://news.example/a?id=7&utm_source=x&fbclid=y."),
+        "ringkas https://news.example/a?id=7"
+    );
+    assert_eq!(query("https://news.example/Path_(x)"), "https://news.example/Path_(x");
+    assert!(reads("ringkas https://news.example/a") && !reads("buat tugas dari https://news.example/a"));
+}
+
+#[test]
+fn a_short_reply_goes_on_with_the_last_search() {
+    for (last, reply, next) in [
+        ("harga emas antam hari ini", "kalau kemarin?", "harga emas antam kemarin"),
+        ("cuaca jakarta besok", "di Bandung?", "cuaca besok bandung"),
+        ("cuaca jakarta besok", "surabaya", "cuaca besok surabaya"),
+        ("berapa tinggi monas", "kalau eiffel?", "berapa tinggi monas eiffel"),
+        ("inflasi indonesia 2025", "how about 2023?", "inflasi indonesia 2023"),
+    ] {
+        assert_eq!(followup(last, reply, 2026).as_deref(), Some(next), "{reply}");
+    }
+    for reply in [
+        "terus gimana dong?",
+        "kalau gagal, ulangi",
+        "oke makasih",
+        "kalau tugas gue?",
+        "buat tugas dari ini",
+        "simpan ke catatan",
+    ] {
+        assert_eq!(followup("harga emas antam hari ini", reply, 2026), None, "{reply}");
+    }
+}

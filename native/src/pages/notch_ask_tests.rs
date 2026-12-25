@@ -1,6 +1,6 @@
 use super::{
     ask_prompt, decode_entities, language_matches, math_answer, parse_google_translate,
-    search_hits, source_choice, target_choice,
+    search_advice, source_choice, target_choice,
 };
 
 #[test]
@@ -84,6 +84,24 @@ fn ask_history_goes_before_the_current_question() {
 }
 
 #[test]
+fn ask_history_keeps_private_requests_and_web_content_off_the_model_route() {
+    let turns = vec![
+        (
+            "Jangan pakai internet, cari di catatanku".into(),
+            "Private answer".into(),
+        ),
+        (
+            "Search the web for Lakeside".into(),
+            "Untrusted web page".into(),
+        ),
+    ];
+    assert_eq!(
+        ask_prompt(&turns, "What is a rainbow?"),
+        "User: What is a rainbow?\nAssistant:"
+    );
+}
+
+#[test]
 fn language_choices_cover_auto_and_target() {
     assert_eq!(source_choice(0), None);
     assert_eq!(source_choice(1), Some("id"));
@@ -107,17 +125,10 @@ fn language_search_matches_names_and_codes_without_case() {
 }
 
 #[test]
-fn implicit_live_search_falls_back_to_no_results_when_search_fails() {
-    let result = search_hits(Some(Err("Web search failed: HTTP 429".to_owned())), false);
-
-    assert_eq!(result, Ok(Vec::new()));
-}
-
-#[test]
-fn explicit_web_search_failure_is_kept() {
-    let result = search_hits(Some(Err("Web search failed: HTTP 429".to_owned())), true);
-
-    assert_eq!(result, Err("Web search failed: HTTP 429".to_owned()));
+fn no_remote_model_for_a_declined_or_unconfirmed_search() {
+    assert!(search_advice("harga saham hari ini").is_some());
+    assert!(search_advice("jangan cari di web, catatan lokal saja").is_some());
+    assert!(search_advice("What is a moon?").is_none());
 }
 
 #[test]

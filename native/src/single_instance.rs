@@ -20,8 +20,16 @@ mod platform {
 
     use super::OPEN_MAIN;
 
-    const MUTEX_NAME: &str = r"Local\VestraRuneSingleInstance";
-    const EVENT_NAME: &str = r"Local\VestraRuneOpenMain";
+    const MUTEX_NAME: &str = if cfg!(feature = "dev-install") {
+        r"Local\VestraRuneDevSingleInstance"
+    } else {
+        r"Local\VestraRuneSingleInstance"
+    };
+    const EVENT_NAME: &str = if cfg!(feature = "dev-install") {
+        r"Local\VestraRuneDevOpenMain"
+    } else {
+        r"Local\VestraRuneOpenMain"
+    };
 
     /// Kernel handles stay open for the process lifetime and are reclaimed at exit.
     pub struct Guard {

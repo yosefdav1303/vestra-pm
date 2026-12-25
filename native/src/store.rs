@@ -7,7 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rusqlite::Connection;
 use vestra_core::{Canvas, CanvasItem, FileAsset, FocusSession, Note, Project, Sprint, Task};
 
-const APP_ID: &str = "com.vestra.productivity";
+const APP_ID: &str = if cfg!(feature = "dev-install") {
+    "com.vestra.productivity.dev"
+} else {
+    "com.vestra.productivity"
+};
 static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
 /// Counts saves by any window, so the other window knows to read again.
 static WRITES: AtomicU64 = AtomicU64::new(0);
@@ -406,6 +410,14 @@ impl Store {
         }
     }
 
+    /// Runs one read on the workspace connection.
+    pub fn read<T>(
+        &self,
+        action: impl FnOnce(&Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        action(self.connection.as_ref().ok_or("No workspace is open")?)
+    }
+
     pub fn setting(&self, key: &str) -> Option<String> {
         vestra_core::read_setting(self.connection.as_ref()?, key)
             .ok()
@@ -422,6 +434,18 @@ impl Store {
 
     pub fn note(&self, id: i64) -> Option<&Note> {
         self.notes.iter().find(|note| note.id == id)
+    }
+
+    pub fn tick_bots(&mut self, fleet: &mut crate::bots::Fleet) -> Result<bool, String> {
+        let Some(db) = self.connection.as_mut() else {
+            return Ok(false);
+        };
+        fleet.tick(db)
+    }
+
+    /// Background work of the bots, which never becomes the store's own error.
+    pub fn with_bots<T>(&mut self, work: impl FnOnce(&mut Connection) -> T) -> Option<T> {
+        self.connection.as_mut().map(work)
     }
 
     pub fn reader(&self) -> Option<&Connection> {
@@ -565,12 +589,23 @@ mod tests {
                 )
             })
             .unwrap();
-        let body = store.note(note.id).unwrap().body.as_ptr();
         let disk_path = file.disk_path(&root).unwrap();
-        std::fs::remove_file(&disk_path).unwrap();
-        std::fs::create_dir_all(root.join("Files/New")).unwrap();
-        store.refresh_on_focus();
-        assert_eq!(store.note(note.id).unwrap().body.as_ptr(), body);
+        // Tests share the count of saves, and a save anywhere makes this store read all of it
+        // again. Such a round proves nothing about a focus without news, so it is repeated.
+        loop {
+            store.reload();
+            let read_at = store.read_at;
+            let body = store.note(note.id).unwrap().body.as_ptr();
+            std::fs::remove_file(&disk_path).unwrap();
+            std::fs::create_dir_all(root.join("Files/New")).unwrap();
+            store.refresh_on_focus();
+            if store.read_at == read_at {
+                assert_eq!(store.note(note.id).unwrap().body.as_ptr(), body);
+                break;
+            }
+            std::fs::write(&disk_path, b"content").unwrap();
+            std::fs::remove_dir(root.join("Files/New")).unwrap();
+        }
         assert_eq!(store.files[0].availability, "missing");
         assert!(store.folders.iter().any(|folder| folder == "Files/New"));
         std::fs::write(disk_path, b"content").unwrap();

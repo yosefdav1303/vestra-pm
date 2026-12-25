@@ -1,0 +1,725 @@
+use crate::i18n::t;
+#[cfg(test)]
+use chrono::TimeZone;
+use chrono::{DateTime, Local, NaiveDate};
+use rusqlite::{Connection, TransactionBehavior, params};
+
+mod gather;
+mod jobs;
+mod language;
+pub mod learn;
+pub mod left_behind;
+mod news;
+mod profile;
+mod reports;
+pub mod routine;
+mod routine_words;
+mod skills;
+mod web;
+pub use jobs::{DAYS, Job};
+pub use language::parse_at;
+#[cfg(test)]
+pub use language::parse;
+pub use left_behind::{Reason, Reminder, Wish, wish};
+pub use news::{Extra, Fix};
+pub use profile::{Animal, Builtin, ModelRef, Motion};
+pub use reports::Report;
+pub use routine_words::{needs, points_back, retimed, terms, wanted};
+pub use skills::{Origin, Procedure, Proposed, Skill, Version};
+pub use web::web_watch;
+#[cfg(test)]
+#[path = "bots/tests.rs"]
+mod v2_tests;
+
+#[derive(Clone)]
+pub struct Bot {
+    /// `None` until the user picks one; local work needs no model.
+    pub model: Option<ModelRef>,
+    pub animal: Animal,
+    pub motion: Motion,
+    /// Built-in abilities the user turned off.
+    pub off: Vec<Builtin>,
+    pub id: i64,
+    pub project: Option<i64>,
+    pub name: String,
+    pub instructions: String,
+    pub daily: bool,
+    pub hour: u32,
+    pub watch: bool,
+}
+
+#[derive(Clone)]
+pub struct Run {
+    pub id: i64,
+    pub bot: i64,
+    pub title: String,
+    pub body: String,
+    pub at: i64,
+    pub status: String,
+    pub job: Option<i64>,
+    pub note: Option<i64>,
+    pub follow_up: Option<i64>,
+    pub tasks: Vec<i64>,
+    pub extra: Extra,
+    mark: i64,
+    pub project: Option<i64>,
+}
+
+#[derive(Default)]
+pub struct Fleet {
+    pub bots: Vec<Bot>,
+    pub runs: Vec<Run>,
+    pub jobs: Vec<Job>,
+    pub reminders: Vec<Reminder>,
+    snoozes: Vec<(i64, i64, NaiveDate)>,
+    states: Vec<routine::State>,
+    opened: NaiveDate,
+    web: Option<web::Running>,
+}
+
+/// The job's bot still runs schedules, and checks the web if the job needs that.
+fn scheduled(bots: &[Bot], job: &Job) -> bool {
+    let off = |what| bots.iter().any(|b| b.id == job.bot && b.off.contains(&what));
+    let web = job.web_url().is_some() || job.searches();
+    !off(Builtin::Schedules) && !(web && off(Builtin::Web))
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl Fleet {
+    pub fn load(db: &Connection) -> Result<Self, String> {
+        let tx = db.unchecked_transaction().map_err(err)?;
+        let db = &*tx;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS bots (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL,
+                daily INTEGER DEFAULT 0, hour INTEGER DEFAULT 9, watch INTEGER DEFAULT 0, last_day TEXT
+             );
+             CREATE UNIQUE INDEX IF NOT EXISTS bot_names ON bots(name COLLATE NOCASE);
+             INSERT OR IGNORE INTO bots(id,name,instructions) VALUES(0,'Vestra','');
+             CREATE TABLE IF NOT EXISTS bot_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, bot INTEGER NOT NULL REFERENCES bots(id),
+                title TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, status TEXT DEFAULT 'pending'
+             );
+             CREATE INDEX IF NOT EXISTS bot_history ON bot_runs(bot,id);
+             CREATE TABLE IF NOT EXISTS bot_deadlines (
+                bot INTEGER NOT NULL REFERENCES bots(id), task INTEGER NOT NULL, due INTEGER NOT NULL,
+                title TEXT NOT NULL, PRIMARY KEY(bot,task)
+             );
+             CREATE TABLE IF NOT EXISTS bot_job_deadlines (
+                job INTEGER NOT NULL, task INTEGER NOT NULL, due INTEGER NOT NULL,
+                title TEXT NOT NULL, PRIMARY KEY(job,task)
+             );
+             CREATE TABLE IF NOT EXISTS bot_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, bot INTEGER NOT NULL REFERENCES bots(id),
+                config TEXT NOT NULL, identity TEXT NOT NULL, enabled INTEGER NOT NULL,
+                last INTEGER, period TEXT, UNIQUE(bot, identity)
+             );
+             CREATE TABLE IF NOT EXISTS bot_web_checks (
+                job INTEGER PRIMARY KEY REFERENCES bot_jobs(id) ON DELETE CASCADE,
+                day TEXT, evidence TEXT, next INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0
+             );"
+        ).map_err(err)?;
+        if !db
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bots') WHERE name='project')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(err)?
+        {
+            db.execute_batch("ALTER TABLE bots ADD COLUMN project INTEGER; ALTER TABLE bots ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;").map_err(err)?;
+        }
+        profile::migrate(db)?;
+        skills::migrate(db)?;
+        let migrated: bool = db
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='sources')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if !migrated {
+            db.execute_batch(
+                "ALTER TABLE bot_runs ADD COLUMN sources TEXT NOT NULL DEFAULT '[]';
+                ALTER TABLE bot_runs ADD COLUMN job INTEGER;
+                ALTER TABLE bot_runs ADD COLUMN note INTEGER;
+                ALTER TABLE bot_runs ADD COLUMN follow_up INTEGER;
+                ALTER TABLE bot_runs ADD COLUMN project INTEGER;",
+            )
+            .map_err(err)?;
+            for bot in Self::bots(db)? {
+                if bot.daily {
+                    let job = Job::legacy(bot.id, Some(bot.hour))?;
+                    let id = job.persist(db)?;
+                    db.execute("UPDATE bot_jobs SET period=(SELECT last_day FROM bots WHERE id=?) WHERE id=?",params![bot.id,id]).map_err(err)?;
+                }
+                if bot.watch {
+                    let mut job = Job::legacy(bot.id, None)?;
+                    job.id = job.persist(db)?;
+                    let copied: i64 = db
+                        .query_row(
+                            "SELECT COUNT(*) FROM bot_deadlines WHERE bot=?",
+                            [bot.id],
+                            |r| r.get(0),
+                        )
+                        .map_err(err)?;
+                    if copied > 0 {
+                        db.execute("DELETE FROM bot_job_deadlines WHERE job=?", [job.id])
+                            .map_err(err)?;
+                        db.execute("INSERT INTO bot_job_deadlines(job,task,due,title) SELECT ?,task,due,title FROM bot_deadlines WHERE bot=?",params![job.id,bot.id]).map_err(err)?;
+                    } else if job.baseline(db)? > 0 {
+                        job.queue(
+                            db,
+                            Local::now(),
+                            Report {
+                                body: t("Monitoring restarted with the current due dates.").into(),
+                                tasks: Vec::new(),
+                            },
+                        )?;
+                    }
+                }
+            }
+        }
+        news::migrate(db)?;
+        left_behind::migrate(db)?;
+        routine::migrate(db)?;
+        let mut fleet = Self::default();
+        fleet.interacted();
+        fleet.refresh(db)?;
+        tx.commit().map_err(err)?;
+        Ok(fleet)
+    }
+
+    pub fn interacted(&mut self) {
+        self.opened = Local::now().date_naive();
+    }
+
+    /// Jobs set for "when you first open Vestra" wait for the main window, not the tray.
+    pub fn in_background(&mut self) {
+        self.opened = NaiveDate::default();
+    }
+
+    fn bots(db: &Connection) -> Result<Vec<Bot>, String> {
+        db.prepare("SELECT id,name,instructions,daily,hour,watch,project,model,animal,motion,builtins_off FROM bots WHERE archived=0 ORDER BY id").map_err(err)?
+            .query_map([], |r| {
+                let id = r.get(0)?;
+                let (animal, motion) = profile::look(id, r.get(8)?, r.get(9)?);
+                Ok(Bot {
+                    id,
+                    model: profile::model(r.get(7)?),
+                    animal,
+                    motion,
+                    off: profile::off(r.get(10)?),
+                    name: r.get(1)?,
+                    instructions: r.get(2)?,
+                    daily: r.get(3)?,
+                    hour: r.get(4)?,
+                    watch: r.get(5)?,
+                    project:r.get(6)?,
+                })
+            }).map_err(err)?
+            .collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    fn refresh(&mut self, db: &Connection) -> Result<(), String> {
+        let bots = Self::bots(db)?;
+        let jobs = Job::read(db)?;
+        let runs=db.prepare("SELECT id,bot,title,body,at,status,job,note,follow_up,sources,project,mark,extra FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0) ORDER BY id DESC").map_err(err)?
+        .query_map([],|r| {
+            let sources:String=r.get(9)?;
+            Ok(Run {
+                id:r.get(0)?,bot:r.get(1)?,title:r.get(2)?,body:r.get(3)?,at:r.get(4)?,status:r.get(5)?,
+                job:r.get(6)?,note:r.get(7)?,follow_up:r.get(8)?,
+                tasks:serde_json::from_str(&sources).unwrap_or_default(),project:r.get(10)?,
+                mark:r.get(11)?,extra:news::extra(r.get(12)?),
+            })
+        }).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        self.reminders = left_behind::read(db)?;
+        self.snoozes = Self::read_snoozes(db)?;
+        self.states = routine::read(db)?;
+        (self.bots, self.jobs, self.runs) = (bots, jobs, runs);
+        Ok(())
+    }
+
+    pub fn add(
+        &mut self,
+        db: &mut Connection,
+        name: String,
+        instructions: String,
+    ) -> Result<i64, String> {
+        self.add_scoped(db, name, instructions, None)
+    }
+
+    pub fn add_scoped(
+        &mut self,
+        db: &mut Connection,
+        name: String,
+        instructions: String,
+        project: Option<i64>,
+    ) -> Result<i64, String> {
+        if let Some(id) = project
+            && !db
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM projects WHERE id=?)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(err)?
+        {
+            return Err(t("This source is no longer available.").into());
+        }
+        if name.trim().is_empty() {
+            return Err(t("Enter a bot name.").into());
+        }
+        let inserted = db
+            .execute(
+                "INSERT INTO bots(name,instructions,project) VALUES(?1,?2,?3) ON CONFLICT(name) DO NOTHING",
+                params![name.trim(), instructions.trim(),project],
+            )
+            .map_err(err)?;
+        if inserted == 0 {
+            return Err(t("Bot name already in use.").into());
+        }
+        let id = db.last_insert_rowid();
+        self.refresh(db)?;
+        Ok(id)
+    }
+
+    pub fn edit_bot(
+        &mut self,
+        db: &mut Connection,
+        id: i64,
+        name: String,
+        instructions: String,
+    ) -> Result<(), String> {
+        if name.trim().is_empty() {
+            return Err(t("Enter a bot name.").into());
+        }
+        if id == 0 && self.bots.iter().any(|b| b.id == 0 && b.name != name.trim()) {
+            return Err(t("Vestra keeps its name.").into());
+        }
+        if db.execute("UPDATE OR IGNORE bots SET name=?,instructions=? WHERE id=? AND archived=0",params![name.trim(),instructions.trim(),id]).map_err(err)?==0 {
+            return Err(t("Bot name already in use.").into());
+        }
+        self.refresh(db)
+    }
+
+    pub fn pause_all(&mut self, db: &mut Connection, id: i64) -> Result<(), String> {
+        let tx = db.transaction().map_err(err)?;
+        tx.execute(
+            "UPDATE bot_jobs SET enabled=0 WHERE bot=? AND enabled=1",
+            [id],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "DELETE FROM bot_web_checks WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?)",
+            [id],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        self.refresh(db)
+    }
+
+    pub fn archive_bot(&mut self, db: &mut Connection, id: i64) -> Result<(), String> {
+        if id == 0 {
+            return Err(t("Bot not found").into());
+        }
+        let tx = db.transaction().map_err(err)?;
+        tx.execute("UPDATE bots SET archived=1 WHERE id=?", [id])
+            .map_err(err)?;
+        tx.execute("UPDATE bot_jobs SET enabled=0 WHERE bot=?", [id])
+            .map_err(err)?;
+        tx.commit().map_err(err)?;
+        self.refresh(db)
+    }
+
+    pub fn configure(
+        &mut self,
+        db: &mut Connection,
+        id: i64,
+        daily: bool,
+        hour: u32,
+        watch: bool,
+    ) -> Result<(), String> {
+        let tx = db.transaction().map_err(err)?;
+        let old = self
+            .bots
+            .iter()
+            .find(|b| b.id == id)
+            .ok_or_else(|| t("Bot not found").to_owned())?;
+        for (mut legacy, enabled, changed) in [
+            (
+                Job::legacy(id, Some(hour))?,
+                daily,
+                old.daily != daily || old.hour != hour,
+            ),
+            (Job::legacy(id, None)?, watch, old.watch != watch),
+        ] {
+            if !changed {
+                continue;
+            }
+            if let Some(job) = self
+                .jobs
+                .iter()
+                .find(|j| j.bot == id && j.legacy && j.monitoring() == legacy.monitoring())
+            {
+                legacy.id = job.id;
+            }
+            if enabled || legacy.id != 0 {
+                legacy.enabled = enabled;
+                legacy.id = legacy.persist(&tx)?;
+                if legacy.monitoring() {
+                    legacy.baseline(&tx)?;
+                }
+            }
+        }
+        tx.execute(
+            "UPDATE bots SET daily=?2,hour=?3,watch=?4 WHERE id=?1",
+            params![id, daily, hour, watch],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        self.refresh(db)
+    }
+
+    pub fn identical_job(&self, job: &Job) -> Option<&Job> {
+        if job.immediate() {
+            return None;
+        }
+        let key = job.identity().ok()?;
+        self.jobs
+            .iter()
+            .find(|j| j.bot == job.bot && j.id != job.id && j.identity().is_ok_and(|k| k == key))
+    }
+
+    pub fn save_job(&mut self, db: &mut Connection, job: &Job) -> Result<i64, String> {
+        if job.immediate() {
+            return Err(t("Choose when to run this job.").into());
+        }
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        job.validate(&tx)?;
+        let id = job.persist(&tx)?;
+        routine::restart(&tx, job, id)?;
+        tx.commit().map_err(err)?;
+        self.refresh(db)?;
+        Ok(id)
+    }
+
+    pub fn enable_job(
+        &mut self,
+        db: &mut Connection,
+        id: i64,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let mut job = Job::read(&tx)?
+            .into_iter()
+            .find(|j| j.id == id)
+            .ok_or_else(|| t("Job not found").to_owned())?;
+        if job.enabled != enabled {
+            if enabled {
+                job.validate(&tx)?;
+                if job.ask().is_some() {
+                    job.approve(Local::now());
+                }
+                routine::restart(&tx, &job, id)?;
+            }
+            job.enabled = enabled;
+            job.persist(&tx)?;
+            if job.web_url().is_some() {
+                tx.execute("DELETE FROM bot_web_checks WHERE job=?", [id])
+                    .map_err(err)?;
+            } else if job.monitoring() {
+                job.baseline(&tx)?;
+            }
+        }
+        tx.commit().map_err(err)?;
+        self.refresh(db)
+    }
+
+    pub fn delete_job(&mut self, db: &mut Connection, id: i64) -> Result<(), String> {
+        let tx = db.transaction().map_err(err)?;
+        tx.execute("DELETE FROM bot_job_deadlines WHERE job=?", [id])
+            .map_err(err)?;
+        tx.execute("DELETE FROM bot_asks WHERE job=?", [id])
+            .map_err(err)?;
+        tx.execute("DELETE FROM bot_jobs WHERE id=?", [id])
+            .map_err(err)?;
+        tx.commit().map_err(err)?;
+        self.refresh(db)
+    }
+
+    pub fn run_now(&mut self, db: &mut Connection, id: i64) -> Result<(), String> {
+        self.run_job(db, &Job::legacy(id, Some(9))?).map(|_| ())
+    }
+
+    pub fn run_job(&mut self, db: &mut Connection, job: &Job) -> Result<i64, String> {
+        let tx = db.transaction().map_err(err)?;
+        let now = Local::now();
+        job.validate(&tx)?;
+        let id = job.queue(&tx, now, job.report(&tx, now)?)?;
+        tx.commit().map_err(err)?;
+        self.refresh(db)?;
+        Ok(id)
+    }
+
+    pub fn resolve(&mut self, db: &mut Connection, run_id: i64, save: bool) -> Result<(), String> {
+        let tx = db.transaction().map_err(err)?;
+        let status = if save { "saved" } else { "dismissed" };
+        if tx
+            .execute(
+                "UPDATE bot_runs SET status=?2 WHERE id=?1 AND status='pending'",
+                params![run_id, status],
+            )
+            .map_err(err)?
+            == 0
+        {
+            return Err(t("This report was already reviewed.").into());
+        }
+        if save {
+            let (title,body,project)=tx.query_row("SELECT bots.name || ' · ' || title,body,bot_runs.project FROM bot_runs JOIN bots ON bots.id=bot_runs.bot WHERE bot_runs.id=?",
+                [run_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
+            let note = vestra_core::create_note(
+                &tx,
+                title,
+                "Inbox".into(),
+                String::new(),
+                body,
+                None,
+                project,
+            )?;
+            tx.execute(
+                "UPDATE bot_runs SET note=? WHERE id=?",
+                params![note.id, run_id],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        self.refresh(db)
+    }
+
+    pub fn follow_up(
+        &mut self,
+        db: &mut Connection,
+        run_id: i64,
+        title: String,
+    ) -> Result<i64, String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(t("A task needs a title").into());
+        }
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let run = self
+            .runs
+            .iter()
+            .find(|r| r.id == run_id)
+            .ok_or_else(|| t("Report not found").to_owned())?;
+        let previous: Option<i64> = tx
+            .query_row("SELECT follow_up FROM bot_runs WHERE id=?", [run_id], |r| {
+                r.get(0)
+            })
+            .map_err(err)?;
+        let id = if let Some(id) = previous {
+            id
+        } else {
+            let detail = format!("Vestra Bot #{} · {}\n\n{}", run.id, run.title, run.body);
+            tx.execute("INSERT INTO tasks(title,description,project_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",params![title,detail,run.project,Local::now().timestamp()]).map_err(err)?;
+            let id = tx.last_insert_rowid();
+            vestra_core::add_task_activity(&tx, id, "Task created")?;
+            tx.execute(
+                "UPDATE bot_runs SET follow_up=? WHERE id=?",
+                params![id, run_id],
+            )
+            .map_err(err)?;
+            id
+        };
+        tx.commit().map_err(err)?;
+        self.refresh(db)?;
+        Ok(id)
+    }
+
+    /// Whether anything of a bot can still happen by itself.
+    pub fn active(&self) -> bool {
+        self.jobs.iter().any(|job| job.enabled) || self.reminders.iter().any(|held| held.enabled)
+    }
+
+    pub fn tick(&mut self, db: &mut Connection) -> Result<bool, String> {
+        let local = self.tick_at(db, Local::now())?;
+        Ok(self.poll_web(db)? || local)
+    }
+
+    fn tick_at(&mut self, db: &mut Connection, now: DateTime<Local>) -> Result<bool, String> {
+        let mut changed = false;
+        // The reminder alone must not take the write lock on every check.
+        if self.jobs.iter().any(|j| j.enabled) {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(err)?;
+            let bots = Self::bots(&tx)?;
+            for job in Job::read(&tx)?
+                .into_iter()
+                .filter(|j| {
+                    j.enabled && j.web_url().is_none() && j.ask().is_none() && scheduled(&bots, j)
+                })
+            {
+                changed |= job.check(&tx, now, self.opened)?;
+            }
+            tx.commit().map_err(err)?;
+        }
+        if changed {
+            self.refresh(db)?;
+        }
+        Ok(self.remind_at(db, now)? || changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(day: u32, hour: u32) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 6, day, hour, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn unreviewed_v1_reports_survive_new_reports() {
+        let mut db = vestra_core::open_database(":memory:".as_ref()).unwrap();
+        let mut fleet = Fleet::load(&db).unwrap();
+        fleet.run_now(&mut db, 0).unwrap();
+        let first = fleet.runs[0].id;
+        for _ in 0..50 {
+            fleet.run_now(&mut db, 0).unwrap();
+        }
+        fleet.resolve(&mut db, first, true).unwrap();
+    }
+
+    #[test]
+    fn daily_catches_up_once_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let mut db = vestra_core::open_database(&path).unwrap();
+        let mut fleet = Fleet::load(&db).unwrap();
+        assert_eq!(fleet.bots[0].id, 0);
+        assert!(
+            fleet
+                .add(&mut db, " vestra ".into(), String::new())
+                .is_err()
+        );
+        assert!(fleet.runs.is_empty());
+        let id = fleet
+            .add(&mut db, "Review".into(), "Summarize".into())
+            .unwrap();
+        fleet.configure(&mut db, id, true, 9, false).unwrap();
+        assert!(!fleet.tick_at(&mut db, at(2, 8)).unwrap());
+        drop(db);
+        let mut db = vestra_core::open_database(&path).unwrap();
+        let mut fleet = Fleet::load(&db).unwrap();
+        assert_eq!(fleet.bots[1].instructions, "Summarize");
+        db.execute(
+            "INSERT INTO tasks(title,due_date,created_at,updated_at,status) VALUES
+            ('Late',?1,0,0,'backlog'),('Today',?2,0,0,'backlog'),('Future',?3,0,0,'backlog'),
+            ('Closed',?1,0,0,'done'),('Cancelled',?1,0,0,'cancelled')",
+            params![
+                at(1, 12).timestamp(),
+                at(2, 12).timestamp(),
+                at(3, 12).timestamp()
+            ],
+        )
+        .unwrap();
+        assert!(fleet.tick_at(&mut db, at(2, 12)).unwrap());
+        let run = &fleet.runs[0];
+        assert_eq!(run.bot, id);
+        assert!(run.body.contains("Late") && run.body.contains("Today"));
+        assert!(
+            !run.body.contains("Future")
+                && !run.body.contains("Closed")
+                && !run.body.contains("Cancelled")
+        );
+        let mut fleet = Fleet::load(&db).unwrap();
+        assert!(!fleet.tick_at(&mut db, at(2, 15)).unwrap());
+        assert!(fleet.tick_at(&mut db, at(3, 9)).unwrap());
+        fleet.configure(&mut db, id, false, 9, false).unwrap();
+        assert!(!fleet.tick_at(&mut db, at(4, 9)).unwrap());
+        assert_eq!(fleet.runs.len(), 2);
+    }
+
+    #[test]
+    fn watch_tracks_open_deadlines_and_skips_paused_changes() {
+        let mut db = vestra_core::open_database(":memory:".as_ref()).unwrap();
+        let mut fleet = Fleet::load(&db).unwrap();
+        fleet.configure(&mut db, 0, false, 9, true).unwrap();
+        db.execute(
+            "INSERT INTO tasks(title,due_date,created_at,updated_at) VALUES('Ship',?1,0,0)",
+            [at(2, 12).timestamp()],
+        )
+        .unwrap();
+        assert!(fleet.tick(&mut db).unwrap());
+        let mut fleet = Fleet::load(&db).unwrap();
+        assert!(!fleet.tick(&mut db).unwrap());
+        db.execute(
+            "UPDATE tasks SET due_date=?1 WHERE title='Ship'",
+            [at(3, 12).timestamp()],
+        )
+        .unwrap();
+        fleet.configure(&mut db, 0, false, 10, true).unwrap();
+        assert!(fleet.tick(&mut db).unwrap());
+        assert!(
+            fleet.runs[0]
+                .body
+                .contains("2026-06-02 12:00 → 2026-06-03 12:00")
+        );
+        fleet.configure(&mut db, 0, false, 9, false).unwrap();
+        db.execute(
+            "UPDATE tasks SET due_date=?1 WHERE title='Ship'",
+            [at(4, 12).timestamp()],
+        )
+        .unwrap();
+        assert!(!fleet.tick(&mut db).unwrap());
+        fleet.configure(&mut db, 0, false, 9, true).unwrap();
+        assert!(!fleet.tick(&mut db).unwrap());
+        db.execute("UPDATE tasks SET due_date=NULL WHERE title='Ship'", [])
+            .unwrap();
+        assert!(fleet.tick(&mut db).unwrap());
+        assert!(!fleet.tick(&mut db).unwrap());
+        assert_eq!(fleet.runs.len(), 3);
+    }
+
+    #[test]
+    fn approval_and_note_commit_together_once() {
+        let mut db = vestra_core::open_database(":memory:".as_ref()).unwrap();
+        let mut fleet = Fleet::load(&db).unwrap();
+        fleet.run_now(&mut db, 0).unwrap();
+        let id = fleet.runs[0].id;
+        db.execute_batch("CREATE TRIGGER block_save BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT,'read only'); END;").unwrap();
+        assert!(fleet.resolve(&mut db, id, true).is_err());
+        db.execute_batch("DROP TRIGGER block_save").unwrap();
+        let mut fleet = Fleet::load(&db).unwrap();
+        assert_eq!(fleet.runs[0].status, "pending");
+        fleet.resolve(&mut db, id, true).unwrap();
+        assert_eq!(fleet.runs[0].status, "saved");
+        assert!(fleet.resolve(&mut db, id, true).is_err());
+        fleet.run_now(&mut db, 0).unwrap();
+        let second = fleet.runs[0].id;
+        fleet.resolve(&mut db, second, false).unwrap();
+        assert_eq!(fleet.runs[0].status, "dismissed");
+        assert!(fleet.resolve(&mut db, second, true).is_err());
+        let notes: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM notes WHERE title LIKE 'Vestra · %'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(notes, 1);
+    }
+}

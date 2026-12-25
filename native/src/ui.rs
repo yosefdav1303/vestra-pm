@@ -161,14 +161,18 @@ pub fn is_open(task: &Task) -> bool {
 }
 
 pub fn status_label(status: &str) -> &'static str {
+    t(status_name(status))
+}
+
+/// The English name, for text that is not always in the app's language.
+pub fn status_name(status: &str) -> &'static str {
     match status {
-        "backlog" => t("Backlog"),
-        "todo" => t("To do"),
-        "in_progress" => t("In progress"),
-        "review" => t("Review"),
-        "done" => t("Done"),
-        "cancelled" => t("Archived"),
-        _ => t("To do"),
+        "backlog" => "Backlog",
+        "in_progress" => "In progress",
+        "review" => "Review",
+        "done" => "Done",
+        "cancelled" => "Archived",
+        _ => "To do",
     }
 }
 
@@ -643,6 +647,11 @@ macro_rules! icon {
     };
 }
 
+icon!(
+    BOOK,
+    "vestra-book-open",
+    r#"<path d="M12 5v16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+);
 icon!(
     CODE,
     "vestra-code",

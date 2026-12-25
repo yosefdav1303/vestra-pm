@@ -391,3 +391,18 @@ fn many_lines_are_pasted_cut_and_put_back() {
     window.ctrl('z');
     assert_eq!(window.saved(), "atas\nbawah");
 }
+
+#[test]
+fn a_source_opens_the_page_at_its_line() {
+    let body: Vec<String> = (1..=300).map(|at| format!("baris {at}")).collect();
+    let mut window = Window::open(&body.join("\n"));
+    window.rt.update(|s, _| super::go_to_line(s, 250));
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    let at = window.body().find("baris 250").unwrap();
+    let line = window.rt.text_line(FIELD, at).unwrap().rect;
+    assert!((0.0..2400.0).contains(&line[1]), "{line:?}");
+    window.type_in("!");
+    assert!(window.body().contains("baris 250!\n"));
+}

@@ -1050,7 +1050,7 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
     };
     // Flip up when the menu would cross the window's foot — measured from the real
     // window height, not a fixed line, because the window can be shorter than the menu.
-    let menu_h = 176.0;
+    let menu_h = 205.0;
     let top = if y + menu_h > window_h - 8.0 {
         (y - menu_h).max(8.0)
     } else {
@@ -1075,6 +1075,16 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
                 super::notes::open_note(s, id);
             },
             "ctx-open",
+        ))
+        .child(item(
+            &ui::ASSISTANT,
+            t("Ask Vestra").to_owned(),
+            false,
+            |s, id| {
+                super::bot_view::enter(s, false);
+                super::bot_actions::from_note(s, id);
+            },
+            "ctx-ask-vestra",
         ))
         .child(item(
             &ui::PLUS,

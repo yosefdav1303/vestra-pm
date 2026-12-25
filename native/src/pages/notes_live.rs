@@ -50,6 +50,8 @@ pub struct Live {
     pend: u8,
     /// The list of kinds is open from the format bar.
     pub turning: bool,
+    /// The block another page opened this one at, and whether it was scrolled to.
+    goal: Option<(usize, bool)>,
     /// The chunks of blocks on or near the screen, which are drawn whole.
     near: Option<Range<usize>>,
     /// Where each chunk ends in the window, as last drawn.
@@ -618,6 +620,7 @@ pub fn body(s: &App, k: &Kit, window: f32) -> El {
                 .iter()
                 .any(|at| doc::at(&all, *at) / CHUNK == chunk)
             || s.nv.tools.menu.is_some_and(|at| at / CHUNK == chunk)
+            || live.goal.is_some_and(|(at, _)| at / CHUNK == chunk)
     };
     live.ends
         .borrow_mut()
@@ -706,6 +709,21 @@ pub fn body(s: &App, k: &Kit, window: f32) -> El {
                 .radius(1.0)
                 .fill(ui::rgb("#3d7eff"));
             (hung, any) = (hung.child(line), true);
+        }
+        if live.goal.is_some_and(|(at, _)| at == index) {
+            let mark = el()
+                .absolute(0.0, 0.0)
+                .w(1.0)
+                .h(high)
+                .inert()
+                .key("block-goal");
+            let mark = mark.on_mount(|s: &mut App, tx: &mut Tx| {
+                if let Some((_, came @ false)) = &mut s.nv.live.goal {
+                    *came = true;
+                    tx.scroll_into_view("block-goal");
+                }
+            });
+            (hung, any) = (hung.child(mark), true);
         }
         let named = matches!(what, What::Head(_)) || s.nv.tools.menu == Some(index);
         if any || named {
@@ -868,6 +886,20 @@ fn found(s: &App, dress: &Dress) -> Vec<rune::TextHighlight> {
                 .key(format!("find-{at}"))
         })
         .collect()
+}
+
+/// Opens the page at a line of its text, counted from 1, with the caret at the line's end.
+pub fn go_to_line(s: &mut App, line: usize) {
+    let body = &s.note_body.text;
+    let Some(row) = body.split('\n').nth(line.saturating_sub(1)) else {
+        return;
+    };
+    let end = row.as_ptr() as usize - body.as_ptr() as usize + row.len();
+    let index = doc::at(&parts(body), end);
+    s.note_body.set_caret(end);
+    doc::settle(&mut s.note_body);
+    (s.note_body.focused, s.nv.titling) = (true, false);
+    s.nv.live.goal = Some((index, false));
 }
 
 /// After the field changed its text by itself.
