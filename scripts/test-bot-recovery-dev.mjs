@@ -63,8 +63,8 @@ set("provider.name", "QA");
 set("provider.url", "https://vestra-qa.invalid");
 set("provider.model", "qa-model");
 // Vestra asks its own model, at the address it was chosen for.
-const give = (base) => db.prepare("UPDATE bots SET model=? WHERE id=0")
-  .run(JSON.stringify({ provider: "custom", via: "custom", model: "qa-model", base }));
+const give = (base, model = "qa-model") => db.prepare("UPDATE bots SET model=? WHERE id=0")
+  .run(JSON.stringify({ provider: "custom", via: "custom", model, base }));
 give("https://vestra-qa.invalid");
 const send = (paste) => ["bot-tools", "chat-input", { paste }, "ask"];
 const dns = await screen("dns", [...send("BRO"), { wait: 6, key: "chat-input" }, { paste: "newer draft" }]);
@@ -106,7 +106,8 @@ assert.match(answered.text, /Hello from the mock/);
 assert(!answered.keys.has("chat-retry"));
 assert.deepEqual(chats()[0].turns, [[true, "Kenapa langit biru"], [false, "Hello from the mock"]]);
 
-// Tools with the context badge: every control stays inside the composer.
+// Tools with the context badge and a long model name: every control stays inside the composer.
+give("https://vestra-qa.invalid", "qa-model-with-a-name-that-is-too-long-for-its-button-2026");
 const saved = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='native.chats'").get().value);
 [saved.chats[0].context_used, saved.chats[0].context_size] = [3, 100];
 set("native.chats", JSON.stringify(saved));

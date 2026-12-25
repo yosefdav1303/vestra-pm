@@ -79,6 +79,7 @@ const total = Object.values(before).reduce((n, list) => n + list.length, 0);
 // Every main page once, then a second start, so a change made on any of them would show.
 run("home", "home"); run("tasks", "tasks"); run("notes", "notes"); run("canvas", "canvas"); run("files", "files");
 run("bots", "assistant", ["bot-1", "bot-work"]);
+const clock = new Date();
 run("again", "home");
 
 const after = read();
@@ -94,9 +95,8 @@ for (const c of changed) console.log(`${c.table}: ${c.lost.length} changed or mi
 // Old tasks nobody touched bring one reminder from Vestra, and only one however often the app starts.
 const added = after.bot_runs.filter((run) => !before.bot_runs.some((had) => had.id === run.id));
 const reports = db.prepare("SELECT bot, extra FROM bot_runs WHERE id NOT IN (SELECT value FROM json_each(?))").all(JSON.stringify(before.bot_runs.map((run) => run.id)));
-const clock = new Date();
-const remind = clock.getHours() >= 8 && clock.getDay() % 6 !== 0;
-assert.equal(added.length, remind ? 1 : 0, "one reminder about the old tasks, on weekdays from 08:00");
+const remind = clock.getHours() >= 9;
+assert.equal(added.length, remind ? 1 : 0, "one reminder about the old tasks, every day from 09:00");
 if (remind) {
   assert.equal(reports[0].bot, 0);
   assert.ok(JSON.parse(reports[0].extra).Reminder, "the new report is the reminder");

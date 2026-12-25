@@ -122,6 +122,68 @@ fn a_broken_download_is_tried_again_and_then_used() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// Windows refuses to move a folder while a virus scanner or a backup reads a file in it.
+#[test]
+fn a_download_that_another_program_keeps_open_is_still_used() {
+    let fake = Fake::new();
+    fake.sign_in();
+    let held = std::cell::RefCell::new(None);
+    let placed = place(
+        fake.root(),
+        "chatgpt",
+        &never,
+        &|home| {
+            fake.write(home, "2.17.0", &["a"], false, true);
+            let file = home.join("node_modules/.fake/fake.json");
+            *held.borrow_mut() = Some(std::fs::File::open(file).unwrap());
+            Ok(())
+        },
+        &|stage| status(stage, "chatgpt"),
+    );
+    assert!(placed.is_ok(), "{placed:?}");
+    assert!(installed(fake.root(), "chatgpt"));
+    assert_eq!(version(fake.root(), "chatgpt").as_deref(), Some("2.17.0"));
+    assert_eq!(answers(&fake), "Answer from a");
+    drop_ask_clients("chatgpt");
+}
+
+#[test]
+fn a_download_that_met_a_file_in_use_is_tried_again() {
+    let fake = Fake::new();
+    let tries = std::cell::Cell::new(0);
+    let placed = place(
+        fake.root(),
+        "chatgpt",
+        &never,
+        &|home| {
+            tries.set(tries.get() + 1);
+            fake.write(home, "2.12.1", &["a"], false, true);
+            if tries.get() == 1 {
+                return Err("npm error code EBUSY\nnpm error syscall rename".to_owned());
+            }
+            Ok(())
+        },
+        &|stage| status(stage, "chatgpt"),
+    );
+    assert!(placed.is_ok(), "{placed:?}");
+    assert_eq!(tries.get(), 2);
+}
+
+/// A folder counts as a connector once npm's starter is in it, so a copy brings that last.
+#[test]
+fn a_copy_that_is_cut_short_does_not_count_as_installed() {
+    let fake = Fake::new();
+    let (from, to) = (fake.root().join("from"), fake.root().join("chatgpt"));
+    fake.write(&from, "2.12.1", &["a"], false, true);
+    let blocked = to.join("node_modules/.fake/agent.mjs");
+    std::fs::create_dir_all(&blocked).unwrap();
+    assert!(copy_folder(&from, &to).is_err());
+    assert!(agent(fake.root(), "chatgpt").is_none());
+    std::fs::remove_dir(&blocked).unwrap();
+    copy_folder(&from, &to).unwrap();
+    assert!(installed(fake.root(), "chatgpt"));
+}
+
 #[test]
 fn a_failed_download_leaves_the_working_connector_alone() {
     let fake = Fake::new();

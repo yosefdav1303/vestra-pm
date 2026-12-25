@@ -474,6 +474,27 @@ fn bots_follow_the_default_from_settings_until_they_get_their_own() {
 }
 
 #[test]
+fn the_chat_names_the_ai_in_front_of_its_model() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let app = open();
+    let words = |provider: &str, via: &str, model: &str| {
+        let to = crate::bots::ModelRef {
+            provider: provider.into(),
+            via: via.into(),
+            model: model.into(),
+            base: None,
+        };
+        super::super::assistant_view::maker_and_model(&app, &to)
+    };
+    assert_eq!(words("claude", "subscription", "Opus 5.6"), "Claude · Opus 5.6");
+    assert_eq!(words("claude", "subscription", ""), "Claude", "no model picked yet");
+    assert_eq!(words("claude", "subscription", "Default (recommended)"), "Claude");
+    assert_eq!(words("chatgpt", "key", "gpt-a"), "ChatGPT · gpt-a");
+    assert_eq!(words("custom", "custom", "llama"), "llama");
+}
+
+#[test]
 fn without_a_connection_the_chat_leads_to_settings() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();

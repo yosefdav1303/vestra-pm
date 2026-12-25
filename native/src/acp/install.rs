@@ -171,6 +171,37 @@ fn set_aside(root: &Path, provider: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Puts the new folder in place. Windows refuses to move it for as long as another program,
+/// such as a virus scanner, reads a file in it, but the files can still be copied.
+fn settle(staged: &Path, home: &Path) -> Result<(), String> {
+    rename(staged, home).or_else(|refused| {
+        if !cfg!(windows) {
+            return Err(refused);
+        }
+        copy_folder(staged, home).map_err(|_| {
+            remove(home);
+            refused
+        })
+    })
+}
+
+/// npm's starters come last. A folder without them does not count as a connector, so a copy
+/// that was cut short is downloaded again.
+pub(super) fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    let mut entries = std::fs::read_dir(from)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| entry.file_name() == ".bin");
+    for entry in entries {
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 fn swap(root: &Path, provider: &str, staged: &Path) -> Result<(), String> {
     let home = root.join(provider);
     let stamp = std::time::SystemTime::now()
@@ -181,7 +212,7 @@ fn swap(root: &Path, provider: &str, staged: &Path) -> Result<(), String> {
     if had {
         rename(&home, &old)?;
     }
-    if let Err(error) = rename(staged, &home) {
+    if let Err(error) = settle(staged, &home) {
         if had {
             rename(&old, &home)?;
         }
@@ -289,7 +320,7 @@ fn download(
             }
             Ok(()) => errors::INCOMPLETE.to_owned(),
             Err(error) if errors::offline(&error) => errors::OFFLINE.to_owned(),
-            Err(error) if error == errors::INCOMPLETE => error,
+            Err(error) if error == errors::INCOMPLETE || errors::in_use(&error) => error,
             Err(error) => return Err(error),
         };
     }

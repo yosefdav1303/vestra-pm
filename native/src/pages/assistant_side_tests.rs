@@ -1,7 +1,7 @@
 use super::assistant::bot_key;
 use super::assistant_side::{
-    MEMORY, PROPOSALS, approve, context, listed, parse, propose, reject, remember, remove,
-    save_edit, sources, start_edit,
+    MEMORY, PROPOSALS, approve, context, day_words, listed, parse, propose, reject, remember,
+    remove, save_edit, sources, start_edit,
 };
 use super::migration_gate_tests::{ENV, add_bot, fixture_workspace, start, switch};
 use crate::App;
@@ -329,6 +329,12 @@ fn full_or_unreadable_memory_refuses_and_keeps_what_is_stored() {
     type_fact(&mut app, "New");
     assert_eq!(app.store.setting(&bot_key(MEMORY, bot)).unwrap(), "{broken");
     assert!(app.chat.memory.error.is_some());
+}
+
+#[test]
+fn the_date_of_a_page_reads_like_other_dates() {
+    assert_eq!(day_words("2019-02-05"), "5 Feb 2019");
+    assert_eq!(day_words("unknown"), "unknown");
 }
 
 #[test]

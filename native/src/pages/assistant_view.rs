@@ -363,19 +363,24 @@ fn model_words(s: &App, to: &crate::bots::ModelRef) -> String {
 
 /// The provider and its model, such as "ChatGPT · GPT-5".
 fn model_label(s: &App, to: &crate::bots::ModelRef) -> String {
-    let model = model_words(s, to);
-    let Some(maker) = MAKERS.iter().find(|maker| maker.id == to.provider) else {
-        return model;
-    };
-    let words = if model == maker.name {
-        model
-    } else {
-        format!("{} · {model}", maker.name)
-    };
+    let words = maker_and_model(s, to);
     if to.via == "key" {
         format!("{words} · {}", t("API key"))
     } else {
         words
+    }
+}
+
+/// "Claude · Opus 5.6", or only "Claude" for the model its maker picks. A bare "Default
+/// (recommended)" does not say which AI answers.
+pub(super) fn maker_and_model(s: &App, to: &crate::bots::ModelRef) -> String {
+    let model = model_words(s, to);
+    match MAKERS.iter().find(|maker| maker.id == to.provider) {
+        Some(maker) if model == maker.name || model.to_lowercase().starts_with("default") => {
+            maker.name.to_owned()
+        }
+        Some(maker) => format!("{} · {model}", maker.name),
+        None => model,
     }
 }
 
@@ -387,7 +392,7 @@ pub(super) fn model_picks(s: &App) -> (Vec<(String, String, Option<String>)>, St
     let current = current_model_choice(s);
     if let Some(to) = super::ai::default_model(s) {
         let from = t("Default from Settings").to_owned();
-        options.push((DEFAULT.to_owned(), model_words(s, &to), Some(from)));
+        options.push((DEFAULT.to_owned(), maker_and_model(s, &to), Some(from)));
     }
     let group = s.store.setting("provider.name").filter(|name| !name.is_empty());
     if custom_models.is_empty() {
@@ -574,11 +579,13 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let (models, model_choice) = model_picks(s);
     let connected = !models.is_empty();
-    // The button has room for the model alone; the list also names who provides it.
-    let chosen = models
-        .iter()
-        .find(|(id, _, _)| *id == model_choice)
-        .map(|(_, model, _)| model.clone());
+    let chosen = match super::assistant::model(s) {
+        Some(to) => Some(maker_and_model(s, &to)),
+        None => models
+            .iter()
+            .find(|(id, _, _)| *id == model_choice)
+            .map(|(_, model, _)| model.clone()),
+    };
     let model_options = models
         .into_iter()
         .map(|(id, model, provider)| match provider {
@@ -673,9 +680,12 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .current_label(chosen)
             .label(t("AI model"))
-            // The popup shows long model names in full.
+            // The popup shows long model names in full. The button gives way instead, so Send
+            // stays in a narrow window.
             .menu_width(360.0)
             .build(k, layer)
+            .shrink()
+            .min_w(0.0)
         } else {
             connect("chat-connect", k)
         })

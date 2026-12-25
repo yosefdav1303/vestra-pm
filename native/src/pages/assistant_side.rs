@@ -559,6 +559,12 @@ pub(super) fn listed(answer: &str) -> (String, Vec<(String, String)>) {
     }
 }
 
+/// "2026-10-31" the way dates read in the rest of the app. Other words stay as they are.
+pub(super) fn day_words(date: &str) -> String {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_or_else(|_| date.to_owned(), super::date_picker::near_day)
+}
+
 /// What an answer was made from, as small buttons under it.
 pub(super) fn source_row(
     s: &App,
@@ -607,7 +613,7 @@ pub(super) fn source_row(
     for (at, (label, address)) in pages.into_iter().enumerate() {
         let (title, date) = match label.rsplit_once(" · ") {
             Some((title, date)) if title.contains(" · ") => {
-                (title.to_owned(), Some(date.to_owned()))
+                (title.to_owned(), Some(day_words(date)))
             }
             _ => (label, None),
         };

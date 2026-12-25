@@ -67,6 +67,11 @@ pub fn offline(raw: &str) -> bool {
     )
 }
 
+/// Another program, such as a virus scanner, had a file open at that moment.
+pub fn in_use(raw: &str) -> bool {
+    has(raw, &["EBUSY", "EPERM", "ENOTEMPTY"])
+}
+
 /// One sentence for the reader, and what the program said when nothing better is known.
 pub fn plain(raw: &str) -> (&'static str, Option<String>) {
     if let Some(known) = KNOWN.iter().find(|known| **known == raw) {

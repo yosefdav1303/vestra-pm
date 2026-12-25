@@ -100,9 +100,14 @@ pub fn resets(at: &str, now: DateTime<Local>) -> String {
     let Some(moment) = moment else {
         return String::new();
     };
-    let same_day = moment.date_naive() == now.date_naive();
-    let when = moment.format(if same_day { "%H:%M" } else { "%a %-d %b" });
-    t("Resets {0}").replace("{0}", &when.to_string())
+    let day = moment.date_naive();
+    let when = if day == now.date_naive() {
+        moment.format("%H:%M").to_string()
+    } else {
+        let short = super::date_picker::short_day(day);
+        format!("{} {short}", super::calendar::short_weekday(day))
+    };
+    t("Resets {0}").replace("{0}", &when)
 }
 
 /// The limit's name is translated; a model name after " · " stays as it is.
