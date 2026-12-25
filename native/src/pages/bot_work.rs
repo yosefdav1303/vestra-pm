@@ -70,6 +70,11 @@ pub struct Work {
 }
 
 impl Work {
+    /// The answer text has started to arrive.
+    pub(super) fn writing(&self) -> bool {
+        self.steps.iter().any(|(_, step)| matches!(step, Step::Writing))
+    }
+
     pub fn start(known: impl IntoIterator<Item = Step>) -> (Self, Sender<Step>) {
         let (report, inbox) = channel();
         let steps = known.into_iter().map(|step| (Duration::ZERO, step)).collect();
@@ -252,7 +257,10 @@ pub(super) fn live(s: &App, k: &Kit) -> El {
         .w_full()
         .gap(12.0)
         .center_y()
-        .child(super::bot_view::moving_face(s, 38.0, true, k))
+        .child(
+            el().offset(super::mascot::sway(s), 0.0)
+                .child(super::bot_view::moving_face(s, 38.0, true, k)),
+        )
         .child(
             col()
                 .grow(1.0)

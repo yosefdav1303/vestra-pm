@@ -153,14 +153,40 @@ pub(super) fn moving(s: &App) -> Option<(Motion, bool)> {
     (all || welcome && motion != Motion::Still).then_some((motion, all))
 }
 
-/// Whether the pose on screen changed.
+/// One left-right sway of the thinking face, in milliseconds.
+const SWAY: u64 = 1200;
+/// How far the thinking face sways to each side, in points.
+const SWAY_REACH: f32 = 3.0;
+
+/// The bot is busy and no answer text has arrived yet.
+fn thinking(s: &App) -> bool {
+    s.page == Page::Assistant
+        && s.chat.busy()
+        && !s.chat.work.as_ref().is_some_and(super::bot_work::Work::writing)
+}
+
+/// Where the thinking face is in its sway, in points. Still under reduced motion.
+pub(super) fn sway(s: &App) -> f32 {
+    if s.island.reduced_motion.get() || !thinking(s) {
+        return 0.0;
+    }
+    let turn = (clock() % SWAY) as f32 / SWAY as f32;
+    (SWAY_REACH * (turn * std::f32::consts::TAU).sin() * 2.0).round() / 2.0
+}
+
+/// Whether the pose on screen changed, or the thinking face swayed.
 pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let pose = moving(s).map_or_else(Pose::default, |(motion, working)| {
         let (pose, wait) = at(clock());
         tx.wake_after(Duration::from_millis(wait));
         pose.seen(motion, working)
     });
-    std::mem::replace(&mut s.bot_ui.pose, pose) != pose
+    let next = sway(s);
+    let swayed = std::mem::replace(&mut s.bot_ui.sway, next) != next;
+    if thinking(s) && !s.island.reduced_motion.get() {
+        tx.wake_after(Duration::from_millis(50));
+    }
+    swayed || std::mem::replace(&mut s.bot_ui.pose, pose) != pose
 }
 
 /// A face at rest, or in the pose its motion allows.
