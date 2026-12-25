@@ -843,6 +843,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
         .fill(ui::side())
         .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
         .child(brand)
+        .children(if slim { None } else { pages::switcher::intro(s, k).map(|card| card.mb(8.0)) })
         .child(nav)
         .child(foot)
 }
@@ -930,6 +931,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Two menus and a page do not fit beside each other in a small window.
     let narrow = cx.window_size().0 < 900.0;
     let room = cx.window_size().0 - if s.slim || narrow { 52.0 } else { 236.0 };
+    if (s.slim || narrow)
+        && s.page != Page::Assistant
+        && let Some(card) = pages::switcher::intro(s, &k)
+    {
+        layer.push(ui::Finish::floating(card.w(244.0), &k).absolute(60.0, 8.0));
+    }
     body = match s.page {
         Page::Search => pages::home(s, &k, body, room),
         Page::Templates => pages::templates(s, &k, room, &mut layer),
