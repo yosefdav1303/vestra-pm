@@ -49,11 +49,12 @@ const parts = {
   },
   /** Trying a routine shows that it is running, and then leads to its report. */
   async tryout() {
-    const { desk, ai } = await bot("tryout", (call) => (/one scheduled routine/.test(call.system)
-      ? { text: "# Kurs pagi\n\nYen 118 rupiah.", wait: 4000 }
-      : "Siap, tiap hari jam 07.00." + orders({ do: "routine", title: "Kurs pagi", topics: ["Kurs yen"], days: ["daily"], time: "07:00", workspace: false })));
-    const other = seed.copy("tryout-ready");
-    other.connect(ai);
+    const say = (wait) => (call) => (/one scheduled routine/.test(call.system)
+      ? { text: "# Kurs pagi\n\nYen 118 rupiah.", wait }
+      : "Siap, tiap hari jam 07.00." + orders({ do: "routine", title: "Kurs pagi", topics: ["Kurs yen"], days: ["daily"], time: "07:00", workspace: false }));
+    // The first report never comes, so a slow computer still sees the routine at work.
+    const { desk, ai } = await bot("tryout", say(600_000));
+    const { desk: other, ai: quick } = await bot("tryout-ready", say(0));
     const tried = [...send("tiap hari jam 7 siapin kurs yen"), "routine-run-1"];
     const seen = { type: "move", key: "routine-result-1", wait_s: 30 };
     const [busy, ready] = await Promise.all([
@@ -67,6 +68,7 @@ const parts = {
     assert.match(report.text, /Yen 118 rupiah/);
     assert.doesNotMatch(report.text, /Laporan baru/, "opening it is enough");
     ai.close();
+    quick.close();
   },
   /** A project with its board, made only because the user said so. */
   async board() {

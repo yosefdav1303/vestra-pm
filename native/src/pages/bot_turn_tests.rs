@@ -97,6 +97,196 @@ fn an_answer_that_only_claims_to_have_done_it_is_asked_for_the_order() {
     nothing(&inbox);
 }
 
+/// Small models forget that Vestra reads for them.
+#[test]
+fn an_answer_that_only_says_it_cannot_read_is_sent_back_once() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let files = tempfile::Builder::new().prefix("look").tempdir().unwrap();
+    std::fs::write(files.path().join("kontrak.txt"), "Bunga pinjaman 6%").unwrap();
+    let file = files.path().join("kontrak.txt").to_string_lossy().replace('\\', "/");
+    let web = Web::serve(MONAS);
+    submit(&mut app, "bunga pinjaman di kontrak gue berapa?");
+    let call = next(&inbox);
+    assert!(call.prompt().ends_with("The user's message, in Indonesian:\nbunga pinjaman di kontrak gue berapa?"));
+    call.reply.send("I can't open that file from here: I have no tool to read files on this computer.".into()).unwrap();
+    let again = next(&inbox);
+    assert!(again.prompt().contains("I can't open that file from here") && again.prompt().ends_with(ABLE));
+    again.reply.send(block(&format!(r#"{{"do":"read","file":"{file}"}}"#))).unwrap();
+    settle(&mut app, |app| !app.chat.busy());
+    assert!(matches!(app.chat.halt.as_ref().expect("a question").wait, Wait::Look(Need::Folders(_))));
+    assert_eq!(last(&app), speaking(Some(true), || t("I need your permission to read this first.")));
+
+    // Once the user said no, it is true.
+    submit(&mut app, "nggak usah");
+    let call = next(&inbox);
+    answer(&mut app, &call, "Oke, berarti saya tidak bisa membaca filenya.");
+    assert_eq!(last(&app), "Oke, berarti saya tidak bisa membaca filenya.");
+    nothing(&inbox);
+
+    // A better answer takes its place, and without one the first stays.
+    submit(&mut app, "lo bisa baca file di komputer gue ga?");
+    next(&inbox).reply.send("Maaf, gue nggak bisa baca file di komputer lo.".into()).unwrap();
+    let again = next(&inbox);
+    answer(&mut app, &again, "Bisa. Sebut foldernya, nanti gue minta izin dulu.");
+    assert_eq!(last(&app), "Bisa. Sebut foldernya, nanti gue minta izin dulu.");
+    submit(&mut app, "kok lo ga bisa buka web kantor?");
+    next(&inbox).reply.send("Saya tidak bisa membuka halaman yang butuh kartu akses.".into()).unwrap();
+    let again = next(&inbox);
+    answer(&mut app, &again, "NONE");
+    assert_eq!(last(&app), "Saya tidak bisa membuka halaman yang butuh kartu akses.");
+    nothing(&inbox);
+    assert!(web.asked().is_empty(), "{:?}", web.asked());
+}
+
+/// A small model that answers without looking does not keep Vestra from it, when the words say
+/// what to look at.
+#[test]
+fn what_the_user_wants_looked_at_is_looked_at_without_the_model() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let files = tempfile::Builder::new().prefix("look").tempdir().unwrap();
+    std::fs::write(files.path().join("kontrak sewa ruko.txt"), "Sewa Rp48.000.000 setahun").unwrap();
+    allow(&mut app, 0, &Reach { folders: vec![files.path().canonicalize().unwrap()], ..Reach::default() });
+    for (words, denial) in [
+        ("cari file kontrak sewa di laptop gue", "Saya tidak punya akses ke alat untuk mencari file di laptop Anda."),
+        ("cariin kontrak sewa di laptop gue dong", "Coba cari lewat File Explorer."),
+        ("berapa nilai di file kontrak sewa?", "I have no tool to read files on this computer."),
+    ] {
+        submit(&mut app, words);
+        next(&inbox).reply.send(denial.into()).unwrap();
+        let call = next(&inbox);
+        assert!(call.prompt().contains("Rp48.000.000") && !call.prompt().contains(denial), "{words}: {}", call.prompt());
+        answer(&mut app, &call, "Ketemu: kontrak sewa ruko.txt.");
+        assert_eq!(last(&app), "Ketemu: kontrak sewa ruko.txt.");
+    }
+
+    // The computer still waits for the user, and a no ends it.
+    submit(&mut app, "laptop gue kok lemot ya, cek dong");
+    next(&inbox).reply.send("Coba restart laptopnya.".into()).unwrap();
+    settle(&mut app, |app| !app.chat.busy());
+    assert!(matches!(app.chat.halt.as_ref().expect("a question").wait, Wait::Look(Need::Computer)));
+    let waits = speaking(Some(true), || t("I need your permission to read this first."));
+    assert_eq!(last(&app), waits);
+    // The model orders it and says in the same breath that it cannot.
+    submit(&mut app, "cek laptop gue dong, kok panas");
+    let reply = format!("Saya tidak punya akses ke laptop dari sini.\n{}", block(r#"{"do":"read","computer":true}"#));
+    next(&inbox).reply.send(reply).unwrap();
+    settle(&mut app, |app| !app.chat.busy());
+    assert_eq!(last(&app), waits);
+    decide(&mut app, false);
+    let call = next(&inbox);
+    answer(&mut app, &call, "Oke. Coba restart laptopnya.");
+    assert_eq!(last(&app), "Oke. Coba restart laptopnya.");
+
+    // A question about how something is done keeps its answer.
+    talk(&mut app, &inbox, "gimana cara buka router gue?", "Ketik alamatnya di browser.");
+    assert_eq!(last(&app), "Ketik alamatnya di browser.");
+    nothing(&inbox);
+}
+
+/// The computer, its folders and the router are looked at by Vestra itself, so no search page
+/// gets these words and the notes do not answer them.
+#[test]
+fn a_message_about_this_computer_reaches_the_model_as_it_is() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let web = Web::serve(MONAS);
+    let mut wrong = Vec::new();
+    for words in ON_THIS_COMPUTER {
+        submit(&mut app, words);
+        let Ok(call) = inbox.recv_timeout(std::time::Duration::from_secs(5)) else {
+            wrong.push(format!("{words} -> no request: {:?}", app.chat.thread.last()));
+            continue;
+        };
+        if !call.prompt().ends_with(words) || !web.asked().is_empty() {
+            wrong.push(format!("{words} -> searched {:?}", web.asked()));
+        }
+        call.reply.send("Oke.".into()).unwrap();
+        // Where nothing has to be allowed, what was found goes to the model at once.
+        settle(&mut app, |app| {
+            inbox.try_iter().for_each(|call| call.reply.send("Oke.".into()).unwrap());
+            !app.chat.busy()
+        });
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    nothing(&inbox);
+}
+
+const ON_THIS_COMPUTER: [&str; 14] = [
+    "cari file kontrak sewa di laptop gue",
+    "cariin dokumen garansi kulkas di komputer ini, jangan di web",
+    "laptop gue kok lemot ya, cek dong",
+    "cek router gue dong, internet lambat",
+    "cek internet rumah gue kenapa lemot",
+    "kenapa internet gue putus terus?",
+    "ada file apa aja di folder download gue?",
+    "buka halaman router gue di 192.168.1.1",
+    "lo bisa baca file di komputer gue ga?",
+    "berapa sisa ram laptop gue sekarang?",
+    "what files are in my Downloads folder?",
+    "find the lease contract on my computer",
+    "check my router, the internet is slow",
+    "how much disk space is left on this computer?",
+];
+
+#[test]
+fn without_an_ai_a_message_about_this_computer_says_what_is_missing() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = crate::pages::migration_gate_tests::start();
+    let web = Web::serve(MONAS);
+    let missing = t("I can look at your computer, its folders and your network once an AI is connected.");
+    let again = t("Connect Claude, ChatGPT or an API in Settings, then send this again.");
+    for words in ON_THIS_COMPUTER {
+        submit(&mut app, words);
+        assert_eq!(last(&app), missing, "{words}");
+        assert_eq!(app.chat.said.as_deref(), Some(again), "{words}");
+        assert!(app.chat.connect, "{words}");
+    }
+    assert!(web.asked().is_empty(), "{:?}", web.asked());
+    // Notes and tasks about a computer are still found without an AI.
+    app.store
+        .write(|db| vestra_core::create_task(db, "Servis laptop".into(), String::new(), "medium".into(), None, None))
+        .unwrap();
+    app.store.reload();
+    submit(&mut app, "tugas soal laptop gue apa aja?");
+    assert!(last(&app) != missing && !app.chat.connect, "{}", last(&app));
+}
+
+#[test]
+fn a_word_that_only_vestra_uses_is_said_in_the_user_s_language() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let order = block(r#"{"do":"change","task":"Draft brief","status":"in_progress"}"#);
+    let id = app.store.tasks.iter().find(|task| task.title == "Draft brief").unwrap().id;
+    let reply = format!("Draft brief (#{id}) sekarang in_progress, lihat juga PR (#9876).\n{order}");
+    talk(&mut app, &inbox, "ubah task draft brief, lagi gue kerjain", &reply);
+    assert_eq!(last(&app), "Draft brief sekarang sedang dikerjakan, lihat juga PR (#9876).");
+    // The numbers of the list are for the model. A title says it better.
+    for (reply, shown) in [
+        (format!("Status tugas #{id} \"Draft brief\" gue ubah."), "Status tugas \"Draft brief\" gue ubah."),
+        (format!("Tugas #{id} sudah lewat."), "Tugas “Draft brief” sudah lewat."),
+        (format!("Yang pertama Draft brief, nomor #{id}."), "Yang pertama Draft brief, nomor."),
+        (format!("Ini daftarnya:\n- #{id}: Draft brief\n- PR #9876"), "Ini daftarnya:\n- Draft brief\n- PR #9876"),
+        ("# Judul\n#9876 di dunia".to_owned(), "# Judul\n#9876 di dunia"),
+    ] {
+        talk(&mut app, &inbox, "yang tadi gimana?", &reply);
+        assert_eq!(last(&app), shown);
+    }
+    // The user's own word is not touched.
+    talk(&mut app, &inbox, "apa arti in_progress?", "in_progress artinya sudah dimulai.");
+    assert_eq!(last(&app), "in_progress artinya sudah dimulai.");
+}
+
 #[test]
 fn questions_and_greetings_make_nothing_and_ask_the_model_once() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -510,6 +700,10 @@ fn only_messages_that_tell_the_bot_to_do_something_count_as_an_order() {
         "kapan rilisnya? kalau udah, tandai tugasnya selesai",
         "bisa bikinin task beli galon?",
         "can you add a task for the bank?",
+        "pindahin servis laptop ke in progress",
+        "move the brief to done",
+        "reminder besok jam 8 rapat sama vendor",
+        "gue besok meeting jam 10 sampai 11, masukin kalender",
     ] {
         assert!(tells(words), "{words}");
     }
@@ -525,14 +719,68 @@ fn only_messages_that_tell_the_bot_to_do_something_count_as_an_order() {
         "is there an update on the project?",
         "what is the plan for this project",
         "halo bro",
+        "reminder gue apa aja?",
+        "reminder bayar kos udah jalan belum?",
+        "apa yang udah pindah ke done?",
     ] {
         assert!(!tells(words), "{words}");
     }
-    for words in ["Sudah saya buat tugasnya.", "Oke, nanti gue ingetin.", "I've added the task.", "The note has been saved."] {
+    for words in [
+        "Sudah saya buat tugasnya.",
+        "Oke, nanti gue ingetin.",
+        "I've added the task.",
+        "The note has been saved.",
+        "Sudah dipindahkan ke In progress.",
+        "Beres! Udah gue tandai selesai.",
+        "Tugasnya sudah saya hapus.",
+        "Sudah gue ganti jadi jam 17.00.",
+        "I've moved it to Done.",
+        "It has been marked as done.",
+        "Siap, gue ingetin besok jam 08.00.",
+        "I'll remind you at 9.",
+        "Udah gue pindahin ke In progress, ada lagi yang mau diubah?",
+    ] {
         assert!(claims(words), "{words}");
     }
-    for words in ["Tugasnya ada tiga.", "Mau saya buatkan?", "Kurs hari ini Rp16.250."] {
+    for words in [
+        "Tugasnya ada tiga.",
+        "Mau saya buatkan?",
+        "Kurs hari ini Rp16.250.",
+        "Mau gue ingetin jam berapa, pagi atau sore?",
+        "Tugasnya belum ditandai selesai.",
+        "Tokonya sudah pindah ke Jalan Mawar.",
+        "Harganya sudah naik sejak kemarin.",
+    ] {
         assert!(!claims(words), "{words}");
+    }
+    for words in [
+        "I can't open that file from here: I have no tool to read files.",
+        "Saya tidak bisa mengakses komputer Anda.",
+        "Maaf, gue nggak bisa baca file di laptop lo.",
+        "Gue gak punya akses ke router lo.",
+        "Saya tidak memiliki akses langsung ke folder Download Anda.",
+        "I don’t have the ability to directly access your computer.",
+        "As an AI, I'm unable to browse the web.",
+        "Aku belum bisa membuka halaman routernya.",
+        "Saya tidak punya akses ke data real-time.",
+        "Sayangnya gue gabisa buka filenya langsung.",
+        "Untuk file di laptop, saya tidak bisa membukanya.",
+        "Maaf, belum bisa membuka file di komputer.",
+    ] {
+        assert!(denies(words, ""), "{words}");
+    }
+    assert!(denies("Maaf, saya tidak bisa membukanya.", "baca dokumen kontrak dong"));
+    for words in [
+        "Tokonya tidak buka hari Minggu.",
+        "Halaman 3 tidak ada di dokumen itu.",
+        "Nggak ada tugas yang telat. Buka file rencananya kalau mau lihat detail.",
+        "Jangan buka file dari orang yang tidak dikenal.",
+        "Saya tidak bisa mengirim email.",
+        "Di file itu tertulis Rp3.500.",
+        "Laptop nggak bisa buka file PDF kalau belum ada pembacanya.",
+        "Kamu tidak bisa membuka file itu tanpa Excel.",
+    ] {
+        assert!(!denies(words, ""), "{words}");
     }
     // What belongs to Vestra, and what is a document or a drawing of its own.
     for words in ["bikin task: susun proposal", "tiap jumat ringkas laporan", "catat ide desain logo", "isi board Launch dengan 5 kartu"] {

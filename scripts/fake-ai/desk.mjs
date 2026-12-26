@@ -8,7 +8,8 @@ import { promisify } from "node:util";
 
 export const exe = resolve(process.argv[2] || "native/target/debug/vestra-native.exe");
 
-/** A model on this computer. `say(call)` gives the reply, as words or as { text, wait }. */
+/** A model on this computer. `say(call)` gives the reply, as words or as { text, wait }. A reply
+ * that still waits when the test is over never holds it up. */
 export async function model(say) {
   const calls = [];
   const server = createServer((request, response) => {
@@ -20,11 +21,11 @@ export async function model(say) {
       const told = say(call, calls.length);
       const { text, wait = 0 } = typeof told === "string" ? { text: told } : told;
       setTimeout(() => response.writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ choices: [{ message: { content: text } }] })), wait);
+        .end(JSON.stringify({ choices: [{ message: { content: text } }] })), wait).unref();
     });
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  return { calls, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return { calls, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.close(); server.closeAllConnections(); } };
 }
 
 /** The block at the end of a reply in which the model tells Vestra what to do. */

@@ -454,7 +454,7 @@ pub(super) fn exact(s: &mut App, prompt: &str) -> bool {
     if super::bot_remind::handle(s, prompt) || super::bot_calendar::handle(s, prompt) {
         return true;
     }
-    if web::local_only(prompt) && local::explicit(&prompt.to_lowercase()) {
+    if web::local_only(prompt) && local::explicit(&prompt.to_lowercase()) && !web::on_device(prompt) {
         search(s, prompt);
         return true;
     }
@@ -507,13 +507,15 @@ fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) ->
     if local::attachments(s, prompt) {
         return true;
     }
-    if web::local_only(prompt) {
+    // Only an AI can look outside Vestra. The notes do not answer in its place.
+    let device = s.chat.docs.is_empty() && web::on_device(prompt);
+    if web::local_only(prompt) && !device {
         search(s, prompt);
         return true;
     }
     if s.chat.docs.is_empty()
         && !prompt.contains("://")
-        && (ask::change(s, prompt, now) || !outside(prompt) && ask::question(s, prompt, now))
+        && (ask::change(s, prompt, now) || !device && !outside(prompt) && ask::question(s, prompt, now))
     {
         return true;
     }
@@ -574,7 +576,7 @@ fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) ->
     if super::bot_calendar::handle(s, prompt) {
         return true;
     }
-    if local::explicit(&lower) {
+    if local::explicit(&lower) && !device {
         search(s, prompt);
         return true;
     }

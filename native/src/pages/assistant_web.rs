@@ -27,7 +27,7 @@ mod text;
 mod watch;
 pub(super) use answer::{requested, stands, vetted};
 pub(super) use intent::{
-    Need, alone, common, followup, holds, local_only, need, public_half, query, reads, secret,
+    Need, alone, common, drive_path, folder_named, followup, holds, inner, local_only, need, on_device, public_half, query, reads, secret,
     sensitive, spelled, wants, wants_current, without_private,
 };
 #[cfg(test)]

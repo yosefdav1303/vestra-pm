@@ -577,6 +577,8 @@ pub fn t(source: &str) -> &str {
         "Default from Settings" => "Bawaan dari Settings",
         "Connect an AI in Settings first." => "Hubungkan AI di Settings dulu.",
         "No AI is connected yet, so only your workspace was searched. Connect Claude, ChatGPT or an API in Settings for other questions." => "Belum ada AI yang terhubung, jadi jawabannya hanya dari ruang kerjamu. Hubungkan Claude, ChatGPT, atau API di Settings untuk pertanyaan lain.",
+        "I can look at your computer, its folders and your network once an AI is connected." => "Aku baru bisa melihat komputer, folder, dan jaringanmu setelah ada AI yang terhubung.",
+        "Connect Claude, ChatGPT or an API in Settings, then send this again." => "Hubungkan Claude, ChatGPT, atau API di Settings, lalu kirim lagi.",
         "{0} can’t answer right now. Connect it again in Settings or choose another model." => "{0} sedang tidak bisa menjawab. Hubungkan lagi di Settings atau pilih model lain.",
         "Approved" => "Disetujui",
         "Steps" => "Langkah",

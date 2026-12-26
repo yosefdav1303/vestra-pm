@@ -240,6 +240,98 @@ pub(in crate::pages) fn local_only(question: &str) -> bool {
     })
 }
 
+/// Whether the word is an address on the user's own network, such as 192.168.1.1.
+pub(in crate::pages) fn inner(word: &str) -> bool {
+    let bare = word.trim_start_matches("https://").trim_start_matches("http://");
+    let host = bare.split([':', '/', '?', ',', ')', '!']).next().unwrap_or_default().trim_end_matches('.');
+    host == "localhost" || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback())
+}
+
+/// Whether the text starts with a place on a drive, such as "D:\Kerja".
+pub(in crate::pages) fn drive_path(text: &str) -> bool {
+    let mut letters = text.chars();
+    letters.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && letters.next() == Some(':')
+        && letters.next().is_some_and(|c| c == '\\' || c == '/' && letters.next() != Some('/'))
+}
+
+/// The folder or drive the message names in a way everyone knows: "folder download", "my
+/// Downloads folder", "drive D".
+pub(in crate::pages) fn folder_named(question: &str) -> Option<String> {
+    const FOLDERS: &[&str] = &[
+        "download", "downloads", "unduhan", "desktop", "documents", "dokumen", "pictures", "gambar", "foto", "photos",
+        "videos", "video", "music", "musik",
+    ];
+    let text = plain(question);
+    let folder = |word: &str| ["folder", "folders"].contains(&word);
+    parts(&text).windows(2).find_map(|pair| {
+        let letter = pair[1].len() == 1 && pair[1].starts_with(|c: char| c.is_ascii_alphabetic());
+        match (pair[0], pair[1]) {
+            ("drive", letter_d) if letter => Some(format!("{letter_d}:")),
+            (first, name) if folder(first) && FOLDERS.contains(&name) => Some(name.to_owned()),
+            (name, second) if folder(second) && FOLDERS.contains(&name) => Some(name.to_owned()),
+            _ => None,
+        }
+    })
+}
+
+/// Whether the message names this computer, its folders or the network it is on: "laptop gue",
+/// "my router", "folder download", "internet lemot". Vestra looks at those itself, so a search
+/// page cannot answer it.
+fn nearby(text: &str) -> bool {
+    const LINKS: &[&str] = &["internet", "wifi", "wi-fi", "koneksi", "jaringan", "connection", "network"];
+    const THINGS: &[&str] = &[
+        "laptop", "komputer", "computer", "pc", "router", "modem", "ram", "disk", "harddisk", "hardisk", "ssd", "drive",
+    ];
+    // Indonesian puts the owner behind the thing, English in front of it.
+    const AFTER: &[&str] = &["gue", "gua", "gw", "saya", "aku", "kita", "kami", "ini"];
+    const BEFORE: &[&str] = &["my", "our", "this"];
+    const TROUBLE: &[&str] = &[
+        "lemot", "lambat", "lelet", "ngelag", "lag", "putus", "putus-putus", "terputus", "mati", "gangguan", "slow", "down",
+        "disconnected", "dropping",
+    ];
+    const HERE: &[&str] = &[
+        "di laptop", "di komputer", "di pc", "isi laptop", "isi komputer", "isi pc", "on the laptop", "on the computer",
+        "on the pc",
+    ];
+    let words = parts(text);
+    let owned = |at: usize| {
+        words[at + 1..].iter().take(2).any(|word| AFTER.contains(word))
+            || words[at.saturating_sub(2)..at].iter().any(|word| BEFORE.contains(word))
+    };
+    let troubled = words.iter().any(|word| TROUBLE.contains(word));
+    // "Berita internet mati di Papua" is about somewhere else.
+    if mentions(text, &["berita", "news"]) {
+        return false;
+    }
+    mentions(text, HERE)
+        || text.split(' ').any(|word| inner(word) || drive_path(word))
+        || folder_named(text).is_some()
+        || words.iter().enumerate().any(|(at, word)| {
+            let link = LINKS.contains(word);
+            (link || THINGS.contains(word)) && owned(at) || link && troubled
+        })
+}
+
+/// The user wants Vestra to look at this computer, its folders or their own network. Their
+/// notes and tasks about these are not meant.
+pub(in crate::pages) fn on_device(question: &str) -> bool {
+    const LOOKS: &[&str] = &[
+        "cek", "cekin", "periksa", "lihat", "liat", "liatin", "buka", "bukain", "baca", "bacain", "cari", "cariin", "carikan",
+        "nyari", "temukan", "akses", "check", "look", "open", "read", "find", "search", "access", "list", "show", "file",
+        "files", "folder", "folders", "isi", "dokumen", "document", "documents", "program", "aplikasi", "apps", "sisa",
+        "left", "free", "space", "penuh", "full", "ram", "memori", "memory", "storage", "spek", "spesifikasi", "specs", "ip",
+        "lemot", "lambat", "lelet", "ngelag", "lag", "putus", "putus-putus", "terputus", "mati", "gangguan", "slow", "down",
+        "disconnected", "dropping",
+    ];
+    const KEPT: &[&str] = &[
+        "tugas", "tugasku", "task", "tasks", "catatan", "catatanku", "note", "notes", "proyek", "proyekku", "project",
+        "projects", "board", "reminder", "pengingat", "di vestra", "dalam vestra", "in vestra",
+    ];
+    let text = plain(question);
+    nearby(&text) && mentions(&text, LOOKS) && !mentions(&text, KEPT) && !wants(question)
+}
+
 /// The message gives a public page to read, such as "ringkas https://...".
 pub(in crate::pages) fn reads(question: &str) -> bool {
     const READS: &[&str] = &[
@@ -249,6 +341,7 @@ pub(in crate::pages) fn reads(question: &str) -> bool {
     let first = text.split(' ').next().unwrap_or_default();
     text.contains("https://")
         && !local_only(question)
+        && !text.split(' ').any(inner)
         && (!ORDERS.contains(&first) || READS.contains(&first))
 }
 
@@ -266,9 +359,12 @@ pub(in crate::pages) fn wants(question: &str) -> bool {
     // "Cari tugas di web project" looks through the user's own work.
     let apart = || between(lead(question)).is_some_and(|subject| !own(&subject));
     let text = plain(question);
+    // "Cek internet gue, lemot" is about the connection itself.
+    let link = nearby(&text);
+    let itself = |ask: &str| link && ["cek internet", "check the internet"].contains(&ask);
     // "Cek di web klien" is about the client's site.
     let named = ASKS.iter().any(|ask| {
-        spot(&text, ask).is_some_and(|at| {
+        !itself(ask) && spot(&text, ask).is_some_and(|at| {
             let next = parts(&text[at + ask.len()..]).first().copied().unwrap_or_default();
             !SITES.contains(&next)
         })
@@ -302,6 +398,9 @@ pub(in crate::pages) fn need(question: &str) -> Need {
         return Need::Web;
     }
     let text = plain(question);
+    if nearby(&text) {
+        return Need::No;
+    }
     let words = parts(&text);
     // "Harga emas setiap pagi" is a routine, not one answer.
     if words.first().is_some_and(|first| ORDERS.contains(first))
@@ -661,9 +760,16 @@ fn between(request: &str) -> Option<String> {
             let to = at + place.len();
             let next = parts(&lower[to..]);
             let next = next.first().copied().unwrap_or_default();
-            // "Find an online course" names a kind of course, and "di web klien" a thing.
+            // "Find an online course" names a kind of course, "nggak bisa online" a state, and
+            // "di web klien" a thing.
+            const STATE: [&str; 14] = [
+                "bisa", "nggak", "gak", "ga", "tidak", "masih", "lagi", "is", "be", "are", "go", "not", "still", "stay",
+            ];
+            let before = parts(&lower[from..at]).last().copied().unwrap_or_default().to_owned();
             let stands = match *place {
-                "online" => ["", "dong", "ya", "please", "now", "sekarang"].contains(&next),
+                "online" => {
+                    ["", "dong", "ya", "please", "now", "sekarang"].contains(&next) && !STATE.contains(&before.as_str())
+                }
                 _ => !SITES.contains(&next),
             };
             stands.then_some((at, to))

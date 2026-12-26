@@ -156,6 +156,48 @@ fn a_request_for_the_web_can_be_worded_in_many_ways() {
     }
 }
 
+/// Vestra looks at the computer and the network itself, so their owner's words stay off the web.
+#[test]
+fn a_message_about_this_computer_is_not_for_the_web() {
+    for words in [
+        "cek internet rumah gue kenapa lemot",
+        "cek internet dong, putus-putus",
+        "cek kenapa laptop gue nggak bisa online",
+        "cek kenapa internet di kantor mati",
+        "check my router, the internet is slow",
+        "ada file apa aja di folder download gue?",
+        "how much disk space is left on this computer?",
+        "buka 192.168.1.1",
+        "baca isi komputer",
+        "vestra, cek laptop gue dong",
+    ] {
+        assert!(on_device(words) && !wants(words) && need(words) == Need::No, "{words}");
+    }
+    assert!(!reads("ringkas https://192.168.1.1/status") && reads("ringkas https://example.com/status"));
+    // The web is still searched when the user says so.
+    for words in [
+        "cari di internet cara install printer di laptop gue",
+        "cari di google harga router buat rumah",
+        "harga beras, cek internet dong",
+        "cari promo tiket online",
+    ] {
+        assert!(wants(words) && !on_device(words), "{words}");
+    }
+    for words in [
+        "best laptop for video editing 2026",
+        "harga router terbaik 2026",
+        "kapan gue servis laptop gue?",
+        "siapa yang pinjem laptop gue",
+        "catatan servis laptop gue di mana",
+        "buka task servis laptop ini",
+        "cari kontrak laptop gue di vestra",
+        "berita internet mati di papua hari ini",
+        "what is new in this project",
+    ] {
+        assert!(!on_device(words), "{words}");
+    }
+}
+
 #[test]
 fn a_question_about_something_said_before_or_a_routine_is_not_searched() {
     for words in [

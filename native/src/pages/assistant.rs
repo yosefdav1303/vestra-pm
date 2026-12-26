@@ -183,6 +183,10 @@ pub(super) const CHATS: &str = "native.chats";
 
 pub(super) const NO_AI: &str = "No AI is connected yet, so only your workspace was searched. Connect Claude, ChatGPT or an API in Settings for other questions.";
 
+/// Without an AI nothing outside Vestra can be read.
+pub(super) const NO_AI_OUTSIDE: &str = "I can look at your computer, its folders and your network once an AI is connected.";
+pub(super) const CONNECT_AGAIN: &str = "Connect Claude, ChatGPT or an API in Settings, then send this again.";
+
 /// The same, for a request about files the user attached.
 pub(super) const NO_AI_FILES: &str = "No AI is connected yet, so I can only look for words in these files. Connect Claude, ChatGPT or an API in Settings to compare or summarize them.";
 
@@ -557,6 +561,11 @@ fn without_model(s: &mut App, prompt: &str) {
         return super::assistant_act::propose(s, prompt, answer, act);
     }
     s.chat.connect = true;
+    if s.chat.docs.is_empty() && super::assistant_web::on_device(prompt) {
+        bot_requests::answer(s, prompt, t(NO_AI_OUTSIDE), Outcome::default());
+        s.chat.said = Some(t(CONNECT_AGAIN).into());
+        return;
+    }
     if !bot_view::allows(s, Builtin::Workspace) {
         s.chat.error = Some(Shut::NoModel.words(s, s.bot_ui.active));
         return;
