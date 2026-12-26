@@ -5,20 +5,22 @@ use crate::bots::orders::Look;
 use crate::pages::assistant_web as web;
 
 const FINDS: &str = " cari cariin carikan nyari temukan temuin find search ";
-const OPENS: &str = " cek cekin periksa lihat liat liatin buka bukain baca bacain check open read show list look ";
+const OPENS: &str = " cek cekin periksa lihat liat liatin buka bukain baca bacain akses check open read show list look access ";
 const READS: &str = " buka bukain baca bacain open read ";
-const FILES: &str = " file files filenya berkas dokumen document documents ";
+const FILES: &str = " file files filenya berkas dokumen document documents pdf ";
 const TROUBLE: &str = " lemot lambat lelet ngelag lag berat panas penuh full slow putus putus-putus terputus mati down ";
 const STATE: &str = " sisa ram memori memory disk harddisk hardisk ssd storage space kapasitas spek spesifikasi specs internet wifi \
     wi-fi koneksi jaringan connection network ip ";
 const PROGRAMS: &str = " program aplikasi apps ";
+const COMPUTERS: &str = " laptop komputer computer pc ";
 /// What Vestra does not do outside itself. The model says so.
 const ACTS: &str = " kirim kirimin kirimkan send hapus hapusin delete print cetak cetakin upload unggah pindah pindahin pindahkan move \
     rename copy salin install pasang ";
 /// Words that say where to look or how, and never what the file is about.
 const SMALL: &str = " file files filenya berkas dokumen document documents folder folders laptop komputer computer pc drive disk di ke dari \
     on in my our the this a an of gue gua gw saya aku kita kami ini itu dong ya deh sih kok nih tolong coba please bro vestra bot lo lu \
-    kamu bisa can you could yang buat untuk for me ada apa apakah berapa mana isi isinya semua all jangan web internet online tapi \
+    kamu bisa can you could yang buat untuk for me ada apa apakah berapa mana isi isinya kondisi keadaan status semua all jangan web \
+    website internet online tapi \
     dan and atau or terus lalu cepat sekarang now ga gak nggak ngga enggak kah kan not ";
 
 /// What the words point at. A model that says it cannot look has `denied`, and then every hint
@@ -62,7 +64,9 @@ pub(super) fn look(asked: &str, denied: bool) -> Option<Look> {
     if (orders(FINDS) || orders(READS) && has(FILES)) && let Some(words) = subject(&wanted) {
         return Some(Look::Find { words, folder });
     }
-    let state = has(STATE) || has(PROGRAMS) && !has(READS);
+    // "Cek laptop dong" names nothing more.
+    let whole = has(COMPUTERS) && orders(OPENS) && !has(FILES) && subject(&wanted).is_none();
+    let state = has(STATE) || has(PROGRAMS) && !has(READS) || whole;
     folder.map(Look::Folder).or_else(|| state.then_some(Look::Computer))
 }
 
@@ -112,6 +116,13 @@ mod tests {
             ("cari tau kenapa laptop gue lemot", Some(Look::Computer)),
             ("cek program yang jalan di laptop gue", Some(Look::Computer)),
             ("laptop gue nggak bisa connect wifi, cek dong", Some(Look::Computer)),
+            ("cek laptop dong", Some(Look::Computer)),
+            ("baca isi komputer saya", Some(Look::Computer)),
+            ("cek wifi dong", Some(Look::Computer)),
+            ("buka router", Some(Look::Page("router".into()))),
+            ("akses website router saya dong", Some(Look::Page("router".into()))),
+            ("buka http://nas:5000 dong", Some(Look::Page("http://nas:5000".into()))),
+            ("bacain pdf kontrak di download", find("pdf kontrak", Some("download"))),
             ("baca D:\\Data Kerja\\laporan akhir.pdf dong", Some(Look::File("D:\\Data Kerja\\laporan akhir.pdf".into()))),
         ] {
             assert_eq!(look(asked, false), wanted, "{asked}");
@@ -132,6 +143,7 @@ mod tests {
             ("kirim file laporan ke budi", None),
             ("hapus file sampah di laptop gue", None),
             ("laptop gue nggak bisa buka file pdf", None),
+            ("cek laptop gaming terbaik 2026", None),
             ("buka youtube di laptop gue", None),
             ("buka aplikasi kalkulator di laptop gue", None),
             ("cariin laptop buat gue", None),

@@ -240,11 +240,17 @@ pub(in crate::pages) fn local_only(question: &str) -> bool {
     })
 }
 
-/// Whether the word is an address on the user's own network, such as 192.168.1.1.
+/// Whether the word is an address on the user's own network, such as 192.168.1.1 or
+/// http://intranet.
 pub(in crate::pages) fn inner(word: &str) -> bool {
-    let bare = word.trim_start_matches("https://").trim_start_matches("http://");
+    const LOCAL: &[&str] = &[".local", ".lan", ".home", ".internal", ".localdomain", ".intranet", ".corp"];
+    let typed = word.split_once("://").filter(|(kind, _)| ["http", "https"].contains(kind));
+    let bare = typed.map_or(word, |(_, rest)| rest);
     let host = bare.split([':', '/', '?', ',', ')', '!']).next().unwrap_or_default().trim_end_matches('.');
-    host == "localhost" || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback())
+    host == "localhost"
+        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback())
+        || LOCAL.iter().any(|end| host.len() > end.len() && host.ends_with(end))
+        || typed.is_some() && !host.is_empty() && !host.contains('.')
 }
 
 /// Whether the text starts with a place on a drive, such as "D:\Kerja".
@@ -262,17 +268,40 @@ pub(in crate::pages) fn folder_named(question: &str) -> Option<String> {
         "download", "downloads", "unduhan", "desktop", "documents", "dokumen", "pictures", "gambar", "foto", "photos",
         "videos", "video", "music", "musik",
     ];
+    // These need no "folder" next to them.
+    const PLACES: &[&str] = &["download", "downloads", "unduhan", "desktop"];
     let text = plain(question);
     let folder = |word: &str| ["folder", "folders"].contains(&word);
+    let inside = |word: &str| ["di", "dari", "in", "from", "my"].contains(&word);
     parts(&text).windows(2).find_map(|pair| {
         let letter = pair[1].len() == 1 && pair[1].starts_with(|c: char| c.is_ascii_alphabetic());
         match (pair[0], pair[1]) {
             ("drive", letter_d) if letter => Some(format!("{letter_d}:")),
             (first, name) if folder(first) && FOLDERS.contains(&name) => Some(name.to_owned()),
             (name, second) if folder(second) && FOLDERS.contains(&name) => Some(name.to_owned()),
+            (first, name) if inside(first) && PLACES.contains(&name) => Some(name.to_owned()),
             _ => None,
         }
     })
+}
+
+/// Whether the message is only a verb and the thing at this place in it: "buka router", "tolong
+/// cek koneksi internet dong". The user's own is meant, also when it does not say so.
+fn alone_with(words: &[&str], at: usize) -> bool {
+    const LEADS: &[&str] = &["tolong", "coba", "please", "bro", "vestra", "bot", "eh", "ok", "oke", "bisa"];
+    const VERBS: &[&str] = &[
+        "cek", "cekin", "periksa", "lihat", "liat", "liatin", "buka", "bukain", "akses", "check", "open",
+    ];
+    const PARTS: &[&str] = &[
+        "halaman", "website", "web", "page", "admin", "setting", "settingan", "isi", "status", "kondisi", "keadaan", "koneksi",
+        "jaringan", "the",
+    ];
+    const ENDS: &[&str] = &["dong", "ya", "yuk", "deh", "bro", "coba", "please", "now", "sekarang"];
+    let from = words.iter().position(|word| !LEADS.contains(word)).unwrap_or_default();
+    from < at
+        && VERBS.contains(&words[from])
+        && words[from + 1..at].iter().all(|word| PARTS.contains(word))
+        && words[at + 1..].iter().all(|word| ENDS.contains(word))
 }
 
 /// Whether the message names this computer, its folders or the network it is on: "laptop gue",
@@ -309,7 +338,7 @@ fn nearby(text: &str) -> bool {
         || folder_named(text).is_some()
         || words.iter().enumerate().any(|(at, word)| {
             let link = LINKS.contains(word);
-            (link || THINGS.contains(word)) && owned(at) || link && troubled
+            (link || THINGS.contains(word)) && (owned(at) || alone_with(&words, at)) || link && troubled
         })
 }
 
