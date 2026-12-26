@@ -329,6 +329,42 @@ fn a_run_reads_general_items_and_its_own_project_only() {
     job.bot = 0;
     let (both, _) = text(&job, &[]);
     assert!(both.contains("Mine") && both.contains("General") && !both.contains("Secret"));
+
+    // One the user approved with every project reads them all and names them, but a limited bot
+    // and one project stay what they are.
+    let wide = |job: &mut Job| {
+        let mut wants = job.ask().unwrap().clone();
+        wants.all = true;
+        job.rewrite(wants);
+    };
+    wide(&mut job);
+    assert!(!text(&job, &[]).0.contains("Secret"));
+    job.bot = bot;
+    assert!(!text(&job, &[]).0.contains("Secret"));
+    let mut wants = ask("Summarize my tasks and the meeting");
+    (wants.reads, wants.all) = (true, true);
+    let job = Job::asking(0, wants, DAILY_NINE, at(1, 7, 0)).unwrap();
+    let (every, ids) = text(&job, &[]);
+    assert!(every.contains("- Secret (backlog, medium, project Beta)") && every.contains("- Mine (") && every.contains("Body Secret"), "{every}");
+    assert_eq!(ids.len(), 3);
+    assert!(!every.contains("[not included]"), "{every}");
+    db.execute("UPDATE projects SET status='archived' WHERE id=?", [other.id]).unwrap();
+    assert!(!text(&job, &[]).0.contains("Secret"));
+}
+
+#[test]
+fn a_report_says_how_many_tasks_it_did_not_read() {
+    let db = db();
+    Fleet::load(&db).unwrap();
+    for n in 0..45 {
+        db.execute("INSERT INTO tasks(title,created_at,updated_at) VALUES(?,0,0)", [format!("Task {n}")]).unwrap();
+    }
+    let mut wants = ask("Summarize my tasks");
+    (wants.reads, wants.all) = (true, true);
+    let job = Job::asking(0, wants, DAILY_NINE, at(1, 7, 0)).unwrap();
+    let (text, ids) = material(&db, &job, &[], at(1, 9, 0)).unwrap();
+    assert_eq!(ids.len(), 40);
+    assert!(text.contains("45 open tasks in all"), "{text}");
 }
 
 #[test]

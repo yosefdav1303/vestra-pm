@@ -166,7 +166,7 @@ impl Job {
         } else {
             format!(" · {}", self.project_name)
         };
-        let title = format!("{label}{scope} · {}", now.format("%Y-%m-%d %H:%M"));
+        let title = format!("{label}{scope} · {}", super::jobs::moment(now));
         db.execute(
             "INSERT INTO bot_runs(bot,title,body,at,job,sources,project,status)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",

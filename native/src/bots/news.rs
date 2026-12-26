@@ -1,4 +1,5 @@
-//! Reports the user has not looked at yet, and the one Windows notification each gets.
+//! Reports the user has not looked at yet, the one Windows notification each gets, and the
+//! card in the Notch that stays until the user closes it.
 
 use super::left_behind::Reason;
 use super::{Fleet, err};
@@ -10,6 +11,12 @@ use serde::{Deserialize, Serialize};
 const NEW: i64 = 0;
 const TOLD: i64 = 1;
 const SEEN: i64 = 2;
+
+/// The card of a report in the Notch: none or closed, open, and for a run that was started by
+/// hand, open only when the user is not watching.
+const CLOSED: i64 = 0;
+const OPEN: i64 = 1;
+const HAND: i64 = 2;
 
 /// What the user can press when an AI routine did not finish.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -36,14 +43,15 @@ pub enum Extra {
 }
 
 pub(super) fn migrate(db: &Connection) -> Result<(), String> {
-    let present: bool = db
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='mark')",
-            [],
-            |r| r.get(0),
+    let missing = |column: &str| {
+        db.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name=?)",
+            [column],
+            |r| r.get::<_, bool>(0),
         )
-        .map_err(err)?;
-    if !present {
+        .map_err(err)
+    };
+    if missing("mark")? {
         // Reports from before this version are not news.
         db.execute_batch(
             "ALTER TABLE bot_runs ADD COLUMN mark INTEGER NOT NULL DEFAULT 0;
@@ -52,7 +60,61 @@ pub(super) fn migrate(db: &Connection) -> Result<(), String> {
         )
         .map_err(err)?;
     }
+    if missing("card")? {
+        // Reports from before the Notch showed them do not all come up at once.
+        db.execute_batch("ALTER TABLE bot_runs ADD COLUMN card INTEGER NOT NULL DEFAULT 0;")
+            .map_err(err)?;
+    }
     Ok(())
+}
+
+/// Marks a new report as one the user started by hand.
+pub(super) fn by_hand(db: &Connection, run: i64) -> Result<(), String> {
+    db.execute("UPDATE bot_runs SET card=? WHERE id=? AND mark=?", [HAND, run, NEW])
+        .map(|_| ())
+        .map_err(err)
+}
+
+/// A report that waits in the Notch for the user.
+pub struct Waiting {
+    pub id: i64,
+    pub bot: String,
+    pub title: String,
+    /// Seconds since 1970.
+    pub at: i64,
+}
+
+/// The reports whose card is still open, newest first. Without bots there is nothing to read.
+pub fn waiting(db: &Connection) -> Vec<Waiting> {
+    let read = || -> rusqlite::Result<Vec<Waiting>> {
+        db.prepare(
+            "SELECT bot_runs.id,bots.name,bot_runs.title,bot_runs.at FROM bot_runs
+             JOIN bots ON bots.id=bot
+             WHERE card=?1 AND mark=?2 AND status='pending' AND archived=0 ORDER BY bot_runs.id DESC",
+        )?
+        .query_map([OPEN, TOLD], |r| {
+            Ok(Waiting {
+                id: r.get(0)?,
+                bot: r.get(1)?,
+                title: short(&r.get::<_, String>(2)?),
+                at: r.get::<_, i64>(3)? / 1000,
+            })
+        })?
+        .collect()
+    };
+    read().unwrap_or_default()
+}
+
+/// Closes the card of one report. The report stays new in Vestra Bot until it is opened.
+pub fn close_waiting(db: &Connection, run: i64) -> Result<(), String> {
+    db.execute("UPDATE bot_runs SET card=? WHERE id=?", [CLOSED, run])
+        .map(|_| ())
+        .map_err(err)
+}
+
+/// A title without the time at its end, which says nothing next to the time itself.
+fn short(title: &str) -> String {
+    title.rsplit_once(" · ").map_or(title, |(name, _)| name).to_owned()
 }
 
 pub(super) fn extra(raw: Option<String>) -> Extra {
@@ -91,15 +153,9 @@ pub(super) fn add(
 }
 
 impl super::Run {
+    /// Whether the user has not opened it yet. Opening is enough; nothing has to be saved.
     pub fn unread(&self) -> bool {
         self.mark != SEEN && self.status == "pending"
-    }
-
-    /// Whether the user still has something to do with it. A reminder or a failure holds
-    /// nothing to keep, so reading it is enough.
-    pub fn waits(&self) -> bool {
-        let read = matches!(self.extra, Extra::Reminder { .. } | Extra::Failed(_));
-        self.status == "pending" && (self.mark != SEEN || !read)
     }
 }
 
@@ -118,7 +174,8 @@ fn opening(body: &str) -> String {
 
 impl Fleet {
     /// Takes the reports nobody was told about yet, so only one window announces them.
-    /// `quiet` takes them without words, for a user who is looking at the bot page.
+    /// `quiet` takes them without words, for a user who is looking at the bot page. One that
+    /// was started there by hand needs no card in the Notch either.
     pub fn news(
         &mut self,
         db: &mut Connection,
@@ -141,19 +198,13 @@ impl Fleet {
             .collect::<rusqlite::Result<_>>()
             .map_err(err)?;
         tx.execute(
-            "UPDATE bot_runs SET mark=? WHERE mark=? AND status='pending'",
-            [TOLD, NEW],
+            "UPDATE bot_runs SET mark=?2, card=CASE WHEN card=?3 AND ?6 THEN ?4 ELSE ?5 END
+             WHERE mark=?1 AND status='pending'",
+            params![NEW, TOLD, HAND, CLOSED, OPEN, quiet],
         )
         .map_err(err)?;
         tx.commit().map_err(err)?;
         self.refresh(db)?;
-        // The time at the end of a title says nothing in a notification.
-        let short = |title: &str| {
-            title
-                .rsplit_once(" · ")
-                .map_or(title, |(name, _)| name)
-                .to_owned()
-        };
         Ok(match fresh.as_slice() {
             _ if quiet => None,
             [] => None,

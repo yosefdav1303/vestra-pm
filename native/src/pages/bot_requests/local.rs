@@ -6,7 +6,7 @@ mod documents;
 mod query;
 #[cfg(test)]
 mod tests;
-pub(super) use documents::{attachments, comparing};
+pub(super) use documents::attachments;
 #[cfg(test)]
 pub(super) use documents::finish_search;
 pub(in crate::pages) use documents::{Search, poll_search};

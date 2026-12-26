@@ -655,34 +655,7 @@ pub(super) fn local(at: i64) -> Option<DateTime<Local>> {
     chrono::DateTime::from_timestamp(at, 0).map(|at| at.with_timezone(&Local))
 }
 
-/// "besok, Jumat 25 Des", with the year only when it is not near.
-pub(super) fn day(day: NaiveDate, today: NaiveDate) -> String {
-    const NAMES: [&str; 7] =
-        ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    let id = crate::i18n::is_indonesian();
-    let months = if id {
-        ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
-    } else {
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    };
-    let mut text = format!(
-        "{} {} {}",
-        t(NAMES[day.weekday().num_days_from_monday() as usize]),
-        day.day(),
-        months[day.month0() as usize]
-    );
-    let away = (day - today).num_days();
-    if away.abs() > 180 {
-        text.push_str(&format!(" {}", day.year()));
-    }
-    match away {
-        0 => format!("{}, {text}", t("today")),
-        1 => format!("{}, {text}", t("tomorrow")),
-        2 if id => format!("lusa, {text}"),
-        -1 => format!("{}, {text}", t("yesterday")),
-        _ => text,
-    }
-}
+pub(super) use crate::bots::day_words as day;
 
 /// The same, with the time when one was set. Noon is how a date without a time is stored.
 pub(super) fn when(at: i64, today: NaiveDate) -> String {

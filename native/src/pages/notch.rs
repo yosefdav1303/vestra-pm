@@ -65,6 +65,8 @@ pub struct Island {
     pub anchor: Option<(i32, i32, f64)>,
     /// Pill, tucked, stepped aside or open, and the choices from Settings.
     pub shell: Shell,
+    /// The reminder or report that waits to be closed.
+    pub(super) card: super::notch_alert::Card,
     pub(super) tray: super::notch_tray::Tray,
     pub tab: usize,
     pub detail: Option<Detail>,
@@ -127,6 +129,7 @@ impl Default for Island {
             key: "notch".to_owned(),
             anchor: None,
             shell: Shell::default(),
+            card: Default::default(),
             tray: Default::default(),
             tab: 0,
             detail: None,
@@ -435,8 +438,17 @@ pub fn tick_alerts(s: &mut App, tx: &mut Tx) -> bool {
         block.id,
         format!("{} · {}", calendar::clock(block.start), block.title),
     );
+    let words = format!("{} · {}", t("Focus at {0}").replace("{0}", &calendar::clock(block.start)), block.title);
     if s.store.write(|db| claim_alert(db, id, now)) == Some(true) {
         crate::tray::notify("Vestra Focus", &message);
+        // The plan has told its reminder; the card stays until the user closes it.
+        edit_reminders(s, |items| {
+            let made = Reminder { id: next_id(items), text: words, at: Some(now), once: true, ..Default::default() };
+            let mut made = serde_json::json!(made);
+            made["alerted"] = serde_json::Value::Bool(true);
+            made["rings"] = serde_json::Value::Bool(true);
+            items.push(made);
+        });
     }
     true
 }
@@ -444,6 +456,7 @@ pub fn tick_alerts(s: &mut App, tx: &mut Tx) -> bool {
 pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     let mut items: Vec<_> = saved_reminders(s)
         .into_iter()
+        .filter(|item| !item.closed)
         .map(|item| {
             let text = match s.store.project_name(item.project_id) {
                 Some(name) => format!("{name} · {}", item.text),
@@ -462,7 +475,7 @@ pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     items
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Reminder {
     id: i64,
     text: String,
@@ -471,6 +484,28 @@ struct Reminder {
     project_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<String>,
+    /// Made to remind and nothing else, so it goes when its card is closed. A Fast note and
+    /// anything saved by an earlier version keeps its words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    once: bool,
+    /// Its card was closed. Only the Fast note widget still shows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    closed: bool,
+}
+
+/// A number no reminder had before, so an Undo in an old chat never removes a newer one.
+fn next_id(items: &[serde_json::Value]) -> i64 {
+    let last = items.iter().filter_map(|item| item["id"].as_i64()).max().unwrap_or(0);
+    (last + 1).max(Local::now().timestamp_millis())
+}
+
+/// Forgets that a reminder was announced or closed, because it has a new time.
+fn renew(item: &mut serde_json::Value) {
+    if let Some(fields) = item.as_object_mut() {
+        for key in ["alerted", "held", "rings", "closed"] {
+            fields.remove(key);
+        }
+    }
 }
 
 /// A saved note as the Fast note widget edits it: the words as typed, without the project name.
@@ -500,19 +535,14 @@ pub fn fast_notes(s: &App) -> Vec<FastNote> {
 
 pub fn add_note(s: &mut App, text: String, at: Option<i64>, color: Option<&str>) -> bool {
     edit_reminders(s, |items| {
-        let id = items
-            .iter()
-            .filter_map(|item| item["id"].as_i64())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        items.push(serde_json::json!(Reminder {
-            id,
+        let note = Reminder {
+            id: next_id(items),
             text,
             at,
-            project_id: None,
             color: color.map(str::to_owned),
-        }));
+            ..Default::default()
+        };
+        items.push(serde_json::json!(note));
     })
 }
 
@@ -526,14 +556,11 @@ pub fn update_note(s: &mut App, id: i64, text: String, color: Option<&str>) -> b
             return;
         };
         if item["text"].as_str() != Some(&text) {
-            let at = time_in(&text);
-            // The same clock time in the old words means the reminder was not moved.
-            if at != item["text"].as_str().and_then(time_in) {
+            let at = note_moment(&text);
+            // The same day and time in the old words means the reminder was not moved.
+            if at != item["text"].as_str().and_then(note_moment) {
                 item["at"] = serde_json::json!(at);
-                if let Some(fields) = item.as_object_mut() {
-                    fields.remove("alerted");
-                    fields.remove("held");
-                }
+                renew(item);
             }
             item["text"] = serde_json::json!(text);
         }
@@ -594,7 +621,8 @@ fn edit_reminders(s: &mut App, edit: impl FnOnce(&mut Vec<serde_json::Value>)) -
         .is_some()
 }
 
-/// How long a reminder may be late and still be announced; older ones are settled quietly.
+/// How long after its time a reminder still gets a Windows notification. Its card in the
+/// Notch has no such limit.
 const ALERT_LATE: i64 = 600;
 
 fn alert_due(item: &serde_json::Value, now: i64) -> bool {
@@ -616,7 +644,56 @@ pub(super) fn unalerted_reminders(s: &App, now: i64) -> (bool, Option<i64>) {
     (due, next)
 }
 
-/// Whether a focus session is running, which keeps reminders quiet until its break.
+/// Whether the card of a reminder shows: its time has come and the user has not closed it.
+/// One that an earlier version announced says nothing about a card and stays quiet.
+fn rings(item: &serde_json::Value, now: i64) -> bool {
+    let is = |key: &str| item[key].as_bool() == Some(true);
+    item["at"].as_i64().is_some_and(|at| at <= now) && !is("closed") && (is("rings") || !is("alerted"))
+}
+
+/// The reminders whose card shows, as number, words and time, the latest first.
+pub(super) fn ringing(s: &App, now: i64) -> Vec<(i64, String, i64)> {
+    let saved = s.store.setting(REMINDERS).unwrap_or_default();
+    let items = serde_json::from_str::<Vec<serde_json::Value>>(&saved).unwrap_or_default();
+    let mut found: Vec<_> = items
+        .into_iter()
+        .filter(|item| rings(item, now))
+        .filter_map(|item| {
+            let words = item["text"].as_str()?;
+            let words = match s.store.project_name(item["project_id"].as_i64()) {
+                Some(name) => format!("{name} · {words}"),
+                None => words.to_owned(),
+            };
+            Some((item["id"].as_i64()?, words, item["at"].as_i64()?))
+        })
+        .collect();
+    found.sort_by_key(|(id, _, at)| std::cmp::Reverse((*at, *id)));
+    found
+}
+
+/// The user closed the card of a reminder: a reminder is done with, a note keeps its words.
+pub(super) fn close_reminder(s: &mut App, id: i64) -> bool {
+    edit_reminders(s, |items| {
+        let this = |item: &serde_json::Value| item["id"].as_i64() == Some(id);
+        items.retain(|item| !this(item) || item["once"].as_bool() != Some(true));
+        for item in items.iter_mut().filter(|item| this(item)) {
+            item["closed"] = serde_json::Value::Bool(true);
+            item["alerted"] = serde_json::Value::Bool(true);
+        }
+    })
+}
+
+/// Sets a reminder aside until `at`.
+pub(super) fn snooze_reminder(s: &mut App, id: i64, at: i64) -> bool {
+    edit_reminders(s, |items| {
+        for item in items.iter_mut().filter(|item| item["id"].as_i64() == Some(id)) {
+            item["at"] = serde_json::json!(at);
+            renew(item);
+        }
+    })
+}
+
+/// Whether a focus session is running, which keeps reminders silent until its break.
 pub(super) fn holding(s: &App) -> bool {
     s.timer.running.is_some() && !s.timer.on_break
 }
@@ -681,8 +758,19 @@ fn claim_alerts(items: &mut [serde_json::Value], now: i64) -> Vec<String> {
             words.push(text.to_owned());
         }
         item["alerted"] = serde_json::Value::Bool(true);
+        item["rings"] = serde_json::Value::Bool(true);
     }
     words
+}
+
+/// The day and time in the words of a reminder: "tomorrow 9", "28 desember jam 9", "14:30".
+pub fn moment_in(words: &str) -> Option<i64> {
+    super::quickadd::parse_with_clock(words, Local::now(), None, true).due
+}
+
+/// The same for a Fast note, which only reminds when a clock time stands in it.
+pub fn note_moment(words: &str) -> Option<i64> {
+    time_in(words).and_then(|_| moment_in(words))
 }
 
 /// A time written as `14:30` in the words, as today's timestamp (tomorrow's once it has passed).
@@ -717,19 +805,9 @@ fn insert_reminder(
 ) -> Option<i64> {
     let mut id = 0;
     edit_reminders(s, |items| {
-        id = items
-            .iter()
-            .filter_map(|item| item["id"].as_i64())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        items.push(serde_json::json!(Reminder {
-            id,
-            text,
-            at,
-            project_id,
-            color: None,
-        }));
+        id = next_id(items);
+        let made = Reminder { id, text, at, project_id, once: true, ..Default::default() };
+        items.push(serde_json::json!(made));
     })
     .then_some(id)
 }
@@ -937,6 +1015,9 @@ fn told_task(s: &App, overdue: bool) -> Option<(&Task, String)> {
 const RAIN: i64 = 61;
 
 fn pill(s: &App) -> El {
+    if let Some(alert) = s.island.card.alert() {
+        return super::notch_alert::card(s, alert);
+    }
     let small = |words: String| text(words).font(face(11.5, 500.0)).color(ink(0.62));
     let mut line = row()
         .w_full()
@@ -998,6 +1079,8 @@ fn pill(s: &App) -> El {
             let words = s.island.desk.lyric().map_or("", |(_, line, _)| line);
             line = lyric_line(notch_desk::cover(s, 22.0, 6.0), words, s.island.lyric_cues);
         }
+        // Drawn above, for as long as there is something to show.
+        Pill::Alert(_) => {}
         Pill::Idle | Pill::Clock | Pill::Sky => {
             line = idle_line(&s.island.shell.prefs, &s.island.desk.sky, &s.island);
         }
@@ -2473,14 +2556,6 @@ fn focus_tab(s: &App) -> El {
                 .on_press_tx(super::focus::skip)
                 .key("notch-skip"),
             );
-        let held = held_count(s);
-        if holding(s) && held > 0 {
-            controls = controls.child(el().grow(1.0)).child(chip(
-                Some(&ui::BELL),
-                &format!("{held} {}", t("held")),
-                false,
-            ));
-        }
     }
     page = page.child(controls);
     if !active {
@@ -2707,12 +2782,15 @@ fn panel(s: &App, k: &Kit) -> El {
     let panel_height = s.island.shell.panel_height();
     // Locked lyrics give the tab bar's height back, so the panel is that much shorter.
     let bare = island::lyrics_locked(s);
+    // Below the page, so nothing moves under the pointer when a reminder comes.
+    let strip = s.island.card.alert().map(|alert| super::notch_alert::strip(s, alert));
+    let taken = if bare { 0.0 } else { island::RAIL } + strip.as_ref().map_or(0.0, |_| island::STRIP);
     let mut inner = row()
         .w_full()
-        .h(panel_height - if bare { 0.0 } else { island::RAIL })
+        .h(panel_height - taken)
         .px(24.0)
         .pt(4.0)
-        .pb(if bare { 4.0 } else { 16.0 })
+        .pb(if bare || strip.is_some() { 4.0 } else { 16.0 })
         .center_y()
         .gap(12.0);
     // Search and the tray sit in the tab bar, so another tab is the way out of them.
@@ -2742,6 +2820,7 @@ fn panel(s: &App, k: &Kit) -> El {
         .size(PANEL_SIZE.0, panel_height)
         .children((!bare).then_some(rail))
         .child(inner.child(content.child(body).key(format!("notch-body-{tab}"))))
+        .children(strip)
         .on_key_preview(|s: &mut App, key: &rune::KeyEvent, tx| {
             if !matches!(key.key, rune::Key::Escape) {
                 return false;

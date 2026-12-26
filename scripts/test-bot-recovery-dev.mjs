@@ -42,9 +42,11 @@ const set = (key, value) => db.prepare(
   "INSERT INTO settings(key,value,updated_at) VALUES(?,?,0) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, value);
 const chats = () => JSON.parse(db.prepare("SELECT value FROM settings WHERE key='native.chats'").get().value).chats;
 
-// The chat stays on screen behind the bot list, and every way out of the list works.
+// A wide window shows the list beside the chat. In a narrow one the chat stays on screen behind
+// the list, and every way out of the list works.
+const wide = await screen("list-wide", []);
+assert(wide.keys.has("bot-0") && wide.keys.has("chat-input") && !wide.keys.has("bot-menu-close"));
 for (const [name, open, size] of [
-  ["menu-wide", ["chat-wide", "bot-menu"], "1280x800"],
   ["menu-narrow", ["bot-menu"], "700x700"],
 ]) {
   const menu = await screen(name, open, { size });
@@ -106,15 +108,12 @@ assert.match(answered.text, /Hello from the mock/);
 assert(!answered.keys.has("chat-retry"));
 assert.deepEqual(chats()[0].turns, [[true, "Kenapa langit biru"], [false, "Hello from the mock"]]);
 
-// Tools with the context badge and a long model name: every control stays inside the composer.
+// Tools and a long model name: every control stays inside the composer.
 give("https://vestra-qa.invalid", "qa-model-with-a-name-that-is-too-long-for-its-button-2026");
-const saved = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='native.chats'").get().value);
-[saved.chats[0].context_used, saved.chats[0].context_size] = [3, 100];
-set("native.chats", JSON.stringify(saved));
+const saved = { chats: chats() };
 for (const [name, size] of [["tools-1280", "1280x800"], ["tools-820", "820x700"], ["tools-560", "560x700"]]) {
   const open = size === "560x700" ? ["bot-menu"] : [];
   const tools = await screen(name, [...open, "chat-history", `chat-open-${saved.chats[0].id}`, "bot-tools"], { size });
-  assert.match(tools.text, /Context 3%/);
   const [left, top, width, height] = tools.keys.get("assistant-composer");
   for (const key of ["bot-tools", "design", "chat-model-trigger", "ask"]) {
     const [x, y, w, h] = tools.keys.get(key);
@@ -126,7 +125,10 @@ for (const [name, size] of [["tools-1280", "1280x800"], ["tools-820", "820x700"]
   assert(x + w <= right && right - (x + w) < 60, `${name}: Send stays on the right`);
 }
 
-// Deleting the last routine leaves My work open with nothing in it.
+// Deleting the last routine leaves My work open with nothing in it. Without an AI the request is
+// understood here and waits for its approval.
+db.exec("UPDATE bots SET model=NULL");
+db.exec("DELETE FROM settings WHERE key LIKE 'provider.%'");
 db.exec("INSERT INTO tasks(title,due_date,created_at,updated_at) VALUES('Check invoice',unixepoch()-86400,0,0)");
 await screen("routine", ["chat-input", { paste: "Cek tugas terlambat setiap Senin jam 08.45" }, "ask", "bot-confirm"]);
 const job = db.prepare("SELECT id FROM bot_jobs").get().id;

@@ -182,6 +182,13 @@ pub(in crate::pages) fn holds(text: &str, term: &str) -> bool {
     spot(text, term).is_some()
 }
 
+/// The bare words of a search or an address, however they are joined or escaped.
+pub(in crate::pages) fn spelled(text: &str) -> String {
+    let open: String = url::form_urlencoded::parse(text.as_bytes()).map(|(name, value)| format!("{name} {value} ")).collect();
+    let lower = open.to_lowercase();
+    lower.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 fn plain(question: &str) -> String {
     let lower = question.to_lowercase().replace(['’', '‘'], "'");
     lower.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -233,6 +240,127 @@ pub(in crate::pages) fn local_only(question: &str) -> bool {
     })
 }
 
+/// Whether the word is an address on the user's own network, such as 192.168.1.1 or
+/// http://intranet.
+pub(in crate::pages) fn inner(word: &str) -> bool {
+    const LOCAL: &[&str] = &[".local", ".lan", ".home", ".internal", ".localdomain", ".intranet", ".corp"];
+    let typed = word.split_once("://").filter(|(kind, _)| ["http", "https"].contains(kind));
+    let bare = typed.map_or(word, |(_, rest)| rest);
+    let host = bare.split([':', '/', '?', ',', ')', '!']).next().unwrap_or_default().trim_end_matches('.');
+    host == "localhost"
+        || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback())
+        || LOCAL.iter().any(|end| host.len() > end.len() && host.ends_with(end))
+        || typed.is_some() && !host.is_empty() && !host.contains('.')
+}
+
+/// Whether the text starts with a place on a drive, such as "D:\Kerja".
+pub(in crate::pages) fn drive_path(text: &str) -> bool {
+    let mut letters = text.chars();
+    letters.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && letters.next() == Some(':')
+        && letters.next().is_some_and(|c| c == '\\' || c == '/' && letters.next() != Some('/'))
+}
+
+/// The folder or drive the message names in a way everyone knows: "folder download", "my
+/// Downloads folder", "drive D".
+pub(in crate::pages) fn folder_named(question: &str) -> Option<String> {
+    const FOLDERS: &[&str] = &[
+        "download", "downloads", "unduhan", "desktop", "documents", "dokumen", "pictures", "gambar", "foto", "photos",
+        "videos", "video", "music", "musik",
+    ];
+    // These need no "folder" next to them.
+    const PLACES: &[&str] = &["download", "downloads", "unduhan", "desktop"];
+    let text = plain(question);
+    let folder = |word: &str| ["folder", "folders"].contains(&word);
+    let inside = |word: &str| ["di", "dari", "in", "from", "my"].contains(&word);
+    parts(&text).windows(2).find_map(|pair| {
+        let letter = pair[1].len() == 1 && pair[1].starts_with(|c: char| c.is_ascii_alphabetic());
+        match (pair[0], pair[1]) {
+            ("drive", letter_d) if letter => Some(format!("{letter_d}:")),
+            (first, name) if folder(first) && FOLDERS.contains(&name) => Some(name.to_owned()),
+            (name, second) if folder(second) && FOLDERS.contains(&name) => Some(name.to_owned()),
+            (first, name) if inside(first) && PLACES.contains(&name) => Some(name.to_owned()),
+            _ => None,
+        }
+    })
+}
+
+/// Whether the message is only a verb and the thing at this place in it: "buka router", "tolong
+/// cek koneksi internet dong". The user's own is meant, also when it does not say so.
+fn alone_with(words: &[&str], at: usize) -> bool {
+    const LEADS: &[&str] = &["tolong", "coba", "please", "bro", "vestra", "bot", "eh", "ok", "oke", "bisa"];
+    const VERBS: &[&str] = &[
+        "cek", "cekin", "periksa", "lihat", "liat", "liatin", "buka", "bukain", "akses", "check", "open",
+    ];
+    const PARTS: &[&str] = &[
+        "halaman", "website", "web", "page", "admin", "setting", "settingan", "isi", "status", "kondisi", "keadaan", "koneksi",
+        "jaringan", "the",
+    ];
+    const ENDS: &[&str] = &["dong", "ya", "yuk", "deh", "bro", "coba", "please", "now", "sekarang"];
+    let from = words.iter().position(|word| !LEADS.contains(word)).unwrap_or_default();
+    from < at
+        && VERBS.contains(&words[from])
+        && words[from + 1..at].iter().all(|word| PARTS.contains(word))
+        && words[at + 1..].iter().all(|word| ENDS.contains(word))
+}
+
+/// Whether the message names this computer, its folders or the network it is on: "laptop gue",
+/// "my router", "folder download", "internet lemot". Vestra looks at those itself, so a search
+/// page cannot answer it.
+fn nearby(text: &str) -> bool {
+    const LINKS: &[&str] = &["internet", "wifi", "wi-fi", "koneksi", "jaringan", "connection", "network"];
+    const THINGS: &[&str] = &[
+        "laptop", "komputer", "computer", "pc", "router", "modem", "ram", "disk", "harddisk", "hardisk", "ssd", "drive",
+    ];
+    // Indonesian puts the owner behind the thing, English in front of it.
+    const AFTER: &[&str] = &["gue", "gua", "gw", "saya", "aku", "kita", "kami", "ini"];
+    const BEFORE: &[&str] = &["my", "our", "this"];
+    const TROUBLE: &[&str] = &[
+        "lemot", "lambat", "lelet", "ngelag", "lag", "putus", "putus-putus", "terputus", "mati", "gangguan", "slow", "down",
+        "disconnected", "dropping",
+    ];
+    const HERE: &[&str] = &[
+        "di laptop", "di komputer", "di pc", "isi laptop", "isi komputer", "isi pc", "on the laptop", "on the computer",
+        "on the pc",
+    ];
+    let words = parts(text);
+    let owned = |at: usize| {
+        words[at + 1..].iter().take(2).any(|word| AFTER.contains(word))
+            || words[at.saturating_sub(2)..at].iter().any(|word| BEFORE.contains(word))
+    };
+    let troubled = words.iter().any(|word| TROUBLE.contains(word));
+    // "Berita internet mati di Papua" is about somewhere else.
+    if mentions(text, &["berita", "news"]) {
+        return false;
+    }
+    mentions(text, HERE)
+        || text.split(' ').any(|word| inner(word) || drive_path(word))
+        || folder_named(text).is_some()
+        || words.iter().enumerate().any(|(at, word)| {
+            let link = LINKS.contains(word);
+            (link || THINGS.contains(word)) && (owned(at) || alone_with(&words, at)) || link && troubled
+        })
+}
+
+/// The user wants Vestra to look at this computer, its folders or their own network. Their
+/// notes and tasks about these are not meant.
+pub(in crate::pages) fn on_device(question: &str) -> bool {
+    const LOOKS: &[&str] = &[
+        "cek", "cekin", "periksa", "lihat", "liat", "liatin", "buka", "bukain", "baca", "bacain", "cari", "cariin", "carikan",
+        "nyari", "temukan", "akses", "check", "look", "open", "read", "find", "search", "access", "list", "show", "file",
+        "files", "folder", "folders", "isi", "dokumen", "document", "documents", "program", "aplikasi", "apps", "sisa",
+        "left", "free", "space", "penuh", "full", "ram", "memori", "memory", "storage", "spek", "spesifikasi", "specs", "ip",
+        "lemot", "lambat", "lelet", "ngelag", "lag", "putus", "putus-putus", "terputus", "mati", "gangguan", "slow", "down",
+        "disconnected", "dropping",
+    ];
+    const KEPT: &[&str] = &[
+        "tugas", "tugasku", "task", "tasks", "catatan", "catatanku", "note", "notes", "proyek", "proyekku", "project",
+        "projects", "board", "reminder", "pengingat", "di vestra", "dalam vestra", "in vestra",
+    ];
+    let text = plain(question);
+    nearby(&text) && mentions(&text, LOOKS) && !mentions(&text, KEPT) && !wants(question)
+}
+
 /// The message gives a public page to read, such as "ringkas https://...".
 pub(in crate::pages) fn reads(question: &str) -> bool {
     const READS: &[&str] = &[
@@ -242,6 +370,7 @@ pub(in crate::pages) fn reads(question: &str) -> bool {
     let first = text.split(' ').next().unwrap_or_default();
     text.contains("https://")
         && !local_only(question)
+        && !text.split(' ').any(inner)
         && (!ORDERS.contains(&first) || READS.contains(&first))
 }
 
@@ -259,9 +388,12 @@ pub(in crate::pages) fn wants(question: &str) -> bool {
     // "Cari tugas di web project" looks through the user's own work.
     let apart = || between(lead(question)).is_some_and(|subject| !own(&subject));
     let text = plain(question);
+    // "Cek internet gue, lemot" is about the connection itself.
+    let link = nearby(&text);
+    let itself = |ask: &str| link && ["cek internet", "check the internet"].contains(&ask);
     // "Cek di web klien" is about the client's site.
     let named = ASKS.iter().any(|ask| {
-        spot(&text, ask).is_some_and(|at| {
+        !itself(ask) && spot(&text, ask).is_some_and(|at| {
             let next = parts(&text[at + ask.len()..]).first().copied().unwrap_or_default();
             !SITES.contains(&next)
         })
@@ -295,6 +427,9 @@ pub(in crate::pages) fn need(question: &str) -> Need {
         return Need::Web;
     }
     let text = plain(question);
+    if nearby(&text) {
+        return Need::No;
+    }
     let words = parts(&text);
     // "Harga emas setiap pagi" is a routine, not one answer.
     if words.first().is_some_and(|first| ORDERS.contains(first))
@@ -654,9 +789,16 @@ fn between(request: &str) -> Option<String> {
             let to = at + place.len();
             let next = parts(&lower[to..]);
             let next = next.first().copied().unwrap_or_default();
-            // "Find an online course" names a kind of course, and "di web klien" a thing.
+            // "Find an online course" names a kind of course, "nggak bisa online" a state, and
+            // "di web klien" a thing.
+            const STATE: [&str; 14] = [
+                "bisa", "nggak", "gak", "ga", "tidak", "masih", "lagi", "is", "be", "are", "go", "not", "still", "stay",
+            ];
+            let before = parts(&lower[from..at]).last().copied().unwrap_or_default().to_owned();
             let stands = match *place {
-                "online" => ["", "dong", "ya", "please", "now", "sekarang"].contains(&next),
+                "online" => {
+                    ["", "dong", "ya", "please", "now", "sekarang"].contains(&next) && !STATE.contains(&before.as_str())
+                }
                 _ => !SITES.contains(&next),
             };
             stands.then_some((at, to))

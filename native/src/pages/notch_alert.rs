@@ -1,0 +1,259 @@
+//! The card a reminder shows in the Notch. It comes at the reminder's own day and time and
+//! stays until the user closes it. A new report of Vestra Bot uses the same card.
+
+use std::time::{Duration, Instant};
+
+use chrono::Local;
+use rune::{Color, El, Tx, col, el, row, text};
+
+use super::island;
+use super::notch::{self, button, face, hint};
+use crate::i18n::t;
+use crate::ui::{self, day_of};
+use crate::{App, NotchJump, bots};
+
+/// A press this soon after a card came was meant for what was there before it.
+const SETTLE: Duration = Duration::from_millis(700);
+const LOOK: Duration = Duration::from_secs(1);
+/// Minutes a reminder is set aside.
+const SNOOZE: i64 = 10;
+/// More letters than this take two lines of the card.
+const LINE: usize = 38;
+const BELL: u32 = 0xc98a14;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum What {
+    Reminder(i64),
+    Report(i64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Alert {
+    pub what: What,
+    pub words: String,
+    /// The bot a report comes from.
+    from: Option<String>,
+    /// The time it was set for, in seconds since 1970.
+    pub at: i64,
+    /// How many others wait behind it.
+    pub more: usize,
+}
+
+impl Alert {
+    /// Whether the words need a second line.
+    pub fn long(&self) -> bool {
+        self.words.chars().count() > LINE
+    }
+}
+
+/// The card of one Notch window.
+#[derive(Default)]
+pub struct Card {
+    alert: Option<Alert>,
+    looked: Option<Instant>,
+    came: Option<Instant>,
+}
+
+impl Card {
+    pub(super) fn alert(&self) -> Option<&Alert> {
+        self.alert.as_ref()
+    }
+
+    /// Whether the card came only just now, under a pointer that was about to press.
+    fn fresh(&self) -> bool {
+        self.came.is_some_and(|at| at.elapsed() < SETTLE)
+    }
+}
+
+/// What waits for the user now: the latest of the reminders and reports that are still open.
+pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
+    let reports = s.store.reader().map(bots::waiting).unwrap_or_default();
+    let mut found: Vec<Alert> = notch::ringing(s, now)
+        .into_iter()
+        .map(|(id, words, at)| Alert { what: What::Reminder(id), words, from: None, at, more: 0 })
+        .chain(reports.into_iter().map(|report| Alert {
+            what: What::Report(report.id),
+            words: report.title,
+            from: Some(report.bot),
+            at: report.at,
+            more: 0,
+        }))
+        .collect();
+    let more = found.len().saturating_sub(1);
+    // Both lists are newest first, and the first of equals wins.
+    found.sort_by_key(|alert| std::cmp::Reverse(alert.at));
+    found.into_iter().next().map(|alert| Alert { more, ..alert })
+}
+
+/// Looks once a second for a reminder whose time has come; true when the card changed.
+pub(super) fn tick(s: &mut App, tx: &mut Tx) -> bool {
+    if let Some(wait) = s.island.card.looked.and_then(|at| LOOK.checked_sub(at.elapsed())) {
+        if s.island.card.alert.is_some() {
+            tx.wake_after(wait);
+        }
+        return false;
+    }
+    s.island.card.looked = Some(Instant::now());
+    let found = current(s, Local::now().timestamp());
+    let card = &mut s.island.card;
+    if card.alert == found {
+        return false;
+    }
+    if found.as_ref().map(|alert| alert.what) != card.alert.as_ref().map(|alert| alert.what) {
+        card.came = Some(Instant::now());
+    }
+    card.alert = found;
+    true
+}
+
+/// Runs what a button of the card does, unless the card only just came under the pointer.
+fn press(s: &mut App, tx: &mut Tx, act: impl FnOnce(&mut App)) {
+    if s.island.card.fresh() {
+        return;
+    }
+    act(s);
+    s.island.card.looked = None;
+    super::focus::wake_windows();
+    tx.request_poll();
+    tx.wake_after(Duration::ZERO);
+}
+
+pub(super) fn close(s: &mut App, what: What) {
+    match what {
+        What::Reminder(id) => _ = notch::close_reminder(s, id),
+        What::Report(id) => _ = s.store.write(|db| bots::close_waiting(db, id)),
+    }
+}
+
+pub(super) fn snooze(s: &mut App, id: i64) {
+    notch::snooze_reminder(s, id, Local::now().timestamp() + SNOOZE * 60);
+}
+
+/// "09:00", with its day when that is not today.
+fn when(at: i64) -> String {
+    let clock = super::calendar::clock(at);
+    match day_of(at) {
+        Some(day) if day == ui::today() => clock,
+        Some(day) if ui::today().pred_opt() == Some(day) => format!("{} {clock}", t("Yesterday")),
+        Some(day) => format!("{} {clock}", super::date_picker::short_day(day)),
+        None => clock,
+    }
+}
+
+fn about(alert: &Alert) -> String {
+    let mut words = match &alert.from {
+        Some(bot) => format!("{bot} · {} · {}", t("New report"), when(alert.at)),
+        None => format!("{} · {}", t("Reminder"), when(alert.at)),
+    };
+    if alert.more > 0 {
+        words.push_str(&format!(" · +{}", alert.more));
+    }
+    words
+}
+
+fn buttons(alert: &Alert) -> El {
+    let what = alert.what;
+    let close = |primary: bool| {
+        button(None, t("Close"), primary)
+            .key("notch-alert-close")
+            .on_press_tx(move |s: &mut App, tx| press(s, tx, |s| close(s, what)))
+    };
+    let line = row().gap(6.0).center_y();
+    match what {
+        What::Reminder(id) => line
+            .child(
+                button(None, t("Snooze 10 min"), false)
+                    .key("notch-alert-snooze")
+                    .on_press_tx(move |s: &mut App, tx| press(s, tx, |s| snooze(s, id))),
+            )
+            .child(close(true)),
+        What::Report(id) => line.child(close(false)).child(
+            button(None, t("Open"), true)
+                .key("notch-alert-open")
+                .on_press_tx(move |_: &mut App, tx| crate::open_in_main(NotchJump::Report(id), tx)),
+        ),
+    }
+}
+
+fn mark(s: &App, alert: &Alert, size: f32) -> El {
+    static RING: [rune::Beat; 4] = [
+        rune::Beat::new(0.0).scale(0.7),
+        rune::Beat::new(0.12).scale(1.25),
+        rune::Beat::new(0.24).scale(0.95),
+        rune::Beat::new(0.34),
+    ];
+    let (glyph, tone, id) = match alert.what {
+        What::Reminder(id) => (&ui::BELL, BELL, id),
+        What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
+    };
+    let tile = el().child(ui::tile(glyph, tone, size));
+    if s.island.reduced_motion.get() {
+        return tile;
+    }
+    tile.sequence(rune::Sequence::new(&RING)).key(format!("notch-alert-mark-{id}"))
+}
+
+/// The words of the card. Pressing them opens the report, or the Notch with today's list.
+fn told(alert: &Alert, lines: usize) -> El {
+    let words = text(alert.words.clone()).font(face(13.5, 650.0)).color(Color::WHITE);
+    let words = if lines > 1 { words.max_lines(lines) } else { words.truncate() };
+    let what = alert.what;
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(1.0)
+        .child(words)
+        .child(hint(about(alert)).font(face(11.5, 500.0)).truncate())
+        .role("button")
+        .label(format!("{}, {}", alert.words, about(alert)))
+        .key("notch-alert-words")
+        .on_press_tx(move |s: &mut App, tx| match what {
+            What::Report(id) => crate::open_in_main(NotchJump::Report(id), tx),
+            What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
+            What::Reminder(_) => {}
+        })
+}
+
+/// The collapsed Notch while something waits.
+pub(super) fn card(s: &App, alert: &Alert) -> El {
+    row()
+        .w_full()
+        .h_full()
+        .px(14.0)
+        .gap(10.0)
+        .center_y()
+        .role("alert")
+        .key("notch-alert")
+        .child(mark(s, alert, 24.0))
+        .child(told(alert, if alert.long() { 2 } else { 1 }))
+        .child(buttons(alert))
+}
+
+/// The same in one line under the open panel.
+pub(super) fn strip(s: &App, alert: &Alert) -> El {
+    row()
+        .w_full()
+        .h(island::STRIP)
+        .px(24.0)
+        .pb(8.0)
+        .gap(10.0)
+        .center_y()
+        .role("alert")
+        .key("notch-alert")
+        .child(mark(s, alert, 22.0))
+        .child(told(alert, 1))
+        .child(buttons(alert))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_press_right_after_the_card_came_does_nothing() {
+        let card = |ago: Duration| Card { came: Instant::now().checked_sub(ago), ..Card::default() };
+        assert!(card(Duration::ZERO).fresh());
+        assert!(!card(SETTLE).fresh());
+        assert!(!Card::default().fresh());
+    }
+}

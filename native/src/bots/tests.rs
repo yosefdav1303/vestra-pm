@@ -100,7 +100,7 @@ fn clarification_and_context_keep_independent_jobs() {
 }
 
 #[test]
-fn scope_prevents_unfiltered_runs_and_archive_stops_work() {
+fn scope_prevents_unfiltered_runs_and_deleting_the_bot_stops_work() {
     let mut db = db();
     let mut fleet = Fleet::load(&db).unwrap();
     let p = vestra_core::create_project(&mut db, "Toko".into(), String::new(), None).unwrap();
@@ -119,10 +119,56 @@ fn scope_prevents_unfiltered_runs_and_archive_stops_work() {
     fleet
         .edit_bot(&mut db, bot, "Rani 2".into(), "New".into())
         .unwrap();
-    fleet.archive_bot(&mut db, bot).unwrap();
+    fleet.delete_bot(&mut db, bot).unwrap();
     assert!(fleet.jobs.is_empty() && fleet.bots.len() == 1);
     assert!(!fleet.tick_at(&mut db, at(3, 8)).unwrap());
     assert!(job.preview(&db).is_err());
+}
+
+#[test]
+fn deleting_a_bot_takes_only_what_is_its_own() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let kept = task(&db, "Made by the bot", None, 3);
+    let bots: Vec<i64> = ["Rani", "Budi"]
+        .iter()
+        .map(|name| fleet.add(&mut db, (*name).into(), "Review".into()).unwrap())
+        .collect();
+    let [gone, stays] = bots[..] else { panic!() };
+    for bot in [0, gone, stays] {
+        let mut job = draft(&db, "Review tasks every 2 hours", None);
+        job.bot = bot;
+        fleet.save_job(&mut db, &job).unwrap();
+        for key in ["assistant.chats", "bot.reach", "memory"] {
+            let key = if bot == 0 { key.to_owned() } else { format!("{key}.bot.{bot}") };
+            vestra_core::write_setting(&db, &key, "words").unwrap();
+        }
+    }
+    vestra_core::write_setting(&db, &format!("assistant.chats.bot.{gone}1"), "words").unwrap();
+    fleet.tick_at(&mut db, at(3, 9)).unwrap();
+    assert!(fleet.runs.iter().any(|run| run.bot == gone));
+
+    assert!(fleet.delete_bot(&mut db, 0).is_err(), "Vestra itself stays");
+    fleet.delete_bot(&mut db, gone).unwrap();
+    let owners = |rows: Vec<i64>| rows.into_iter().collect::<std::collections::BTreeSet<_>>();
+    let left = std::collections::BTreeSet::from([0, stays]);
+    assert_eq!(owners(fleet.bots.iter().map(|bot| bot.id).collect()), left);
+    assert_eq!(owners(fleet.jobs.iter().map(|job| job.bot).collect()), left);
+    assert_eq!(owners(fleet.runs.iter().map(|run| run.bot).collect()), left);
+    let keys: Vec<String> = db
+        .prepare("SELECT key FROM settings WHERE value='words' ORDER BY key")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(keys.len(), 7, "{keys:?}");
+    assert!(!keys.iter().any(|key| key.ends_with(&format!(".bot.{gone}"))));
+    let title: String = db.query_row("SELECT title FROM tasks WHERE id=?", [kept], |r| r.get(0)).unwrap();
+    assert_eq!(title, "Made by the bot");
+    // A new bot starts empty, also when it gets the same number.
+    let next = fleet.add(&mut db, "Rani".into(), "Review".into()).unwrap();
+    assert!(!fleet.jobs.iter().any(|job| job.bot == next) && !fleet.runs.iter().any(|run| run.bot == next));
 }
 
 #[test]
@@ -333,11 +379,6 @@ fn migration_is_idempotent_and_preserves_v1_baselines() {
     );
     f.resolve(&mut db, 1, true).unwrap();
     assert!(f.runs.iter().any(|r| r.id == 1 && r.note.is_some()));
-    let task_id = f.follow_up(&mut db, 1, "Check invoice".into()).unwrap();
-    assert_eq!(
-        f.follow_up(&mut db, 1, "Check invoice".into()).unwrap(),
-        task_id
-    );
 }
 
 const EVERY_DAY: u8 = 0b1111111;
@@ -767,9 +808,8 @@ fn only_reviewed_reports_without_links_leave_after_fifty() {
     let saved = report(&mut fleet, &mut db, 0);
     fleet.resolve(&mut db, saved, true).unwrap();
     let linked = report(&mut fleet, &mut db, 0);
-    fleet
-        .follow_up(&mut db, linked, "Check invoice".into())
-        .unwrap();
+    // A task made from a report by an older version keeps that report.
+    db.execute("UPDATE bot_runs SET follow_up=(SELECT min(id) FROM tasks) WHERE id=?", [linked]).unwrap();
     fleet.resolve(&mut db, linked, false).unwrap();
     let elsewhere = report(&mut fleet, &mut db, other);
     fleet.resolve(&mut db, elsewhere, false).unwrap();

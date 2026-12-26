@@ -99,7 +99,8 @@ fn capture(s: &mut App, _: &mut Tx) {
         return;
     }
     if s.capture_kind == 2 {
-        super::notch::add_reminder_at(s, words, None);
+        let at = super::notch::moment_in(&words);
+        super::notch::add_reminder_at(s, words, at);
         clear_capture(s);
         return;
     }

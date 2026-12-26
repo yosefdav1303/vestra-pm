@@ -523,6 +523,9 @@ const fn wave(height: f32, seconds: f64) -> [rune::Beat; 5] {
     ]
 }
 
+/// Every picture draws the whole Notch again, so the bars take only a few a second.
+const BAR_FPS: f32 = 8.0;
+
 pub(super) fn bars() -> El {
     const HEIGHT: [f32; 5] = [7., 11., 14., 10., 6.];
     static WAVES: [[rune::Beat; 5]; 5] = [
@@ -542,7 +545,7 @@ pub(super) fn bars() -> El {
                     el().size(2.0, height)
                         .radius(1.0)
                         .fill(ui::rgb(INK))
-                        .sequence(rune::Sequence::new(&WAVES[index]).repeating().fps(20.0))
+                        .sequence(rune::Sequence::new(&WAVES[index]).repeating().fps(BAR_FPS))
                         .key(format!("notch-eq-{index}")),
                 ),
         );

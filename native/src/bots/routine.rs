@@ -23,11 +23,21 @@ const TRIES: i64 = 2;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Ask {
     pub what: String,
-    /// Public words for a web search. Nothing else ever leaves for it.
+    /// Public words for the web, one search on each line. Nothing else ever leaves for it.
     #[serde(default)]
     pub web: Option<String>,
     #[serde(default)]
     pub reads: bool,
+    /// Reads every project too. A routine of an earlier version was approved without them.
+    #[serde(default)]
+    pub all: bool,
+}
+
+impl Ask {
+    pub fn terms(&self) -> impl Iterator<Item = &str> {
+        let lines = self.web.as_deref().unwrap_or_default().lines();
+        lines.map(str::trim).filter(|line| !line.is_empty())
+    }
 }
 
 /// When a routine runs, as the form shows it.
@@ -35,6 +45,7 @@ pub struct Ask {
 pub enum When {
     Days(u8, u32),
     Every(u32),
+    Once(NaiveDate, u32),
 }
 
 /// One run that may start now. Only the window that holds it may finish it.
@@ -111,7 +122,7 @@ pub(super) fn restart(db: &Connection, job: &Job, id: i64) -> Result<(), String>
         [id],
     )
     .map_err(err)?;
-    if matches!(job.trigger, Trigger::Interval(_)) {
+    if matches!(job.trigger, Trigger::Interval(_) | Trigger::Once(..)) {
         db.execute("UPDATE bot_jobs SET period=NULL WHERE id=?", [id])
             .map_err(err)?;
     }
@@ -148,6 +159,12 @@ impl Job {
         Ok(job)
     }
 
+    /// Gives an AI routine other work, words to search for or things to read.
+    pub fn rewrite(&mut self, ask: Ask) {
+        self.original.clone_from(&ask.what);
+        self.output = Output::Ask(ask);
+    }
+
     pub fn retime(&mut self, when: When, now: DateTime<Local>) -> Result<(), String> {
         self.trigger = match when {
             When::Days(0, _) => return Err(t("Choose at least one day.").into()),
@@ -156,6 +173,13 @@ impl Job {
                 return Err(t("An AI routine needs at least 30 minutes between runs.").into());
             }
             When::Every(minutes) => Trigger::Interval(minutes),
+            When::Once(day, minute) => {
+                let at = day.and_hms_opt(minute / 60, minute % 60, 0);
+                if at.is_none_or(|at| at <= self.local(now)) {
+                    return Err(t("That time has already passed.").into());
+                }
+                Trigger::Once(day.to_string(), minute)
+            }
         };
         self.plan_start(now, false);
         Ok(())
@@ -165,6 +189,7 @@ impl Job {
         match self.trigger {
             Trigger::Regular(days, minute) => Some(When::Days(days, minute.unwrap_or(9 * 60))),
             Trigger::Interval(minutes) => Some(When::Every(minutes)),
+            Trigger::Once(ref day, minute) => Some(When::Once(day.parse().ok()?, minute)),
             _ => None,
         }
     }
@@ -176,6 +201,10 @@ impl Job {
             }
             Some(When::Every(minutes)) => {
                 t("Every {0} minutes").replace("{0}", &minutes.to_string())
+            }
+            Some(When::Once(day, minute)) => {
+                let today = self.local(Local::now()).date();
+                format!("{} · {}", super::day_words(day, today), clock_text(minute))
             }
             None => String::new(),
         }
@@ -200,6 +229,10 @@ impl Job {
                 let passed = (now.timestamp_millis() - start).max(0) / step;
                 let wait = start + (passed + 1) * step - now.timestamp_millis();
                 Some(local + Duration::milliseconds(wait))
+            }
+            Trigger::Once(ref day, minute) => {
+                let day: NaiveDate = day.parse().ok()?;
+                day.and_hms_opt(minute / 60, minute % 60, 0).filter(|at| *at > local)
             }
             _ => None,
         }
@@ -236,7 +269,7 @@ impl Job {
         tasks: &[i64],
         extra: &Extra,
     ) -> Result<i64, String> {
-        let title = format!("{} · {}", self.short(), now.format("%Y-%m-%d %H:%M"));
+        let title = format!("{} · {}", self.short(), super::jobs::moment(now));
         super::news::add(
             db,
             self.bot,
@@ -285,16 +318,17 @@ fn held(db: &Connection, job: i64) -> Result<Held, String> {
     }))
 }
 
-/// Closes a period, so it never runs again.
-fn close(db: &Connection, job: i64, period: Option<&str>, now: i64) -> Result<(), String> {
+/// Closes a period, so it never runs again. A routine for one moment is finished with it.
+fn close(db: &Connection, job: &Job, period: Option<&str>, now: i64) -> Result<(), String> {
     db.execute(
         "UPDATE bot_asks SET period=NULL,tries=0,lease=0,next=0,trouble=NULL WHERE job=?",
-        [job],
+        [job.id],
     )
     .map_err(err)?;
+    let finished = period.is_some() && matches!(job.trigger, Trigger::Once(..));
     db.execute(
-        "UPDATE bot_jobs SET period=coalesce(?,period),last=? WHERE id=?",
-        params![period, now, job],
+        "UPDATE bot_jobs SET period=coalesce(?1,period),last=?2,enabled=enabled AND NOT ?3 WHERE id=?4",
+        params![period, now, finished, job.id],
     )
     .map_err(err)?;
     Ok(())
@@ -401,7 +435,7 @@ impl Fleet {
             if job.validate(&tx).is_err() {
                 let words = t("The project of this routine is gone, so it was paused. Edit it to choose another one.");
                 job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Wait))?;
-                close(&tx, job.id, Some(&period), at)?;
+                close(&tx, &job, Some(&period), at)?;
                 tx.execute("UPDATE bot_jobs SET enabled=0 WHERE id=?", [job.id])
                     .map_err(err)?;
                 told = true;
@@ -410,12 +444,12 @@ impl Fleet {
             if again && state.tries >= TRIES {
                 let words = t("Vestra closed before this routine finished. Try again when you are ready.");
                 job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Again))?;
-                close(&tx, job.id, Some(&period), at)?;
+                close(&tx, &job, Some(&period), at)?;
                 told = true;
                 continue;
             }
             if full(&tx, &today)? {
-                close(&tx, job.id, Some(&period), at)?;
+                close(&tx, &job, Some(&period), at)?;
                 // Said once a day, not once per skipped run.
                 let first = tx
                     .execute("UPDATE bot_ask_days SET told=1 WHERE day=? AND told=0", [&today])
@@ -547,7 +581,10 @@ impl Fleet {
                 claim.job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Again))?
             }
         };
-        close(&tx, id, period, at)?;
+        if period.is_none() {
+            super::news::by_hand(&tx, run)?;
+        }
+        close(&tx, &claim.job, period, at)?;
         if !matches!(ended, Ended::Answer { .. }) {
             // Nothing came of it, so Try again must not wait for the gap.
             tx.execute("UPDATE bot_asks SET started=0 WHERE job=?", [id])
@@ -607,7 +644,7 @@ pub fn material(
     let Some(ask) = job.ask().filter(|ask| ask.reads && !off.contains(&Builtin::Workspace)) else {
         return Ok((String::new(), Vec::new()));
     };
-    super::gather::read(db, &ask.what, job.bot, job.project, now)
+    super::gather::read(db, ask, job.bot, job.project, now)
 }
 
 #[cfg(test)]

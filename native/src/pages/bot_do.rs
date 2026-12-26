@@ -1,0 +1,899 @@
+//! Carries out what the user told the bot to do. The model only names the work; Vestra does it,
+//! and the list under the answer says what really happened. Deleting waits for a press.
+
+use super::assistant_side as memory;
+use super::bot_requests as asks;
+use super::bot_view::{self, allows, scope};
+use super::parts::{Look, btn, face};
+use crate::bots::orders::{Change, Item, Order, Pick, Routine, Task};
+use crate::bots::routine::{Ask, When};
+use crate::bots::{Builtin, Job, day_words};
+use crate::i18n::{speaking, spoken, t};
+use crate::ui;
+use crate::{App, Page};
+use chrono::{Local, TimeZone, Timelike};
+use rune::{El, col, icon, row, text};
+use rune_kit::Kit;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+/// One thing the bot did or tried to do.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Deed {
+    /// The answer in the thread this belongs to.
+    pub turn: usize,
+    pub title: String,
+    pub kind: Kind,
+    pub state: State,
+    /// What could not be used, such as a date that does not exist.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Kind {
+    Bot(i64),
+    Project(i64),
+    /// The task and its subtasks.
+    Task(Vec<i64>),
+    Note(i64),
+    Change(i64, Box<Before>),
+    Delete(What),
+    Reminder(i64),
+    /// The routine, and how it was before a change.
+    Routine(i64, Option<Box<serde_json::Value>>),
+    /// A routine like this was there before the message.
+    Held(i64),
+    Fact(memory::Fact),
+    Forgot(memory::Fact),
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum What {
+    Task(i64),
+    Note(i64),
+    Project(i64, String),
+    Routine(i64),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum State {
+    Done,
+    /// Waits until the user confirms it.
+    Waiting,
+    Kept,
+    Undone,
+    Failed(String),
+}
+
+/// The fields a change touched, as they were. The user may have edited the rest since.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Before {
+    title: Option<String>,
+    about: Option<String>,
+    status: Option<(String, Option<i64>)>,
+    priority: Option<String>,
+    due: Option<(Option<i64>, Option<i64>, Option<i64>)>,
+    project: Option<(Option<i64>, Option<i64>)>,
+    /// The next task of a repeating one, made when this one was finished.
+    next: Option<i64>,
+}
+
+type Made = Result<(String, Kind, Option<String>), String>;
+
+/// Names the orders may use, with the projects this reply adds on the way.
+struct Names {
+    projects: Vec<(i64, String)>,
+    picked: Option<i64>,
+    scope: Option<i64>,
+}
+
+impl Names {
+    /// The project an order names. The words are given back when there is none like it.
+    fn project(&self, said: Option<&str>) -> Result<Option<i64>, String> {
+        if let Some(id) = self.scope {
+            return Ok(Some(id));
+        }
+        let Some(said) = said else {
+            return Ok(self.picked);
+        };
+        let wanted = said.trim().to_lowercase();
+        let same = |name: &str| name.trim().to_lowercase() == wanted;
+        if let Some((id, _)) = self.projects.iter().find(|(_, name)| same(name)) {
+            return Ok(Some(*id));
+        }
+        let near: Vec<_> = self
+            .projects
+            .iter()
+            .filter(|(_, name)| {
+                let name = name.trim().to_lowercase();
+                name.contains(&wanted) || wanted.contains(&name)
+            })
+            .collect();
+        match near[..] {
+            [(id, _)] => Ok(Some(*id)),
+            _ => Err(t("There is no project called “{0}”.").replace("{0}", said)),
+        }
+    }
+}
+
+fn fail(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Does everything the model listed for this answer.
+pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
+    // A project comes first, because tasks of the same reply may belong to it.
+    let (mut first, rest): (Vec<_>, Vec<_>) =
+        orders.into_iter().partition(|order| matches!(order, Order::Project { .. } | Order::Bot { .. }));
+    first.extend(rest);
+    let mut names = Names {
+        projects: s.store.projects.iter().map(|p| (p.id, p.name.clone())).collect(),
+        picked: memory::project(s),
+        scope: scope(s),
+    };
+    let request = asked(s, turn);
+    for order in first {
+        let title = order.title();
+        let made = match order {
+            Order::Search(_) | Order::Look(_) => continue,
+            Order::Barred(_) => {
+                Err(t("Not done, because it came from a page Vestra read. Ask for it in a new message.").to_owned())
+            }
+            Order::Unread(_) => Err(t("One part of the answer could not be read, so it was not done.").to_owned()),
+            Order::Bot { name, job } => {
+                let project = names.scope;
+                bot_view::change(s, |f, db| f.add_scoped(db, name.clone(), job, project))
+                    .map(|id| (name, Kind::Bot(id), None))
+                    .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())
+            }
+            Order::Routine(ask) => routine(s, &names, ask, &request),
+            Order::Remind { title, at, project } => remind(s, &names, title, at, project.as_deref()),
+            Order::Remember(words) => match memory::keep(s, &words) {
+                Ok(Some(fact)) => Ok((words, Kind::Fact(fact), None)),
+                Ok(None) => continue,
+                Err(error) => Err(error),
+            },
+            Order::Forget(words) => match memory::drop_like(s, &words) {
+                Some(fact) => Ok((fact.words.clone(), Kind::Forgot(fact), None)),
+                None => Err(t("Nothing like this is remembered.").to_owned()),
+            },
+            Order::Delete { what, pick } => doomed(s, what, &pick).map(|(title, what)| (title, Kind::Delete(what), None)),
+            order => {
+                if !allows(s, Builtin::Workspace) {
+                    Err(asks::off_words(Builtin::Workspace))
+                } else {
+                    let names = &mut names;
+                    s.store
+                        .write(|db| Ok(work(db, names, order)))
+                        .unwrap_or_else(|| Err(t("Not saved").to_owned()))
+                }
+            }
+        };
+        s.chat.deeds.push(match made {
+            Ok((title, kind, note)) => {
+                let state = if matches!(kind, Kind::Delete(_)) { State::Waiting } else { State::Done };
+                Deed { turn, title, kind, state, note }
+            }
+            Err(error) => Deed { turn, title, kind: Kind::None, state: State::Failed(t(&error).to_owned()), note: None },
+        });
+    }
+}
+
+/// The user's message this answer belongs to.
+fn asked(s: &App, turn: usize) -> String {
+    let before = &s.chat.thread[..turn.min(s.chat.thread.len())];
+    before.iter().rev().find(|(user, _)| *user).map(|(_, words)| words.clone()).unwrap_or_default()
+}
+
+/// Projects, tasks and notes, written one after the other on one connection.
+fn work(db: &mut Connection, names: &mut Names, order: Order) -> Made {
+    match order {
+        Order::Project { name, about } => {
+            if names.scope.is_some() {
+                return Err(t("This bot only works in its own project.").to_owned());
+            }
+            let same = |held: &(i64, String)| held.1.trim().eq_ignore_ascii_case(name.trim());
+            if names.projects.iter().any(same) {
+                return Err(t("A project with this name already exists.").to_owned());
+            }
+            let project = vestra_core::create_project(db, name, about, None)?;
+            names.projects.push((project.id, project.name.clone()));
+            Ok((project.name, Kind::Project(project.id), None))
+        }
+        Order::Task(task) => create(db, names, task),
+        Order::Note { title, body, project } => {
+            let (project, note) = home(names, project.as_deref());
+            let made = vestra_core::create_note(db, title, "Inbox".into(), String::new(), body, None, project)?;
+            Ok((made.title, Kind::Note(made.id), note))
+        }
+        Order::Change { task, to } => {
+            let task = find_task(db, names, &task)?;
+            change(db, names, &task, to)
+        }
+        _ => Err(t("Not saved").to_owned()),
+    }
+}
+
+/// Where new work goes, and what to say when the named project does not exist.
+fn home(names: &Names, said: Option<&str>) -> (Option<i64>, Option<String>) {
+    match names.project(said) {
+        Ok(project) => (project, None),
+        Err(note) => (None, Some(note)),
+    }
+}
+
+fn odd_date(odd: Option<&String>) -> Option<String> {
+    odd.map(|words| t("“{0}” is not a real date, so none was set.").replace("{0}", words))
+}
+
+fn joined(notes: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    let notes: Vec<_> = notes.into_iter().flatten().collect();
+    (!notes.is_empty()).then(|| notes.join(" "))
+}
+
+fn sprint(db: &Connection, project: Option<i64>, said: &str) -> Result<i64, String> {
+    let wanted = said.trim().to_lowercase();
+    let all = vestra_core::list_sprints(db)?;
+    let mut fits = all.iter().filter(|sprint| project.is_none() || sprint.project_id == project);
+    let running = ["active", "current", "aktif", "sekarang"].contains(&wanted.as_str());
+    let found = fits.find(|sprint| {
+        if running { sprint.status == "active" } else { sprint.name.trim().to_lowercase() == wanted }
+    });
+    found.map(|sprint| sprint.id).ok_or_else(|| t("There is no sprint called “{0}”.").replace("{0}", said))
+}
+
+fn create(db: &mut Connection, names: &Names, ask: Task) -> Made {
+    let (project, missing) = home(names, ask.project.as_deref());
+    let (sprint, lost) = match ask.sprint.as_deref().map(|said| sprint(db, project, said)) {
+        Some(Ok(id)) => (Some(id), None),
+        Some(Err(note)) => (None, Some(note)),
+        None => (None, None),
+    };
+    let priority = ask.priority.unwrap_or_else(|| "medium".into());
+    let task = vestra_core::create_task(db, ask.title, ask.about, priority, project, sprint)?;
+    if ask.due.is_some() {
+        super::assistant_act::reschedule(db, &task, ask.due, None, None)?;
+    }
+    if let Some(repeat) = ask.repeat {
+        vestra_core::set_task_recurrence(db, task.id, repeat)?;
+    }
+    super::assistant_act::move_to(db, task.id, ask.status.as_deref().unwrap_or("todo"))?;
+    let mut ids = vec![task.id];
+    for part in ask.parts {
+        ids.push(vestra_core::create_subtask(db, task.id, part)?.id);
+    }
+    Ok((task.title, Kind::Task(ids), joined([missing, lost, odd_date(ask.odd.as_ref())])))
+}
+
+/// The one task a number or a title means. A finished task is found by its number only.
+fn find_task(db: &Connection, names: &Names, pick: &Pick) -> Result<vestra_core::Task, String> {
+    let ours = |task: &vestra_core::Task| names.scope.is_none_or(|id| task.project_id == Some(id));
+    let none = || t("No task matches “{0}”.");
+    match pick {
+        Pick::Id(id) => vestra_core::get_task(db, *id)
+            .ok()
+            .filter(|task| task.deleted_at.is_none() && ours(task))
+            .ok_or_else(|| none().replace("{0}", &format!("#{id}"))),
+        Pick::Named(name) => {
+            let wanted = name.trim().to_lowercase();
+            let mut all = vestra_core::list_tasks(db)?;
+            all.retain(|task| ours(task) && task.title.to_lowercase().contains(&wanted));
+            if all.iter().any(|task| task.title.trim().to_lowercase() == wanted) {
+                all.retain(|task| task.title.trim().to_lowercase() == wanted);
+            }
+            if all.iter().any(|task| !matches!(task.status.as_str(), "done" | "cancelled")) {
+                all.retain(|task| !matches!(task.status.as_str(), "done" | "cancelled"));
+            }
+            match all.len() {
+                1 => Ok(all.remove(0)),
+                0 => Err(none().replace("{0}", name)),
+                n => Err(t("{0} tasks match “{1}”. Say which one.")
+                    .replace("{0}", &n.to_string())
+                    .replace("{1}", name)),
+            }
+        }
+    }
+}
+
+fn change(db: &mut Connection, names: &Names, task: &vestra_core::Task, to: Change) -> Made {
+    let newest = |db: &Connection| -> Result<i64, String> {
+        db.query_row("SELECT coalesce(max(id),0) FROM tasks", [], |r| r.get(0)).map_err(fail)
+    };
+    let (project, missing) = match to.project.as_deref() {
+        Some(said) => home(names, Some(said)),
+        None => (task.project_id, None),
+    };
+    let project = if missing.is_some() { task.project_id } else { project };
+    let moved = project != task.project_id;
+    let mut before = Before {
+        title: to.title.as_ref().map(|_| task.title.clone()),
+        about: to.about.as_ref().map(|_| task.description.clone()),
+        priority: to.priority.as_ref().map(|_| task.priority.clone()),
+        due: to.due.map(|_| (task.due_date, task.start_date, task.recurrence_anchor)),
+        project: moved.then_some((task.project_id, task.sprint_id)),
+        ..Before::default()
+    };
+    if before != Before::default() {
+        vestra_core::update_task(
+            db,
+            task.id,
+            to.title.clone().unwrap_or_else(|| task.title.clone()),
+            to.about.unwrap_or_else(|| task.description.clone()),
+            to.priority.unwrap_or_else(|| task.priority.clone()),
+            task.owner.clone(),
+            task.estimate.clone(),
+            task.requirement.clone(),
+            project,
+            // A sprint belongs to the project the task leaves.
+            if moved { None } else { task.sprint_id },
+            to.due.unwrap_or(task.due_date),
+            task.start_date,
+            if to.due.is_some() { None } else { task.recurrence_anchor },
+        )?;
+    }
+    if let Some(status) = to.status.filter(|status| *status != task.status) {
+        let last = newest(db)?;
+        super::assistant_act::move_to(db, task.id, &status)?;
+        before.status = Some((task.status.clone(), task.completed_at));
+        before.next = Some(newest(db)?).filter(|next| *next > last);
+    }
+    let note = joined([missing, odd_date(to.odd.as_ref())]);
+    if before == Before::default() {
+        return Err(note.unwrap_or_else(|| t("Nothing had to change.").to_owned()));
+    }
+    let title = to.title.unwrap_or_else(|| task.title.clone());
+    Ok((title, Kind::Change(task.id, Box::new(before)), note))
+}
+
+fn restore(db: &Connection, id: i64, before: &Before) -> Result<(), String> {
+    vestra_core::immediate_write(db, |tx| {
+        let set = |sql: &str, values: &[&dyn rusqlite::ToSql]| {
+            let sql = format!("UPDATE tasks SET {sql},updated_at=unixepoch() WHERE id=?1");
+            tx.execute(&sql, values).map(|_| ()).map_err(fail)
+        };
+        if let Some(title) = &before.title {
+            set("title=?2", params![id, title])?;
+        }
+        if let Some(about) = &before.about {
+            set("description=?2", params![id, about])?;
+        }
+        if let Some((status, done)) = &before.status {
+            set("status=?2,completed_at=?3", params![id, status, done])?;
+        }
+        if let Some(priority) = &before.priority {
+            set("priority=?2", params![id, priority])?;
+        }
+        if let Some((due, start, anchor)) = &before.due {
+            set("due_date=?2,start_date=?3,recurrence_anchor=?4", params![id, due, start, anchor])?;
+        }
+        if let Some((project, sprint)) = &before.project {
+            set("project_id=?2,sprint_id=?3", params![id, project, sprint])?;
+        }
+        before.next.map_or(Ok(()), |next| vestra_core::delete_task(tx, next))
+    })
+}
+
+fn remind(s: &mut App, names: &Names, title: String, at: Option<i64>, project: Option<&str>) -> Made {
+    let Some(at) = at else {
+        return Err(t("This reminder needs a day and a time.").to_owned());
+    };
+    if at <= Local::now().timestamp() {
+        return Err(t("That time has already passed.").to_owned());
+    }
+    let (project, note) = home(names, project);
+    let made = super::notch::remind_about(s, title.clone(), at, project);
+    made.map(|id| (title, Kind::Reminder(id), note)).ok_or_else(|| t("Not saved").to_owned())
+}
+
+fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
+    if !allows(s, Builtin::Schedules) {
+        return Err(asks::off_words(Builtin::Schedules));
+    }
+    let now = Local::now();
+    let bot = s.bot_ui.active;
+    let held = match ask.id {
+        Some(id) => {
+            let found = s.bot_ui.fleet.jobs.iter().find(|job| job.id == id && job.bot == bot).cloned();
+            Some(found.ok_or_else(|| t("No routine matches this. Open My work to see them all.").to_owned())?)
+        }
+        None => None,
+    };
+    let (project, missing) = match (&ask.project, &held) {
+        (None, Some(job)) => (job.project, None),
+        (said, _) => home(names, said.as_deref()),
+    };
+    // Names from the workspace never leave in a search, whatever the model wrote, and an
+    // address is only opened when the user typed it.
+    let typed = super::bot_turn::typed(s, request);
+    let safe = |words: &String| {
+        !asks::private(s, words) && super::bot_turn::addresses(words).all(|address| super::assistant_web::stands(address, &typed))
+    };
+    let (search, private): (Vec<_>, Vec<_>) = if allows(s, Builtin::Web) {
+        ask.search.iter().cloned().partition(safe)
+    } else {
+        (Vec::new(), ask.search.clone())
+    };
+    let left_out = (!private.is_empty()).then(|| {
+        t("Not searched on the web, because it may hold private words: {0}.").replace("{0}", &private.join(", "))
+    });
+    let title = ask.title.trim();
+    let mut what = title.to_owned();
+    for topic in ask.topics.iter().filter(|topic| !topic.eq_ignore_ascii_case(title)) {
+        what.push_str(&format!("\n- {topic}"));
+    }
+    let mut job = match &held {
+        Some(job) => job.clone(),
+        None => {
+            let when = ask.when.ok_or_else(|| t("Choose when to run this job.").to_owned())?;
+            let made = Ask { what: what.clone(), all: true, ..Ask::default() };
+            Job::asking(bot, made, when, now)?
+        }
+    };
+    if let Some(when) = ask.when.filter(|_| held.is_some()) {
+        job.retime(when, now)?;
+    }
+    if let Some(old) = job.ask().cloned() {
+        let rewritten = held.is_none() || !ask.topics.is_empty();
+        job.rewrite(Ask {
+            what: if rewritten && !what.is_empty() { what } else { old.what },
+            web: if search.is_empty() { old.web.filter(|_| ask.search.is_empty()) } else { Some(search.join("\n")) },
+            reads: ask.reads.unwrap_or(old.reads || held.is_none() && search.is_empty()),
+            all: old.all,
+        });
+    }
+    if held.is_none() {
+        job.request = request.to_owned();
+        job.approve(now);
+    }
+    if let Some(project) = project.and_then(|id| s.store.projects.iter().find(|p| p.id == id)) {
+        job.restrict(project);
+    }
+    if let Some(on) = ask.on {
+        job.enabled = on;
+    }
+    if let Some(same) = s.bot_ui.fleet.identical_job(&job).filter(|_| held.is_none()) {
+        return Ok((same.short(), Kind::Held(same.id), Some(t("This is already in My work.").to_owned())));
+    }
+    let id = bot_view::change(s, |f, db| f.save_job(db, &job))
+        .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())?;
+    if ask.run {
+        super::bot_routine::run_now(s, id);
+        if let Some(error) = s.bot_ui.error.take() {
+            return Err(error);
+        }
+    }
+    let old = held.and_then(|job| serde_json::to_value(job).ok()).map(Box::new);
+    Ok((job.short(), Kind::Routine(id, old), joined([missing, left_out])))
+}
+
+/// What would be deleted, checked before the user is asked.
+fn doomed(s: &App, what: Item, pick: &Pick) -> Result<(String, What), String> {
+    let limit = scope(s);
+    let said = match pick {
+        Pick::Id(id) => format!("#{id}"),
+        Pick::Named(name) => name.clone(),
+    };
+    let hit = |id: i64, name: &str| match pick {
+        Pick::Id(wanted) => *wanted == id,
+        Pick::Named(wanted) => name.trim().to_lowercase() == wanted.trim().to_lowercase(),
+    };
+    let missing = || t("Nothing matches “{0}”, so nothing was deleted.").replace("{0}", &said);
+    match what {
+        Item::Task => {
+            let db = s.store.reader().ok_or_else(missing)?;
+            let names = Names { projects: Vec::new(), picked: None, scope: limit };
+            find_task(db, &names, pick).map(|task| (task.title, What::Task(task.id)))
+        }
+        Item::Note => {
+            let ours = |note: &&vestra_core::Note| note.deleted_at.is_none() && limit.is_none_or(|id| note.project_id == Some(id));
+            let mut found = s.store.notes.iter().filter(ours).filter(|note| hit(note.id, &note.title));
+            found.next().map(|note| (note.title.clone(), What::Note(note.id))).ok_or_else(missing)
+        }
+        Item::Project if limit.is_some() => Err(t("This bot only works in its own project.").to_owned()),
+        Item::Project => {
+            let mut found = s.store.projects.iter().filter(|project| hit(project.id, &project.name));
+            found
+                .next()
+                .map(|project| (project.name.clone(), What::Project(project.id, project.status.clone())))
+                .ok_or_else(missing)
+        }
+        Item::Routine => {
+            let bot = s.bot_ui.active;
+            let mut found = s.bot_ui.fleet.jobs.iter().filter(|job| job.bot == bot && hit(job.id, &job.short()));
+            found.next().map(|job| (job.short(), What::Routine(job.id))).ok_or_else(missing)
+        }
+    }
+}
+
+fn delete(s: &mut App, what: &What) -> bool {
+    match what.clone() {
+        What::Task(id) => s.store.write(|db| vestra_core::delete_task(db, id)).is_some(),
+        What::Note(id) => s.store.write(|db| vestra_core::delete_note(db, id)).is_some(),
+        What::Project(id, _) => s.store.write(|db| vestra_core::archive_project(db, id)).is_some(),
+        What::Routine(id) => bot_view::change(s, |f, db| f.delete_job(db, id)).is_some(),
+    }
+}
+
+/// The user pressed Delete, or chose to keep everything.
+fn decide(s: &mut App, turn: usize, go: bool) {
+    let waiting: Vec<usize> = (0..s.chat.deeds.len())
+        .filter(|at| s.chat.deeds[*at].turn == turn && s.chat.deeds[*at].state == State::Waiting)
+        .collect();
+    for at in waiting {
+        let Kind::Delete(what) = s.chat.deeds[at].kind.clone() else { continue };
+        s.chat.deeds[at].state = match go {
+            false => State::Kept,
+            true if delete(s, &what) => State::Done,
+            true => State::Failed(s.store.error.clone().map_or_else(|| t("Not saved").to_owned(), |e| t(&e).to_owned())),
+        };
+    }
+    super::assistant::save_chats(s);
+}
+
+fn reversible(deed: &Deed) -> bool {
+    deed.state == State::Done
+        && match &deed.kind {
+            Kind::None | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
+            _ => true,
+        }
+}
+
+/// Takes back everything this answer did, the last thing first.
+fn undo(s: &mut App, turn: usize) {
+    for at in (0..s.chat.deeds.len()).rev() {
+        if s.chat.deeds[at].turn != turn || !reversible(&s.chat.deeds[at]) {
+            continue;
+        }
+        let kind = s.chat.deeds[at].kind.clone();
+        let done = match &kind {
+            Kind::Bot(id) => bot_view::remove(s, *id),
+            Kind::Project(id) => s.store.write(|db| vestra_core::archive_project(db, *id)).is_some(),
+            Kind::Task(ids) => s
+                .store
+                .write(|db| {
+                    // The user may have deleted one of them already.
+                    ids.iter().rev().for_each(|id| drop(vestra_core::delete_task(db, *id)));
+                    Ok(())
+                })
+                .is_some(),
+            Kind::Note(id) => s.store.write(|db| vestra_core::delete_note(db, *id)).is_some(),
+            Kind::Change(id, before) => s.store.write(|db| restore(db, *id, before)).is_some(),
+            Kind::Delete(What::Task(id)) => s
+                .store
+                .write(|db| db.execute("UPDATE tasks SET deleted_at=NULL,updated_at=unixepoch() WHERE id=?1", [id]).map_err(fail))
+                .is_some(),
+            Kind::Delete(What::Note(id)) => s.store.write(|db| vestra_core::restore_note(db, *id)).is_some(),
+            Kind::Delete(What::Project(id, status)) => s
+                .store
+                .write(|db| {
+                    db.execute("UPDATE projects SET status=?2,updated_at=unixepoch() WHERE id=?1", params![id, status]).map_err(fail)
+                })
+                .is_some(),
+            Kind::Reminder(id) => {
+                super::notch::remove_reminder(s, *id);
+                true
+            }
+            Kind::Routine(id, None) => bot_view::change(s, |f, db| f.delete_job(db, *id)).is_some(),
+            Kind::Routine(_, Some(old)) => serde_json::from_value::<Job>((**old).clone())
+                .is_ok_and(|job| bot_view::change(s, |f, db| f.save_job(db, &job)).is_some()),
+            Kind::Fact(fact) => memory::forget(s, fact),
+            Kind::Forgot(fact) => memory::restore(s, fact),
+            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::None => false,
+        };
+        if done {
+            s.chat.deeds[at].state = State::Undone;
+        }
+    }
+    super::assistant::save_chats(s);
+}
+
+/// What the model is told about these results in later messages, with the numbers it needs to
+/// change them again.
+pub(super) fn told(s: &App, turn: usize) -> Option<String> {
+    let lines: Vec<String> = s
+        .chat
+        .deeds
+        .iter()
+        .filter(|deed| deed.turn == turn)
+        .map(|deed| {
+            let what = match &deed.kind {
+                Kind::Bot(_) => "bot".to_owned(),
+                Kind::Project(_) => "project".to_owned(),
+                Kind::Task(ids) => format!("task #{}", ids[0]),
+                Kind::Note(id) => format!("note #{id}"),
+                Kind::Change(id, _) => format!("change of task #{id}"),
+                Kind::Delete(_) => "delete".to_owned(),
+                Kind::Reminder(_) => "reminder".to_owned(),
+                Kind::Routine(id, _) | Kind::Held(id) => format!("routine {id}"),
+                Kind::Fact(_) => "remember".to_owned(),
+                Kind::Forgot(_) => "forget".to_owned(),
+                Kind::None => "request".to_owned(),
+            };
+            let state = match &deed.state {
+                State::Done => "done".to_owned(),
+                State::Waiting => "waits for the user to confirm".to_owned(),
+                State::Kept => "the user kept it".to_owned(),
+                State::Undone => "undone by the user".to_owned(),
+                State::Failed(why) => format!("NOT done: {why}"),
+            };
+            format!("{what} “{}”: {state}", deed.title)
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("; "))
+}
+
+/// The name of a kind of work, and its mark.
+fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
+    match &deed.kind {
+        Kind::Bot(_) => ("Bot", &ui::SPARKLES),
+        Kind::Project(_) => ("Project", &ui::PROJECTS),
+        Kind::Task(_) => ("Task", &ui::TASKS),
+        Kind::Note(_) => ("Note", &ui::NOTES),
+        Kind::Change(..) => ("Task changed", &ui::TASKS),
+        Kind::Delete(_) => ("Delete", &ui::TRASH),
+        Kind::Reminder(_) => ("Reminder", &ui::BELL),
+        Kind::Routine(..) | Kind::Held(_) => ("Routine", &ui::CLOCK),
+        Kind::Fact(_) => ("Remembered", &ui::CHECK),
+        Kind::Forgot(_) => ("Forgotten", &ui::CHECK),
+        Kind::None => ("Not done", &ui::CLOSE),
+    }
+}
+
+fn moment(at: i64) -> String {
+    let Some(at) = Local.timestamp_opt(at, 0).single() else {
+        return String::new();
+    };
+    let day = day_words(at.date_naive(), Local::now().date_naive());
+    // Noon is how a date without a time is stored.
+    if (at.hour(), at.minute()) == (12, 0) { day } else { format!("{day}, {}", at.format("%H:%M")) }
+}
+
+/// What stands under the title: where it went and when it is due, as it is now.
+fn under(s: &App, deed: &Deed) -> Vec<String> {
+    let task = |id: i64| s.store.task(id);
+    match &deed.kind {
+        Kind::Task(ids) => {
+            let Some(made) = task(ids[0]) else { return Vec::new() };
+            let mut said: Vec<String> = s.store.project_name(made.project_id).map(str::to_owned).into_iter().collect();
+            said.push(asks::status_words(&made.status).to_owned());
+            if made.priority != "medium" {
+                said.push(t("{0} priority").replace("{0}", &ui::priority_label(&made.priority).to_lowercase()));
+            }
+            said.extend(made.due_date.map(moment));
+            match ids.len() - 1 {
+                0 => {}
+                1 => said.push(t("1 subtask").to_owned()),
+                n => said.push(t("{0} subtasks").replace("{0}", &n.to_string())),
+            }
+            said
+        }
+        Kind::Change(id, before) => {
+            let Some(now) = task(*id) else { return Vec::new() };
+            let mut said = Vec::new();
+            if before.status.is_some() {
+                said.push(asks::status_words(&now.status).to_owned());
+            }
+            if before.priority.is_some() {
+                said.push(t("{0} priority").replace("{0}", &ui::priority_label(&now.priority).to_lowercase()));
+            }
+            if before.due.is_some() {
+                said.push(now.due_date.map_or_else(|| t("no due date").to_owned(), moment));
+            }
+            if before.project.is_some() {
+                said.extend(s.store.project_name(now.project_id).map(str::to_owned));
+            }
+            if before.title.is_some() {
+                said.push(t("new title").to_owned());
+            }
+            if before.about.is_some() {
+                said.push(t("new description").to_owned());
+            }
+            said
+        }
+        Kind::Note(id) => {
+            let project = s.store.note(*id).and_then(|note| s.store.project_name(note.project_id));
+            project.map(str::to_owned).into_iter().collect()
+        }
+        Kind::Reminder(id) => {
+            let all = super::notch::reminders(s);
+            all.into_iter().find(|(held, ..)| held == id).and_then(|(_, _, at)| at).map(moment).into_iter().collect()
+        }
+        Kind::Routine(id, _) | Kind::Held(id) => {
+            let Some(job) = s.bot_ui.fleet.jobs.iter().find(|job| job.id == *id) else { return Vec::new() };
+            let mut said = vec![job.timing()];
+            if !job.enabled {
+                said.push(t("Paused").to_owned());
+            } else if !matches!(job.when(), Some(When::Once(..)))
+                && let Some(next) = job.next_run(Local::now())
+            {
+                let next = Local.from_local_datetime(&next).earliest().map(|at| moment(at.timestamp()));
+                said.extend(next.map(|next| t("next {0}").replace("{0}", &next)));
+            }
+            said
+        }
+        Kind::Delete(what) => vec![
+            t(match what {
+                What::Task(_) => "Task",
+                What::Note(_) => "Note",
+                What::Project(..) => "Project",
+                What::Routine(_) => "Routine",
+            })
+            .to_owned(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// The parts of a routine, so the user sees that every part of the request arrived.
+fn parts(s: &App, deed: &Deed) -> Vec<String> {
+    let (Kind::Routine(id, _) | Kind::Held(id)) = &deed.kind else { return Vec::new() };
+    let job = s.bot_ui.fleet.jobs.iter().find(|job| job.id == *id);
+    let what = job.and_then(Job::ask).map(|ask| ask.what.as_str()).unwrap_or_default();
+    what.lines().skip(1).map(|line| line.trim_start_matches("- ").to_owned()).filter(|line| !line.is_empty()).collect()
+}
+
+fn open(s: &mut App, kind: &Kind) {
+    match kind {
+        Kind::Bot(id) => super::assistant::switch_bot(s, *id),
+        Kind::Project(id) => {
+            super::project_page::open_project(s, *id, super::project_page::Tab::Board);
+            s.page = Page::Projects;
+        }
+        Kind::Task(ids) => s.edit_task(ids[0]),
+        Kind::Change(id, _) => s.edit_task(*id),
+        Kind::Note(id) => {
+            super::open_note(s, *id);
+            s.page = Page::Notes;
+        }
+        Kind::Routine(..) | Kind::Held(_) => bot_view::show_work(s, None),
+        Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
+        Kind::Delete(_) | Kind::Reminder(_) | Kind::None => {}
+    }
+}
+
+/// Rows shown before the list folds.
+const SHOWN: usize = 8;
+
+/// The list under an answer: what was made, changed or not done, in the user's language.
+pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
+    let deeds: Vec<&Deed> = s.chat.deeds.iter().filter(|deed| deed.turn == turn).collect();
+    (!deeds.is_empty()).then(|| speaking(spoken(&asked(s, turn)), || list(s, turn, &deeds, k)))
+}
+
+fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
+    let c = &k.c;
+    let faint = |words: String| text(words).font(face(12., 400.).lh(17.)).color(c.text_muted);
+    let all = s.bot_ui.unfolded == Some(turn);
+    let most = if all || deeds.len() <= SHOWN + 1 { deeds.len() } else { SHOWN };
+    let mut body = col().w_full().key(format!("bot-did-{turn}"));
+    for (at, deed) in deeds.iter().take(most).enumerate() {
+        let (name, glyph) = look(deed);
+        let (state, bad) = match &deed.state {
+            State::Undone => (Some(t("Undone").to_owned()), false),
+            State::Kept => (Some(t("Kept").to_owned()), false),
+            State::Failed(why) => (Some(why.clone()), true),
+            State::Done if matches!(deed.kind, Kind::Delete(_)) => (Some(t("Deleted").to_owned()), false),
+            _ => (None, false),
+        };
+        let live = matches!(deed.state, State::Done | State::Waiting);
+        let mut said = vec![t(name).to_owned()];
+        match state {
+            Some(state) if bad => said = vec![state],
+            Some(state) => said.push(state),
+            None => said.extend(under(s, deed)),
+        }
+        let mut words = col()
+            .grow(1.)
+            .w(0.)
+            .gap(1.)
+            .child(
+                text(deed.title.clone())
+                    .font(face(13., 600.).lh(18.))
+                    .color(if live { c.text_base } else { c.text_muted })
+                    .wrap()
+                    .w_full(),
+            )
+            .child(faint(said.join(" · ")).color(if bad { c.danger.fg } else { c.text_muted }).wrap().w_full());
+        if live {
+            for part in parts(s, deed) {
+                words = words.child(faint(format!("•  {part}")).color(c.text_base).wrap().w_full());
+            }
+        }
+        if let Some(note) = &deed.note {
+            words = words.child(faint(note.clone()).wrap().w_full());
+        }
+        let mut line = row()
+            .w_full()
+            .gap(10.)
+            .py(8.)
+            .key(format!("bot-did-{turn}-{at}"))
+            .child(row().h(18.).center_y().child(icon(glyph, 15.).color(if bad { c.danger.fg } else { c.text_muted })))
+            .child(words);
+        if at + 1 < most {
+            line = line.border_sides([0., 0., 1., 0.], c.border_muted);
+        }
+        let opens = live && !matches!(deed.kind, Kind::Delete(_) | Kind::Reminder(_) | Kind::None);
+        if opens {
+            let kind = deed.kind.clone();
+            line = line
+                .hover_fill(c.hover)
+                .role("button")
+                .label(format!("{}: {}", t(name), deed.title))
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| open(s, &kind));
+        }
+        body = body.child(line);
+    }
+    let mut foot = row().w_full().gap(6.).pt(4.).flex_wrap().center_y();
+    let mut any = false;
+    if most < deeds.len() {
+        any = true;
+        foot = foot.child(
+            btn(None, &t("Show all {0}").replace("{0}", &deeds.len().to_string()), Look::Outline, false, k)
+                .key(format!("bot-did-all-{turn}"))
+                .on_press(move |s: &mut App| s.bot_ui.unfolded = Some(turn)),
+        );
+    }
+    let waiting = deeds.iter().filter(|deed| deed.state == State::Waiting).count();
+    if waiting > 0 {
+        any = true;
+        let name = if waiting == 1 { t("Delete").to_owned() } else { t("Delete {0}").replace("{0}", &waiting.to_string()) };
+        foot = foot
+            .child(
+                btn(None, &name, Look::Danger, false, k)
+                    .key(format!("bot-did-delete-{turn}"))
+                    .on_press(move |s: &mut App| decide(s, turn, true)),
+            )
+            .child(
+                btn(None, t("Cancel"), Look::Ghost, false, k)
+                    .key(format!("bot-did-keep-{turn}"))
+                    .on_press(move |s: &mut App| decide(s, turn, false)),
+            );
+    }
+    let routine = deeds.iter().find_map(|deed| match &deed.kind {
+        Kind::Routine(id, _) | Kind::Held(id) if deed.state == State::Done => Some(*id),
+        _ => None,
+    });
+    let routine = routine.filter(|id| s.bot_ui.fleet.jobs.iter().any(|job| job.id == *id && job.ask().is_some()));
+    if let Some(id) = routine {
+        any = true;
+        let fleet = &s.bot_ui.fleet;
+        foot = if fleet.running(id, Local::now()) {
+            foot.child(super::bot_work::going(s, t("Running now"), k).key(format!("routine-busy-{turn}")).pr(6.))
+        } else {
+            let last = fleet.runs.iter().find(|run| run.job == Some(id)).map(|run| run.id);
+            let result = last.map(|run| {
+                btn(None, t("Open result"), Look::Outline, false, k)
+                    .key(format!("routine-result-{turn}"))
+                    .on_press(move |s: &mut App| super::bot_remind::open_report(s, run))
+            });
+            foot.children(result).child(
+                btn(None, t("Try now"), Look::Outline, false, k)
+                    .key(format!("routine-run-{turn}"))
+                    .on_press(move |s: &mut App| super::bot_routine::run_now(s, id)),
+            )
+        };
+        foot = foot.child(
+            btn(None, t("Edit"), Look::Outline, false, k)
+                .key(format!("routine-edit-{turn}"))
+                .on_press(move |s: &mut App| super::bot_form::edit(s, id)),
+        );
+    }
+    if deeds.iter().any(|deed| reversible(deed)) {
+        any = true;
+        foot = foot.child(
+            btn(None, t("Undo"), Look::Ghost, false, k)
+                .key(format!("bot-did-undo-{turn}"))
+                .on_press(move |s: &mut App| undo(s, turn)),
+        );
+    }
+    body.children(any.then_some(foot))
+}
+
+#[cfg(test)]
+#[path = "bot_do_tests.rs"]
+mod tests;

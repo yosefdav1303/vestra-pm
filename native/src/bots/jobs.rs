@@ -74,6 +74,43 @@ pub struct Job {
     period: Option<String>,
 }
 
+/// "Jumat 25 Des", with the year only when it is not near.
+fn day_name(day: NaiveDate, today: NaiveDate) -> String {
+    let months = if crate::i18n::is_indonesian() {
+        ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+    } else {
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    };
+    let mut text = format!(
+        "{} {} {}",
+        t(DAYS[day.weekday().num_days_from_monday() as usize]),
+        day.day(),
+        months[day.month0() as usize]
+    );
+    if (day - today).num_days().abs() > 180 {
+        text.push_str(&format!(" {}", day.year()));
+    }
+    text
+}
+
+/// The same with "besok, " and the like in front.
+pub fn day_words(day: NaiveDate, today: NaiveDate) -> String {
+    let text = day_name(day, today);
+    match (day - today).num_days() {
+        0 => format!("{}, {text}", t("today")),
+        1 => format!("{}, {text}", t("tomorrow")),
+        2 if crate::i18n::is_indonesian() => format!("lusa, {text}"),
+        -1 => format!("{}, {text}", t("yesterday")),
+        _ => text,
+    }
+}
+
+/// The day and time in the title of a report, which is read later.
+pub(super) fn moment(at: DateTime<Local>) -> String {
+    let day = at.date_naive();
+    format!("{}, {}", day_name(day, day), at.format("%H:%M"))
+}
+
 pub(super) fn clock_text(minute: u32) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }

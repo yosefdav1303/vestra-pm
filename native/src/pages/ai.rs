@@ -468,8 +468,11 @@ pub fn send(
     Some(answer_text(&route.kind, &data))
         .filter(|text| !text.is_empty())
         .map(|text| (text, tokens))
-        .ok_or_else(|| "Provider returned no text.".to_owned())
+        .ok_or_else(|| EMPTY.to_owned())
 }
+
+/// The error when a provider answers without a word, which some do when they only thought.
+pub(super) const EMPTY: &str = "Provider returned no text.";
 
 #[cfg(test)]
 #[path = "ai_tests.rs"]

@@ -97,7 +97,6 @@ pub(super) fn start(s: &mut App, prompt: &str, query: Query, results: &mut Resul
         project: query.project,
         root: root.clone(),
     });
-    s.chat.plan.steps = vec!["Search Files"];
     let mut results = std::mem::take(results);
     std::thread::spawn(move || {
         for (id, title, relative, project, updated) in files {
@@ -151,7 +150,6 @@ fn settle(s: &mut App, mut results: Option<Results>) {
     let Some(search) = s.chat.local_search.take() else {
         return;
     };
-    s.chat.plan.finish();
     if search.turn != s.chat.thread.len() || s.store.root.as_ref() != Some(&search.root) {
         return;
     }
@@ -300,10 +298,7 @@ pub(super) fn selected(
     compare: bool,
     turn: usize,
 ) -> (String, Outcome) {
-    let mut out = Outcome {
-        files: true,
-        ..Default::default()
-    };
+    let mut out = Outcome::default();
     let terms = query::keywords(&query::words(prompt));
     let mut body = vec![
         if compare {

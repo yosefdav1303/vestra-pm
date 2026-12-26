@@ -1,6 +1,6 @@
 //! Reads a task typed as a sentence: its title, due date, priority and repeat.
 
-use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate, NaiveTime, TimeZone};
 
 #[derive(Debug, PartialEq)]
 pub struct Quick {
@@ -105,6 +105,106 @@ const WEEKDAYS: [(&str, u32); 14] = [
     ("saturday", 6),
     ("sabtu", 6),
 ];
+
+/// The names of each month, the short ones included.
+const MONTHS: [&[&str]; 12] = [
+    &["januari", "january", "jan"],
+    &["februari", "february", "feb"],
+    &["maret", "march", "mar"],
+    &["april", "apr"],
+    &["mei", "may"],
+    &["juni", "june", "jun"],
+    &["juli", "july", "jul"],
+    &["agustus", "august", "agu", "agt", "aug"],
+    &["september", "sept", "sep"],
+    &["oktober", "october", "okt", "oct"],
+    &["november", "nov"],
+    &["desember", "december", "des", "dec"],
+];
+
+fn month(word: &str) -> Option<u32> {
+    let at = MONTHS.iter().position(|names| names.contains(&word))?;
+    Some(at as u32 + 1)
+}
+
+/// A day of the month: `28` or `28th`.
+fn day_number(word: &str) -> Option<u32> {
+    let digits = ["st", "nd", "rd", "th"].iter().find_map(|end| word.strip_suffix(end)).unwrap_or(word);
+    let day = (digits.len() <= 2).then(|| digits.parse().ok()).flatten()?;
+    (1..=31).contains(&day).then_some(day)
+}
+
+fn year(word: &str) -> Option<i32> {
+    word.parse().ok().filter(|year| word.len() == 4 && (2000..2100).contains(year))
+}
+
+/// `28/12`, `28/12/2026` or `2026-12-28`: year, month and day. `led` says that the words
+/// call it a date; without that, `3/4` may as well be a share of something.
+fn numeric(word: &str, led: bool) -> Option<(Option<i32>, u32, u32)> {
+    let parts: Vec<&str> = word.split(['/', '-']).collect();
+    let number = |part: &str| part.parse::<u32>().ok().filter(|_| part.len() <= 2);
+    match parts.as_slice() {
+        [y, m, d] if year(y).is_some() => Some((year(y), number(m)?, number(d)?)),
+        [d, m, y] => Some((Some(year(y)?), number(m)?, number(d)?)),
+        [d, m] if word.contains('/') => {
+            let (d, m) = (number(d)?, number(m)?);
+            // Only one order is possible when a part is no month.
+            let (d, m) = if m > 12 { (m, d) } else { (d, m) };
+            (led || d > 12 && !matches!(word, "24/7" | "16/9")).then_some((None, m, d))
+        }
+        _ => None,
+    }
+}
+
+/// A date in the words, cut out of the title. Without a year it is the next such day.
+fn date(title: &mut String, today: NaiveDate, reminder: bool) -> Option<NaiveDate> {
+    let raw: Vec<&str> = title.split_whitespace().collect();
+    let words: Vec<String> = raw
+        .iter()
+        .map(|word| word.trim_matches(|c: char| ",.;:()".contains(c)).to_lowercase())
+        .collect();
+    let leads = |index: usize| {
+        index > 0 && matches!(words[index - 1].as_str(), "tanggal" | "tgl" | "on" | "pada" | "date")
+    };
+    let next = |y: Option<i32>, m: u32, d: u32| match y {
+        Some(y) => NaiveDate::from_ymd_opt(y, m, d),
+        // 29 February exists only in some years.
+        None => (0..8)
+            .filter_map(|ahead| NaiveDate::from_ymd_opt(today.year() + ahead, m, d))
+            .find(|day| *day >= today),
+    };
+    let (first, last, found) = words.iter().enumerate().find_map(|(at, word)| {
+        let first = if leads(at) { at - 1 } else { at };
+        if let Some((y, m, d)) = numeric(word, reminder || leads(at)) {
+            return Some((first, at, next(y, m, d)?));
+        }
+        let after = |ahead: usize| words.get(at + ahead).map(String::as_str);
+        if let (Some(d), Some(m)) = (day_number(word), after(1).and_then(month)) {
+            let y = after(2).and_then(year);
+            return Some((first, at + 1 + usize::from(y.is_some()), next(y, m, d)?));
+        }
+        // "may 5" can also be a verb, so there the month needs its capital.
+        let named = word != "may" || raw[at].starts_with('M');
+        if let (Some(m), Some(d)) = (month(word).filter(|_| named), after(1).and_then(day_number)) {
+            let y = after(2).and_then(year);
+            return Some((first, at + 1 + usize::from(y.is_some()), next(y, m, d)?));
+        }
+        let of_month = at > 0 && matches!(words[at - 1].as_str(), "tanggal" | "tgl");
+        let d = day_number(word).filter(|_| of_month)?;
+        let day = (0..12)
+            .filter_map(|ahead| today.with_day(1)?.checked_add_months(Months::new(ahead))?.with_day(d))
+            .find(|day| *day >= today)?;
+        Some((first, at, day))
+    })?;
+    *title = raw
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at < first || *at > last)
+        .map(|(_, word)| *word)
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(found)
+}
 
 /// Cuts the first whole-word match of any phrase out of the title.
 fn take(title: &mut String, phrases: &[&str]) -> bool {
@@ -218,10 +318,21 @@ pub(super) fn parse_with_clock(
     let repeat = pick(&mut title, &REPEATS).unwrap_or("");
     let priority = pick(&mut title, &PRIORITIES).unwrap_or("medium");
     let today = now.date_naive();
-    let mut day = DAYS
-        .iter()
-        .find(|(phrases, _)| take(&mut title, phrases))
-        .map(|(_, offset)| today + Duration::days(*offset));
+    let mut day = date(&mut title, today, reminder);
+    if let Some(day) = day {
+        // "Monday, 28 December" names one day twice.
+        for (name, weekday) in WEEKDAYS {
+            if weekday == day.weekday().num_days_from_sunday() {
+                take(&mut title, &[name]);
+            }
+        }
+        title = title.replace(" ,", ",");
+    } else {
+        day = DAYS
+            .iter()
+            .find(|(phrases, _)| take(&mut title, phrases))
+            .map(|(_, offset)| today + Duration::days(*offset));
+    }
     if day.is_none() {
         day = WEEKDAYS.iter().find_map(|(name, weekday)| {
             if !take(&mut title, &[&format!("on {name}"), name]) {

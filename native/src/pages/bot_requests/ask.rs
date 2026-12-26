@@ -31,6 +31,8 @@ struct Reply {
     asked: Vec<String>,
     search: Option<local::Wanted>,
     needs: Option<Builtin>,
+    /// Some words of the question were left out of this answer.
+    unsure: bool,
 }
 
 impl Reply {
@@ -113,24 +115,7 @@ fn corrected(s: &App, prompt: &str, now: DateTime<Local>) -> Option<String> {
     Some(kept.join(" "))
 }
 
-/// Questions whose list exists and differs from the one just shown.
-fn next(s: &App, shown: &[i64], now: DateTime<Local>) -> Vec<String> {
-    let set = |ids: &[i64]| ids.iter().copied().collect::<std::collections::BTreeSet<_>>();
-    let mut seen = vec![set(shown)];
-    let mut list = Vec::new();
-    for words in ["Which tasks are overdue?", "Which tasks are due this week?", "Which tasks are urgent?"] {
-        let words = crate::i18n::t(words);
-        let Some(reply) = answer::read(s, words, now) else { continue };
-        let ids = set(&reply.tasks);
-        if !ids.is_empty() && !seen.contains(&ids) && list.len() < 2 {
-            seen.push(ids);
-            list.push(words.to_owned());
-        }
-    }
-    list
-}
-
-fn show(s: &mut App, prompt: &str, reply: Reply, now: DateTime<Local>) {
+fn show(s: &mut App, prompt: &str, reply: Reply) {
     if let Some(needs) = reply.needs
         && turned_off(s, prompt, needs)
     {
@@ -147,8 +132,6 @@ fn show(s: &mut App, prompt: &str, reply: Reply, now: DateTime<Local>) {
     if let Some(job) = &mut job {
         job.remember(&reply.tasks);
     }
-    let more = !reply.tasks.is_empty() && reply.options.is_empty() && reply.wants.is_none();
-    let next = if more { next(s, &reply.tasks, now) } else { Vec::new() };
     let mut sources = reply.sources;
     sources.extend(reply.tasks.into_iter().map(Source::Task));
     let result = Outcome {
@@ -158,7 +141,6 @@ fn show(s: &mut App, prompt: &str, reply: Reply, now: DateTime<Local>) {
         options: reply.options,
         wants: reply.wants,
         asked: reply.asked,
-        next,
         ..Outcome::default()
     };
     say(s, prompt, reply.say, result);
@@ -184,11 +166,11 @@ pub(super) fn change(s: &mut App, prompt: &str, now: DateTime<Local>) -> bool {
     let Some(reply) = read_change(s, prompt, now) else {
         return false;
     };
-    show(s, prompt, reply, now);
+    show(s, prompt, reply);
     true
 }
 
-fn read_question(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply> {
+fn read_question(s: &App, prompt: &str, now: DateTime<Local>, read: answer::Read) -> Option<Reply> {
     let meant = corrected(s, prompt, now);
     let prompt = meant.as_deref().unwrap_or(prompt);
     let words = prompt.trim().to_lowercase();
@@ -208,23 +190,34 @@ fn read_question(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply> {
             return None;
         }
     }
-    answer::read(s, prompt, now)
+    read(s, prompt, now)
 }
 
 /// A question about the user's own work.
 pub(super) fn question(s: &mut App, prompt: &str, now: DateTime<Local>) -> bool {
-    let Some(reply) = read_question(s, prompt, now) else {
+    let Some(reply) = read_question(s, prompt, now, answer::read) else {
         return false;
     };
-    show(s, prompt, reply, now);
+    show(s, prompt, reply);
     true
 }
 
-/// Whether a message after an answer is a request of its own, not a correction.
-pub(super) fn commands(s: &App, text: &str, question: bool) -> bool {
-    let now = Local::now();
-    change::read(s, text, now).is_some_and(|reply| reply.act.is_some())
-        || question && read_question(s, text, now).is_some()
+/// A short question about the user's own work of which every word was understood. Its answer
+/// is counted from the workspace, so no model has to write it. False for anything else.
+pub(super) fn sure(s: &mut App, prompt: &str, now: DateTime<Local>) -> bool {
+    const LONGEST: usize = 120;
+    if !s.chat.docs.is_empty() || prompt.chars().count() > LONGEST || super::outside(prompt) {
+        return false;
+    }
+    let certain = |reply: &Reply| {
+        let asks = reply.act.is_some() || reply.search.is_some() || reply.wants.is_some() || !reply.options.is_empty();
+        !asks && !reply.unsure && reply.needs.is_none_or(|needs| crate::pages::bot_view::allows(s, needs))
+    };
+    let Some(reply) = read_question(s, prompt, now, answer::plain).filter(certain) else {
+        return false;
+    };
+    show(s, prompt, reply);
+    true
 }
 
 /// A status in the words the answers use.

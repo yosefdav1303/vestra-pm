@@ -105,9 +105,9 @@ screen("compare", ["bot-tools", "chat-attach", ...send("Baca dua proposal ini, b
 const comparison = localChat(0);
 assert.equal(comparison.outcomes[0].comparison, true);
 assert.match(comparison.turns[1][1], /2 Mei 2027[\s\S]*2\.500\.000[\s\S]*7 Mei 2027[\s\S]*Not found/);
-const details = screen("lines", ["chat-history", "chat-open-" + comparison.id, "result-1-0", "bot-save-result-1"]);
+const details = screen("lines", ["chat-history", "chat-open-" + comparison.id, "result-1-0"]);
 assert.match(details, /Hide source lines/);
-assert.equal(db.prepare("SELECT body FROM notes WHERE title = 'Proposal comparison'").get().body, comparison.turns[1][1]);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notes WHERE title = 'Proposal comparison'").get().n, 0, "nothing is saved unasked");
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM bot_jobs").get().n, 0);
 db.close();
 console.log("Vestra Dev local evidence checks passed");

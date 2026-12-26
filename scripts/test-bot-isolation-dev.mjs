@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import assert from "node:assert/strict";
@@ -13,13 +13,19 @@ const env = { ...process.env, APPDATA:temp, VESTRA_WORKSPACE_ROOT:root, VESTRA_L
 console.log(temp);
 const send = paste => ["chat-input", {paste}, "ask"];
 async function screen(name,steps,page = "assistant") {
+  const keys=new Set();
   console.log(name);
   const file = join(temp,name);
   writeFileSync(file+".json", JSON.stringify(steps.map((step,i)=>({
     t:(i+1)*0.2, ...(typeof step==="string" ? {key:step} : step)
   }))));
-  await promisify(execFile)(exe, ["--script",file+".json","--snap",file+".png","--scale","1",page],
+  await promisify(execFile)(exe, ["--script",file+".json","--snap",file+".png","--tree",file+".tree.json","--scale","1",page],
     {env,windowsHide:true,timeout:75000});
+  (function walk(node) {
+    if (node.key) keys.add(node.key);
+    for (const child of node.children ?? []) walk(child);
+  })(JSON.parse(readFileSync(file+".tree.json","utf8")).accessibility);
+  return keys;
 }
 
 // A local provider fixture records exactly what the native client sends.
@@ -29,8 +35,12 @@ const endpoint = createServer(async(req,res)=>{
   for await(const chunk of req) payload+=chunk.toString();
   const body=JSON.parse(payload);
   const who=body.messages[0].content.includes("ALPHA_RULE")?"Rani":"Budi";
+  const asked=body.messages.at(-1).content;
   calls.push({who,body,url:req.url});
-  const reply=JSON.stringify({choices:[{message:{role:"assistant",content:"Reply to "+who}}]});
+  // The search it wants names the user's own project.
+  const wanted=asked.includes("What should the report cover")&&!asked.includes("did not allow");
+  const content=wanted?"```vestra\n"+JSON.stringify({do:"search",words:["Amber internal report"]})+"\n```":"Reply to "+who;
+  const reply=JSON.stringify({choices:[{message:{role:"assistant",content}}]});
   res.writeHead(200,{"Content-Type":"application/json"});
   setTimeout(()=>res.end(reply),who==="Rani"?100:1);
 });
@@ -64,12 +74,20 @@ try {
     assert.equal(call.url,"/v1/chat/completions");
     const text=JSON.stringify(call.body);
     for(const tag of ["RULE","SOURCE","MEMORY"])assert.ok(text.includes(yes+"_"+tag),text);
-    for(const secret of [no+"_","NEVER_ALLOW","Confidential","LOCAL_ONLY"])assert.ok(!text.includes(secret),text);
+    for(const secret of [no+"_","NEVER_ALLOW","LOCAL_ONLY"])assert.ok(!text.includes(secret),text);
+    // The titles of its own project go along, so it knows what there is. Another bot's do not.
+    assert.equal(text.includes("Confidential"),name==="Rani",text);
     assert.equal(history(id)[0].turns.at(-1)[1],"Reply to "+name);
   }
+  // Words from the workspace wait for the user before they go to a search page.
+  const guard=["bot-5","chat-new",...send("What should the report cover?"),{t:5,type:"move",x:1,y:1}];
+  const waits=await screen("web-guard",guard);
+  assert.ok(waits.has("bot-allow-yes")&&waits.has("bot-allow-no"));
   const previous=calls.length;
-  await screen("web-guard",["bot-5",...send("Search the web for my internal report"),"bot-cancel"]);
-  assert.equal(calls.length,previous);
+  await screen("web-refused",[...guard,{t:5.4,key:"bot-allow-no"},{t:9,type:"move",x:1,y:1}]);
+  assert.match(calls.at(-1).body.messages.at(-1).content,/did not allow this web search: Amber internal report/);
+  assert.equal(calls.length,previous+2);
+  assert.equal(history(5).find(chat=>chat.turns.length===2&&/the report cover/.test(chat.turns[0][1])&&/Reply to Rani/.test(chat.turns[1][1]))!==undefined,true);
   db.close();
   console.log("Bot isolation passed with a local provider fixture");
 } finally {

@@ -107,21 +107,14 @@ fn review_not_turns_the_list_around() {
     });
 }
 
-/// A suggestion under a list must lead to an answer of its own, in both languages.
+/// The usual questions about tasks get their list without an AI, in both languages.
 #[test]
-fn the_next_questions_show_another_list() {
-    alone("the_next_questions_show_another_list", |app| {
+fn the_usual_questions_are_answered_with_a_list() {
+    alone("the_usual_questions_are_answered_with_a_list", |app| {
         for words in ["Tugas mana yang terlambat?", "Tugas apa yang jatuh tempo minggu ini?", "Tugas mana yang mendesak?",
             "Which tasks are overdue?", "Which tasks are due this week?", "Which tasks are urgent?"] {
             let seen = send(app, words);
             assert!(!seen.model && !seen.sources(&["Task"]).is_empty(), "{words}: {seen:?}");
-        }
-        let first = send(app, "tugas yang telat apa aja");
-        let offered = first.outcome["next"].as_array().cloned().unwrap_or_default();
-        assert_eq!(offered.len(), 2, "{first:?}");
-        for words in offered {
-            let seen = send(app, words.as_str().unwrap());
-            assert_ne!(seen.sources(&["Task"]), first.sources(&["Task"]), "{words}");
         }
     });
 }

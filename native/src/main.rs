@@ -10,6 +10,7 @@ mod hotkey;
 mod desk;
 mod i18n;
 mod illus;
+mod look;
 mod pages;
 mod pdf;
 mod single_instance;
@@ -1338,7 +1339,12 @@ fn tick_bots_in_tray(s: &mut App, tx: &mut Tx) -> bool {
 fn save_on_exit(s: &mut App, _: &mut Tx) {
     pages::flush_note(s);
     pages::discard_untouched_note(s);
+    // A sign-in window must not outlive the app that reads it.
+    let closed = look::close();
     tray::stop();
+    if let Some(closed) = closed {
+        closed.join().ok();
+    }
 }
 
 /// The desktop app's faces: DM Sans for text, Manrope for headings (both OFL, see `assets/`).
@@ -1559,6 +1565,7 @@ pub enum NotchJump {
     Settings(usize),
     /// The newest bot report nobody opened yet.
     Reports,
+    Report(i64),
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1593,6 +1600,7 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
             pages::select_settings(s, section);
         }
         NotchJump::Reports => pages::bot_remind::open_newest(s),
+        NotchJump::Report(id) => pages::bot_remind::open_report(s, id),
     }
 }
 
@@ -1699,6 +1707,9 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pdf-worker")) {
         return pdf::run_worker();
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read-worker")) {
+        return look::run_worker();
+    }
     // The running app's icon for Alt+Tab, the taskbar and window switchers; the
     // installer's icon only covers shortcuts and the executable itself.
     let _ = rune::set_app_icon(include_bytes!("../assets/icon.png").to_vec());
@@ -1724,8 +1735,15 @@ fn main() {
     if matches!(claim, single_instance::Claim::Duplicate) {
         return;
     }
+    std::thread::spawn(look::sweep);
     if cfg!(feature = "dev-install") {
-        return rune::run_windows(|displays| vec![centered_main_window(displays)]);
+        // Its Notch would lie over the one of the installed app, so a test asks for it.
+        let notch = std::env::var_os("VESTRA_DEV_NOTCH").is_some();
+        return rune::run_windows(move |displays| {
+            let mut windows = vec![centered_main_window(displays)];
+            windows.extend(notch_windows(displays).into_iter().filter(|_| notch));
+            windows
+        });
     }
     tray::start();
     hotkey::start();

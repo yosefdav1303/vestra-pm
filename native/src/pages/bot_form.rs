@@ -21,6 +21,8 @@ pub struct Form {
     time: TextEdit,
     /// Minutes between runs, kept from a routine that was typed that way.
     every: Option<u32>,
+    /// The only day it runs, kept while no weekday is chosen.
+    once: Option<chrono::NaiveDate>,
     web: bool,
     terms: TextEdit,
     project: Option<i64>,
@@ -41,6 +43,7 @@ impl Form {
             days,
             time: TextEdit::new(time_words(minute)),
             every: None,
+            once: None,
             web: false,
             terms: TextEdit::new(""),
             project: None,
@@ -51,9 +54,10 @@ impl Form {
 
     fn of(job: &Job) -> Option<Self> {
         let ask = job.ask()?;
-        let (days, minute, every) = match job.when()? {
-            When::Days(days, minute) => (days, minute, None),
-            When::Every(minutes) => (0, 9 * 60, Some(minutes)),
+        let (days, minute, every, once) = match job.when()? {
+            When::Days(days, minute) => (days, minute, None, None),
+            When::Every(minutes) => (0, 9 * 60, Some(minutes), None),
+            When::Once(day, minute) => (0, minute, None, Some(day)),
         };
         Some(Self {
             id: job.id,
@@ -62,6 +66,7 @@ impl Form {
             terms: TextEdit::new(ask.web.as_deref().unwrap_or_default()),
             project: job.project,
             every,
+            once,
             ..Self::new(&ask.what, days, minute)
         })
     }
@@ -195,7 +200,10 @@ fn read(s: &App) -> Result<Job, String> {
     let what = form.what.text.trim();
     let when = match form.every {
         Some(minutes) if form.days == 0 => When::Every(minutes),
-        _ => When::Days(form.days, minute_of(&form.time.text)?),
+        _ => match form.once.filter(|_| form.days == 0) {
+            Some(day) => When::Once(day, minute_of(&form.time.text)?),
+            None => When::Days(form.days, minute_of(&form.time.text)?),
+        },
     };
     let now = chrono::Local::now();
     let bot = s.bot_ui.active;
@@ -235,6 +243,8 @@ fn read(s: &App) -> Result<Job, String> {
                 what: what.to_owned(),
                 web,
                 reads: guess.reads || project.is_some(),
+                // The card says so before the user approves it.
+                all: true,
             };
             Job::asking(bot, ask, when, now)?
         }
@@ -335,15 +345,16 @@ pub(super) fn view(s: &App, form: &Form, k: &Kit) -> El {
     if form.web {
         body = body
             .child(
-                TextInput::new(&form.terms)
+                TextArea::new(&form.terms)
                     .width(None)
+                    .auto_grow(1, 120)
                     .placeholder(t("Public search terms"))
                     .on_edit(|s: &mut App| edited(s, |form| &mut form.terms))
                     .build(k)
                     .key("routine-terms"),
             )
             .child(hint(
-                t("Only these words are sent to the search. Leave this empty to take them from the instruction."),
+                t("Only these words are sent to the search, one search on each line. Leave this empty to take them from the instruction."),
                 k,
             ));
     }

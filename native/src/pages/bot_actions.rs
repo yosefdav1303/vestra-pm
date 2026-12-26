@@ -537,7 +537,6 @@ fn answers(s: &mut App, prompt: &str, result: Result<Vec<Draft>, String>) {
     }
     s.chat.thread.push((false, message(&drafts[0]).to_owned()));
     s.chat.drafts.extend(drafts);
-    s.chat.plan = Default::default();
     s.chat.used.clear();
     s.chat.error = None;
     s.chat.said = None;

@@ -8,6 +8,7 @@ use super::language::{
 };
 use super::routine::{Ask, When};
 use crate::i18n::t;
+use chrono::Datelike;
 
 /// Work the reports on this device cannot do, whatever else the sentence says.
 const MODEL: &[&str] = &[
@@ -270,6 +271,7 @@ pub fn needs(what: &str) -> Ask {
         what: what.to_owned(),
         web: web.then(|| terms(what)),
         reads: own,
+        all: true,
     }
 }
 
@@ -410,6 +412,7 @@ pub fn retimed(words: &str, held: When) -> Option<Result<When, String>> {
     let (days, at) = match held {
         When::Days(days, at) => (days, at),
         When::Every(_) => (DAILY, 9 * 60),
+        When::Once(day, at) => (1 << day.weekday().num_days_from_monday(), at),
     };
     Some(Ok(When::Days(mask.unwrap_or(days), minute.unwrap_or(at))))
 }

@@ -3,7 +3,7 @@ use crate::bots::{Bot, Fleet};
 use crate::i18n::t;
 use crate::{App, Page, ui};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, TextArea, TextInput};
+use rune_kit::{Dialog, Kit, TextArea, TextInput};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,6 @@ enum Mode {
     Work,
     Add,
     Profile,
-    Archive,
 }
 
 pub struct BotUi {
@@ -38,22 +37,22 @@ pub struct BotUi {
     /// Last words of bots whose conversations are not loaded.
     previews: HashMap<i64, String>,
     pub(super) look: (crate::bots::Animal, crate::bots::Motion),
-    /// Built-ins turned off in the profile form, not saved yet.
-    pub(super) off: Vec<crate::bots::Builtin>,
-    /// The skill opened in the profile, and the one about to be deleted.
-    pub(super) skill: Option<i64>,
-    pub(super) dropping: Option<i64>,
     pub(super) pose: super::mascot::Pose,
-    /// How far the thinking face is swayed, in points.
-    pub(super) sway: f32,
-    /// The steps are shown for the request in flight, and for the finished one.
+    /// The lit dot beside a working face.
+    pub(super) beat: Option<usize>,
+    /// What the bot reads is shown while it works.
     pub(super) process: bool,
-    pub(super) record: bool,
+    /// The answer whose sources are open, and the one that lists everything it did.
+    pub(super) details: Option<usize>,
+    pub(super) unfolded: Option<usize>,
+    /// The bot under the right-click menu and where it was pressed, and the one about to be deleted.
+    row_menu: Option<(i64, f32, f32)>,
+    deleting: Option<i64>,
     expanded: Option<i64>,
     /// My work lists every report instead of the latest ones.
     all_reports: bool,
-    follow: Option<i64>,
-    task_title: TextEdit,
+    /// The report whose pages are listed.
+    pages: Option<i64>,
     removing: Option<i64>,
     pub(super) error: Option<String>,
     pub(super) checked: Option<Instant>,
@@ -85,17 +84,16 @@ impl Default for BotUi {
             search: None,
             previews: HashMap::new(),
             look: (crate::bots::Animal::Fox, crate::bots::Motion::Blink),
-            off: Vec::new(),
-            skill: None,
-            dropping: None,
             pose: Default::default(),
-            sway: 0.0,
-            process: true,
-            record: false,
+            beat: None,
+            process: false,
+            details: None,
+            unfolded: None,
+            row_menu: None,
+            deleting: None,
             expanded: None,
             all_reports: false,
-            follow: None,
-            task_title: TextEdit::new(""),
+            pages: None,
             removing: None,
             error: None,
             checked: None,
@@ -255,10 +253,9 @@ pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.menu = false;
     s.bot_ui.history = false;
-    s.bot_ui.skill = None;
-    s.bot_ui.dropping = None;
-    s.bot_ui.expanded = None;
-    s.bot_ui.follow = None;
+    s.bot_ui.row_menu = None;
+    (s.bot_ui.details, s.bot_ui.unfolded) = (None, None);
+    (s.bot_ui.expanded, s.bot_ui.pages) = (None, None);
     s.bot_ui.removing = None;
     s.bot_ui.error = None;
     s.bot_ui.projects_open = false;
@@ -303,20 +300,20 @@ pub(super) fn keep_buttons(r: &crate::bots::Run, k: &Kit) -> Vec<El> {
 }
 
 pub fn escape(s: &mut App) -> bool {
-    if s.bot_ui.projects_open {
+    if s.bot_ui.deleting.is_some() {
+        s.bot_ui.deleting = None;
+    } else if s.bot_ui.row_menu.is_some() {
+        s.bot_ui.row_menu = None;
+    } else if s.bot_ui.projects_open {
         s.bot_ui.projects_open = false;
     } else if s.bot_ui.menu {
         s.bot_ui.menu = false;
     } else if s.bot_ui.history {
         s.bot_ui.history = false;
-    } else if s.bot_ui.dropping.is_some() {
-        s.bot_ui.dropping = None;
     } else if s.bot_ui.form.is_some() {
         s.bot_ui.form = None;
     } else if s.bot_ui.remind.editing() {
         s.bot_ui.remind.close();
-    } else if s.bot_ui.follow.is_some() {
-        s.bot_ui.follow = None;
     } else if s.bot_ui.removing.is_some() {
         s.bot_ui.removing = None;
     } else if s.bot_ui.mode != Mode::Chat {
@@ -407,7 +404,6 @@ pub(super) fn profile(s: &mut App) {
     add(s, &b.name, &b.instructions);
     s.bot_ui.project = b.project;
     s.bot_ui.look = (b.animal, b.motion);
-    s.bot_ui.off = b.off;
     s.bot_ui.history = false;
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;
@@ -430,11 +426,9 @@ pub(super) fn create(s: &mut App) {
     if s.bot_ui.mode == Mode::Profile {
         let id = s.bot_ui.active;
         let (animal, motion) = s.bot_ui.look;
-        let off = s.bot_ui.off.clone();
         let saved = change(s, |f, db| {
             f.edit_bot(db, id, name, role)?;
-            f.set_look(db, id, animal, motion)?;
-            f.set_builtins(db, id, &off)
+            f.set_look(db, id, animal, motion)
         });
         if saved.is_some() {
             show_chat(s);
@@ -482,15 +476,9 @@ fn preview(s: &App, bot: &Bot) -> String {
     if chat.is_some_and(|c| c.busy()) {
         return t("Working…").into();
     }
-    let waiting = s
-        .bot_ui
-        .fleet
-        .runs
-        .iter()
-        .filter(|r| r.bot == bot.id && r.waits())
-        .count();
-    if waiting > 0 {
-        return t("Reports to review: {0}").replace("{0}", &waiting.to_string());
+    let new = s.bot_ui.fleet.runs.iter().filter(|run| run.bot == bot.id && run.unread()).count();
+    if new > 0 {
+        return format!("{}: {new}", t("New reports"));
     }
     let last = match chat {
         Some(chat) => chat
@@ -573,10 +561,13 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         if s.bot_ui.active == id && s.bot_ui.mode != Mode::Add {
             item = item.fill(k.c.layer_02);
         }
-        list = list.child(item.on_press(move |s: &mut App| {
-            super::assistant::switch_bot(s, id);
-            show_chat(s);
-        }));
+        list = list.child(
+            item.on_press(move |s: &mut App| {
+                super::assistant::switch_bot(s, id);
+                show_chat(s);
+            })
+            .on_secondary_press(move |s: &mut App, at, _| s.bot_ui.row_menu = Some((id, at.x, at.y))),
+        );
     }
     if !any {
         list = list.child(el().px(10.).child(hint(t("No bot matches this search."), k)));
@@ -689,16 +680,6 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
         .child(spacer());
     if chat {
         bar = bar
-            .children((super::assistant_view::side_fits(s, width) && super::assistant_side::hidden(s)).then(|| {
-                tool(&ui::PANEL_RIGHT, t("Side panel"), false, k)
-                    .key("chat-side-toggle")
-                    .on_press(|s: &mut App| super::assistant_side::toggle(s))
-            }))
-            .children((width >= DOCKED).then(|| {
-                tool(&ui::PANEL, t("Expand chat"), s.chat.wide, k)
-                    .key("chat-wide")
-                    .on_press(|s: &mut App| s.chat.wide = !s.chat.wide)
-            }))
             .child(
                 tool(&ui::HISTORY, t("Conversations"), s.bot_ui.history, k)
                     .key("chat-history")
@@ -785,39 +766,111 @@ fn conversations(s: &App, wide: f32, k: &Kit) -> El {
     .child(super::assistant_view::history(s, k, &s.bot_ui.find.text, list))
 }
 
-fn archive(s: &mut App) {
-    let id = s.bot_ui.active;
-    if s.chat.busy() {
-        s.bot_ui.error = Some(t("Wait for the current reply before archiving.").into());
-        return;
+/// Deletes a bot with its chats, memory and routines. Vestra itself always stays.
+pub(super) fn remove(s: &mut App, id: i64) -> bool {
+    let chat = if s.bot_ui.active == id { Some(&s.chat) } else { s.bot_ui.parked.get(&id) };
+    if chat.is_some_and(super::assistant::Chat::busy) {
+        s.bot_ui.error = Some(t("Wait until this bot has answered, then delete it.").into());
+        return false;
     }
-    if change(s, |f, db| f.archive_bot(db, id)).is_some() {
+    if change(s, |f, db| f.delete_bot(db, id)).is_none() {
+        return false;
+    }
+    if s.bot_ui.active == id {
         super::assistant::switch_bot(s, 0);
-        s.bot_ui.parked.remove(&id);
         show_chat(s);
     }
+    s.bot_ui.parked.remove(&id);
+    s.bot_ui.previews.remove(&id);
+    true
 }
 
-fn archiving(s: &App, k: &Kit) -> El {
-    col()
-        .w_full()
-        .max_w(560.)
-        .gap(12.)
-        .child(heading(name(s), k))
-        .child(hint(
-            t("Archiving pauses all its work. Saved conversations stay in this workspace."),
-            k,
+/// What a right click on a bot offers.
+fn row_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some((id, x, y)) = s.bot_ui.row_menu else { return };
+    layer.push(
+        el().absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .key("bot-row-menu-dismiss")
+            .on_press(|s: &mut App| s.bot_ui.row_menu = None)
+            .on_secondary_press(|s: &mut App, _, _| s.bot_ui.row_menu = None),
+    );
+    let item = |key: &'static str, glyph, words: &'static str, danger: bool, act: fn(&mut App, i64)| {
+        let ink = if danger { k.c.danger.fg } else { k.c.text_base };
+        row()
+            .key(key)
+            .w_full()
+            .h(30.)
+            .px(9.)
+            .gap(8.)
+            .center_y()
+            .radius(6.)
+            .hover_fill(k.c.hover)
+            .role("menuitem")
+            .label(t(words))
+            .focusable(true)
+            .press_on_return()
+            .child(icon(glyph, 14.).color(if danger { k.c.danger.fg } else { k.c.text_muted }))
+            .child(text(t(words)).font(face(13., 500.)).color(ink))
+            .on_press(move |s: &mut App| {
+                s.bot_ui.row_menu = None;
+                act(s, id);
+            })
+    };
+    let menu = col()
+        .key("bot-row-menu")
+        .role("menu")
+        .w(190.)
+        .padding(4.)
+        .gap(1.)
+        .radius(10.)
+        .absolute(x, y)
+        .child(item("bot-row-edit", &ui::PENCIL, "Bot settings", false, |s, id| {
+            super::assistant::switch_bot(s, id);
+            show_chat(s);
+            profile(s);
+        }))
+        .children((id != 0).then(|| item("bot-row-delete", &ui::TRASH, "Delete bot", true, ask_delete)));
+    layer.push(ui::Finish::floating(menu, k));
+}
+
+pub(super) fn ask_delete(s: &mut App, id: i64) {
+    s.bot_ui.deleting = Some(id);
+}
+
+/// Asks before a bot goes, because its memory cannot come back.
+fn deletion(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(bot) = s.bot_ui.deleting.and_then(|id| s.bot_ui.fleet.bots.iter().find(|b| b.id == id)) else {
+        return;
+    };
+    let id = bot.id;
+    Dialog::new("bot-delete", t("Delete {0}?").replace("{0}", &bot.name))
+        .description(t(
+            "Its chats, memory, routines and reports are deleted for good. Tasks, notes and projects it made stay.",
         ))
-        .child(
+        .width(430.)
+        .fit()
+        .open(true)
+        .click_outside(false)
+        .close_button(false)
+        .on_close(|s: &mut App| s.bot_ui.deleting = None)
+        .footer(
             row()
                 .gap(8.)
                 .child(
-                    btn(None, t("Archive bot"), Look::Danger, false, k)
-                        .key("bot-archive-confirm")
-                        .on_press(archive),
+                    btn(None, t("Cancel"), Look::Outline, false, k)
+                        .key("bot-delete-cancel")
+                        .on_press(|s: &mut App| s.bot_ui.deleting = None),
                 )
-                .child(btn(None, t("Cancel"), Look::Outline, false, k).on_press(profile)),
+                .child(btn(None, t("Delete bot"), Look::Danger, false, k).key("bot-delete-confirm").on_press(
+                    move |s: &mut App| {
+                        s.bot_ui.deleting = None;
+                        remove(s, id);
+                    },
+                )),
         )
+        .build(k, layer);
 }
 
 fn setup(s: &App, k: &Kit) -> El {
@@ -906,14 +959,10 @@ fn setup(s: &App, k: &Kit) -> El {
     )
 }
 
-pub(super) fn ask_archive(s: &mut App) {
-    s.bot_ui.mode = Mode::Archive;
-}
-
 pub(super) fn welcome(s: &App, k: &Kit) -> El {
     let role = active(s).map(|b| opening(&b.instructions)).unwrap_or_default();
     let mut about = if role.is_empty() {
-        t("Uses the tasks, notes and calendar in your workspace.").to_owned()
+        t("Ask a question, have something looked up, or tell me to make a task, a note or a routine.").to_owned()
     } else {
         role
     };
@@ -945,80 +994,15 @@ pub(super) fn welcome(s: &App, k: &Kit) -> El {
                 .wrap(),
         )
 }
-pub(super) fn suggestions(s: &App, k: &Kit) -> El {
+/// The newest reports this bot has ready, under the empty chat.
+pub(super) fn waiting(s: &App, k: &Kit) -> El {
     let mut body = col().w_full().max_w(720.).px(20.).gap(2.).pb(20.);
-    let mut choices = vec![];
-    if s.store.tasks.iter().any(|task| {
-        scope(s).is_none_or(|id| task.project_id == Some(id))
-            && !matches!(task.status.as_str(), "done" | "cancelled")
-    }) {
-        choices.push((
-            &ui::LIST_CHECKS,
-            "What should I work on today?",
-            "From your open tasks",
-            None,
-        ));
-    }
-    choices.push((
-        &ui::NOTES,
-        "Take follow-ups from these notes",
-        "Paste the notes, then send",
-        Some(":\n"),
-    ));
-    choices.push((
-        &ui::SQUARE_CHECK,
-        "Create a task",
-        "Add its title, then send",
-        Some(" "),
-    ));
-    if choices.len() < 3 {
-        choices.push((
-            &ui::SEARCH,
-            "Search the web",
-            "Add what to look for, then send",
-            Some(" "),
-        ));
-    }
-    for (i, (glyph, title, about, rest)) in choices.into_iter().enumerate() {
-        body = body.child(
-            row()
-                .key(format!("bot-example-{i}"))
-                .w_full()
-                .h(44.)
-                .px(14.)
-                .gap(12.)
-                .center_y()
-                .radius(9.)
-                .hover_fill(k.c.hover)
-                .role("button")
-                .label(t(title))
-                .focusable(true)
-                .press_on_return()
-                .child(icon(glyph, 16.).color(k.c.text_muted))
-                .child(label(t(title), k))
-                .child(spacer())
-                .child(
-                    text(t(about))
-                        .font(face(13.0, 400.))
-                        .color(k.c.text_muted)
-                        .truncate(),
-                )
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    s.chat.prompt =
-                        TextEdit::new(format!("{}{}", t(title), rest.unwrap_or_default()));
-                    if rest.is_none() {
-                        super::assistant::ask(s, false);
-                    }
-                    tx.focus("chat-input", false);
-                }),
-        );
-    }
     for r in s
         .bot_ui
         .fleet
         .runs
         .iter()
-        .filter(|r| r.bot == s.bot_ui.active && r.waits())
+        .filter(|r| r.bot == s.bot_ui.active && r.unread())
         .take(3)
     {
         body = body.child(super::bot_remind::report_row(r, "bot-latest", k));
@@ -1237,15 +1221,16 @@ fn activity(s: &App, k: &Kit) -> El {
                 .on_press(move |s: &mut App| {
                     change(s, |f, db| f.seen(db, id));
                     s.bot_ui.expanded = (!open).then_some(id);
-                    s.bot_ui.follow = None;
+                    s.bot_ui.pages = None;
                 }),
         );
         if !open {
             continue;
         }
         let reminder = super::bot_remind::is_reminder(r);
+        let said = super::assistant_side::listed(&r.body);
         if !reminder {
-            body = body.child(super::assistant_view::article(&r.body, k));
+            body = body.child(super::assistant_view::article(&said.text, k));
         }
         body = body.children(super::bot_remind::live(s, r, k));
         let failed = matches!(r.extra, crate::bots::Extra::Failed(_));
@@ -1277,57 +1262,17 @@ fn activity(s: &App, k: &Kit) -> El {
                     .key("bot-open-task")
                     .on_press(move |s: &mut App| s.edit_task(task)),
             );
-        } else if s.bot_ui.follow != Some(id) {
+        }
+        let listed = s.bot_ui.pages == Some(id);
+        if !said.pages.is_empty() {
             actions = actions.child(
-                btn(
-                    Some(&ui::PLUS),
-                    t("Create follow-up task"),
-                    Look::Outline,
-                    false,
-                    k,
-                )
-                .key("bot-follow-up")
-                .on_press(move |s: &mut App| {
-                    s.bot_ui.follow = Some(id);
-                    s.bot_ui.task_title = TextEdit::new("");
-                    s.bot_ui.task_title.focused = true;
-                }),
+                btn(None, t("Sources"), Look::Ghost, false, k)
+                    .key("bot-report-sources")
+                    .expanded(listed)
+                    .on_press(move |s: &mut App| s.bot_ui.pages = (!listed).then_some(id)),
             );
         }
-        body = body.child(actions);
-        if s.bot_ui.follow == Some(id) && r.follow_up.is_none() {
-            body = body
-                .child(hint(
-                    t("The report will be included in the task description."),
-                    k,
-                ))
-                .child(
-                    TextInput::new(&s.bot_ui.task_title)
-                        .width(None)
-                        .placeholder(t("What needs to move forward?"))
-                        .on_edit(|s: &mut App| &mut s.bot_ui.task_title)
-                        .build(k)
-                        .key("bot-task-title"),
-                )
-                .child(
-                    row()
-                        .gap(8.)
-                        .child(
-                            btn(None, t("Create task"), Look::Primary, false, k)
-                                .key("bot-task-confirm")
-                                .on_press(move |s: &mut App| {
-                                    let title = s.bot_ui.task_title.text.trim().to_string();
-                                    if change(s, |f, db| f.follow_up(db, id, title)).is_some() {
-                                        s.bot_ui.follow = None;
-                                    }
-                                }),
-                        )
-                        .child(
-                            btn(None, t("Cancel"), Look::Ghost, false, k)
-                                .on_press(|s: &mut App| s.bot_ui.follow = None),
-                        ),
-                );
-        }
+        body = body.child(actions).children(listed.then(|| super::assistant_side::pages(&said, k)));
     }
     let hidden = reports.len() - shown;
     body.children((hidden > 0).then(|| {
@@ -1353,7 +1298,7 @@ pub fn assistant(
     width: f32,
     frame: (f32, El),
 ) -> El {
-    let docked = width >= DOCKED && (!s.chat.wide || s.bot_ui.mode != Mode::Chat);
+    let docked = width >= DOCKED;
     let profile = matches!(s.bot_ui.mode, Mode::Profile);
     let lead = frame.0;
     let mut page = row().key("bot-shell").w_full().h_full();
@@ -1367,9 +1312,8 @@ pub fn assistant(
         .h_full()
         .fill(paper(k))
         .child(header(s, k, docked, width, frame));
-    // The profile and an open skill form show a problem where it is fixed.
-    let placed = profile || (matches!(s.bot_ui.mode, Mode::Chat) && super::bot_learn::form_open(s));
-    if let Some(err) = s.bot_ui.error.as_ref().filter(|_| !placed) {
+    // The profile shows a problem where it is fixed.
+    if let Some(err) = s.bot_ui.error.as_ref().filter(|_| !profile) {
         content = content.child(
             el().px(18.)
                 .py(8.)
@@ -1377,7 +1321,7 @@ pub fn assistant(
         );
     }
     let inner = match s.bot_ui.mode {
-        Mode::Chat | Mode::Profile => super::assistant_view::assistant(s, k, layer, width),
+        Mode::Chat | Mode::Profile => super::assistant_view::assistant(s, k, layer),
         mode => col()
             .w_full()
             .grow(1.)
@@ -1388,11 +1332,12 @@ pub fn assistant(
             .scroll(ScrollSpec::default())
             .child(match mode {
                 Mode::Work => work(s, k),
-                Mode::Archive => archiving(s, k),
                 _ => setup(s, k),
             }),
     };
     page = page.child(content.child(inner));
+    row_menu(s, k, layer);
+    deletion(s, k, layer);
     if profile {
         let panel = drawer("bot-profile-panel", t("Bot profile"), width.min(480.), show_chat, k);
         page = page

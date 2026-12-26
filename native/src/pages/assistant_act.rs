@@ -268,10 +268,8 @@ pub fn plan_at(
 pub(super) fn propose(s: &mut App, prompt: &str, say: String, act: Option<(String, Kind)>) {
     s.chat.thread.push((true, prompt.to_owned()));
     s.chat.thread.push((false, say));
-    s.chat.plan = Default::default();
     s.chat.used.clear();
     if let Some((title, kind)) = act {
-        s.chat.plan = super::assistant_plan::proposing(&kind);
         s.chat.acts.push(Act {
             turn: s.chat.thread.len() - 1,
             title,
@@ -284,7 +282,7 @@ pub(super) fn propose(s: &mut App, prompt: &str, say: String, act: Option<(Strin
 }
 
 /// Moves a task to a status, through the steps the board allows.
-fn move_to(db: &mut rusqlite::Connection, id: i64, to: &str) -> Result<(), String> {
+pub(super) fn move_to(db: &mut rusqlite::Connection, id: i64, to: &str) -> Result<(), String> {
     for step in ["todo", "in_progress"] {
         let from = vestra_core::get_task(db, id)?.status;
         if from == to || vestra_core::transition_allowed(&from, to) {
@@ -341,7 +339,7 @@ fn edit(connection: &mut rusqlite::Connection, id: i64, set: &Set) -> Result<Sta
 }
 
 /// Saves a task with its due date changed and everything else as it is.
-fn reschedule(
+pub(super) fn reschedule(
     connection: &rusqlite::Connection,
     task: &Task,
     due: Option<i64>,
@@ -521,7 +519,6 @@ fn accept(s: &mut App, at: usize) {
     match done {
         Ok(state) => {
             s.chat.acts[at].state = state;
-            s.chat.plan = super::assistant_plan::applied(&act.kind);
             (s.chat.said, s.chat.error) = (Some(t("Workspace change applied").to_owned()), None);
             super::assistant::save_chats(s);
         }

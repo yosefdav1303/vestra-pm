@@ -5,8 +5,13 @@ mod archive;
 mod assistant;
 #[cfg(test)]
 mod migration_gate_tests;
+#[cfg(test)]
+mod test_model;
 pub(crate) mod bot_actions;
 mod bot_calendar;
+mod bot_do;
+mod bot_fold;
+mod bot_turn;
 mod bot_learn;
 mod bot_form;
 mod bot_model;
@@ -42,9 +47,6 @@ mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;
 mod assistant_old;
-mod assistant_plan;
-#[cfg(test)]
-mod assistant_plan_tests;
 mod assistant_side;
 #[cfg(test)]
 mod assistant_side_tests;
@@ -91,6 +93,9 @@ mod library;
 mod menu;
 mod mockup;
 mod notch;
+mod notch_alert;
+#[cfg(test)]
+mod notch_alert_tests;
 pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
 mod notch_ask_chat;
@@ -201,3 +206,8 @@ pub use today::{Day, today};
 pub use island::{tick as tick_notch, tick_preview};
 pub use notes_tools::ctx_menu;
 pub use island::{notch_restored, prefs_saved};
+
+/// The text of a document, for the helper process that opens files of the user's own.
+pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String> {
+    assistant_docs::text(name, bytes)
+}

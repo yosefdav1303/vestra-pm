@@ -2,7 +2,7 @@
 //! the test workspace with its own query, never from the app's answer.
 
 use super::*;
-use crate::pages::{assistant_act, bot_learn, load_chats, palette};
+use crate::pages::{assistant_act, load_chats, palette};
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Timelike};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -128,7 +128,7 @@ fn message(app: &mut App, prompt: &str) -> Seen {
         if let Some((title, kind)) = act {
             seen.act = json!({"title": title, "kind": kind});
         }
-    } else if !bot_learn::unclear(app, prompt) {
+    } else {
         seen.model = true;
     }
     if let Some(act) = app.chat.acts.last() {
@@ -362,7 +362,7 @@ fn talk() {
     measure("talk", table::TALK, table::TALK.len());
 }
 
-/// What goes to a model: the date and true numbers, and nothing of a project nobody picked.
+/// What goes to a model: the date and true numbers.
 #[test]
 fn context() {
     const CHILD: &str = "VESTRA_TYPED_CHILD";
@@ -371,15 +371,19 @@ fn context() {
     }
     use crate::pages::assistant_ctx as ctx;
     let app = crate::workspace(false);
-    let facts = ctx::facts(&app, "saran buat tugas gue yang telat dong", now());
-    assert!(facts.contains("Thursday, 2026-12-24 10:00"), "{facts}");
-    let loose = "SELECT id FROM tasks WHERE open AND project_id IS NULL";
+    assert!(ctx::clock(now()).contains("Thursday, 2026-12-24 10:00"), "{}", ctx::clock(now()));
+    let facts = ctx::overview(&app, now());
     let root = std::env::var("VESTRA_WORKSPACE_ROOT").unwrap();
     let db = Connection::open(vestra_core::database_path(Path::new(&root))).unwrap();
-    assert!(facts.contains(&format!("Open tasks: {}", ids(&db, loose).len())), "{facts}");
-    assert!(facts.contains("no project is selected"), "{facts}");
-    let sent = ctx::context(&ctx::find(&app, "saran buat proyek Alpha yang telat"));
-    assert!(!sent.contains("login") && !sent.contains("Migrasi"), "{sent}");
-    let plain = ctx::facts(&app, "kenapa langit biru", now());
-    assert!(!plain.contains("Open tasks"), "{plain}");
+    let count = |filter: &str| ids(&db, &format!("SELECT id FROM tasks WHERE {filter} AND parent_id IS NULL")).len();
+    let head = format!(
+        "Open tasks: {}, {} late, {} due today.",
+        count("open"),
+        count("late"),
+        count("open AND due_date>=@0 AND due_date<@1")
+    );
+    assert!(facts.contains(&head), "{head}: {facts}");
+    for name in ["Alpha", "Toko Online", "Rumah", "Review"] {
+        assert!(facts.contains(&format!("- {name} | ")), "{name}: {facts}");
+    }
 }

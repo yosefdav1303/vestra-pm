@@ -1,25 +1,24 @@
-//! What a bot is doing with the current request. Every line is something that happened in
-//! the app or that the provider reported; nothing is estimated and no reasoning is shown.
+//! What a bot is doing with the current request. Every step is something that happened in the
+//! app or that the provider reported; nothing is estimated and no reasoning is shown.
 
-use super::parts::{Look, btn, face};
+use super::parts::face;
 use crate::App;
 use crate::i18n::t;
 use crate::ui;
-use rune::{El, col, el, icon, row, spacer, text};
+use rune::{El, col, el, icon, row, text};
 use rune_kit::Kit;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Files(Vec<String>),
     Sources(Vec<String>),
-    /// Its name, its version and why it was chosen.
-    Skill(String, i64, String),
     /// The words that went to a search page.
     Searching(String),
     /// The sites whose pages are open.
     Reading(Vec<String>),
+    /// A folder, a file or a page of the user's own.
+    Looking(String),
     Starting,
     Session,
     Waiting(String),
@@ -30,118 +29,92 @@ pub enum Step {
 }
 
 impl Step {
-    fn words(&self) -> String {
+    /// What the line beside the face says while this is the latest step.
+    fn now(&self) -> String {
         match self {
-            Step::Files(_) => t("Attached files added").into(),
-            Step::Sources(_) => t("Read from your workspace").into(),
-            Step::Skill(name, version, _) => {
-                format!("{} {name} · {} {version}", t("Using skill:"), t("version"))
-            }
+            Step::Files(_) => t("Reading your files").into(),
+            Step::Sources(_) => t("Looking through your notes and tasks").into(),
             Step::Searching(_) => t("Searching the web").into(),
             Step::Reading(_) => t("Reading pages").into(),
-            Step::Starting => t("Starting the AI agent").into(),
-            Step::Session => t("Opening a session").into(),
-            Step::Waiting(model) if model.is_empty() => t("Waiting for the model").into(),
-            Step::Waiting(model) => t("Waiting for {0}").replace("{0}", model),
-            Step::Thinking => t("The model is thinking").into(),
-            Step::Writing => t("Writing the answer").into(),
-            Step::Answered => t("Answer received").into(),
-            Step::Stopped => t("Stopped").into(),
+            Step::Looking(name) => t("Reading {0}").replace("{0}", name),
+            Step::Writing | Step::Answered => t("Writing the answer").into(),
+            _ => t("Thinking").into(),
         }
     }
 
-    fn items(&self) -> &[String] {
+    /// What was read or sent, for whoever opens the details. Steps of the AI itself have none.
+    fn detail(&self) -> Option<(&'static str, String)> {
         match self {
-            Step::Files(names) | Step::Sources(names) | Step::Reading(names) => names,
-            Step::Skill(_, _, words) | Step::Searching(words) => std::slice::from_ref(words),
-            _ => &[],
+            Step::Files(names) => Some((t("Your files"), names.join(", "))),
+            Step::Sources(names) => Some((t("Your notes and tasks"), names.join(", "))),
+            Step::Searching(words) => Some((t("Searched the web"), words.clone())),
+            Step::Reading(sites) => Some((t("Pages read"), sites.join(", "))),
+            Step::Looking(name) => Some((t("Read for you"), name.clone())),
+            _ => None,
         }
     }
 }
 
 pub struct Work {
-    started: Instant,
-    steps: Vec<(Duration, Step)>,
+    steps: Vec<Step>,
     inbox: Receiver<Step>,
-    took: Option<Duration>,
-    /// Where the answer landed, so the record sits under it.
+    /// Where the answer landed, once it is there.
     turn: Option<usize>,
-    shown: u64,
 }
 
 impl Work {
-    /// The answer text has started to arrive.
-    pub(super) fn writing(&self) -> bool {
-        self.steps.iter().any(|(_, step)| matches!(step, Step::Writing))
-    }
-
     pub fn start(known: impl IntoIterator<Item = Step>) -> (Self, Sender<Step>) {
         let (report, inbox) = channel();
-        let steps = known.into_iter().map(|step| (Duration::ZERO, step)).collect();
-        let work = Work {
-            started: Instant::now(),
-            steps,
-            inbox,
-            took: None,
-            turn: None,
-            shown: 0,
-        };
-        (work, report)
+        let steps = known.into_iter().collect();
+        (Work { steps, inbox, turn: None }, report)
     }
 
-    /// Takes in what was reported. True when the display changed, which is at most once a
-    /// second while nothing else happens.
+    /// Takes in what was reported. True when there is something new to show.
     pub fn refresh(&mut self) -> bool {
-        if self.took.is_some() {
+        if self.turn.is_some() {
             return false;
         }
-        let now = self.started.elapsed();
         let mut changed = false;
         for step in self.inbox.try_iter() {
-            // Agents repeat a state for every piece of text. After another search the same
-            // states count again.
-            let searched = |(_, held): &(Duration, Step)| matches!(held, Step::Reading(_));
-            let since = self.steps.iter().rposition(searched).unwrap_or(0);
-            if !self.steps[since..].iter().any(|(_, held)| *held == step) {
-                self.steps.push((now, step));
+            // Agents repeat a state for every piece of text. After another search or file the
+            // same states count again.
+            let since = self.steps.iter().rposition(|held| held.detail().is_some()).unwrap_or(0);
+            if !self.steps[since..].contains(&step) {
+                self.steps.push(step);
                 changed = true;
             }
         }
-        let second = now.as_secs();
-        changed |= std::mem::replace(&mut self.shown, second) != second;
         changed
     }
 
     pub fn finish(&mut self, turn: usize) {
-        if self.took.is_some() {
-            return;
-        }
         self.close(turn, Step::Answered);
     }
 
     pub fn stop(&mut self, turn: usize) {
-        if self.took.is_some() {
+        self.close(turn, Step::Stopped);
+    }
+
+    fn close(&mut self, turn: usize, last: Step) {
+        if self.turn.is_some() {
             return;
         }
-        self.close(turn, Step::Stopped);
+        self.refresh();
+        self.steps.push(last);
+        self.turn = Some(turn);
     }
 
     /// The provider has the request, so it may finish and count it even after Stop.
     pub fn with_model(&mut self) -> bool {
         self.refresh();
         let asked = |step: &Step| matches!(step, Step::Waiting(_) | Step::Thinking | Step::Writing);
-        self.steps.iter().any(|(_, step)| asked(step))
+        self.steps.iter().any(asked)
     }
 
-    pub fn stopped(&self) -> bool {
-        matches!(self.steps.last(), Some((_, Step::Stopped)))
-    }
-
-    fn close(&mut self, turn: usize, last: Step) {
-        self.refresh();
-        let took = self.started.elapsed();
-        self.steps.push((took, last));
-        (self.took, self.turn) = (Some(took), Some(turn));
+    /// What was read or sent for the answer at this turn.
+    pub(super) fn details(&self, turn: usize) -> Vec<(&'static str, String)> {
+        let mine = self.turn == Some(turn);
+        self.steps.iter().filter(|_| mine).filter_map(Step::detail).collect()
     }
 }
 
@@ -157,180 +130,89 @@ pub fn reported(kind: &str, words: &str, model: &str) -> Option<Step> {
     }
 }
 
-fn time(took: Duration) -> String {
-    format!("{}:{:02}", took.as_secs() / 60, took.as_secs() % 60)
-}
-
-/// How long an answer took, in words.
-fn lasted(took: Duration) -> String {
-    match took.as_secs() {
-        0 | 1 => t("1 second").to_owned(),
-        seconds @ 2..60 => t("{0} seconds").replace("{0}", &seconds.to_string()),
-        _ => time(took),
-    }
-}
-
-fn toggle(open: bool, flip: fn(&mut App), k: &Kit) -> El {
-    btn(
-        Some(if open {
-            &ui::CHEVRON_UP
-        } else {
-            &ui::CHEVRON_DOWN
-        }),
-        t(if open {
-            "Hide process"
-        } else {
-            "View process"
-        }),
-        Look::Ghost,
-        true,
-        k,
-    )
-    .key("bot-process")
-    .on_press(flip)
-}
-
-fn steps(work: &Work, k: &Kit) -> El {
-    let mut list = col()
-        .key("bot-process-steps")
-        .w_full()
-        .px(16.0)
-        .py(14.0)
-        .gap(10.0)
-        .radius(12.0)
-        .fill(crate::ui::sunk(k));
-    let last = work.steps.len().saturating_sub(1);
-    for (index, (at, step)) in work.steps.iter().enumerate() {
-        let current = index == last && work.took.is_none();
-        let mut words = col().grow(1.0).w(0.0).gap(3.0).child(
-            text(step.words())
-                .font(face(13.0, if current { 650.0 } else { 500.0 }).lh(18.0))
-                .color(k.c.text_base)
-                .wrap(),
-        );
-        if !step.items().is_empty() {
-            words = words.child(
-                text(step.items().join(", "))
-                    .font(face(12.0, 400.0).lh(17.0))
-                    .color(k.c.text_weak)
-                    .wrap(),
-            );
-        }
-        list = list.child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .child(
-                    text(time(*at))
-                        .font(face(12.0, 400.0).lh(18.0))
-                        .color(k.c.text_muted)
-                        .w(34.0),
-                )
-                .child(el().size(16.0, 18.0).center().child(if current {
-                    el().size(7.0, 7.0).radius(4.0).fill(k.c.text_base)
-                } else {
-                    el().child(icon(&ui::CHECK, 13.0).color(k.c.text_weak))
-                }))
-                .child(words),
-        );
-    }
-    list
-}
-
-/// The bot at work: its face, the current step, how long it has taken and Stop.
-pub(super) fn live(s: &App, k: &Kit) -> El {
-    let words = match &s.chat.work {
-        _ if s.chat.local_search.is_some() => t("Searching Files…").to_owned(),
-        Some(work) => work
-            .steps
-            .last()
-            .map_or_else(|| t("Preparing request…").to_owned(), |(_, step)| step.words()),
-        None => t("Preparing request…").to_owned(),
+/// Three dots that light up one after the other for as long as the bot works.
+fn dots(s: &App, k: &Kit) -> El {
+    let dot = |at: usize| {
+        let ink = match s.bot_ui.beat {
+            Some(lit) if lit == at => 0.9,
+            Some(_) => 0.25,
+            None => 0.55,
+        };
+        el().size(4.0, 4.0).radius(2.0).fill(k.c.text_base.alpha(ink))
     };
-    let work = s
-        .chat
-        .work
-        .as_ref()
-        .filter(|_| s.chat.local_search.is_none());
-    let mut head = row()
+    row().h(20.0).gap(3.0).center_y().a11y_hidden().children((0..3).map(dot))
+}
+
+/// What is going on, with the moving dots behind it.
+pub(super) fn going(s: &App, words: &str, k: &Kit) -> El {
+    row()
+        .h(26.0)
+        .gap(8.0)
+        .center_y()
+        .child(text(words.to_owned()).font(face(13.0, 500.0).lh(20.0)).color(k.c.text_muted).truncate())
+        .child(dots(s, k))
+}
+
+/// One thing that was read or sent: its name, with the words or sites under it.
+pub(super) fn detail((name, words): (&'static str, String), k: &Kit) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .child(el().h(17.0).center_y().child(icon(&ui::CHECK, 12.0).color(k.c.text_faint)))
+        .child(
+            text(format!("{name} · {words}"))
+                .font(face(12.0, 400.0).lh(17.0))
+                .color(k.c.text_muted)
+                .wrap()
+                .grow(1.0)
+                .w(0.0),
+        )
+}
+
+/// The bot at work, in one quiet line. A press shows what it read so far.
+pub(super) fn live(s: &App, k: &Kit) -> El {
+    let work = s.chat.work.as_ref().filter(|_| s.chat.local_search.is_none());
+    let words = match work.and_then(|work| work.steps.last()) {
+        _ if s.chat.local_search.is_some() => t("Searching your notes and files").to_owned(),
+        Some(step) => step.now(),
+        None => t("Thinking").to_owned(),
+    };
+    let read: Vec<_> = work.map(|work| work.steps.iter().filter_map(Step::detail).collect()).unwrap_or_default();
+    let open = s.bot_ui.process && !read.is_empty();
+    let mut line = going(s, &words, k);
+    if !read.is_empty() {
+        let mark = if open { &ui::CHEVRON_UP } else { &ui::CHEVRON_DOWN };
+        line = line
+            .key("bot-process")
+            .px(8.0)
+            .ml(-8.0)
+            .radius(7.0)
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(words)
+            .expanded(open)
+            .focusable(true)
+            .press_on_return()
+            .on_press(|s: &mut App| s.bot_ui.process = !s.bot_ui.process)
+            .child(icon(mark, 12.0).color(k.c.text_faint));
+    }
+    row()
         .key("bot-working")
         .w_full()
         .gap(12.0)
-        .center_y()
-        .child(
-            el().offset(super::mascot::sway(s), 0.0)
-                .child(super::bot_view::moving_face(s, 38.0, true, k)),
-        )
+        .busy(true)
+        .child(super::bot_view::moving_face(s, 26.0, true, k))
         .child(
             col()
                 .grow(1.0)
                 .w(0.0)
-                .gap(2.0)
-                .child(
-                    text(words)
-                        .font(face(14.0, 650.0).lh(20.0))
-                        .color(k.c.text_base)
-                        .truncate(),
-                )
-                .children(work.map(|work| {
-                    let mut words = time(work.started.elapsed());
-                    // The words that left and the sites being read, without opening the steps.
-                    if let Some((_, step @ (Step::Searching(_) | Step::Reading(_)))) = work.steps.last() {
-                        words = format!("{words} · {}", step.items().join(", "));
-                    }
-                    text(words)
-                        .font(face(12.0, 400.0))
-                        .color(k.c.text_muted)
-                        .truncate()
+                .gap(6.0)
+                .child(row().w_full().child(line))
+                .children(open.then(|| {
+                    let rows = read.into_iter().map(|each| detail(each, k));
+                    col().key("bot-process-steps").w_full().gap(4.0).children(rows)
                 })),
-        );
-    if work.is_some() {
-        head = head.child(toggle(
-            s.bot_ui.process,
-            |s| s.bot_ui.process = !s.bot_ui.process,
-            k,
-        ));
-    }
-    head = head.child(
-        btn(None, t("Stop"), Look::Outline, true, k)
-            .key("bot-stop")
-            .on_press(super::assistant::stop),
-    );
-    col()
-        .w_full()
-        .gap(12.0)
-        .child(head)
-        .children(work.filter(|_| s.bot_ui.process).map(|work| steps(work, k)))
-}
-
-/// The record of the latest answer, above that answer.
-pub(super) fn record(s: &App, turn: usize, pages: usize, k: &Kit) -> Option<El> {
-    let work = s.chat.work.as_ref().filter(|w| w.turn == Some(turn))?;
-    let ended = if work.stopped() { t("Stopped after {0}") } else { t("Finished in {0}") };
-    let mut words = ended.replace("{0}", &lasted(work.took?));
-    let sources = pages + s.chat.used.len();
-    if sources > 0 {
-        words.push_str(&format!(" · {}", t("Sources: {0}").replace("{0}", &sources.to_string())));
-    }
-    Some(
-        col()
-            .w_full()
-            .gap(8.0)
-            .child(
-                row()
-                    .w_full()
-                    .gap(8.0)
-                    .center_y()
-                    .child(
-                        text(words)
-                            .font(face(12.0, 400.0))
-                            .color(k.c.text_muted),
-                    )
-                    .child(toggle(s.bot_ui.record, |s| s.bot_ui.record = !s.bot_ui.record, k))
-                    .child(spacer()),
-            )
-            .children(s.bot_ui.record.then(|| steps(work, k))),
-    )
+        )
 }
 
 #[cfg(test)]
@@ -353,9 +235,8 @@ mod tests {
             }
         }
         assert!(work.refresh());
-        let held: Vec<_> = work.steps.iter().map(|(_, step)| step.clone()).collect();
         assert_eq!(
-            held,
+            work.steps,
             [
                 Step::Files(vec!["bank.csv".into()]),
                 Step::Waiting("one".into()),
@@ -363,11 +244,34 @@ mod tests {
                 Step::Writing
             ]
         );
-        assert!(held.iter().all(|step| !step.words().contains("private")));
+        assert!(work.steps.iter().all(|step| !step.now().contains("private")));
+        assert!(work.with_model());
         work.finish(1);
         report.send(Step::Session).unwrap();
         assert!(!work.refresh());
         assert_eq!(work.steps.len(), 5);
-        assert_eq!(work.steps[4].1, Step::Answered);
+        assert_eq!(work.steps[4], Step::Answered);
+    }
+
+    #[test]
+    fn details_name_what_was_read_and_nothing_about_the_model() {
+        let (mut work, report) = Work::start([]);
+        for step in [
+            Step::Waiting("one".into()),
+            Step::Searching("harga kopi".into()),
+            Step::Reading(vec!["a.example".into(), "b.example".into()]),
+            Step::Waiting("one".into()),
+            Step::Writing,
+        ] {
+            report.send(step).unwrap();
+        }
+        work.refresh();
+        // The model was asked again after the pages, so that state counts twice.
+        assert_eq!(work.steps.len(), 5);
+        assert!(work.details(1).is_empty(), "nothing before the answer is there");
+        work.finish(1);
+        let named: Vec<_> = work.details(1).into_iter().map(|(_, words)| words).collect();
+        assert_eq!(named, ["harga kopi", "a.example, b.example"]);
+        assert!(work.details(3).is_empty());
     }
 }

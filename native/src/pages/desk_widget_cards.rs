@@ -159,7 +159,7 @@ fn save_note(s: &mut App, tx: &mut Tx) {
     let saved = match editing {
         Some(id) => super::notch::update_note(s, id, words, color),
         None => {
-            let at = super::notch::time_in(&words);
+            let at = super::notch::note_moment(&words);
             let made = super::notch::add_note(s, words, at, color);
             if made {
                 s.wv.note = 0;
