@@ -3079,4 +3079,65 @@ mod tests {
         assert_eq!(next_task(&tasks).map(|task| task.id), Some(2));
         assert!(next_task(&[task(1, "done", None)]).is_none());
     }
+
+    /// Local time on a day, as the reminder stores it.
+    fn local_at(day: NaiveDate, hour: u32, minute: u32) -> i64 {
+        Local
+            .from_local_datetime(&day.and_hms_opt(hour, minute, 0).unwrap())
+            .earliest()
+            .unwrap()
+            .timestamp()
+    }
+
+    fn with_reminders(items: serde_json::Value) -> crate::App {
+        let mut app = super::super::migration_gate_tests::start();
+        let write = |db: &mut rusqlite::Connection| {
+            vestra_core::write_setting(db, REMINDERS, &items.to_string())
+        };
+        app.store.write(write).unwrap();
+        app
+    }
+
+    /// The reminders the Notch Today tab lists. Before the fix the tab lists every open reminder.
+    fn notch_today_reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
+        reminders(s)
+    }
+
+    #[test]
+    fn notch_today_leaves_out_reminders_for_tomorrow() {
+        use super::super::migration_gate_tests::{ENV, fixture_workspace};
+        let _env = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let _dir = fixture_workspace();
+        let today = ui::today();
+        let tomorrow = today + Duration::days(1);
+        let app = with_reminders(serde_json::json!([
+            { "id": 1, "text": "It's", "at": local_at(today, 0, 4) },
+            { "id": 2, "text": "Vestra Landing page", "at": local_at(today, 12, 0) },
+            { "id": 3, "text": "Cek/kembangkan Vestra POS", "at": local_at(tomorrow, 9, 0) },
+            { "id": 4, "text": "- VESTRA DEVELOPMENT", "at": null },
+            { "id": 5, "text": "Late from yesterday", "at": local_at(today - Duration::days(1), 18, 0) },
+            { "id": 6, "text": "Closed today", "at": local_at(today, 15, 0), "closed": true },
+        ]));
+        let mut ids: Vec<i64> = notch_today_reminders(&app).into_iter().map(|item| item.0).collect();
+        ids.sort();
+        assert!(!ids.contains(&3), "a reminder for tomorrow 09:00 is not in Notch Today: {ids:?}");
+        assert_eq!(ids, [1, 2, 4, 5], "today, undated and overdue reminders stay");
+    }
+
+    #[test]
+    fn notch_today_ends_at_local_midnight() {
+        use super::super::migration_gate_tests::{ENV, fixture_workspace};
+        let _env = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let _dir = fixture_workspace();
+        let today = ui::today();
+        let tomorrow = today + Duration::days(1);
+        let app = with_reminders(serde_json::json!([
+            { "id": 1, "text": "Last minute today", "at": local_at(today, 23, 59) },
+            { "id": 2, "text": "Midnight tomorrow", "at": local_at(tomorrow, 0, 0) },
+            { "id": 3, "text": "Early tomorrow", "at": local_at(tomorrow, 6, 30) },
+        ]));
+        let mut ids: Vec<i64> = notch_today_reminders(&app).into_iter().map(|item| item.0).collect();
+        ids.sort();
+        assert_eq!(ids, [1], "23:59 today stays, 00:00 tomorrow and later do not");
+    }
 }
