@@ -56,6 +56,8 @@ struct Sent {
 }
 
 pub struct Chat {
+    pub(super) documents: super::bot_documents::Documents,
+    pub(super) preview: Option<usize>,
     sent: Option<Sent>,
     pub(super) slots: Vec<super::bot_calendar::Plan>,
     pub(super) drafts: Vec<super::bot_actions::Draft>,
@@ -119,6 +121,8 @@ pub struct Chat {
 impl Default for Chat {
     fn default() -> Self {
         Chat {
+            documents: Default::default(),
+            preview: None,
             sent: None,
             slots: Vec::new(),
             local_search: None,
@@ -161,6 +165,7 @@ impl Default for Chat {
 }
 
 pub struct SavedChat {
+    pub(super) documents: super::bot_documents::Documents,
     pub(super) slots: Vec<super::bot_calendar::Plan>,
     pub(super) drafts: Vec<super::bot_actions::Draft>,
     pub outcomes: Vec<Outcome>,
@@ -276,6 +281,7 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
             chats
                 .iter()
                 .map(|chat| SavedChat {
+                    documents: serde_json::from_value(chat["documents"].clone()).unwrap_or_default(),
                     slots: serde_json::from_value(chat["slots"].clone()).unwrap_or_default(),
                     drafts: serde_json::from_value(chat["drafts"].clone()).unwrap_or_default(),
                     outcomes: serde_json::from_value(chat["outcomes"].clone()).unwrap_or_default(),
@@ -331,6 +337,7 @@ pub(super) fn save_chats(s: &mut App) {
                 chat.drafts = s.chat.drafts.clone();
                 chat.outcomes = s.chat.outcomes.clone();
                 chat.deeds = s.chat.deeds.clone();
+                chat.documents = s.chat.documents.clone();
                 chat.summary = s.chat.summary.clone();
                 chat.folded = s.chat.folded;
                 (
@@ -363,6 +370,7 @@ pub(super) fn save_chats(s: &mut App) {
                         drafts: s.chat.drafts.clone(),
                         outcomes: s.chat.outcomes.clone(),
                         deeds: s.chat.deeds.clone(),
+                        documents: s.chat.documents.clone(),
                         summary: s.chat.summary.clone(),
                         folded: s.chat.folded,
                         id,
@@ -397,6 +405,8 @@ impl Chat {
         self.drafts.clear();
         self.outcomes.clear();
         self.deeds.clear();
+        self.documents.clear();
+        self.preview = None;
         self.used.clear();
         self.attachments.clear();
         self.summary.clear();
@@ -500,6 +510,9 @@ pub(super) fn ask(s: &mut App, design: bool) {
     }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
     let bare = !design && s.chat.docs.is_empty();
+    if bare && super::bot_documents::follow_up(s, &prompt) {
+        return;
+    }
     if bare && bot_turn::replied(s, &prompt) {
         return;
     }
@@ -856,7 +869,7 @@ impl SavedChat {
         serde_json::json!({ "id": self.id, "title": self.title, "folder": self.folder,
             "turns": self.turns, "acts": self.acts, "attachments": self.attachments,
             "context_used": self.context_used, "context_size": self.context_size,
-            "slots": self.slots, "outcomes": self.outcomes, "drafts": self.drafts, "deeds": self.deeds,
+            "slots": self.slots, "outcomes": self.outcomes, "drafts": self.drafts, "deeds": self.deeds, "documents": self.documents,
             "summary": self.summary, "folded": self.folded })
     }
 }
@@ -923,6 +936,9 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
             let turn = s.chat.thread.len();
             s.chat.thread.push((false, text));
             s.chat.said = answer.note;
+            if want == Want::Document && super::bot_documents::word_output(&asked) {
+                super::bot_documents::deliver(s, turn);
+            }
             halt = answer.halt;
             speaking(spoken(&asked), || bot_do::run(s, turn, orders));
             if quotes {

@@ -195,7 +195,7 @@ fn connect(key: &'static str, k: &Kit) -> El {
 
 fn thread(s: &App, k: &Kit) -> El {
     let c = &k.c;
-    let mut list = col().w_full().max_w(680.0).py(26.0).gap(18.0);
+    let mut list = col().w_full().py(26.0).gap(18.0);
     for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
         if *mine {
             list = list.child(
@@ -602,6 +602,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(project.map(|picker| row().w_full().child(picker)))
         .child(actions);
     let card = col()
+        .key("chat-composer-card")
         .w_full()
         .px(15.0)
         .pt(14.0)
@@ -640,7 +641,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("chat-input"),
         )
         .child(tools);
-    col().w_full().max_w(720.0).px(20.0).pb(20.0).child(card)
+    col().w_full().px(20.0).pb(20.0).child(card)
 }
 
 /// The round button that sends the message, and stops the bot while it works.

@@ -76,7 +76,7 @@ const DESIGNS: [&str; 14] = [
     "website",
     "dashboard",
 ];
-const DOCUMENTS: [&str; 30] = [
+const DOCUMENTS: [&str; 33] = [
     "dokumen",
     "document",
     "proposal",
@@ -99,6 +99,9 @@ const DOCUMENTS: [&str; 30] = [
     "brief",
     "pdf",
     "docx",
+    "docs",
+    "word",
+    "dokumennya",
     "excel",
     "xlsx",
     "spreadsheet",
@@ -166,7 +169,9 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
         .filter(|verb| !DRAW_ONLY.contains(verb))
         .copied()
         .collect();
-    if asks(&text, &writes, &DOCUMENTS) {
+    if asks(&text, &writes, &DOCUMENTS)
+        || asks(&text, &["kirim", "kirimkan", "send", "export", "ekspor"], &["dokumen", "document", "docx", "docs", "word"])
+    {
         return (Want::Document, trimmed);
     }
     (Want::Chat, trimmed)

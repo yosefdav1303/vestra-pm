@@ -631,7 +631,7 @@ const NOUNS: &str = " task tasks tugas note notes catatan project projects proye
 pub(super) fn for_vestra(asked: &str) -> bool {
     const SHAPES: &str = " diagram diagramnya flow flowchart mindmap bagan erd canvas kanvas desain design mockup wireframe tampilan \
         dokumen document proposal laporan report surat letter memo sop artikel article essay esai makalah paper notulen kontrak \
-        contract brief pdf docx excel xlsx spreadsheet ";
+        contract brief pdf docx docs word dokumennya excel xlsx spreadsheet ";
     let words = parts(asked);
     let first = words.iter().find(|word| among(NOUNS, word) || among(SHAPES, word) || among(ALONE, word));
     repeats(&words) || first.is_some_and(|word| !among(SHAPES, word)) && tells(asked)

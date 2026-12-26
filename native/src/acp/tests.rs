@@ -352,3 +352,33 @@ fn every_tool_server_of_the_user_is_found_in_a_codex_config() {
     let config = "model = \"x\"\n[mcp_servers.mail]\ncommand = \"a\"\n[mcp_servers.mail.env]\nA = \"b\"\n  [ mcp_servers.\"my.notes\" ]\nmcp_servers.inline = { command = \"c\" }\n# [mcp_servers.off]\n[mcp_servers_other.no]\n";
     assert_eq!(client::tool_servers(config), ["mail", "my.notes", "inline"]);
 }
+
+
+#[test]
+fn idle_connector_releases_only_after_last_caller() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = if cfg!(windows) {
+        Agent { program: "cmd.exe".into(), args: vec!["/d", "/c", "set /p answer="] }
+    } else {
+        Agent { program: "sh".into(), args: vec!["-c", "read answer"] }
+    };
+    let mut client = Client::start_persistent(&agent, root.path(), "test").unwrap();
+    assert!(client.child.try_wait().unwrap().is_none());
+    let entry = Arc::new(Mutex::new(PooledAskClient {
+        last_used: Instant::now(),
+        client,
+        cwd: root.path().to_owned(),
+        broken: false,
+        prepared: None,
+    }));
+    let weak = Arc::downgrade(&entry);
+    let key = ask_client_key(root.path(), "test");
+    ASK_CLIENTS.lock().unwrap().insert(key.clone(), entry.clone());
+    expire_idle(Duration::ZERO);
+    assert!(ASK_CLIENTS.lock().unwrap().contains_key(&key));
+    drop(entry);
+    expire_idle(Duration::from_secs(60));
+    assert!(weak.upgrade().is_some());
+    expire_idle(Duration::ZERO);
+    assert!(weak.upgrade().is_none());
+}
