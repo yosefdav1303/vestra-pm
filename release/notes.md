@@ -3,6 +3,7 @@ Vestra 0.9.1 fixes task titles in List view and several problems with workspace 
 - Task titles keep at least 280 pixels of space. Scroll sideways to see the remaining properties in a narrow window.
 - Switching workspaces clears Canvas undo history and task selections. Clearing a saved untitled note keeps the note and its version history.
 - Restore now copies database snapshots directly from disk, including snapshots larger than 100 MiB.
+- Flowchart requests such as "bikinin flow" and /flow open Canvas. Vestra can draw simple arrow chains when the model returns text.
 - Chat and the message box fill the available width, including when the document preview is open.
 - Vestra releases idle AI connectors after about a minute. Connectors that cannot close their sessions exit after answering.
 - Ask for a Word document to get a DOCX in Exports. Open Documents in the chat to preview a file or find it on disk.

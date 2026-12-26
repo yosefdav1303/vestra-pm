@@ -648,13 +648,13 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
         .filter(|target| target.path.is_file());
     let anywhere = bot_view::scope(s).is_none() && bot_view::allows(s, Builtin::Workspace);
-    let excel_target = Some(())
-        .filter(|()| !design && super::assistant_excel::wants_edit(&asked, true))
-        .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
     let (mut want, task) = match design {
         true => (Want::Design, asked.as_str()),
         false => super::assistant_make::wanted(&asked),
     };
+    let excel_target = Some(())
+        .filter(|()| !design && want != Want::Diagram && super::assistant_excel::wants_edit(&asked, true))
+        .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
     if excel_target.is_some() {
         want = Want::Chat;
     }

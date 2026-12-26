@@ -629,7 +629,7 @@ const NOUNS: &str = " task tasks tugas note notes catatan project projects proye
 /// Whether the first thing the message names is something Vestra keeps. "Bikin task: susun
 /// proposal" asks for a task, "bikin proposal buat proyek Toko" for a document.
 pub(super) fn for_vestra(asked: &str) -> bool {
-    const SHAPES: &str = " diagram diagramnya flow flowchart mindmap bagan erd canvas kanvas desain design mockup wireframe tampilan \
+    const SHAPES: &str = " diagram diagramnya flow flownya flow-nya flowchart flowchartnya alur alurnya mindmap bagan erd canvas kanvas desain design mockup wireframe tampilan \
         dokumen document proposal laporan report surat letter memo sop artikel article essay esai makalah paper notulen kontrak \
         contract brief pdf docx docs word dokumennya excel xlsx spreadsheet ";
     let words = parts(asked);

@@ -30,6 +30,42 @@ fn a_design_request_draws_a_screen() {
 }
 
 #[test]
+fn a_spoken_flow_request_goes_to_the_canvas() {
+    for words in [
+        "bikin flow",
+        "bikinin flow",
+        "buatkan alur",
+        "gambar flowchartnya",
+        "buat flow-nya",
+        "jadikan flowchart",
+        "tolong gambarkan alur login",
+        "make a flowchart of checkout",
+    ] {
+        assert_eq!(wanted(words).0, Want::Diagram, "{words}");
+    }
+    assert_eq!(wanted("/flow"), (Want::Diagram, ""));
+    assert_eq!(wanted("/flowchart login"), (Want::Diagram, "login"));
+}
+
+#[test]
+fn talk_about_a_flow_stays_a_conversation() {
+    for words in [
+        "jelaskan flow login",
+        "apa itu flowchart?",
+        "gimana cara bikin flowchart?",
+        "kenapa flow-nya error?",
+        "bagaimana alur buat akun?",
+        "buatkan alur cerita novel",
+        "bikin task: review alur checkout",
+        "jadikan tampilan lebih rapi",
+    ] {
+        assert_eq!(wanted(words).0, Want::Chat, "{words}");
+    }
+    assert_eq!(wanted("buat laporan alur kas").0, Want::Document);
+    assert_eq!(wanted("buatkan mockup halaman login").0, Want::Design);
+}
+
+#[test]
 fn a_mistyped_slash_still_reads_as_language() {
     assert_eq!(
         wanted("/diagrma buatkan dong diagram flownya").0,
@@ -77,4 +113,29 @@ fn positions_from_the_model_are_kept_only_when_complete() {
     assert_eq!((diagram.nodes[1].x, diagram.nodes[1].y), (300.0, 200.0));
     assert_eq!(diagram.nodes[0].x, 40.0);
     assert!(parse("no diagram here", "Diagram").is_none());
+}
+
+#[test]
+fn arrows_open_a_canvas_with_connected_shapes() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(root.path());
+    app.page = crate::Page::Assistant;
+    let original = app.store.canvas;
+    super::assistant_make::draw(&mut app, "Mulai → Cek saldo → Selesai").unwrap();
+    assert!(app.page == crate::Page::Canvas);
+    assert_ne!(original, app.store.canvas);
+    assert_eq!(app.store.canvas_items.len(), 5);
+    let diagram = parse(
+        "graph TD\nA[Mulai] --> B{Valid?}\nB -->|Ya| C[Selesai]",
+        "Flow",
+    )
+    .unwrap();
+    assert_eq!(diagram.nodes[1].shape, "diamond");
+    assert_eq!(diagram.edges[1], (1, 2, "Ya".into()));
+    let linked = parse(
+        r#"{"nodes":[{"id":"a"},{"id":"b"}],"links":[{"source":"a","target":"b"}]}"#,
+        "Flow",
+    )
+    .unwrap();
+    assert_eq!(linked.edges.len(), 1);
 }
