@@ -403,6 +403,7 @@ pub(super) struct PreparedSession {
 }
 
 pub(super) struct PooledAskClient {
+    last_used: Instant,
     client: Client,
     cwd: PathBuf,
     broken: bool,
@@ -412,6 +413,32 @@ pub(super) struct PooledAskClient {
 pub(super) static ASK_CLIENTS: LazyLock<Mutex<HashMap<String, Arc<Mutex<PooledAskClient>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 pub(super) static ASK_CLIENT_CREATE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+fn discard(key: &str, entry: &Arc<Mutex<PooledAskClient>>) {
+    let mut pool = ASK_CLIENTS.lock().unwrap_or_else(|e| e.into_inner());
+    if pool.get(key).is_some_and(|current| Arc::ptr_eq(current, entry)) {
+        pool.remove(key);
+    }
+}
+
+fn expire_idle(limit: Duration) {
+    expire_idle_where(limit, |_| true);
+}
+
+fn expire_idle_where(limit: Duration, eligible: impl Fn(&str) -> bool) {
+    let mut pool = ASK_CLIENTS.lock().unwrap_or_else(|e| e.into_inner());
+    let expired = pool.extract_if(|key, entry| {
+        // A caller that panicked mid-answer poisons the lock; the agent must still expire.
+        let idle = match entry.try_lock() {
+            Ok(p) => p.last_used.elapsed() >= limit,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().last_used.elapsed() >= limit,
+            Err(std::sync::TryLockError::WouldBlock) => false,
+        };
+        eligible(key.as_str()) && Arc::strong_count(entry) == 1 && idle
+    }).collect::<Vec<_>>();
+    drop(pool);
+    drop(expired);
+}
 
 /// Buang agent pooled saat login/instalasi berubah. Drop dilakukan di luar
 /// lock supaya proses yang lambat berhenti tidak menghalangi prompt lain.
@@ -658,6 +685,7 @@ pub(super) fn pooled_ask_client(
 
     let (client, cwd) = open_persistent(root, provider)?;
     let pooled = Arc::new(Mutex::new(PooledAskClient {
+        last_used: Instant::now(),
         client,
         cwd,
         broken: false,
@@ -667,17 +695,22 @@ pub(super) fn pooled_ask_client(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(key.clone(), pooled.clone());
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(10));
+            expire_idle(Duration::from_secs(60));
+        });
+    });
     Ok((key, pooled))
 }
 
-pub(super) fn close_session(client: &mut Client, id: &str) {
-    if client.close_capable {
-        let _ = client.request(
+pub(super) fn close_session(client: &mut Client, id: &str) -> bool {
+    client.close_capable && client.request(
             "session/close",
             json!({ "sessionId": id }),
             Duration::from_secs(5),
-        );
-    }
+        ).is_ok()
 }
 
 pub(super) fn config_values(option: &Value) -> Vec<String> {
@@ -819,38 +852,44 @@ pub(super) fn stream_phase(stream: &Option<Box<StreamHandler>>, phase: &str) {
 pub fn prewarm(root: &Path, provider: &str, model: &str, reasoning: &str) -> Result<(), String> {
     let gate = gate(root, provider);
     let _open = gate.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (key, pooled) = pooled_ask_client(root, provider)?;
-    let mut pooled = pooled
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if pooled.broken {
-        return Err("The AI agent needs to be restarted".to_string());
-    }
-    if pooled
-        .prepared
-        .as_ref()
-        .is_some_and(|session| session.model == model && session.reasoning == reasoning)
-    {
-        return Ok(());
-    }
-    if let Some(old) = pooled.prepared.take() {
-        close_session(&mut pooled.client, &old.id);
-    }
-    let cwd = pooled.cwd.clone();
-    match prepare_session(&mut pooled.client, &cwd, model, reasoning) {
-        Ok(session) => {
-            pooled.prepared = Some(session);
-            Ok(())
+    loop {
+        let (key, entry) = pooled_ask_client(root, provider)?;
+        let mut pooled = entry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pooled.broken {
+            return Err("The AI agent needs to be restarted".to_string());
         }
-        Err(error) => {
-            pooled.broken = true;
-            drop(pooled);
-            ASK_CLIENTS
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .remove(&key);
-            Err(error)
+        if pooled
+            .prepared
+            .as_ref()
+            .is_some_and(|session| session.model == model && session.reasoning == reasoning)
+        {
+            return Ok(());
         }
+        if let Some(old) = pooled.prepared.take() {
+            // An agent that cannot close the old session would keep it in memory for as
+            // long as prewarms keep the process alive: start a fresh process instead.
+            if !close_session(&mut pooled.client, &old.id) {
+                drop(pooled);
+                discard(&key, &entry);
+                continue;
+            }
+        }
+        let cwd = pooled.cwd.clone();
+        return match prepare_session(&mut pooled.client, &cwd, model, reasoning) {
+            Ok(session) => {
+                pooled.last_used = Instant::now();
+                pooled.prepared = Some(session);
+                Ok(())
+            }
+            Err(error) => {
+                pooled.broken = true;
+                drop(pooled);
+                discard(&key, &entry);
+                Err(error)
+            }
+        };
     }
 }
 
@@ -885,18 +924,19 @@ fn answer(
     if pooled_client(root, provider).is_none() {
         stream_phase(&on_chunk, "booting");
     }
-    let (key, pooled) = pooled_ask_client(root, provider)?;
-    let mut pooled = pooled
+    let (key, entry) = pooled_ask_client(root, provider)?;
+    let mut pooled = entry
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if pooled.broken {
         return Err("The AI agent needs to be restarted".to_string());
     }
     let cwd = pooled.cwd.clone();
+    let mut stale_left_open = false;
     let prepared_session = match pooled.prepared.take() {
         Some(session) if session.model == model && session.reasoning == reasoning => Some(session),
         Some(session) => {
-            close_session(&mut pooled.client, &session.id);
+            stale_left_open = !close_session(&mut pooled.client, &session.id);
             None
         }
         None => None,
@@ -948,22 +988,22 @@ fn answer(
         };
         // Sesi Vestra sekali pakai: riwayat dikirim eksplisit pada prompt
         // berikutnya, jadi sesi ACP ini tidak perlu disimpan agent.
-        close_session(client, &id);
+        client.close_capable = close_session(client, &id);
         Ok(output)
     })();
     client.stream = None;
     client.active_session = None;
+    client.answer = String::new();
+    let reusable = client.close_capable && !stale_left_open;
+    pooled.last_used = Instant::now();
     // Kesalahan protokol bisa berarti proses agen mati atau login berubah.
     // Buang dari pool supaya prompt berikutnya memulai ulang bersih; prompt
     // yang sedang berjalan tidak diulang otomatis karena bisa menagih dua
     // kali atau menimbulkan efek samping ganda.
-    if result.is_err() {
-        pooled.broken = true;
+    if result.is_err() || !reusable {
+        pooled.broken = result.is_err();
         drop(pooled);
-        ASK_CLIENTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&key);
+        discard(&key, &entry);
     }
     result
 }

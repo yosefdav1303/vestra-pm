@@ -62,6 +62,7 @@ pub fn new_note(s: &mut App, title: &str, folder: &str, tags: &str, body: &str) 
     });
     if let Some(note) = made {
         super::open_note(s, note.id);
+        s.blank_note = (note.title == "Untitled" && note.body.is_empty()).then_some(note.id);
         s.note_reading = false;
         s.page = Page::Notes;
     }

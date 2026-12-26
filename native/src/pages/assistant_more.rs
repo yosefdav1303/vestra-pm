@@ -44,6 +44,7 @@ pub(super) fn open(s: &mut App, id: i64) {
         s.chat.drafts = chat.drafts.clone();
         s.chat.outcomes = chat.outcomes.clone();
         s.chat.deeds = chat.deeds.clone();
+        s.chat.documents = chat.documents.clone();
         (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
         s.chat.web_terms = TextEdit::new(
             s.chat
@@ -321,34 +322,12 @@ fn regenerate(s: &mut App, answer: usize) {
         return;
     };
     let question = s.chat.thread[at].1.clone();
-    s.chat.prompt = TextEdit::new(&question);
+    let draft = std::mem::replace(&mut s.chat.prompt, TextEdit::new(&question));
+    let docs = std::mem::take(&mut s.chat.docs);
     s.chat.said = None;
     super::assistant::ask(s, false);
-}
-
-/// A document answer opens with its title as a heading: the title and the body under it.
-fn document(said: &str) -> Option<(&str, &str)> {
-    let rest = said.trim_start().strip_prefix("# ")?;
-    let (title, body) = rest.split_once('\n').unwrap_or((rest, ""));
-    Some((title.trim(), body.trim_start()))
-}
-
-/// Writes a document answer as DOCX into the workspace's Exports folder.
-fn export_docx(s: &mut App, said: &str) {
-    let (Some(root), Some((title, body))) = (s.store.root.clone(), document(said)) else {
-        return;
-    };
-    let folder = root.join("Exports");
-    let path = folder.join(format!("{}.docx", vestra_core::file_name(title)));
-    let written = vestra_core::docx_bytes(title, body).and_then(|bytes| {
-        std::fs::create_dir_all(&folder)
-            .and_then(|()| std::fs::write(&path, bytes))
-            .map_err(|error| error.to_string())
-    });
-    s.chat.said = Some(match written {
-        Ok(()) => format!("{} {}", t("Saved to"), path.display()),
-        Err(error) => error,
-    });
+    s.chat.prompt = draft;
+    s.chat.docs = docs;
 }
 
 /// Whether asking again makes sense: the newest answer of the model, with nothing of it done.
@@ -387,12 +366,19 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
                 .on_press(move |s: &mut App| regenerate(s, index)),
         );
     }
-    if document(&said.text).is_some() {
-        let text = said.text.clone();
+    if let Some((&turn, _)) = s.chat.documents.range(..index).find(|(_, name)| **name == said.text) {
+        line = line.child(btn(Some(&ui::NOTES), t("Preview"), Look::Outline, true, k)
+            .key(format!("chat-preview-{index}"))
+            .on_press(move |s: &mut App| s.chat.preview = Some(turn)));
+    } else if !said.text.trim().is_empty() {
+        let ready = s.chat.documents.contains_key(&index);
         line = line.child(
-            btn(Some(&ui::DOWNLOAD), "DOCX", Look::Ghost, true, k)
+            btn(Some(&ui::DOWNLOAD), if ready { t("Preview") } else { "DOCX" }, Look::Ghost, true, k)
                 .key(format!("chat-docx-{index}"))
-                .on_press(move |s: &mut App| export_docx(s, &text)),
+                .on_press(move |s: &mut App| {
+                    super::bot_documents::deliver(s, index);
+                    save_chats(s);
+                }),
         );
     }
     let open = s.bot_ui.details == Some(index);

@@ -778,6 +778,7 @@ pub fn subpage(s: &mut App, parent: i64) {
     });
     if let Some(note) = made {
         open_note(s, note.id);
+        s.blank_note = Some(note.id);
         s.nv.titling = true;
         s.note_title.focused = true;
     }

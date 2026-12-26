@@ -35,6 +35,7 @@ mod assistant_ctx;
 #[cfg(test)]
 mod assistant_ctx_tests;
 mod assistant_docs;
+mod bot_documents;
 #[cfg(test)]
 mod assistant_docs_tests;
 mod assistant_excel;

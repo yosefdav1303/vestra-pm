@@ -933,3 +933,60 @@ fn ordinary_question_after_routine_does_not_repeat_the_schedule() {
         "non-task reminder prompt should not become a local task report"
     );
 }
+
+#[test]
+fn additional_schedule_and_retimed_interval_are_independent() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let first = draft(&db, "Review tasks every Monday at 08:00", None);
+    let id = fleet.save_job(&mut db, &first).unwrap();
+    let other = draft(&db, "Also show overdue tasks every Friday at 17:00", Some(&fleet.jobs[0]));
+    assert_ne!(fleet.save_job(&mut db, &other).unwrap(), id);
+    assert_eq!(fleet.jobs.len(), 2);
+
+    let mut db = super::v2_tests::db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let mut job = draft(&db, "Review tasks every 1 hour", None);
+    job.id = fleet.save_job(&mut db, &job).unwrap();
+    let now = at(2, 7) + Duration::hours(100);
+    assert!(fleet.tick_at(&mut db, now).unwrap());
+    job.approve(now);
+    fleet.save_job(&mut db, &job).unwrap();
+    assert!(fleet.tick_at(&mut db, now + Duration::hours(1)).unwrap());
+}
+
+#[test]
+fn old_reports_load_on_demand_and_completed_checks_cannot_resume() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    task(&db, "Invoice", None, 1);
+    let once = draft(&db, "Tomorrow at 09:00 please check overdue tasks", None);
+    let id = fleet.save_job(&mut db, &once).unwrap();
+    assert!(fleet.tick_at(&mut db, at(3, 9)).unwrap());
+    assert!(fleet.enable_job(&mut db, id, true).is_err());
+    let original = fleet.runs[0].clone();
+    let interval = draft(&db, "Review tasks every 1 minute", None);
+    fleet.save_job(&mut db, &interval).unwrap();
+    for minute in 1..=55 {
+        fleet.tick_at(&mut db, at(3, 9) + Duration::minutes(minute)).unwrap();
+    }
+    let fleet = Fleet::load(&db).unwrap();
+    assert_eq!(fleet.runs.iter().filter(|run| !run.body.is_empty()).count(), 50);
+    let read = fleet.report(&db, original.id).unwrap();
+    assert_eq!(read.body, original.body);
+    assert_eq!(read.tasks, original.tasks);
+}
+
+#[test]
+fn leaving_priority_filter_is_not_a_removed_deadline() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let id = task(&db, "Invoice", None, 3);
+    db.execute("UPDATE tasks SET priority='urgent' WHERE id=?", [id]).unwrap();
+    let mut job = draft(&db, "Monitor all due dates", None);
+    job.apply_instructions("Only urgent tasks. In English.");
+    fleet.save_job(&mut db, &job).unwrap();
+    db.execute("UPDATE tasks SET priority='medium' WHERE id=?", [id]).unwrap();
+    fleet.tick_at(&mut db, at(2, 9)).unwrap();
+    assert!(fleet.runs.is_empty());
+}

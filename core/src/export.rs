@@ -364,8 +364,7 @@ pub fn restore_workspace_backup_file(root: &Path, source: &Path) -> Result<Strin
     if source.extension().and_then(|value| value.to_str()) != Some("db") {
         return Err("Choose a Vestra workspace database (.db)".to_string());
     }
-    let bytes = fs::read(&source).map_err(|error| error.to_string())?;
-    let restored = restore_workspace_backup_bytes(root, bytes)?;
+    let restored = restore_workspace_database(root, source)?;
     copy_portable_workspace_contents(&source, Path::new(&restored))?;
     Ok(restored)
 }

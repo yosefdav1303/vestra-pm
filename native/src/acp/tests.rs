@@ -352,3 +352,77 @@ fn every_tool_server_of_the_user_is_found_in_a_codex_config() {
     let config = "model = \"x\"\n[mcp_servers.mail]\ncommand = \"a\"\n[mcp_servers.mail.env]\nA = \"b\"\n  [ mcp_servers.\"my.notes\" ]\nmcp_servers.inline = { command = \"c\" }\n# [mcp_servers.off]\n[mcp_servers_other.no]\n";
     assert_eq!(client::tool_servers(config), ["mail", "my.notes", "inline"]);
 }
+
+/// A pooled connector backed by a process that waits for one line of input.
+fn pooled_idle_agent(root: &Path, prepared: Option<PreparedSession>) -> Arc<Mutex<PooledAskClient>> {
+    let agent = if cfg!(windows) {
+        Agent { program: "cmd.exe".into(), args: vec!["/d", "/c", "set /p answer="] }
+    } else {
+        Agent { program: "sh".into(), args: vec!["-c", "read answer"] }
+    };
+    let mut client = Client::start_persistent(&agent, root, "test").unwrap();
+    assert!(client.child.try_wait().unwrap().is_none());
+    Arc::new(Mutex::new(PooledAskClient {
+        last_used: Instant::now(),
+        client,
+        cwd: root.to_owned(),
+        broken: false,
+        prepared,
+    }))
+}
+
+#[test]
+fn idle_connector_releases_only_after_last_caller() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = pooled_idle_agent(root.path(), None);
+    let weak = Arc::downgrade(&entry);
+    let key = ask_client_key(root.path(), "test");
+    let only_this = |held: &str| held == key;
+    ASK_CLIENTS.lock().unwrap().insert(key.clone(), entry.clone());
+    expire_idle_where(Duration::ZERO, only_this);
+    assert!(ASK_CLIENTS.lock().unwrap().contains_key(&key));
+    drop(entry);
+    expire_idle_where(Duration::from_secs(60), only_this);
+    assert!(weak.upgrade().is_some());
+    expire_idle_where(Duration::ZERO, only_this);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn idle_connector_is_released_even_after_a_caller_panicked() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = pooled_idle_agent(root.path(), None);
+    let held = entry.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = held.lock().unwrap();
+        panic!("caller failed while holding the connector");
+    })
+    .join();
+    assert!(entry.is_poisoned());
+    let weak = Arc::downgrade(&entry);
+    let key = ask_client_key(root.path(), "test");
+    ASK_CLIENTS.lock().unwrap().insert(key.clone(), entry);
+    expire_idle_where(Duration::ZERO, |held| held == key);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn prewarm_replaces_an_agent_that_cannot_close_its_warm_session() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = pooled_idle_agent(
+        root.path(),
+        Some(PreparedSession {
+            id: "old".into(),
+            model: "a".into(),
+            reasoning: "off".into(),
+        }),
+    );
+    assert!(!entry.lock().unwrap().client.close_capable);
+    let weak = Arc::downgrade(&entry);
+    let key = ask_client_key(root.path(), "test");
+    ASK_CLIENTS.lock().unwrap().insert(key.clone(), entry);
+    // Only a fresh launch can report a missing agent in this empty folder.
+    assert_eq!(prewarm(root.path(), "test", "b", "off").unwrap_err(), errors::MISSING);
+    assert!(!ASK_CLIENTS.lock().unwrap().contains_key(&key));
+    assert!(weak.upgrade().is_none());
+}

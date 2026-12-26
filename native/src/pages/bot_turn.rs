@@ -178,6 +178,9 @@ impl Trip {
             let last = self.round + 1 >= ROUNDS;
             let ask = self.words();
             let reply = self.ask(&ask, last, steps)?;
+            if stopped.load(Ordering::Relaxed) {
+                return Err(t("Stopped").to_owned());
+            }
             self.round += 1;
             let (mut text, more) = self.sort(&reply);
             if more && !last {
@@ -198,7 +201,7 @@ impl Trip {
                 continue;
             }
             let expected = shut || tells(&self.asked) || claims(&text);
-            if self.orders.is_empty() && expected && !self.nudged && !last {
+            if !stopped.load(Ordering::Relaxed) && self.orders.is_empty() && expected && !self.nudged && !last {
                 self.nudged = true;
                 let ask = format!("{}\n\nYou answered:\n{text}\n\n{}", self.words(), if shut { ABLE } else { NUDGE });
                 // The answer itself is there, so a failure here costs nothing.
@@ -626,9 +629,9 @@ const NOUNS: &str = " task tasks tugas note notes catatan project projects proye
 /// Whether the first thing the message names is something Vestra keeps. "Bikin task: susun
 /// proposal" asks for a task, "bikin proposal buat proyek Toko" for a document.
 pub(super) fn for_vestra(asked: &str) -> bool {
-    const SHAPES: &str = " diagram diagramnya flow flowchart mindmap bagan erd canvas kanvas desain design mockup wireframe tampilan \
+    const SHAPES: &str = " diagram diagramnya flow flownya flow-nya flowchart flowchartnya alur alurnya mindmap bagan erd canvas kanvas desain design mockup wireframe tampilan \
         dokumen document proposal laporan report surat letter memo sop artikel article essay esai makalah paper notulen kontrak \
-        contract brief pdf docx excel xlsx spreadsheet ";
+        contract brief pdf docx docs word dokumennya excel xlsx spreadsheet ";
     let words = parts(asked);
     let first = words.iter().find(|word| among(NOUNS, word) || among(SHAPES, word) || among(ALONE, word));
     repeats(&words) || first.is_some_and(|word| !among(SHAPES, word)) && tells(asked)

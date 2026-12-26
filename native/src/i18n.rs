@@ -2024,6 +2024,7 @@ pub fn t(source: &str) -> &str {
         "Change file" => "Ganti file",
         "From Files" => "Dari Files",
         "Compression level" => "Tingkat kompresi",
+        "Documents" => "Dokumen",
         "Word document" => "Dokumen Word",
         "File order" => "Urutan file",
         "Image order" => "Urutan gambar",

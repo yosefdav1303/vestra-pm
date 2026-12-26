@@ -1,3 +1,4 @@
+use super::bot_documents;
 use super::parts::{Look, btn, face, square_chip, tool};
 use crate::bots::{Bot, Fleet};
 use crate::i18n::t;
@@ -318,6 +319,8 @@ pub fn escape(s: &mut App) -> bool {
         s.bot_ui.removing = None;
     } else if s.bot_ui.mode != Mode::Chat {
         show_chat(s);
+    } else if s.chat.preview.is_some() {
+        bot_documents::close(s);
     } else if s.bot_ui.search.is_some() {
         s.bot_ui.search = None;
     } else if s.bot_ui.tools {
@@ -679,6 +682,13 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
         )
         .child(spacer());
     if chat {
+        if let Some((&last, _)) = s.chat.documents.last_key_value() {
+            bar = bar.child(tool(&ui::NOTES, t("Documents"), s.chat.preview.is_some(), k)
+                .key("chat-documents")
+                .on_press(move |s: &mut App| {
+                    s.chat.preview = s.chat.preview.is_none().then_some(last);
+                }));
+        }
         bar = bar
             .child(
                 tool(&ui::HISTORY, t("Conversations"), s.bot_ui.history, k)
@@ -975,7 +985,6 @@ pub(super) fn welcome(s: &App, k: &Kit) -> El {
     }
     col()
         .w_full()
-        .max_w(720.)
         .px(20.)
         .pt(24.)
         .pb(22.)
@@ -996,7 +1005,7 @@ pub(super) fn welcome(s: &App, k: &Kit) -> El {
 }
 /// The newest reports this bot has ready, under the empty chat.
 pub(super) fn waiting(s: &App, k: &Kit) -> El {
-    let mut body = col().w_full().max_w(720.).px(20.).gap(2.).pb(20.);
+    let mut body = col().w_full().px(20.).gap(2.).pb(20.);
     for r in s
         .bot_ui
         .fleet
@@ -1056,7 +1065,7 @@ fn work(s: &App, k: &Kit) -> El {
         let mut actions = row()
             .gap(6.)
             .flex_wrap()
-            .child(
+            .children((!job.completed_once()).then(||
                 btn(
                     None,
                     t(if enabled { "Pause" } else { "Resume" }),
@@ -1067,8 +1076,8 @@ fn work(s: &App, k: &Kit) -> El {
                 .key(format!("job-toggle-{id}"))
                 .on_press(move |s: &mut App| {
                     change(s, |f, db| f.enable_job(db, id, !enabled));
-                }),
-            )
+                })
+            ))
             .child(
                 btn(None, t("Edit"), Look::Ghost, true, k)
                     .key(format!("job-edit-{id}"))
@@ -1129,6 +1138,7 @@ fn work(s: &App, k: &Kit) -> El {
             .child(label(
                 t(match (running, enabled) {
                     (true, _) => "Running now",
+                    _ if job.completed_once() => "Completed",
                     (_, true) => "Active",
                     _ => "Paused",
                 }),
@@ -1227,6 +1237,9 @@ fn activity(s: &App, k: &Kit) -> El {
         if !open {
             continue;
         }
+        let Some(ref r) = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, id)) else {
+            continue;
+        };
         let reminder = super::bot_remind::is_reminder(r);
         let said = super::assistant_side::listed(&r.body);
         if !reminder {
@@ -1335,7 +1348,23 @@ pub fn assistant(
                 _ => setup(s, k),
             }),
     };
-    page = page.child(content.child(inner));
+    let preview = s.bot_ui.mode == Mode::Chat && s.chat.preview.is_some();
+    let space = width - if docked { RAIL } else { 0. };
+    let split = preview && space >= 920.;
+    if split {
+        let panel = col().key("document-panel").w((space * 0.4).min(600.)).h_full()
+            .fill(k.c.layer_01).border_sides([0.,0.,0.,1.], k.c.border_muted)
+            .child(row().w_full().h(46.).px(16.).center_y()
+                .child(label(t("Documents"), k)).child(spacer())
+                .child(tool(&ui::CLOSE, t("Close"), false, k)
+                    .key("document-panel-close").on_press(bot_documents::close)));
+        content = content.child(row().w_full().grow(1.).min_h(0.)
+            .child(col().w(0.).grow(1.).h_full().min_w(0.).child(inner))
+            .child(bot_documents::panel(s, k, panel)));
+    } else {
+        content = content.child(inner);
+    }
+    page = page.child(content);
     row_menu(s, k, layer);
     deletion(s, k, layer);
     if profile {
@@ -1347,6 +1376,11 @@ pub fn assistant(
         page = page
             .child(scrim("chat-history-scrim", |s| s.bot_ui.history = false))
             .child(conversations(s, width, k));
+    }
+    if preview && !split && !s.bot_ui.history && !s.bot_ui.menu {
+        let panel = drawer("document-panel", t("Documents"), width.min(500.), bot_documents::close, k);
+        page = page.child(scrim("document-scrim", bot_documents::close))
+            .child(bot_documents::panel(s, k, panel));
     }
     if docked || !s.bot_ui.menu {
         return page;

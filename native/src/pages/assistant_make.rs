@@ -41,12 +41,19 @@ const MAKE: [&str; 17] = [
 ];
 const WRITE_ONLY: [&str; 5] = ["tulis", "tuliskan", "write", "draft", "prepare"];
 const DRAW_ONLY: [&str; 4] = ["gambar", "gambarkan", "draw", "design"];
-const DIAGRAMS: [&str; 17] = [
+/// Colloquial or converting verbs that only ask for a diagram, so "jadikan tampilan rapi"
+/// or "bikinin proposal" keep their old reading.
+const DRAW_FLOW: [&str; 5] = ["bikinin", "buatin", "gambarin", "jadikan", "jadiin"];
+/// A task order such as "bikin task review alur checkout" is not a drawing.
+const TASKS: [&str; 3] = ["task", "tugas", "todo"];
+const ALUR: [&str; 2] = ["alur", "alurnya"];
+const DIAGRAMS: [&str; 18] = [
     "diagram",
     "diagramnya",
     "flow",
     "flownya",
     "flowchart",
+    "flowchartnya",
     "flow chart",
     "design flow",
     "desain flow",
@@ -76,7 +83,7 @@ const DESIGNS: [&str; 14] = [
     "website",
     "dashboard",
 ];
-const DOCUMENTS: [&str; 30] = [
+const DOCUMENTS: [&str; 33] = [
     "dokumen",
     "document",
     "proposal",
@@ -99,6 +106,9 @@ const DOCUMENTS: [&str; 30] = [
     "brief",
     "pdf",
     "docx",
+    "docs",
+    "word",
+    "dokumennya",
     "excel",
     "xlsx",
     "spreadsheet",
@@ -143,7 +153,7 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
     if let Some(rest) = trimmed.strip_prefix('/') {
         let (name, task) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         match name.to_lowercase().as_str() {
-            "diagram" => return (Want::Diagram, task.trim()),
+            "diagram" | "flow" | "flowchart" => return (Want::Diagram, task.trim()),
             "document" | "dokumen" => return (Want::Document, task.trim()),
             // A slash the Assistant does not know — a typo or another skill — must not hide
             // a plainly worded request behind it, so the rest still reads as language.
@@ -154,19 +164,49 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
     let text = trimmed.to_lowercase();
     let verbs = || MAKE.iter().filter(|verb| !WRITE_ONLY.contains(verb));
     let draws: Vec<&str> = verbs().copied().collect();
-    if asks(&text, &draws, &DIAGRAMS) {
-        return (Want::Diagram, trimmed);
-    }
-    if asks(&text, &draws, &DESIGNS) {
-        return (Want::Design, trimmed);
-    }
+    let flows: Vec<&str> = draws.iter().chain(&DRAW_FLOW).copied().collect();
+    // Exclude story plots from process diagrams.
+    let plain = text.replace("alur cerita", "cerita");
+    let mut words = plain
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty());
+    let task_order = words.next().is_some_and(|v| flows.contains(&v))
+        && words.next().is_some_and(|noun| TASKS.contains(&noun));
+    let how_to = [
+        "gimana cara ",
+        "bagaimana cara ",
+        "cara bikin ",
+        "cara buat ",
+        "how to ",
+        "how do i ",
+    ]
+    .iter()
+    .any(|lead| plain.starts_with(lead));
     let writes: Vec<&str> = MAKE
         .iter()
         .chain(&WRITE_ONLY)
         .filter(|verb| !DRAW_ONLY.contains(verb))
         .copied()
         .collect();
-    if asks(&text, &writes, &DOCUMENTS) {
+    let document = asks(&text, &writes, &DOCUMENTS);
+    // A bare "alur" gives way to a named document: "buat laporan alur kas" is a report.
+    let drawn = asks(&plain, &flows, &DIAGRAMS) || (!document && asks(&plain, &flows, &ALUR));
+    if drawn && how_to {
+        return (Want::Chat, trimmed);
+    }
+    if !task_order && drawn {
+        return (Want::Diagram, trimmed);
+    }
+    if asks(&text, &draws, &DESIGNS) {
+        return (Want::Design, trimmed);
+    }
+    if document
+        || asks(
+            &text,
+            &["kirim", "kirimkan", "send", "export", "ekspor"],
+            &["dokumen", "document", "docx", "docs", "word"],
+        )
+    {
         return (Want::Document, trimmed);
     }
     (Want::Chat, trimmed)
@@ -248,11 +288,76 @@ pub fn columns(count: usize, links: &[(usize, usize)]) -> Vec<(f64, f64)> {
 }
 
 /// Reads the model's answer: one JSON object, possibly wrapped in prose or a code fence.
+/// Some providers answer with a chain of arrows instead of the requested JSON.
+fn arrow_flow(answer: &str) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let mut nodes = Vec::<serde_json::Value>::new();
+    let mut edges = Vec::new();
+    for line in answer
+        .lines()
+        .filter(|l| l.contains("->") || l.contains('→'))
+    {
+        let line = line
+            .trim()
+            .trim_start_matches("- ")
+            .trim_end_matches(';')
+            .replace("-->", "→")
+            .replace("->", "→");
+        let mut previous = None;
+        for step in line.split('→') {
+            let step = step.trim().trim_matches(['*', '`']);
+            let (link, step) = match step.strip_prefix('|') {
+                Some(rest) => rest.split_once('|')?,
+                None => ("", step),
+            };
+            let step = step.trim();
+            let (id, label, shape) = match step.find(['[', '{', '(']) {
+                Some(at) if at > 0 && !step[..at].contains(' ') => {
+                    let (id, name) = step.split_at(at);
+                    let shape = if name.starts_with('{') {
+                        "diamond"
+                    } else {
+                        "rect"
+                    };
+                    (
+                        id,
+                        name.trim_matches(['[', ']', '(', ')', '{', '}', '"']),
+                        shape,
+                    )
+                }
+                _ => (step, step, "rect"),
+            };
+            if label.is_empty() || label.chars().count() > 120 || edges.len() >= 2 * MOST {
+                return None;
+            }
+            if let Some(node) = nodes.iter_mut().find(|n| n["id"] == id) {
+                if id != label {
+                    node["label"] = json!(label);
+                    node["shape"] = json!(shape);
+                }
+            } else {
+                if nodes.len() == MOST {
+                    return None;
+                }
+                nodes.push(json!({"id":id,"label":label,"shape":shape}));
+            }
+            if let Some(from) = previous {
+                edges.push(json!({"from":from,"to":id,"label":link}));
+            }
+            previous = Some(id.to_owned());
+        }
+    }
+    (nodes.len() > 1).then(|| json!({"nodes":nodes,"edges":edges}))
+}
+
 /// Positions are the model's when it gave one for every node, and laid out in columns
 /// along the connectors otherwise.
 pub fn parse(answer: &str, fallback: &str) -> Option<Diagram> {
-    let (start, end) = (answer.find('{')?, answer.rfind('}')?);
-    let raw: serde_json::Value = serde_json::from_str(answer.get(start..=end)?).ok()?;
+    let raw = answer
+        .find('{')
+        .zip(answer.rfind('}'))
+        .and_then(|(start, end)| serde_json::from_str(answer.get(start..=end)?).ok())
+        .or_else(|| arrow_flow(answer))?;
     let mut nodes: Vec<Shape> = Vec::new();
     let mut placed = true;
     for node in raw.get("nodes")?.as_array()?.iter().take(MOST) {
@@ -293,11 +398,15 @@ pub fn parse(answer: &str, fallback: &str) -> Option<Diagram> {
     let mut edges = Vec::new();
     for edge in raw
         .get("edges")
+        .or_else(|| raw.get("links"))
         .and_then(|edges| edges.as_array())
         .into_iter()
         .flatten()
     {
-        let (Some(from), Some(to)) = (at(edge.get("from")), at(edge.get("to"))) else {
+        let (Some(from), Some(to)) = (
+            at(edge.get("from").or_else(|| edge.get("source"))),
+            at(edge.get("to").or_else(|| edge.get("target"))),
+        ) else {
             continue;
         };
         if from != to {

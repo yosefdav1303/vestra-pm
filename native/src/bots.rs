@@ -228,10 +228,32 @@ impl Fleet {
             .collect::<rusqlite::Result<_>>().map_err(err)
     }
 
+    pub fn report(&self, db: &Connection, id: i64) -> Option<Run> {
+        let mut run = self.runs.iter().find(|r| r.id == id)?.clone();
+        if run.body.is_empty() {
+            let (body, sources, extra) = db.query_row(
+                "SELECT body,sources,extra FROM bot_runs WHERE id=? AND bot=?",
+                params![id, run.bot],
+                |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)),
+            ).ok()?;
+            run.body = body;
+            run.tasks = serde_json::from_str(&sources).unwrap_or_default();
+            run.extra = news::extra(extra);
+        }
+        Some(run)
+    }
+
     fn refresh(&mut self, db: &Connection) -> Result<(), String> {
         let bots = Self::bots(db)?;
         let jobs = Job::read(db)?;
-        let runs=db.prepare("SELECT id,bot,title,body,at,status,job,note,follow_up,sources,project,mark,extra FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0) ORDER BY id DESC").map_err(err)?
+        let runs=db.prepare("WITH recent AS (
+            SELECT id FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0)
+            ORDER BY id DESC LIMIT 50
+        )
+        SELECT id,bot,title,CASE WHEN id IN recent THEN body ELSE '' END,
+               at,status,job,note,follow_up,CASE WHEN id IN recent THEN sources ELSE '[]' END,
+               project,mark,CASE WHEN id IN recent THEN extra ELSE '' END
+        FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0) ORDER BY id DESC").map_err(err)?
         .query_map([],|r| {
             let sources:String=r.get(9)?;
             Ok(Run {
@@ -445,6 +467,9 @@ impl Fleet {
             .ok_or_else(|| t("Job not found").to_owned())?;
         if job.enabled != enabled {
             if enabled {
+                if job.completed_once() {
+                    return Err(t("Completed").to_owned());
+                }
                 job.validate(&tx)?;
                 if job.ask().is_some() {
                     job.approve(Local::now());

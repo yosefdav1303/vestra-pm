@@ -13,6 +13,17 @@ use crate::ui::{self, Finish, day_of, is_open};
 use crate::{App, Page};
 
 const ROW: f32 = 38.0;
+const TITLE_WIDTH: f32 = 280.0;
+const ID_WIDTH: f32 = 84.0;
+
+fn table_width(view: &TaskView) -> f32 {
+    let properties: f32 = task_views::COLUMNS.into_iter()
+        .zip(std::iter::once(ID_WIDTH).chain(WIDTHS))
+        .filter(|((id, _), _)| !view.hidden.contains(id))
+        .map(|(_, width)| width)
+        .sum();
+    34.0 + TITLE_WIDTH + properties + 40.0
+}
 
 const WIDTHS: [f32; 7] = [136., 92., 118., 104., 68., 84., 92.];
 
@@ -129,9 +140,9 @@ fn head(s: &App, k: &Kit) -> El {
     ];
     let mut line = ui::table_head(k).child(cell(34.0, k));
     if !s.tasks.hidden.contains("id") {
-        line = line.child(cell(84.0, k).child(name(&ui::HASH, "ID")));
+        line = line.child(cell(ID_WIDTH, k).child(name(&ui::HASH, "ID")));
     }
-    line = line.child(cell(0.0, k).grow(1.0).child(name(&ui::TYPE, "Task")));
+    line = line.child(cell(TITLE_WIDTH, k).grow(1.0).min_w(TITLE_WIDTH).child(name(&ui::TYPE, "Task")));
     for (((glyph, label), width), (id, _)) in columns
         .into_iter()
         .zip(WIDTHS)
@@ -262,6 +273,7 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let length = task.title.len();
     let mut title = text(task.title.clone())
+        .key(format!("task-title-{id}"))
         .font(face(13.0, 500.0))
         .color(if done { c.text_muted } else { c.text_base })
         .truncate()
@@ -357,9 +369,9 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
         .child(cell(34.0, k).child(tick));
     if !s.tasks.hidden.contains("id") {
-        line = line.child(cell(84.0, k).child(plain(code, c.text_faint)));
+        line = line.child(cell(ID_WIDTH, k).child(plain(code, c.text_faint)));
     }
-    line = line.child(cell(0.0, k).grow(1.0).min_w(0.0).child(title));
+    line = line.child(cell(TITLE_WIDTH, k).grow(1.0).min_w(TITLE_WIDTH).child(title));
     let cells = [
         state,
         priority,
@@ -894,7 +906,7 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     row()
                         .w_full()
                         .scroll_x()
-                        .child(table(s, k, layer).grow(1.0).min_w(840.0)),
+                        .child(table(s, k, layer).grow(1.0).min_w(table_width(&s.tasks))),
                 ),
         );
     let mut page = col()

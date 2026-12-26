@@ -724,14 +724,7 @@ pub(crate) fn validate_workspace_db_path(root: &Path, path: &str) -> Result<Path
     Ok(target)
 }
 
-pub(crate) fn restore_workspace_backup_bytes(
-    root: &Path,
-    bytes: Vec<u8>,
-) -> Result<String, String> {
-    const MAX_BACKUP_BYTES: usize = 100 * 1024 * 1024;
-    if bytes.len() > MAX_BACKUP_BYTES {
-        return Err("Backup files larger than 100 MB are not supported".to_string());
-    }
+pub(crate) fn restore_workspace_database(root: &Path, source: &Path) -> Result<String, String> {
     ensure_layout(root)?;
     let stamp = now_unix();
     let base_name = format!("Restored-{stamp}");
@@ -743,7 +736,10 @@ pub(crate) fn restore_workspace_backup_bytes(
     }
     ensure_layout(&restore_root)?;
     let database = database_path(&restore_root);
-    fs::write(&database, bytes).map_err(|error| error.to_string())?;
+    if let Err(error) = fs::copy(source, &database) {
+        let _ = fs::remove_dir_all(&restore_root);
+        return Err(error.to_string());
+    }
     let connection = match Connection::open(&database) {
         Ok(connection) => connection,
         Err(error) => {
@@ -777,8 +773,7 @@ pub(crate) fn restore_workspace_backup_bytes(
 
 pub fn restore_workspace_snapshot(root: &Path, path: String) -> Result<String, String> {
     let target = validate_workspace_db_path(root, &path)?;
-    let bytes = fs::read(&target).map_err(|error| error.to_string())?;
-    let restored = restore_workspace_backup_bytes(root, bytes)?;
+    let restored = restore_workspace_database(root, &target)?;
     let companion = snapshot_companion_path(&target);
     if companion.is_dir() {
         copy_directory_contents(&companion, Path::new(&restored))?;

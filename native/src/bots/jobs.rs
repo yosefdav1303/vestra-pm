@@ -204,6 +204,10 @@ impl Job {
         true
     }
 
+    pub fn completed_once(&self) -> bool {
+        matches!(self.trigger, Trigger::Once(..)) && self.period.is_some()
+    }
+
     pub fn immediate(&self) -> bool {
         matches!(self.trigger, Trigger::Now)
     }
@@ -540,9 +544,10 @@ impl Job {
                 params![config, identity, self.enabled, self.id],
             )
             .map_err(err)?;
-            if previous.trigger != self.trigger
-                && (matches!(self.trigger, Trigger::Interval(_))
-                    || matches!(previous.trigger, Trigger::Interval(_)))
+            if (previous.trigger != self.trigger
+                && (matches!(self.trigger, Trigger::Interval(_) | Trigger::Once(..))
+                    || matches!(previous.trigger, Trigger::Interval(_) | Trigger::Once(..))))
+                || (matches!(self.trigger, Trigger::Interval(_)) && self.start != previous.start)
             {
                 db.execute("UPDATE bot_jobs SET period=NULL WHERE id=?", [self.id])
                     .map_err(err)?;

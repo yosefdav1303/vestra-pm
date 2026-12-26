@@ -926,6 +926,8 @@ pub fn parse_at(
         "deadline",
         "tenggat",
     ]);
+    let additional = has(&["also", "another", "additional", "tambahkan juga", "tambah lagi", "buat lagi", "juga setiap", "jadwal baru"]);
+    let previous = previous.filter(|_| !additional);
     let adjusting = previous.is_some()
         && (recurring
             || first

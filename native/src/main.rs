@@ -126,6 +126,7 @@ pub struct App {
     pub note_body: TextEdit,
     /// When the open note was last edited without being saved.
     pub note_dirty: Option<Instant>,
+    pub blank_note: Option<i64>,
     pub note_reading: bool,
     pub trash_tab: bool,
     /// The row whose permanent delete waits for a second press.
@@ -275,6 +276,7 @@ fn app_on(store: Store, notch: bool) -> App {
         note_title: TextEdit::new(latest.as_ref().map_or(String::new(), |note| note.1.clone())),
         note_body: TextEdit::new(latest.map_or(String::new(), |note| note.2)),
         note_dirty: None,
+        blank_note: None,
         note_reading: wanted.iter().any(|arg| arg == "read"),
         trash_tab: wanted.iter().any(|arg| arg == "trash"),
         confirm: None,
