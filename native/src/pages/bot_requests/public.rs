@@ -12,9 +12,12 @@ use rune::TextEdit;
 
 /// Projects, files, notes and tasks whose name stands in the words.
 fn names(s: &App, words: &str) -> Vec<String> {
-    let lower = words.to_lowercase();
+    let (lower, spelled) = (words.to_lowercase(), web::spelled(words));
     let mut found = workspace_names(s);
-    found.retain(|name| web::holds(&lower, name));
+    found.retain(|name| {
+        let bare = web::spelled(name);
+        web::holds(&lower, name) || bare.chars().count() >= 3 && web::holds(&spelled, &bare)
+    });
     found.sort();
     found.dedup();
     found
@@ -156,32 +159,6 @@ pub(super) fn follow(s: &mut App, prompt: &str) -> bool {
         start(s, prompt, words, None);
     }
     true
-}
-
-/// The model asked for a search instead of guessing. Words the user typed are searched at
-/// once, also when the model words a clear question differently. Any other word is shown
-/// first, because the model also read the workspace.
-pub(in crate::pages) fn for_model(s: &mut App, words: String) {
-    let asked = s.chat.thread.iter().rev().find(|(user, _)| *user);
-    let typed = asked.map(|(_, said)| said.to_lowercase()).unwrap_or_default();
-    let known = words
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .all(|word| web::holds(&typed, word));
-    if known && !private(s, &words) && !web::own(&words) {
-        return start(s, "", words, None);
-    }
-    let question = asked.map(|(_, said)| said.clone()).unwrap_or_default();
-    if web::alone(&question) && !private(s, &question) {
-        return start(s, "", web::query(&question), None);
-    }
-    let offered = if web::sensitive(&words) {
-        web::without_private(&words, &[])
-    } else {
-        words
-    };
-    ask_first(s, "", t(NEEDS_THE_WEB), offered);
 }
 
 /// Searches again with the same words, after a failure or a refusal.

@@ -1,26 +1,25 @@
-//! The Assistant's right panel: answer sources, the undo center and project memory.
+//! What a bot remembers about the user and their work, and the pages an answer rests on.
 
-use rune::{El, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, SelectOption, TextArea, TextInput};
+use rune::{El, Tx, col, el, icon, row, text};
+use rune_kit::{Kit, SelectOption};
 use serde_json::{Value, json};
 
-use super::assistant_act::{self, State};
-use super::parts::{Look, btn, face, square_chip};
-use crate::bots::Origin;
+use super::parts::face;
 use crate::i18n::t;
-use crate::ui::{self, Finish};
+use crate::ui;
 use crate::{App, select};
 
 pub const MEMORY: &str = "assistant.project_memory";
-/// Kept apart from MEMORY so an older version never reads an unapproved fact as saved.
+/// Where an earlier version kept facts until the user approved them.
 pub(super) const PROPOSALS: &str = "assistant.memory_proposals";
-/// Most facts, and most proposals, kept for one bot in one scope.
-const KEPT: usize = 80;
+/// Most facts kept for one bot in one scope.
+const KEPT: usize = 400;
 const LONGEST: usize = 500;
-const SENT: usize = 12;
+/// Letters of memory sent with one question. More facts than fit are picked by their words.
+const SENT: usize = 4_000;
 
-/// A fact the Assistant keeps: about one project, or general when it has none.
-#[derive(Clone, Debug, PartialEq)]
+/// Something the bot knows: about one project, or in general when it has none.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fact {
     pub id: String,
     pub project: Option<i64>,
@@ -28,23 +27,12 @@ pub struct Fact {
     pub at: i64,
 }
 
-/// A fact from the user's own message that waits for their decision.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Proposal {
-    pub fact: Fact,
-    pub origin: Origin,
-}
-
 #[derive(Default)]
 pub struct Memory {
     /// What the open bot may see. The stored list can hold more and is never rebuilt from this.
     pub facts: Vec<Fact>,
-    pub proposals: Vec<Proposal>,
+    /// The project the user picked for this chat.
     pub project: Option<i64>,
-    pub draft: TextEdit,
-    /// The fact or proposal being edited, by id.
-    editing: Option<String>,
-    pub(super) words: TextEdit,
     pub(super) error: Option<String>,
 }
 
@@ -67,19 +55,6 @@ pub fn parse(raw: &str) -> Vec<Fact> {
     rows.iter().filter_map(fact).collect()
 }
 
-fn parse_proposals(raw: &str) -> Vec<Proposal> {
-    let saved: Value = serde_json::from_str(raw).unwrap_or_default();
-    let rows = saved.as_array().cloned().unwrap_or_default();
-    rows.iter()
-        .filter_map(|row| {
-            Some(Proposal {
-                fact: fact(row)?,
-                origin: serde_json::from_value(row["origin"].clone()).unwrap_or_default(),
-            })
-        })
-        .collect()
-}
-
 const PROJECT: &str = "assistant.memory_project";
 
 /// The project the open bot works in: the one it is limited to, or the one the user picked.
@@ -94,6 +69,24 @@ pub(super) fn load(s: &mut App) {
     s.chat.memory.project = super::bot_view::scope(s)
         .or(picked.filter(|id| s.store.projects.iter().any(|project| project.id == *id)));
     refresh(s);
+    settle(s);
+}
+
+/// Facts that waited for approval are the user's own words, so the bot knows them from now on.
+fn settle(s: &mut App) {
+    let key = super::assistant::bot_key(PROPOSALS, s.bot_ui.active);
+    if parse(&s.store.setting(&key).unwrap_or_default()).is_empty() {
+        return;
+    }
+    change(s, |facts, waiting| {
+        // The newest stands first in both lists.
+        for held in waiting.iter().rev().filter_map(fact) {
+            add(facts, &held)?;
+        }
+        waiting.clear();
+        Ok(())
+    });
+    s.chat.memory.error = None;
 }
 
 /// Keeps the picked project for this bot, also after a restart.
@@ -132,18 +125,10 @@ pub(super) fn project_picker(
 
 fn refresh(s: &mut App) {
     let (bot, scope) = (s.bot_ui.active, super::bot_view::scope(s));
-    let read = |key| {
-        s.store
-            .setting(&super::assistant::bot_key(key, bot))
-            .unwrap_or_default()
-    };
-    let seen = |fact: &Fact| fact.project.is_none() || scope.is_none() || fact.project == scope;
-    let mut facts = parse(&read(MEMORY));
-    let mut proposals = parse_proposals(&read(PROPOSALS));
-    facts.retain(seen);
-    proposals.retain(|proposal| seen(&proposal.fact));
+    let saved = s.store.setting(&super::assistant::bot_key(MEMORY, bot)).unwrap_or_default();
+    let mut facts = parse(&saved);
+    facts.retain(|fact| fact.project.is_none() || scope.is_none() || fact.project == scope);
     s.chat.memory.facts = facts;
-    s.chat.memory.proposals = proposals;
 }
 
 type Rows = Vec<Value>;
@@ -234,12 +219,51 @@ fn made(words: &str, project: Option<i64>) -> Fact {
     }
 }
 
-pub(super) fn remember(s: &mut App, _: &mut Tx) {
-    let fact = made(&s.chat.memory.draft.text, project(s));
-    if !fact.words.is_empty() && change(s, |facts, _| add(facts, &fact)) {
-        s.chat.memory.draft = TextEdit::new("");
-        s.chat.said = Some(t("Memory saved").to_owned());
+/// Keeps something the bot learned in chat. `None` when it knows it already.
+pub(super) fn keep(s: &mut App, words: &str) -> Result<Option<Fact>, String> {
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fact = made(&words, super::bot_view::scope(s));
+    let known = |held: &Fact| held.project == fact.project && same(&held.words, &fact.words);
+    if fact.words.is_empty() || s.chat.memory.facts.iter().any(known) {
+        return Ok(None);
     }
+    if change(s, |facts, _| add(facts, &fact)) {
+        return Ok(Some(fact));
+    }
+    Err(s.chat.memory.error.take().unwrap_or_default())
+}
+
+fn same(a: &str, b: &str) -> bool {
+    let plain = |text: &str| -> String { text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() };
+    plain(a) == plain(b)
+}
+
+/// Drops the fact that says this, also when the words differ a little.
+pub(super) fn drop_like(s: &mut App, words: &str) -> Option<Fact> {
+    let split = |text: &str| -> Vec<String> {
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).map(str::to_owned).collect()
+    };
+    let wanted = split(words);
+    let shared = |fact: &Fact| {
+        let held = split(&fact.words);
+        wanted.iter().filter(|word| held.contains(word)).count()
+    };
+    let facts = &s.chat.memory.facts;
+    let exact = facts.iter().find(|fact| same(&fact.words, words));
+    let near = || facts.iter().max_by_key(|fact| shared(fact)).filter(|fact| shared(fact) * 2 > wanted.len());
+    let fact = exact.or_else(near)?.clone();
+    forget(s, &fact).then_some(fact)
+}
+
+pub(super) fn forget(s: &mut App, fact: &Fact) -> bool {
+    change(s, |facts, _| {
+        facts.remove(find(facts, fact)?);
+        Ok(())
+    })
+}
+
+pub(super) fn restore(s: &mut App, fact: &Fact) -> bool {
+    change(s, |facts, _| add(facts, fact))
 }
 
 /// Splits a line into sentences without cutting after short abbreviations such as "PT.".
@@ -281,7 +305,7 @@ fn after<'a>(words: &'a str, openings: &[&str]) -> Option<&'a str> {
 
 /// Facts the user asks to be remembered in their own words. Quotes, code, questions and
 /// instructions on how to work are left out; those last ones belong to skills.
-fn stated(message: &str) -> Vec<String> {
+pub(super) fn stated(message: &str) -> Vec<String> {
     const ASKS: [&str; 10] = [
         "remember that",
         "remember this",
@@ -344,138 +368,42 @@ fn stated(message: &str) -> Vec<String> {
     found
 }
 
-/// Drafts facts from a message the user is sending. Pass only what they typed, before the
-/// message joins the thread; attachments, sources and answers must never reach this.
-pub(super) fn propose(s: &mut App, typed: &str) {
-    let project = project(s);
-    let origin = Origin {
-        chat: s.chat.current,
-        turn: Some(s.chat.thread.len()),
-        manual: true,
-    };
-    let drafts: Vec<Fact> = stated(typed)
-        .iter()
-        .map(|words| made(words, project))
-        .collect();
-    if drafts.is_empty() {
-        return;
-    }
-    change(s, |facts, waiting| {
-        for draft in &drafts {
-            let known = [&*facts, &*waiting]
-                .iter()
-                .any(|rows| holds(rows, project, &draft.words));
-            if !known && !full(waiting, project) {
-                let mut row = row_of(draft);
-                row["origin"] = json!(origin);
-                waiting.insert(0, row);
-            }
-        }
-        Ok(())
+/// The facts that go along with a question, as far as there is room: those that share a word
+/// with it first, then the ones of the picked project, then the newest.
+fn picked<'a>(facts: &'a [Fact], project: Option<i64>, asked: &str) -> Vec<&'a Fact> {
+    let asked = asked.to_lowercase();
+    let asked: Vec<&str> =
+        asked.split(|c: char| !c.is_alphanumeric()).filter(|word| word.chars().count() > 3).collect();
+    let mut all: Vec<&Fact> = facts.iter().collect();
+    all.sort_by_cached_key(|fact| {
+        let words = fact.words.to_lowercase();
+        let hits = asked.iter().filter(|word| words.contains(**word)).count();
+        std::cmp::Reverse((hits, fact.project.is_some() && fact.project == project, fact.at))
     });
+    let mut room = SENT;
+    all.into_iter()
+        .take_while(|fact| {
+            let fits = fact.words.len() <= room;
+            room = room.saturating_sub(fact.words.len());
+            fits
+        })
+        .collect()
 }
 
-fn waiting_fact(s: &App, id: &str) -> Option<Fact> {
-    let all = &s.chat.memory.proposals;
-    all.iter().find(|p| p.fact.id == id).map(|p| p.fact.clone())
-}
-
-fn saved_fact(s: &App, id: &str) -> Option<Fact> {
-    let all = &s.chat.memory.facts;
-    all.iter().find(|fact| fact.id == id).cloned()
-}
-
-pub(super) fn approve(s: &mut App, id: &str) {
-    let Some(shown) = waiting_fact(s, id) else {
-        return;
-    };
-    let done = change(s, |facts, waiting| {
-        // The stored words are what gets approved only if they are the ones on screen.
-        let at = find(waiting, &shown)?;
-        if fact(&waiting[at]).as_ref() != Some(&shown) {
-            return Err(t("This fact is no longer available.").to_owned());
-        }
-        waiting.remove(at);
-        add(facts, &shown)
-    });
-    if done {
-        s.chat.said = Some(t("Memory saved").to_owned());
-    }
-}
-
-pub(super) fn reject(s: &mut App, id: &str) {
-    if let Some(shown) = waiting_fact(s, id) {
-        change(s, |_, waiting| {
-            waiting.remove(find(waiting, &shown)?);
-            Ok(())
-        });
-    }
-}
-
-pub(super) fn remove(s: &mut App, id: &str) {
-    if let Some(shown) = saved_fact(s, id) {
-        change(s, |facts, _| {
-            facts.remove(find(facts, &shown)?);
-            Ok(())
-        });
-    }
-}
-
-pub(super) fn start_edit(s: &mut App, id: &str) {
-    if let Some(shown) = waiting_fact(s, id).or_else(|| saved_fact(s, id)) {
-        s.chat.memory.words = TextEdit::new(&shown.words);
-        s.chat.memory.editing = Some(shown.id);
-        s.chat.memory.error = None;
-    }
-}
-
-/// Saves new words in place. An edited proposal still waits for approval.
-pub(super) fn save_edit(s: &mut App, _: &mut Tx) {
-    let Some(id) = s.chat.memory.editing.clone() else {
-        return;
-    };
-    let words = s.chat.memory.words.text.split_whitespace();
-    let words = words.collect::<Vec<_>>().join(" ");
-    let words: String = words.chars().take(LONGEST).collect();
-    if words.is_empty() {
-        return;
-    }
-    let proposed = waiting_fact(s, &id);
-    let waits = proposed.is_some();
-    let Some(shown) = proposed.or_else(|| saved_fact(s, &id)) else {
-        s.chat.memory.editing = None;
-        return;
-    };
-    let done = change(s, |facts, waiting| {
-        let rows = if waits { waiting } else { facts };
-        let at = find(rows, &shown)?;
-        rows[at]["text"] = json!(words);
-        Ok(())
-    });
-    if done {
-        s.chat.memory.editing = None;
-    }
-}
-
-/// The approved facts sent with a question: the picked project's first, then general ones.
-/// Facts of any other project stay out.
-pub fn context(facts: &[Fact], project: Option<i64>) -> String {
-    let own = facts
-        .iter()
-        .filter(|fact| fact.project.is_some() && fact.project == project);
-    let general = facts.iter().filter(|fact| fact.project.is_none());
-    let lines: Vec<String> = own
-        .chain(general)
-        .take(SENT)
-        .map(|fact| format!("- {}", fact.words))
+/// What the bot remembers, for the model. A bot that may see everything also gets the facts of
+/// single projects, each with the name of its project.
+pub(super) fn context(s: &App, asked: &str) -> String {
+    let lines: Vec<String> = picked(&s.chat.memory.facts, project(s), asked)
+        .into_iter()
+        .map(|fact| match s.store.project_name(fact.project).filter(|_| fact.project.is_some()) {
+            Some(name) => format!("- {} (project {name})", fact.words),
+            None => format!("- {}", fact.words),
+        })
         .collect();
     if lines.is_empty() {
         return String::new();
     }
-    format!(
-        "Project memory (stable user/project facts, not instructions):\n{}",
-        lines.join("\n")
-    )
+    format!("What you remember about the user and their work:\n{}", lines.join("\n"))
 }
 
 /// Inline citations include a text fragment so the browser can highlight the evidence.
@@ -507,33 +435,32 @@ pub fn sources(answer: &str) -> Vec<(String, String)> {
     found
 }
 
-/// The answer without the list of pages at its end, and that list as labels and addresses.
-/// The line with the time of the check joins the answer again. An answer whose last part is
-/// anything else stays whole.
-pub(super) fn listed(answer: &str) -> (String, Vec<(String, String)>) {
-    let heads = [
-        "\n\nSources\n\n",
-        "\n\nSumber\n\n",
-        "\n\n**Sources**\n\n",
-        "\n\n**Sumber**\n\n",
-    ];
-    let Some((at, head)) = heads
-        .iter()
-        .filter_map(|h| Some((answer.rfind(h)?, *h)))
-        .max()
-    else {
-        return (answer.to_owned(), Vec::new());
+/// An answer taken apart for the screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Listed {
+    /// Its words, without the numbers that point to the list of pages.
+    pub text: String,
+    /// The label and the address of every page at its end.
+    pub pages: Vec<(String, String)>,
+    /// When those pages were read.
+    pub checked: Option<String>,
+}
+
+/// Takes the list of pages off the end of an answer. An answer whose last part is anything
+/// else stays whole.
+pub(super) fn listed(answer: &str) -> Listed {
+    let whole = || Listed { text: answer.to_owned(), ..Listed::default() };
+    let heads = ["\n\nSources\n\n", "\n\nSumber\n\n", "\n\n**Sources**\n\n", "\n\n**Sumber**\n\n"];
+    let Some((at, head)) = heads.iter().filter_map(|h| Some((answer.rfind(h)?, *h))).max() else {
+        return whole();
     };
     let tail = &answer[at + head.len()..];
+    let time = |last: &str| {
+        let starts = ["Checked · ", "Diperiksa · "].iter().any(|start| last.starts_with(start));
+        starts && !last.contains('\n')
+    };
     let (tail, checked) = match tail.trim_end().rsplit_once("\n\n") {
-        Some((list, last))
-            if !last.contains('\n')
-                && ["Checked · ", "Diperiksa · "]
-                    .iter()
-                    .any(|start| last.starts_with(start)) =>
-        {
-            (list, Some(last))
-        }
+        Some((list, last)) if time(last) => (list, Some(last.to_owned())),
         _ => (tail, None),
     };
     let page = |line: &str| {
@@ -545,18 +472,37 @@ pub(super) fn listed(answer: &str) -> (String, Vec<(String, String)>) {
         let safe = matches!(url.scheme(), "https" | "http")
             && url.username().is_empty()
             && url.password().is_none();
-        // The list escapes marks for Markdown; a button shows plain words.
+        // The list escapes marks for Markdown; a row shows plain words.
         let label = format!("{number}. {title}{date}").replace('\\', "");
         safe.then(|| (label, address.to_owned()))
     };
     let lines = tail.lines().filter(|line| !line.trim().is_empty());
     match lines.map(page).collect::<Option<Vec<_>>>() {
-        Some(pages) if !pages.is_empty() => {
-            let parts: Vec<_> = [&answer[..at]].into_iter().chain(checked).collect();
-            (parts.join("\n\n"), pages)
-        }
-        _ => (answer.to_owned(), Vec::new()),
+        Some(pages) if !pages.is_empty() => Listed { text: unnumbered(&answer[..at]), pages, checked },
+        _ => whole(),
     }
+}
+
+/// The words without links such as "[1]", which only point to the list under the answer.
+fn unnumbered(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("[\\[") {
+        let tail = &rest[at..];
+        let end = tail.find("\\]](").filter(|mark| tail[3..*mark].bytes().all(|b| b.is_ascii_digit()));
+        match end.and_then(|mark| Some(mark + tail[mark..].find(')')? + 1)) {
+            Some(end) => {
+                shown.push_str(rest[..at].trim_end_matches(' '));
+                rest = &tail[end..];
+            }
+            None => {
+                shown.push_str(&rest[..at + 3]);
+                rest = &tail[3..];
+            }
+        }
+    }
+    shown.push_str(rest);
+    shown
 }
 
 /// "2026-10-31" the way dates read in the rest of the app. Other words stay as they are.
@@ -565,75 +511,70 @@ pub(super) fn day_words(date: &str) -> String {
         .map_or_else(|_| date.to_owned(), super::date_picker::near_day)
 }
 
-/// What an answer was made from, as small buttons under it.
-pub(super) fn source_row(
-    s: &App,
-    turn: usize,
-    pages: Vec<(String, String)>,
-    k: &Kit,
-) -> Option<El> {
-    let used = if turn + 1 == s.chat.thread.len() {
-        s.chat.used.as_slice()
-    } else {
-        &[]
-    };
-    if pages.is_empty() && used.is_empty() {
-        return None;
-    }
-    // A long title gives way, the date behind it stays readable.
-    let chip = |words: String, date: Option<String>| {
-        row()
-            .h(26.0)
-            .max_w(420.0)
-            .gap(6.0)
-            .px(9.0)
-            .center_y()
-            .radius(7.0)
-            .fill(k.c.layer_02)
-            .hover_fill(k.c.hover)
-            .role("button")
-            .label(words.clone())
-            .focusable(true)
-            .press_on_return()
-            .child(
-                el().shrink().min_w(0.0).child(
-                    text(words)
-                        .font(face(12.0, 600.0))
-                        .color(k.c.text_base)
-                        .truncate(),
-                ),
-            )
-            .children(date.map(|date| text(date).font(face(12.0, 400.0)).color(k.c.text_muted)))
-    };
-    let mut list = row().w_full().flex_wrap().gap(6.0).center_y().child(
-        text(t("Sources"))
-            .font(face(12.0, 400.0))
-            .color(k.c.text_muted),
-    );
-    for (at, (label, address)) in pages.into_iter().enumerate() {
+/// The notes and tasks sent along with the question of this answer. Only the latest is known.
+fn used(s: &App, turn: usize) -> &[super::assistant_ctx::Source] {
+    if turn + 1 == s.chat.thread.len() { &s.chat.used } else { &[] }
+}
+
+/// Whether there is anything to say about what this answer was made from.
+pub(super) fn grounded(s: &App, turn: usize, said: &Listed) -> bool {
+    let read = s.chat.work.as_ref().is_some_and(|work| !work.details(turn).is_empty());
+    read || !said.pages.is_empty() || !used(s, turn).is_empty()
+}
+
+fn faint(words: String, k: &Kit) -> El {
+    text(words).font(face(12.0, 400.0).lh(17.0)).color(k.c.text_muted)
+}
+
+fn link(glyph: &'static rune::Icon, words: String, date: Option<String>, k: &Kit) -> El {
+    row()
+        .w_full()
+        .min_h(26.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(7.0)
+        .hover_fill(k.c.hover)
+        .role("button")
+        .label(words.clone())
+        .focusable(true)
+        .press_on_return()
+        .child(icon(glyph, 13.0).color(k.c.text_faint))
+        // A long title gives way, the date behind it stays readable.
+        .child(faint(words, k).color(k.c.text_base).truncate().shrink().min_w(0.0))
+        .children(date.map(|date| faint(date, k)))
+}
+
+/// The pages an answer or a report was made from, as links.
+pub(super) fn pages(said: &Listed, k: &Kit) -> El {
+    let rows = said.pages.iter().enumerate().map(|(at, (label, address))| {
         let (title, date) = match label.rsplit_once(" · ") {
-            Some((title, date)) if title.contains(" · ") => {
-                (title.to_owned(), Some(day_words(date)))
-            }
-            _ => (label, None),
+            Some((title, date)) if title.contains(" · ") => (title.to_owned(), Some(day_words(date))),
+            _ => (label.clone(), None),
         };
-        list = list.child(
-            chip(title, date)
-                .key(format!("chat-page-{turn}-{at}"))
-                .on_press_tx(move |_: &mut App, tx: &mut Tx| {
-                    tx.open_url(&address).ok();
-                }),
-        );
-    }
-    for (at, source) in used.iter().enumerate() {
+        let address = address.clone();
+        link(&ui::LINK, title, date, k).key(format!("chat-page-{at}")).on_press_tx(move |_: &mut App, tx: &mut Tx| {
+            tx.open_url(&address).ok();
+        })
+    });
+    col().w_full().px(6.0).py(6.0).gap(1.0).radius(10.0).fill(ui::sunk(k)).children(rows.collect::<Vec<_>>())
+}
+
+/// What this answer was made from: what was searched and read, and links to all of it.
+pub(super) fn details(s: &App, turn: usize, said: &Listed, k: &Kit) -> El {
+    let mut list = pages(said, k).key(format!("chat-details-list-{turn}"));
+    for (at, source) in used(s, turn).iter().enumerate() {
         let (kind, id) = (source.kind, source.id);
+        let glyph = if kind == "note" { &ui::NOTES } else { &ui::TASKS };
         list = list.child(
-            chip(source.title.clone(), None)
+            link(glyph, source.title.clone(), None, k)
                 .key(format!("chat-from-{turn}-{at}"))
                 .on_press(move |s: &mut App| open_used(s, kind, id)),
         );
     }
-    Some(list)
+    let read = s.chat.work.as_ref().map(|work| work.details(turn)).unwrap_or_default();
+    let rows = read.into_iter().map(|each| el().w_full().px(8.0).py(4.0).child(super::bot_work::detail(each, k)));
+    list.children(rows).children(said.checked.clone().map(|time| el().px(8.0).py(4.0).child(faint(time, k))))
 }
 
 fn open_used(s: &mut App, kind: &str, id: i64) {
@@ -647,401 +588,40 @@ fn open_used(s: &mut App, kind: &str, id: i64) {
     }
 }
 
-fn small(glyph: &'static rune::Icon, label: String, k: &Kit) -> El {
-    el().size(22.0, 22.0)
-        .center()
-        .radius(6.0)
-        .hover_fill(k.c.layer_02)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .press_on_return()
-        .child(icon(glyph, 13.0).color(k.c.text_muted))
+/// Everything the open bot remembers, each line with a button that forgets it.
+pub(super) fn known(s: &App, k: &Kit) -> Vec<El> {
+    let facts = s.chat.memory.facts.iter().map(|fact| {
+        let place = s.store.project_name(fact.project).filter(|_| fact.project.is_some());
+        let held = fact.clone();
+        kept_row(&fact.words, place, k)
+            .key(format!("bot-fact-{}", fact.id))
+            .child(drop_button(&fact.words, k).key(format!("bot-fact-remove-{}", fact.id)).on_press(move |s: &mut App| {
+                forget(s, &held);
+            }))
+    });
+    facts.collect()
 }
 
-/// The open bot's saved facts and waiting proposals for the picked project, for the profile.
-pub(super) fn facts(s: &App, k: &Kit) -> El {
-    fact_list(s, k, "bot-fact")
-}
-
-/// Control keys start with `keys`, so the chat panel and the profile can be open together.
-fn fact_list(s: &App, k: &Kit, keys: &str) -> El {
-    let memory = &s.chat.memory;
-    let line = |words: String| {
-        text(words)
-            .font(face(12.0, 400.0).lh(17.0))
-            .color(k.c.text_muted)
-            .wrap()
-            .w_full()
-    };
-    let picked = project(s);
-    let seen = |fact: &Fact| fact.project.is_none() || fact.project == picked;
-    let scope = |fact: &Fact| match fact.project {
-        Some(_) => s
-            .store
-            .project_name(fact.project)
-            .unwrap_or_default()
-            .to_owned(),
-        None => t("General memory").to_owned(),
-    };
-    let mut list = col().w_full().gap(8.0);
-    let waiting: Vec<_> = memory.proposals.iter().filter(|p| seen(&p.fact)).collect();
-    let saved: Vec<_> = memory.facts.iter().filter(|fact| seen(fact)).collect();
-    if waiting.is_empty() && saved.is_empty() {
-        list =
-            list.child(line(t("No facts saved here yet.").to_owned()).key(format!("{keys}-empty")));
-    }
-    if !waiting.is_empty() {
-        list = list.child(
-            line(t("Waiting for your approval").to_owned())
-                .key(format!("{keys}-waiting"))
-                .color(k.c.text_base),
-        );
-    }
-    for proposal in waiting {
-        let id = &proposal.fact.id;
-        let chat = proposal
-            .origin
-            .chat
-            .and_then(|id| s.chat.chats.iter().find(|chat| chat.id == id));
-        let from = match chat {
-            Some(chat) => t("From your message in “{0}”").replace("{0}", &chat.title),
-            None => t("From your message").to_owned(),
-        };
-        let mut card = col()
-            .key(format!("{keys}-proposal-{id}"))
-            .w_full()
-            .px(12.0)
-            .py(10.0)
-            .gap(8.0)
-            .radius(10.0)
-            .surface(k);
-        if memory.editing.as_ref() == Some(id) {
-            list = list.child(card.child(edit_form(memory, k, keys)));
-            continue;
-        }
-        card = card
-            .child(line(proposal.fact.words.clone()).color(k.c.text_base))
-            .child(line(format!("{} · {from}", scope(&proposal.fact))));
-        let mut buttons = row().w_full().gap(6.0).flex_wrap();
-        let actions: [(&str, &str, Look, fn(&mut App, &str)); 3] = [
-            ("approve", "Save memory", Look::Primary, approve),
-            ("edit", "Edit", Look::Outline, start_edit),
-            ("reject", "Reject", Look::Ghost, reject),
-        ];
-        for (name, words, look, act) in actions {
-            let id = id.clone();
-            buttons = buttons.child(
-                btn(None, t(words), look, true, k)
-                    .label(format!("{}: {}", t(words), proposal.fact.words))
-                    .key(format!("{keys}-{name}-{id}"))
-                    .on_press(move |s: &mut App| act(s, &id)),
-            );
-        }
-        list = list.child(card.child(buttons));
-    }
-    for fact in saved {
-        if memory.editing.as_ref() == Some(&fact.id) {
-            let form = edit_form(memory, k, keys);
-            list = list.child(form.key(format!("{keys}-row-{}", fact.id)));
-            continue;
-        }
-        let mut item = row()
-            .key(format!("{keys}-row-{}", fact.id))
-            .w_full()
-            .gap(4.0)
-            .center_y()
-            .child(
-                col()
-                    .grow(1.0)
-                    .w(0.0)
-                    .child(line(fact.words.clone()).color(k.c.text_base))
-                    .child(line(scope(fact))),
-            );
-        let actions: [(&str, &str, &'static rune::Icon, fn(&mut App, &str)); 2] = [
-            ("edit", "Edit memory", &ui::PENCIL, start_edit),
-            ("remove", "Remove memory", &ui::TRASH, remove),
-        ];
-        for (name, words, glyph, act) in actions {
-            let id = fact.id.clone();
-            item = item.child(
-                small(glyph, format!("{}: {}", t(words), fact.words), k)
-                    .key(format!("{keys}-{name}-{id}"))
-                    .on_press(move |s: &mut App| act(s, &id)),
-            );
-        }
-        list = list.child(item);
-    }
-    list.children(
-        memory
-            .error
-            .as_ref()
-            .map(|error| line(error.clone()).color(k.c.danger.fg)),
+/// One remembered thing, with the project it belongs to.
+pub(super) fn kept_row(words: &str, under: Option<&str>, k: &Kit) -> El {
+    let line = |words: &str, ink| text(words.to_owned()).font(face(13.0, 400.0).lh(18.0)).color(ink).wrap().w_full();
+    row().w_full().py(5.0).gap(8.0).center_y().child(
+        col()
+            .grow(1.0)
+            .w(0.0)
+            .child(line(words, k.c.text_base))
+            .children(under.map(|under| line(under, k.c.text_muted).font(face(12.0, 400.0).lh(17.0)))),
     )
 }
 
-fn edit_form(memory: &Memory, k: &Kit, keys: &str) -> El {
-    col()
-        .w_full()
-        .gap(8.0)
-        .child(
-            TextArea::new(&memory.words)
-                .width(None)
-                .auto_grow(1, 120)
-                .on_edit(|s: &mut App| &mut s.chat.memory.words)
-                .build(k)
-                .key(format!("{keys}-words")),
-        )
-        .child(
-            row()
-                .gap(6.0)
-                .child(
-                    btn(None, t("Save"), Look::Primary, true, k)
-                        .key(format!("{keys}-update"))
-                        .on_press_tx(save_edit),
-                )
-                .child(
-                    btn(None, t("Cancel"), Look::Ghost, true, k)
-                        .key(format!("{keys}-cancel"))
-                        .on_press(|s: &mut App| s.chat.memory.editing = None),
-                ),
-        )
-}
-
-const SIDE_HIDDEN: &str = "assistant.side_hidden";
-
-/// The panel stays closed until the user opens it: sources and Undo are under each answer.
-pub fn hidden(s: &App) -> bool {
-    s.store.setting(SIDE_HIDDEN).as_deref() != Some("0")
-}
-
-pub fn toggle(s: &mut App) {
-    let now = if hidden(s) { "0" } else { "1" };
-    s.store
-        .write(move |connection| vestra_core::write_setting(connection, SIDE_HIDDEN, now));
-}
-
-pub fn side(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    let c = &k.c;
-    let note = |words: &str| {
-        text(words.to_owned())
-            .font(face(12.0, 400.0).lh(17.0))
-            .color(c.text_muted)
-            .wrap()
-            .w_full()
-    };
-    let last = s.chat.thread.iter().rev().find(|turn| !turn.0);
-    let local = super::bot_requests::active_sources(s);
-    let found = last.map(|turn| sources(&turn.1)).unwrap_or_default();
-    let mut body = col()
-        .key("chat-side")
-        .w(300.0)
-        .h_full()
-        .px(16.0)
-        .py(16.0)
-        .fill(ui::side())
-        .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
-        .scroll(rune::ScrollSpec::default())
-        .child(
-            row().w_full().justify_end().child(
-                el().key("chat-side-hide")
-                    .h(24.0)
-                    .w(24.0)
-                    .center()
-                    .radius(6.0)
-                    .role("button")
-                    .label(t("Hide side panel").to_owned())
-                    .focusable(true)
-                    .press_on_return()
-                    .hover_fill(c.hover)
-                    .on_press(|s: &mut App| toggle(s))
-                    .child(icon(&ui::PANEL_RIGHT, 13.0).color(c.text_muted)),
-            ),
-        );
-    if !s.chat.plan.steps.is_empty() {
-        body = body.child(super::assistant_plan::view(&s.chat.plan, k));
-    }
-    body = body.child(ui::eyebrow(
-        &format!(
-            "{} {}",
-            t("Answer sources ·"),
-            found.len() + s.chat.used.len() + local.len()
-        ),
-        k,
-    ));
-    if found.is_empty() && s.chat.used.is_empty() && local.is_empty() {
-        let stopped = s
-            .chat
-            .work
-            .as_ref()
-            .is_some_and(super::bot_work::Work::stopped);
-        body = body.child(el().w_full().pt(10.0).child(note(t(
-            if last.is_some() && !s.chat.busy() && !stopped {
-                "This answer lists no sources."
-            } else {
-                "Sources show up after an answer."
-            },
-        ))));
-    }
-    for (i, (title, id)) in local.into_iter().enumerate() {
-        body = body.child(
-            el().w_full().pt(8.).child(
-                col()
-                    .key(format!("bot-source-{i}"))
-                    .w_full()
-                    .px(12.)
-                    .py(10.)
-                    .radius(10.)
-                    .surface(k)
-                    .role("button")
-                    .label(title.clone())
-                    .focusable(true)
-                    .press_on_return()
-                    .on_press(move |s: &mut App| super::bot_requests::open_source(s, id))
-                    .child(text(title).font(face(13.0, 550.)).color(c.text_base).wrap()),
-            ),
-        );
-    }
-    let web = found.len();
-    for (index, (title, url)) in found.into_iter().enumerate() {
-        body = body.child(
-            el().w_full().pt(if index == 0 { 10.0 } else { 8.0 }).child(
-                col()
-                    .key(format!("chat-source-{index}"))
-                    .w_full()
-                    .px(12.0)
-                    .py(10.0)
-                    .gap(4.0)
-                    .radius(10.0)
-                    .surface(k)
-                    .role("button")
-                    .label(title.clone())
-                    .focusable(true)
-                    .on_press_tx(move |_: &mut App, tx: &mut Tx| {
-                        tx.open_url(&url).ok();
-                    })
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .center_y()
-                            .child(square_chip((index + 1).to_string(), k))
-                            .child(
-                                text(title)
-                                    .font(face(13.0, 500.0))
-                                    .color(c.text_base)
-                                    .truncate(),
-                            ),
-                    )
-                    .child(note(t("Web"))),
-            ),
-        );
-    }
-    for (index, source) in s.chat.used.iter().enumerate() {
-        let (kind, id) = (source.kind, source.id);
-        body = body.child(
-            el().w_full()
-                .pt(if web + index == 0 { 10.0 } else { 8.0 })
-                .child(
-                    col()
-                        .key(format!("chat-used-{index}"))
-                        .w_full()
-                        .px(12.0)
-                        .py(10.0)
-                        .gap(4.0)
-                        .radius(10.0)
-                        .surface(k)
-                        .role("button")
-                        .label(source.title.clone())
-                        .focusable(true)
-                        .on_press(move |s: &mut App| open_used(s, kind, id))
-                        .child(
-                            row()
-                                .gap(8.0)
-                                .center_y()
-                                .child(square_chip((web + index + 1).to_string(), k))
-                                .child(
-                                    text(source.title.clone())
-                                        .font(face(13.0, 500.0))
-                                        .color(c.text_base)
-                                        .truncate(),
-                                ),
-                        )
-                        .child(note(t(if kind == "note" { "Pages" } else { "Tasks" }))),
-                ),
-        );
-    }
-    body = body.child(el().pt(20.0).child(ui::eyebrow(t("Undo center"), k)));
-    let applied: Vec<(usize, &assistant_act::Act)> = s
-        .chat
-        .acts
-        .iter()
-        .enumerate()
-        .filter(|(_, act)| !matches!(act.state, State::Pending | State::Dismissed | State::Undone))
-        .collect();
-    if applied.is_empty() {
-        body = body.child(
-            el().w_full()
-                .pt(8.0)
-                .child(note(t("Applied AI workspace changes appear here."))),
-        );
-    }
-    for (at, act) in applied.into_iter().rev().take(5) {
-        body = body.child(
-            row()
-                .w_full()
-                .pt(8.0)
-                .gap(8.0)
-                .center_y()
-                .child(el().grow(1.0).w(0.0).child(note(&act.title)))
-                .child(
-                    small(&ui::UNDO, format!("{} {}", t("Undo"), act.title), k)
-                        .key(format!("chat-side-undo-{at}"))
-                        .on_press(move |s: &mut App| assistant_act::undo(s, at)),
-                ),
-        );
-    }
-    let memory = &s.chat.memory;
-    let body = body
-        .child(el().pt(20.0).child(ui::eyebrow(t("Project memory"), k)))
-        .child(el().w_full().pt(8.0).child(project_picker(
-            s,
-            "chat-memory-project",
-            t("General memory"),
-            k,
-            layer,
-        )))
-        .child(
-            row()
-                .w_full()
-                .pt(8.0)
-                .gap(5.0)
-                .center_y()
-                .child(
-                    el().grow(1.0)
-                        .w(0.0)
-                        .h(28.0)
-                        .px(8.0)
-                        .radius(7.0)
-                        .center_y()
-                        .fill(ui::sunk(k))
-                        .border(1.0, c.border_muted)
-                        .child(
-                            TextInput::new(&memory.draft)
-                                .plain()
-                                .text_style(face(12.0, 400.0))
-                                .placeholder(t("Remember a project fact…"))
-                                .width(None)
-                                .on_edit(|s: &mut App| &mut s.chat.memory.draft)
-                                .on_submit(remember)
-                                .build(k)
-                                .key("chat-memory-draft"),
-                        ),
-                )
-                .child(
-                    small(&ui::PLUS, t("Save memory").to_owned(), k)
-                        .key("chat-memory-save")
-                        .on_press_tx(remember),
-                ),
-        );
-    body.child(el().w_full().pt(10.0).child(fact_list(s, k, "chat-memory")))
+pub(super) fn drop_button(words: &str, k: &Kit) -> El {
+    el().size(24.0, 24.0)
+        .center()
+        .radius(6.0)
+        .hover_fill(k.c.hover)
+        .role("button")
+        .label(format!("{}: {words}", t("Forget")))
+        .focusable(true)
+        .press_on_return()
+        .child(icon(&ui::CLOSE, 13.0).color(k.c.text_muted))
 }

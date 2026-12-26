@@ -645,3 +645,56 @@ fn only_heroes_with_a_visible_clock_attack_every_thirty_seconds() {
         assert_eq!(attack_frame(start + 29_999), None);
     }
 }
+
+#[test]
+fn the_card_of_a_reminder_stays_until_it_is_closed() {
+    for behavior in [Behavior::Dodge, Behavior::Hide, Behavior::Always] {
+        for mode in [Mode::Pill, Mode::Tucked, Mode::Dodged] {
+            let mut notch = shell(behavior);
+            (notch.mode, notch.ringing) = (mode, true);
+            for event in [
+                Event::Tick,
+                Event::Entered(Some(20.0)),
+                Event::Entered(Some(0.0)),
+                look(true, false),
+                look(true, true),
+                Event::Left,
+                Event::Blind,
+                Event::Handle,
+            ] {
+                notch.since = Instant::now() - 2 * TUCK_AFTER;
+                notch.step(event, false);
+                assert_eq!(notch.mode, Mode::Pill, "{behavior:?} {mode:?} {event:?}");
+                assert!(notch.approach.is_none());
+            }
+            // A click on its words still opens the Notch, and leaving that shows the card again.
+            notch.step(Event::Open, false);
+            assert!(notch.open());
+            notch.step(Event::Left, false);
+            assert_eq!(notch.mode, Mode::Pill);
+            // Once it is closed the pill behaves as before.
+            notch.ringing = false;
+            notch.step(look(true, true), true);
+            assert!(notch.open() || behavior == Behavior::Hide);
+        }
+    }
+}
+
+#[test]
+fn the_card_of_a_reminder_comes_before_everything_else_and_fits_the_window() {
+    let off = Prefs::read(|key| (key == "notch.task_reminders").then(|| "false".into()));
+    let told = Told { alert: Some(true), level: true, overdue: 3, timing: true, lyric: true, ..Told::default() };
+    for prefs in [Prefs::default(), off] {
+        assert_eq!(Pill::pick(&prefs, told), Pill::Alert(true));
+    }
+    for style in [Style::Bar, Style::Island, Style::Glass] {
+        let mut notch = shell(Behavior::Dodge);
+        notch.prefs.style = style;
+        for long in [false, true] {
+            let card = Pill::Alert(long);
+            assert!(!card.idle() && !card.takes_turns());
+            let (size, frame) = (notch.window(card), notch.frame(card));
+            assert!(size.1 > notch.window(Pill::Idle).1 && size.0 <= frame.0 && size.1 <= frame.1);
+        }
+    }
+}

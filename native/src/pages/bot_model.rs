@@ -107,12 +107,7 @@ impl Line {
         match &self.way {
             Way::Route(route) => {
                 let (text, tokens) = ai::send(route, system, prompt, images)?;
-                Ok(Answer {
-                    text,
-                    tokens,
-                    context_used: tokens,
-                    context_size: route.context_size,
-                })
+                Ok(Answer { text, tokens, context_used: tokens, context_size: route.context_size, ..Answer::default() })
             }
             Way::Account { root, index } => {
                 let provider = MAKERS[*index].id;
@@ -125,8 +120,13 @@ impl Line {
                     tokens: answer.tokens,
                     context_used: answer.used,
                     context_size: answer.size,
+                    ..Answer::default()
                 })
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bot_model_tests.rs"]
+mod tests;

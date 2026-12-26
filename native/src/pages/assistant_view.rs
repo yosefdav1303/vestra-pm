@@ -28,21 +28,8 @@ pub(super) fn new_chat(s: &mut App) {
         return;
     }
     s.chat.switch_draft(None);
-    (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
-    s.chat.acts.clear();
-    s.chat.slots.clear();
-    s.chat.drafts.clear();
-    s.chat.outcomes.clear();
-    s.chat.learn = Default::default();
-    s.chat.work = None;
-    s.chat.prompt.focused = true;
-    s.chat.used.clear();
-    s.chat.said = None;
-    s.chat.plan = Default::default();
+    s.chat.close();
     super::bot_view::show_chat(s);
-    s.chat.attachments.clear();
-    s.chat.context_used = None;
-    s.chat.context_size = None;
 }
 
 fn add_folder(s: &mut App, _: &mut Tx) {
@@ -230,8 +217,7 @@ fn thread(s: &App, k: &Kit) -> El {
             );
             continue;
         }
-        let said = words.clone();
-        let (shown, pages) = super::assistant_side::listed(words);
+        let said = super::assistant_side::listed(words);
         list = list.child(
             row()
                 .key(format!("chat-turn-{index}"))
@@ -243,24 +229,14 @@ fn thread(s: &App, k: &Kit) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
-                        .children(super::bot_work::record(s, index, pages.len(), k))
-                        .child(article(&shown, k))
-                        .children(super::assistant_side::source_row(s, index, pages, k))
+                        .child(article(&said.text, k))
+                        .children(super::bot_do::card(s, index, k))
+                        .children(super::bot_turn::card(s, index, k))
                         .children(super::assistant_act::card(s, index, k))
                         .children(super::bot_calendar::card(s, index, k))
                         .children(super::bot_actions::card(s, index, k))
                         .children(super::bot_requests::card(s, index, k))
-                        .children(super::bot_learn::card(s, index, k))
-                        .children(
-                            (!s.chat.drafts.iter().any(|d| d.turn == index)
-                                && !s.chat.slots.iter().any(|p| p.turn == index)
-                                && !s.chat.acts.iter().any(|a| a.turn == index)
-                                && !super::bot_requests::is_prompt(s, index))
-                            .then(|| {
-                                answer_tools(index, &said, super::bot_requests::is_report(s, index), k)
-                                    .children(super::bot_learn::draft_button(s, index, k))
-                            }),
-                        ),
+                        .children(answer_tools(s, index, &said, k)),
                 ),
         );
     }
@@ -507,74 +483,6 @@ pub(super) fn pick_model(s: &mut App, value: &str) {
     super::bot_view::change(s, |fleet, db| fleet.set_model(db, id, Some(&to)));
 }
 
-fn context_badge(s: &App, k: &Kit) -> Option<El> {
-    let (used, size) = (s.chat.context_used?, s.chat.context_size?);
-    if size == 0 {
-        return None;
-    }
-    let percent = (used as f64 / size as f64 * 100.0)
-        .clamp(0.0, 100.0)
-        .round() as u64;
-    let ink = if percent >= 80 {
-        k.c.danger.fg
-    } else if percent >= 60 {
-        ui::rgb("#edbe5a")
-    } else {
-        ui::rgb("#35b9cf")
-    };
-    Some(
-        row()
-            .h(28.0)
-            .px(6.0)
-            .gap(8.0)
-            .center_y()
-            .label(format!("{} {percent}%", t("Context")))
-            .child(
-                row()
-                    .w(48.0)
-                    .h(4.0)
-                    .radius(2.0)
-                    .fill(ui::blend(k.c.layer_02, k.c.text_base, 0.14))
-                    .child(
-                        el().w(48.0 * percent as f32 / 100.0)
-                            .h(4.0)
-                            .radius(2.0)
-                            .fill(ink),
-                    ),
-            )
-            .child(
-                text(format!("{percent}%"))
-                    .font(face(12.0, 400.0))
-                    .color(k.c.text_muted),
-            ),
-    )
-}
-
-/// The side panel can be closed or too narrow to show, so a waiting fact is announced here.
-fn facts_to_review(s: &App, k: &Kit) -> Option<El> {
-    let project = super::assistant_side::project(s);
-    let count = s
-        .chat
-        .memory
-        .proposals
-        .iter()
-        .filter(|p| p.fact.project.is_none() || p.fact.project == project)
-        .count();
-    (count > 0).then(|| {
-        row().w_full().child(
-            btn(
-                None,
-                &t("Facts to review: {0}").replace("{0}", &count.to_string()),
-                Look::Outline,
-                true,
-                k,
-            )
-            .key("bot-facts-review")
-            .on_press(super::bot_view::profile),
-        )
-    })
-}
-
 fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let (models, model_choice) = model_picks(s);
@@ -652,24 +560,20 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let project = picking.then(|| {
         super::assistant_side::project_picker(s, "chat-project", t("No project"), k, layer)
     });
-    let send = !s.chat.busy() && !(s.chat.prompt.text.trim().is_empty() && s.chat.docs.is_empty());
     let actions = row()
         .w_full()
         .gap(8.0)
         .center_y()
         .child(
-            btn(
-                Some(if s.bot_ui.tools { &ui::MINUS } else { &ui::PLUS }),
-                t("Sources and actions"),
-                Look::Ghost,
-                false,
-                k,
-            )
-            .key("bot-tools")
-            .on_press(|s: &mut App| s.bot_ui.tools = !s.bot_ui.tools),
+            tool(if s.bot_ui.tools { &ui::CLOSE } else { &ui::PLUS }, t("Files and tools"), k)
+                .size(32.0, 32.0)
+                .radius(16.0)
+                .expanded(s.bot_ui.tools)
+                .press_on_return()
+                .key("bot-tools")
+                .on_press(|s: &mut App| s.bot_ui.tools = !s.bot_ui.tools),
         )
         .child(spacer())
-        .children(context_badge(s, k))
         .child(if connected {
             select(
                 s,
@@ -689,23 +593,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         } else {
             connect("chat-connect", k)
         })
-        .child(
-            el().size(32.0, 32.0)
-                .radius(16.0)
-                .center()
-                .fill(if send { c.bg_contrast } else { ui::blend(c.layer_02, c.text_base, 0.08) })
-                .role("button")
-                .label(t("Send"))
-                .focusable(true)
-                .press_on_return()
-                .key("ask")
-                .child(icon(&ui::ARROW_UP, 15.0).color(if send {
-                    c.text_contrast
-                } else {
-                    c.text_muted
-                }))
-                .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false)),
-        );
+        .child(send(s, k));
     let tools = col()
         .w_full()
         .gap(8.0)
@@ -726,8 +614,6 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(if ui::theme().light { c.layer_01 } else { c.layer_02 })
         .children(super::assistant_attach::chips(s, k))
         .children(skill_hints(s, k))
-        .children(super::bot_learn::question(s, k))
-        .children(facts_to_review(s, k))
         .child(
             TextArea::new(&s.chat.prompt)
                 .plain()
@@ -755,6 +641,33 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .child(tools);
     col().w_full().max_w(720.0).px(20.0).pb(20.0).child(card)
+}
+
+/// The round button that sends the message, and stops the bot while it works.
+fn send(s: &App, k: &Kit) -> El {
+    let c = &k.c;
+    let busy = s.chat.busy();
+    let ready = busy || !s.chat.prompt.text.trim().is_empty() || !s.chat.docs.is_empty();
+    let button = el()
+        .size(32.0, 32.0)
+        .radius(16.0)
+        .center()
+        .fill(if ready { c.bg_contrast } else { ui::blend(c.layer_02, c.text_base, 0.08) })
+        .role("button")
+        .focusable(true)
+        .press_on_return();
+    if busy {
+        return button
+            .label(t("Stop"))
+            .key("bot-stop")
+            .child(el().size(10.0, 10.0).radius(2.5).fill(c.text_contrast))
+            .on_press(super::assistant::stop);
+    }
+    button
+        .label(t("Send"))
+        .key("ask")
+        .child(icon(&ui::ARROW_UP, 15.0).color(if ready { c.text_contrast } else { c.text_muted }))
+        .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false))
 }
 
 /// Slash-command autocomplete over the composer: typing `/ta` lists the commands and
@@ -844,16 +757,11 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
     ]
 }
 
-/// There is room, and something to show, in the side panel.
-pub(super) fn side_fits(s: &App, width: f32) -> bool {
-    width >= 1110. && !s.chat.wide && !s.chat.thread.is_empty()
-}
-
-pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, width: f32) -> El {
+pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
-    let main = col().grow(1.0).w(0.0).h_full();
-    let main = if empty {
-        main.child(
+    let page = col().key("assistant").w_full().grow(1.).min_h(0.);
+    if empty {
+        return page.child(
             col()
                 .key("bot-welcome")
                 .w_full()
@@ -864,37 +772,26 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, width: f32) -> El {
                 .child(spacer())
                 .child(super::bot_view::welcome(s, k))
                 .child(composer(s, k, layer))
-                .child(super::bot_view::suggestions(s, k))
+                .child(super::bot_view::waiting(s, k))
                 .child(spacer()),
-        )
-    } else {
-        main.child(
-            col()
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .px(20.)
-                .items_center()
-                .scroll(rune::ScrollSpec::stick_bottom())
-                .key("chat-thread-scroll")
-                .child(thread(s, k)),
-        )
-        .child(
-            col()
-                .key("assistant-composer")
-                .w_full()
-                .items_center()
-                .child(composer(s, k, layer)),
-        )
-    };
-    let page = row()
-        .key("assistant")
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .child(main);
-    if !side_fits(s, width) || super::assistant_side::hidden(s) {
-        return page;
+        );
     }
-    page.child(super::assistant_side::side(s, k, layer))
+    page.child(
+        col()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .px(20.)
+            .items_center()
+            .scroll(rune::ScrollSpec::stick_bottom())
+            .key("chat-thread-scroll")
+            .child(thread(s, k)),
+    )
+    .child(
+        col()
+            .key("assistant-composer")
+            .w_full()
+            .items_center()
+            .child(composer(s, k, layer)),
+    )
 }

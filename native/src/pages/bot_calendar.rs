@@ -543,7 +543,6 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
             s.chat.slots.push(plan);
             s.chat.prompt = assistant::cleared_prompt();
             s.chat.used.clear();
-            s.chat.plan = Default::default();
             s.chat.error = None;
             s.chat.said = None;
             assistant::save_chats(s);

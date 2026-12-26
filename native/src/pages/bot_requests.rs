@@ -11,12 +11,11 @@ use crate::{
     i18n::t,
     ui,
 };
-use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Kit, TextInput};
 use serde::{Deserialize, Serialize};
 
 mod ask;
-mod command;
 mod local;
 mod public;
 #[cfg(test)]
@@ -25,7 +24,6 @@ use local::Source;
 pub(super) use ask::{status_words, tasks_asked};
 pub(super) use local::{Search, poll_search, search};
 pub(super) use public::{offer_web, private, workspace_names};
-pub(super) use public::for_model;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -46,10 +44,6 @@ pub struct Outcome {
     choices: bool,
     /// The request needs a built-in that is off, so the card leads to the profile.
     profile: bool,
-    /// Made on this device from files the user attached.
-    files: bool,
-    /// The user explained a rule no model will see, so the card offers to write a skill.
-    skill: bool,
     /// The report this conversation was opened from.
     pub(super) run: Option<i64>,
     /// The report was written by the bot's model, so later questions may build on it.
@@ -64,8 +58,6 @@ pub struct Outcome {
     options: Vec<(String, String)>,
     /// The question this list answers, and the shorter ones that narrowed it since.
     asked: Vec<String>,
-    /// Questions that show something else than this list does.
-    next: Vec<String>,
     /// The request a short reply completes, with `{}` for the reply.
     wants: Option<String>,
 }
@@ -125,7 +117,6 @@ fn begin(s: &mut App, prompt: &str, mut result: Outcome) {
     s.chat.web_terms = TextEdit::new(result.query.as_deref().unwrap_or_default());
     s.chat.outcomes.push(result);
     s.chat.used.clear();
-    s.chat.plan = Default::default();
 }
 
 pub(super) fn answer(s: &mut App, prompt: &str, msg: impl Into<String>, result: Outcome) {
@@ -150,28 +141,7 @@ pub(super) fn turned_off(s: &mut App, prompt: &str, what: Builtin) -> bool {
 
 pub(super) fn off_words(what: Builtin) -> String {
     t("“{0}” is turned off for this bot. Nothing was sent or changed.")
-        .replace("{0}", t(super::bot_profile::builtin(what).0))
-}
-
-/// The last answer was made on this device from attached files.
-pub(super) fn made_here(s: &App) -> bool {
-    previous(s).is_some_and(|out| out.files)
-}
-
-pub(super) fn offer_skill(s: &mut App, prompt: &str, why: &str) {
-    let result = Outcome {
-        skill: true,
-        ..Default::default()
-    };
-    answer(s, prompt, why, result);
-}
-
-pub(super) fn is_prompt(s: &App, turn: usize) -> bool {
-    s.chat.outcomes.iter().any(|o| o.turn == turn && !o.written)
-}
-
-pub(super) fn is_report(s: &App, turn: usize) -> bool {
-    s.chat.outcomes.iter().any(|o| o.turn == turn && o.run.is_some())
+        .replace("{0}", t(super::bot_profile::builtin(what)))
 }
 
 /// The job the last message is about.
@@ -185,23 +155,6 @@ pub(super) fn completed(s: &App, prompt: &str) -> String {
         .and_then(|out| out.clarify.as_ref())
         .and_then(|ask| Job::answer(ask, prompt).or_else(|| project_answer(s, ask, prompt)))
         .unwrap_or_else(|| prompt.to_owned())
-}
-
-pub(super) fn active_sources(s: &App) -> Vec<(String, usize)> {
-    previous(s)
-        .map(|o| {
-            o.sources
-                .iter()
-                .enumerate()
-                .filter_map(|(i, source)| Some((source.describe(s)?.0, i)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-pub(super) fn open_source(s: &mut App, id: usize) {
-    if let Some(source) = previous(s).and_then(|o| o.sources.get(id)).copied() {
-        source.open(s);
-    }
 }
 
 fn bot_name(prompt: &str) -> Option<(&str, &str)> {
@@ -493,6 +446,45 @@ fn outside(prompt: &str) -> bool {
     web::wants(prompt) || web::need(prompt) == web::Need::Web
 }
 
+/// What Vestra answers by itself although an AI is connected: a list of the user's own tasks
+/// when every word of the question was understood, a search that may not leave this computer, a
+/// plan for the calendar, a watched page and the settings of the task reminder. The model
+/// reads everything else, so no part of a longer request gets lost.
+pub(super) fn exact(s: &mut App, prompt: &str) -> bool {
+    if super::bot_remind::handle(s, prompt) || super::bot_calendar::handle(s, prompt) {
+        return true;
+    }
+    if web::local_only(prompt) && local::explicit(&prompt.to_lowercase()) {
+        search(s, prompt);
+        return true;
+    }
+    prompt.contains("://") && watch(s, prompt) || ask::sure(s, prompt, chrono::Local::now())
+}
+
+/// "Pantau https://… kalau berubah", also when the link stands in the answer before it.
+fn watch(s: &mut App, prompt: &str) -> bool {
+    let mut words = prompt.to_owned();
+    if let Some(last) = previous(s).filter(|o| o.query.is_some() && !o.pending)
+        && !prompt.contains("://")
+        && let Some(url) = web::watch_url(&s.chat.thread[last.turn].1)
+    {
+        words.push(' ');
+        words.push_str(&url);
+    }
+    let Some(watch) = bots::web_watch(&words, s.bot_ui.active) else {
+        return false;
+    };
+    if turned_off(s, prompt, Builtin::Web) || turned_off(s, prompt, Builtin::Schedules) {
+        return true;
+    }
+    match watch {
+        Ok(job) if job.web_url().is_some_and(|url| !private(s, url)) && s.chat.docs.is_empty() => propose(s, prompt, job),
+        Ok(_) => answer(s, prompt, t("Use only public terms or a public link. Nothing was sent."), Outcome::default()),
+        Err(e) => answer(s, prompt, e, Outcome::default()),
+    }
+    true
+}
+
 fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) -> bool {
     let lower = prompt.to_lowercase();
     let has = |terms: &[&str]| terms.iter().any(|term| lower.contains(term));
@@ -502,39 +494,22 @@ fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) ->
     {
         return true;
     }
-    // A correction may hold words that also start a job or a search, such as "cek tanggal".
-    let teaching = super::bot_learn::correcting(s, prompt) && !command::command(s, prompt);
-    if made_here(s)
-        && !command::command(s, prompt)
-        && super::bot_learn::offer(
-            s,
-            prompt,
-            "This result was made on this device, so no model can draft a skill from it. You can write it yourself.",
-        )
-    {
-        return true;
-    }
     // "Rekonsiliasi kedua berkas ini" as a first message points at files that are not there.
     let points = has(&[
         "berkas ini", "file ini", "dokumen ini", "kedua berkas", "kedua file", "these files", "this file",
         "these documents", "this document", "both files",
     ]);
     if points && s.chat.docs.is_empty() && s.chat.attachments.is_empty() && !s.chat.thread.iter().any(|(user, _)| *user) {
-        let words = t("Attach the files first with Sources and actions, then send this again.");
+        let words = t("Attach the files first with the + button, then send this again.");
         answer(s, prompt, words, Outcome::default());
         return true;
     }
-    if !teaching && !super::bot_learn::claims(s, prompt) && local::attachments(s, prompt) {
-        super::bot_learn::left_out(s, prompt);
+    if local::attachments(s, prompt) {
         return true;
     }
     if web::local_only(prompt) {
         search(s, prompt);
-        super::bot_learn::left_out(s, prompt);
         return true;
-    }
-    if teaching {
-        return false;
     }
     if s.chat.docs.is_empty()
         && !prompt.contains("://")
@@ -583,35 +558,7 @@ fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) ->
     if public::follow(s, prompt) {
         return true;
     }
-    let mut watch_request = prompt.to_owned();
-    if let Some(last) = previous(s).filter(|o| o.query.is_some() && !o.pending)
-        && !prompt.contains("://")
-        && let Some(url) = web::watch_url(&s.chat.thread[last.turn].1)
-    {
-        watch_request.push(' ');
-        watch_request.push_str(&url);
-    }
-    if let Some(watch) = bots::web_watch(&watch_request, s.bot_ui.active) {
-        if turned_off(s, prompt, Builtin::Web) || turned_off(s, prompt, Builtin::Schedules) {
-            return true;
-        }
-        match watch {
-            Ok(job)
-                if job.web_url().is_some_and(|url| !private(s, url)) && s.chat.docs.is_empty() =>
-            {
-                propose(s, prompt, job)
-            }
-            Ok(_) => answer(
-                s,
-                prompt,
-                t("Use only public terms or a public link. Nothing was sent."),
-                Outcome::default(),
-            ),
-            Err(e) => answer(s, prompt, e, Outcome::default()),
-        }
-        return true;
-    }
-    if public::handle(s, prompt, mixed) {
+    if watch(s, prompt) || public::handle(s, prompt, mixed) {
         return true;
     }
     if !s.chat.docs.is_empty() {
@@ -770,7 +717,7 @@ fn confirm(s: &mut App, turn: usize) {
         }
     }
 }
-/// An answer with the list its buttons show, for copying and saving.
+/// An answer with the list its rows show, for copying and for the model.
 pub(super) fn full_text(s: &App, turn: usize, said: &str) -> String {
     let mut text = said.to_owned();
     if let Some(out) = s.chat.outcomes.iter().find(|o| o.turn == turn) {
@@ -782,48 +729,13 @@ pub(super) fn full_text(s: &App, turn: usize, said: &str) -> String {
     }
     text
 }
-fn save_result(s: &mut App, turn: usize) {
-    let Some(out) = s
-        .chat
-        .outcomes
-        .iter()
-        .find(|o| o.turn == turn && o.note.is_none() && !o.pending)
-    else {
-        return;
+/// Whether the card under this answer waits for the user.
+pub(super) fn asks(s: &App, turn: usize) -> bool {
+    let waits = |out: &&Outcome| {
+        out.pending || out.clarify.is_some() || out.choices || out.profile || out.dropping.is_some() || !out.options.is_empty()
     };
-    let Some((false, body)) = s.chat.thread.get(turn) else {
-        return;
-    };
-    let project = scope(s).or_else(|| out.job.as_ref().and_then(|j| j.project));
-    let title = out
-        .query
-        .as_deref()
-        .unwrap_or_else(|| body.lines().next().unwrap_or("Vestra"))
-        .chars()
-        .take(80)
-        .collect::<String>();
-    let body = full_text(s, turn, body);
-    if let Some(note) = s.store.write(|db| {
-        vestra_core::create_note(
-            db,
-            title,
-            "Inbox".into(),
-            String::new(),
-            body,
-            None,
-            project,
-        )
-    }) {
-        s.chat
-            .outcomes
-            .iter_mut()
-            .find(|o| o.turn == turn)
-            .unwrap()
-            .note = Some(note.id);
-        save_chats(s);
-    }
+    s.chat.outcomes.iter().filter(|out| out.turn == turn).any(|out| waits(&out))
 }
-
 fn cancel(s: &mut App, turn: usize) {
     if let Some(out) = s
         .chat
@@ -934,33 +846,6 @@ fn item(s: &App, source: Source, words: &str) -> Entry {
     }
     let late = t("overdue since {0}").split("{0}").next().is_some_and(|start| date.starts_with(start));
     Entry { title: title.to_owned(), under, date: date.to_owned(), late, ..Default::default() }
-}
-
-/// Two more questions about the same work, under the latest list.
-fn next(out: &Outcome, k: &Kit) -> El {
-    let mut list = col().w_full().pt(8.).gap(8.).child(
-        text(t("Continue with")).font(face(12., 400.)).color(k.c.text_muted),
-    );
-    for (at, words) in out.next.iter().enumerate() {
-        let sent = words.clone();
-        list = list.child(
-            row().child(
-                el().pb(2.)
-                    .border_sides([0., 0., 1., 0.], k.c.text_muted)
-                    .key(format!("bot-next-{at}"))
-                    .role("button")
-                    .label(words.clone())
-                    .focusable(true)
-                    .press_on_return()
-                    .child(text(words.clone()).font(face(13., 600.).lh(18.)).color(k.c.text_base))
-                    .on_press(move |s: &mut App| {
-                        s.chat.prompt = TextEdit::new(&sent);
-                        assistant::ask(s, false);
-                    }),
-            ),
-        );
-    }
-    list
 }
 
 fn long(words: &str, k: &Kit) -> El {
@@ -1121,33 +1006,6 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                 .key(format!("bot-note-{turn}"))
                 .on_press(move |s: &mut App| Source::Note(id).open(s)),
         );
-    } else if !out.pending
-        && out.clarify.is_none()
-        && (out.comparison
-            || !out.rows.is_empty()
-            || (out.query.is_some()
-                && !super::assistant_side::sources(&s.chat.thread[turn].1).is_empty())
-            || (0..out.sources.len()).any(|i| local::found(s, out, i).is_some())
-            || out.job.as_ref().is_some_and(|j| j.immediate()))
-    {
-        actions = actions.child(
-            btn(None, t("Save to Notes"), Look::Outline, false, k)
-                .key(format!("bot-save-result-{turn}"))
-                .on_press(move |s: &mut App| save_result(s, turn)),
-        );
-        actions = actions.child(
-            btn(None, t("Copy answer"), Look::Ghost, false, k)
-                .key(format!("bot-copy-{turn}"))
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    if let Some((false, said)) = s.chat.thread.get(turn) {
-                        tx.copy(full_text(s, turn, said));
-                        s.chat.said = Some(t("Answer copied").to_owned());
-                    }
-                }),
-        );
-    }
-    if out.files || out.skill {
-        actions = actions.children(super::bot_learn::write_button(s, turn, k));
     }
     if current && out.profile {
         actions = actions.child(
@@ -1240,17 +1098,12 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             );
         }
     }
-    body = body.child(actions);
-    if current && !out.next.is_empty() {
-        body = body.child(next(out, k));
-    }
-    Some(body)
+    Some(body.child(actions))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::bot_learn;
     #[test]
     fn compare_only_reuses_public_terms() {
         assert_eq!(
@@ -1386,8 +1239,8 @@ mod tests {
     }
 
     #[test]
-    fn a_request_for_vestra_is_told_from_a_correction() {
-        if !isolated("a_request_for_vestra_is_told_from_a_correction") {
+    fn a_request_for_vestra_is_told_from_other_words() {
+        if !isolated("a_request_for_vestra_is_told_from_other_words") {
             return;
         }
         let talked = || {
@@ -1420,12 +1273,9 @@ mod tests {
             "Cari di web harga kopi terbaru, hanya sumber resmi, jangan blog",
             "Kurs dolar hari ini berapa? Hanya dari bank sentral, jangan blog",
         ] {
-            let mut app = talked();
-            assert!(bot_learn::correcting(&app, words), "{words}");
-            assert!(command::command(&app, words), "{words}");
-            // A web request would leave this computer, so only the choice is checked.
+            // A web request would leave this computer.
             if !words.contains("web") {
-                assert!(handle(&mut app, words), "{words}");
+                assert!(handle(&mut talked(), words), "{words}");
             }
         }
         for words in [
@@ -1446,16 +1296,9 @@ mod tests {
             "Kalau tanggal jatuh tempo kosong, beri tahu aku, jangan menebak",
             "Tampilkan tugas pakai tabel, jangan daftar",
         ] {
-            let mut app = talked();
-            assert!(bot_learn::correcting(&app, words), "{words}");
-            assert!(!handle(&mut app, words), "{words}");
+            // With an AI connected these reach it, because they are no request for a list.
+            assert!(!exact(&mut talked(), words), "{words}");
         }
-        // With files in the chat, a step that starts with "cari" is about those files.
-        let words = "Cari nomor referensi, kalau kosong pakai tanggal, jangan menebak";
-        let mut app = talked();
-        assert!(command::command(&app, words));
-        app.chat.learn.remember_file("bank.csv", "id,reference\nA1,R11");
-        assert!(!command::command(&app, words));
     }
 
     #[test]

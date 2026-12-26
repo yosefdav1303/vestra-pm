@@ -10,22 +10,25 @@ mod language;
 pub mod learn;
 pub mod left_behind;
 mod news;
+pub mod orders;
 mod profile;
 mod reports;
 pub mod routine;
 mod routine_words;
 mod skills;
 mod web;
-pub use jobs::{DAYS, Job};
+pub use jobs::{Job, day_words};
 pub use language::parse_at;
 #[cfg(test)]
 pub use language::parse;
+#[cfg(test)]
+pub use skills::tests::stored as stored_skill;
 pub use left_behind::{Reason, Reminder, Wish, wish};
-pub use news::{Extra, Fix};
+pub use news::{Extra, Fix, close_waiting, waiting};
 pub use profile::{Animal, Builtin, ModelRef, Motion};
 pub use reports::Report;
 pub use routine_words::{needs, points_back, retimed, terms, wanted};
-pub use skills::{Origin, Procedure, Proposed, Skill, Version};
+pub use skills::Skill;
 pub use web::web_watch;
 #[cfg(test)]
 #[path = "bots/tests.rs"]
@@ -324,15 +327,31 @@ impl Fleet {
         self.refresh(db)
     }
 
-    pub fn archive_bot(&mut self, db: &mut Connection, id: i64) -> Result<(), String> {
+    /// Deletes a bot with everything that is only its own: chats, memory, routines and reports.
+    /// Tasks and notes it made belong to the user and stay.
+    pub fn delete_bot(&mut self, db: &mut Connection, id: i64) -> Result<(), String> {
         if id == 0 {
             return Err(t("Bot not found").into());
         }
         let tx = db.transaction().map_err(err)?;
-        tx.execute("UPDATE bots SET archived=1 WHERE id=?", [id])
-            .map_err(err)?;
-        tx.execute("UPDATE bot_jobs SET enabled=0 WHERE bot=?", [id])
-            .map_err(err)?;
+        for sql in [
+            "DELETE FROM bot_web_checks WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?1)",
+            "DELETE FROM bot_asks WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?1)",
+            "DELETE FROM bot_job_deadlines WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?1)",
+            "DELETE FROM bot_runs WHERE bot=?1",
+            "DELETE FROM bot_deadlines WHERE bot=?1",
+            "DELETE FROM bot_jobs WHERE bot=?1",
+            "DELETE FROM bot_reminders WHERE bot=?1",
+            "DELETE FROM bot_reminded WHERE bot=?1",
+            "DELETE FROM bot_skill_versions WHERE skill IN (SELECT id FROM bot_skills WHERE bot=?1)",
+            "DELETE FROM bot_skill_rejections WHERE bot=?1",
+            "DELETE FROM bot_skills WHERE bot=?1",
+            // The number is given to a later bot, which must not find the old chats.
+            "DELETE FROM settings WHERE key GLOB '*.bot.' || ?1",
+            "DELETE FROM bots WHERE id=?1",
+        ] {
+            tx.execute(sql, [id]).map_err(err)?;
+        }
         tx.commit().map_err(err)?;
         self.refresh(db)
     }
@@ -466,6 +485,7 @@ impl Fleet {
         let now = Local::now();
         job.validate(&tx)?;
         let id = job.queue(&tx, now, job.report(&tx, now)?)?;
+        news::by_hand(&tx, id)?;
         tx.commit().map_err(err)?;
         self.refresh(db)?;
         Ok(id)
@@ -504,48 +524,6 @@ impl Fleet {
         }
         tx.commit().map_err(err)?;
         self.refresh(db)
-    }
-
-    pub fn follow_up(
-        &mut self,
-        db: &mut Connection,
-        run_id: i64,
-        title: String,
-    ) -> Result<i64, String> {
-        let title = title.trim();
-        if title.is_empty() {
-            return Err(t("A task needs a title").into());
-        }
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(err)?;
-        let run = self
-            .runs
-            .iter()
-            .find(|r| r.id == run_id)
-            .ok_or_else(|| t("Report not found").to_owned())?;
-        let previous: Option<i64> = tx
-            .query_row("SELECT follow_up FROM bot_runs WHERE id=?", [run_id], |r| {
-                r.get(0)
-            })
-            .map_err(err)?;
-        let id = if let Some(id) = previous {
-            id
-        } else {
-            let detail = format!("Vestra Bot #{} · {}\n\n{}", run.id, run.title, run.body);
-            tx.execute("INSERT INTO tasks(title,description,project_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",params![title,detail,run.project,Local::now().timestamp()]).map_err(err)?;
-            let id = tx.last_insert_rowid();
-            vestra_core::add_task_activity(&tx, id, "Task created")?;
-            tx.execute(
-                "UPDATE bot_runs SET follow_up=? WHERE id=?",
-                params![id, run_id],
-            )
-            .map_err(err)?;
-            id
-        };
-        tx.commit().map_err(err)?;
-        self.refresh(db)?;
-        Ok(id)
     }
 
     /// Whether anything of a bot can still happen by itself.

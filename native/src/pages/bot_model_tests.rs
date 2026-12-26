@@ -1,0 +1,341 @@
+//! Which model a message reaches, what it is told about, and what the user reads when none can
+//! answer. Each test looks at the request that left the app.
+
+use crate::i18n::t;
+use crate::pages::assistant_attach::{Doc, DocRef};
+use crate::pages::assistant_view::{maker_and_model, model_picks, new_chat, pick_model};
+use crate::pages::bot_view::change;
+use crate::pages::migration_gate_tests::{ENV, add_bot, fixture_workspace, start, switch};
+use crate::pages::test_model::{answer, give, last, next, nothing, open_with, receiver, settle, submit, talk, write};
+use crate::pages::{assistant, settings_ai};
+use crate::{App, Page};
+use rune::TextEdit;
+use std::time::Duration;
+
+fn doc(name: &str, text: &str) -> Doc {
+    Doc { name: name.into(), text: text.into(), image: None, source: None }
+}
+
+#[test]
+fn each_bot_asks_its_own_model_and_answers_return_to_their_owner() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let other = add_bot(&mut app, "Projects Manager");
+    assert!(app.bot_ui.fleet.bots[1].model.is_none());
+
+    // A bot without a choice of its own follows the default from Settings.
+    switch(&mut app, other);
+    let call = talk(&mut app, &inbox, "Tell me about birds", "About birds");
+    assert_eq!(call.model(), "one");
+    new_chat(&mut app);
+
+    give(&mut app, other, &base, "two");
+    switch(&mut app, 0);
+    submit(&mut app, "Tell me about cats");
+    let first = next(&inbox);
+    switch(&mut app, other);
+    submit(&mut app, "Tell me about dogs");
+    let second = next(&inbox);
+    assert_eq!((first.model(), second.model()), ("one", "two"));
+    assert!(second.system().contains("Projects Manager"));
+    assert!(!second.all().contains("cats"));
+    first.reply.send("About cats".into()).unwrap();
+    settle(&mut app, |app| !app.bot_ui.parked[&0].busy());
+    assert!(!app.chat.thread.iter().any(|(_, w)| w.contains("cats")));
+    answer(&mut app, &second, "About dogs");
+    switch(&mut app, 0);
+    assert_eq!(last(&app), "About cats");
+
+    // Choosing for a bot leaves the choice Settings and Notch use, and survives a restart.
+    let shared = crate::pages::ai::shared(&app).unwrap();
+    assert_eq!(shared.model, "one");
+    let mut app = start();
+    settings_ai::read_choice(&mut app);
+    switch(&mut app, other);
+    let call = talk(&mut app, &inbox, "Tell me about fish", "About fish");
+    assert_eq!(call.model(), "two");
+
+    // Another address under the same provider never receives this bot's work.
+    let (moved, elsewhere) = receiver();
+    write(&mut app, "provider.url", &moved);
+    submit(&mut app, "Tell me about owls");
+    assert!(app.chat.error.is_some());
+    assert_eq!(app.chat.prompt.text, "Tell me about owls");
+    nothing(&inbox);
+    nothing(&elsewhere);
+}
+
+#[test]
+fn bots_follow_the_default_from_settings_until_they_get_their_own() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let other = add_bot(&mut app, "Other");
+    assert!(app.bot_ui.fleet.bots.iter().all(|bot| bot.model.is_none()), "nothing is copied");
+    let asked = |app: &mut App| talk(app, &inbox, "Tell me about birds", "Birds").model().to_owned();
+    assert_eq!(asked(&mut app), "one");
+    write(&mut app, "provider.model", "two");
+    switch(&mut app, other);
+    assert_eq!(asked(&mut app), "two");
+    give(&mut app, other, &base, "three");
+    assert_eq!(asked(&mut app), "three");
+    switch(&mut app, 0);
+    assert_eq!(asked(&mut app), "two");
+
+    // Picking the first entry of the list gives the choice back to Settings.
+    switch(&mut app, other);
+    let (picks, current) = model_picks(&app);
+    assert_ne!(current, picks[0].0);
+    pick_model(&mut app, &picks[0].0);
+    assert_eq!(asked(&mut app), "two");
+    assert_eq!(model_picks(&app).1, picks[0].0);
+}
+
+#[test]
+fn the_chat_names_the_ai_in_front_of_its_model() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let app = start();
+    let words = |provider: &str, via: &str, model: &str| {
+        let to = crate::bots::ModelRef {
+            provider: provider.into(),
+            via: via.into(),
+            model: model.into(),
+            base: None,
+        };
+        maker_and_model(&app, &to)
+    };
+    assert_eq!(words("claude", "subscription", "Opus 5.6"), "Claude · Opus 5.6");
+    assert_eq!(words("claude", "subscription", ""), "Claude", "no model picked yet");
+    assert_eq!(words("claude", "subscription", "Default (recommended)"), "Claude");
+    assert_eq!(words("chatgpt", "key", "gpt-a"), "ChatGPT · gpt-a");
+    assert_eq!(words("custom", "custom", "llama"), "llama");
+}
+
+#[test]
+fn without_a_connection_the_chat_leads_to_settings() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    assert!(model_picks(&app).0.is_empty());
+    submit(&mut app, "Tulis puisi tentang hujan");
+    let said = t("No AI is connected yet, so only your workspace was searched. Connect Claude, ChatGPT or an API in Settings for other questions.");
+    assert_eq!(app.chat.said.as_deref(), Some(said));
+    assert!(app.chat.connect);
+    submit(&mut app, "Tugas apa yang terlambat?");
+    assert!(!app.chat.connect, "a local answer needs no connection");
+
+    // A provider that was only half filled in is no default yet.
+    for (key, value) in [("provider.kind", "openai"), ("provider.model", "one")] {
+        write(&mut app, key, value);
+    }
+    crate::pages::load_ai(&mut app);
+    assert!(super::of(&app, 0).is_none());
+}
+
+#[test]
+fn files_without_an_ai_say_what_a_connection_adds() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    app.chat.docs = vec![doc("bank.csv", "id,ref\nA1,R11")];
+    submit(&mut app, "Rekonsiliasi berkas ini");
+    assert_eq!(app.chat.said.as_deref(), Some(t(assistant::NO_AI_FILES)));
+    assert!(app.chat.connect);
+    let said = last(&app);
+    assert!(said.contains("rekonsiliasi") && !said.contains(t("Not found")), "{said}");
+}
+
+#[test]
+fn a_model_that_cannot_answer_is_named_and_nothing_else_is_asked() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    give(&mut app, 0, "http://127.0.0.1:9", "gone");
+    submit(&mut app, "Tell me about birds");
+    let error = app.chat.error.clone().expect("a reason");
+    assert!(error.contains("gone") && app.chat.connect, "{error}");
+    nothing(&inbox);
+}
+
+#[test]
+fn a_failed_request_is_sent_again_with_its_files_and_keeps_a_newer_draft() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    app.chat.docs = vec![doc("bank.csv", "id,ref\nB4,R99")];
+    submit(&mut app, "Tinjau berkas ini");
+    std::mem::drop(next(&inbox));
+    settle(&mut app, |app| !app.chat.busy());
+    assert!(app.chat.can_retry(), "{:?}", app.chat.thread);
+    app.chat.prompt = TextEdit::new("A newer draft");
+    assistant::retry(&mut app);
+    let call = next(&inbox);
+    assert!(call.all().contains("B4,R99"));
+    assert_eq!(app.chat.prompt.text, "A newer draft");
+    answer(&mut app, &call, "Selesai");
+    assert_eq!((app.chat.thread.len(), last(&app)), (2, "Selesai"));
+}
+
+/// Stop closes the request. What the model still sends is not shown, and nothing of it is done.
+#[test]
+fn a_stopped_request_adds_nothing_when_its_reply_arrives() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    submit(&mut app, "buatin task bayar listrik");
+    let call = next(&inbox);
+    assistant::stop(&mut app);
+    let (turns, tasks) = (app.chat.thread.len(), app.store.tasks.len());
+    // The user is told that Stop cannot take the request back from the provider.
+    let cost = t("The provider may still finish this request and count its usage.");
+    assert!(last(&app).ends_with(cost), "{}", last(&app));
+    let late = "Siap.\n```vestra\n{\"do\":\"task\",\"title\":\"Bayar listrik\"}\n```";
+    call.reply.send(late.into()).unwrap();
+    for _ in 0..30 {
+        assistant::poll_chat(&mut app, &mut rune::Tx::default());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!((app.chat.thread.len(), app.store.tasks.len()), (turns, tasks));
+    assert!(app.chat.deeds.is_empty());
+}
+
+#[test]
+fn an_open_conversation_has_no_moving_face_until_the_bot_works() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    app.page = Page::Assistant;
+    app.island.reduced_motion.set(false);
+    let moving = |app: &App| crate::pages::mascot::moving(app).is_some();
+    submit(&mut app, "Tell me about birds");
+    assert!(moving(&app));
+    let call = next(&inbox);
+    answer(&mut app, &call, "Birds");
+    assert!(!moving(&app));
+    crate::pages::bot_view::profile(&mut app);
+    assert!(moving(&app));
+}
+
+/// A bot that may see everything reads the notes of every project. A bot that was limited to
+/// one project reads only what belongs to it.
+#[test]
+fn the_limit_of_a_bot_decides_which_notes_leave() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let db = rusqlite::Connection::open(vestra_core::database_path(dir.path())).unwrap();
+    db.execute_batch("INSERT INTO projects(id,name,created_at,updated_at) VALUES(841,'Toko',1,1),(842,'Toko',1,1);
+        INSERT INTO notes(title,body,updated_at,project_id) VALUES('Saldo zebra','NOTE_GENERAL',1,NULL),('Saldo zebra','NOTE_P1',1,841),('Saldo zebra','NOTE_P2',1,842);").unwrap();
+    std::mem::drop(db);
+    let mut app = open_with(&dir, &base, "one");
+    let sent = |app: &mut App| {
+        new_chat(app);
+        let all = talk(app, &inbox, "Jelaskan saldo zebra", "ok").all();
+        ["NOTE_GENERAL", "NOTE_P1", "NOTE_P2"].map(|tag| all.contains(tag))
+    };
+    assert_eq!(sent(&mut app), [true, true, true]);
+    // A picked project is kept over a restart, and one that no longer exists is not.
+    write(&mut app, "assistant.memory_project", "841");
+    std::mem::drop(app);
+    let mut app = start();
+    assert_eq!(crate::pages::assistant_side::project(&app), Some(841));
+    assert_eq!(sent(&mut app), [true, true, true]);
+    write(&mut app, "assistant.memory_project", "999");
+    std::mem::drop(app);
+    let mut app = start();
+    assert_eq!(crate::pages::assistant_side::project(&app), None);
+    app.store
+        .write(|db| db.execute("UPDATE bots SET project=842 WHERE id=0", []).map_err(|e| e.to_string()))
+        .unwrap();
+    std::mem::drop(app);
+    assert_eq!(sent(&mut start()), [false, false, true]);
+}
+
+fn workbook(dir: &std::path::Path) -> DocRef {
+    let path = dir.join("stock.xlsx");
+    let mut book = umya_spreadsheet::new_file();
+    let sheet = book.active_sheet_mut();
+    sheet.set_name("Data");
+    sheet.cell_mut("A1").set_value_string("Item");
+    umya_spreadsheet::writer::xlsx::write(&book, &path).unwrap();
+    DocRef { name: "stock.xlsx".into(), path }
+}
+
+#[test]
+fn a_stopped_excel_edit_writes_no_copy() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let work = tempfile::tempdir().unwrap();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let plan = r#"{"summary":"Done","operations":[{"type":"set_cell","sheet":"Data","cell":"A2","value":"Box"}]}"#;
+    let count = || std::fs::read_dir(work.path()).unwrap().count();
+    for (stopped, files) in [(true, 1), (false, 2)] {
+        app.chat.attachments = vec![workbook(work.path())];
+        submit(&mut app, "tambahkan Box di excelnya");
+        let call = next(&inbox);
+        if stopped {
+            assistant::stop(&mut app);
+        }
+        call.reply.send(plan.into()).unwrap();
+        if stopped {
+            std::thread::sleep(Duration::from_millis(1500));
+            assistant::poll_chat(&mut app, &mut rune::Tx::default());
+        } else {
+            settle(&mut app, |app| !app.chat.busy());
+        }
+        assert_eq!(count(), files, "stopped: {stopped}, {:?}", app.chat.error);
+    }
+}
+
+#[test]
+fn a_first_open_job_waits_for_the_main_window() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    let job = crate::bots::parse(
+        "Tiap pagi siapin prioritas gue.",
+        0,
+        &app.store.projects,
+        &app.store.tasks,
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    change(&mut app, |fleet, db| {
+        let id = fleet.save_job(db, &job)?;
+        db.execute(
+            "UPDATE bot_jobs SET period=NULL,config=json_set(config,'$.start','2026-01-01') WHERE id=?",
+            [id],
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let runs = |app: &App| {
+        app.store
+            .read(|db| {
+                db.query_row("SELECT COUNT(*) FROM bot_runs WHERE job IS NOT NULL", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(|e| e.to_string())
+            })
+            .unwrap()
+    };
+    let before = runs(&app);
+    app.bot_ui = Default::default();
+    crate::tick_bots_in_tray(&mut app, &mut rune::Tx::default());
+    assert!(!app.bot_ui.fleet.bots.is_empty());
+    assert_eq!(runs(&app), before, "ran without the main window");
+    app.bot_ui = Default::default();
+    crate::pages::bot_view::load(&mut app);
+    crate::pages::bot_view::poll(&mut app, &mut rune::Tx::default());
+    assert_eq!(runs(&app), before + 1);
+}

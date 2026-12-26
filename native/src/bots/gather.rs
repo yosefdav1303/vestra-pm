@@ -1,14 +1,15 @@
-//! What a routine may read from the workspace: general items, and one project when it names
-//! that project. A bot limited to a project reads only that project.
+//! What a routine may read from the workspace: everything, or general items and one project when
+//! it names that project. A bot limited to a project reads only that project.
 
 use super::err;
+use super::routine::Ask;
 use chrono::{DateTime, Local, TimeZone};
 use rusqlite::{Connection, params};
 
 const TASKS: usize = 40;
 const NOTES: usize = 6;
 const NOTE: usize = 1200;
-const BUDGET: usize = 12_000;
+const BUDGET: usize = 20_000;
 
 fn cut(text: &str, most: usize) -> String {
     let text = text.trim();
@@ -37,12 +38,11 @@ fn topics(what: &str) -> Vec<String> {
 /// The second value lists the tasks, so the report can lead back to them.
 pub(super) fn read(
     db: &Connection,
-    what: &str,
+    ask: &Ask,
     bot: i64,
     project: Option<i64>,
     now: DateTime<Local>,
 ) -> Result<(String, Vec<i64>), String> {
-    let limited = "((project_id IS NULL AND ?2=0) OR project_id=?1)";
     // Only a bot for the whole workspace may add general items.
     let only: bool = db
         .query_row(
@@ -51,17 +51,21 @@ pub(super) fn read(
             |r| r.get(0),
         )
         .map_err(err)?;
+    let all = ask.all && project.is_none() && !only;
+    let limited = "((?3 AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE status<>'archived')))
+        OR (project_id IS NULL AND ?2=0) OR project_id=?1)";
     let mut parts = Vec::new();
     let mut ids = Vec::new();
     let tasks: Vec<(i64, String)> = db
         .prepare(&format!(
-            "SELECT id,title,status,priority,due_date,substr(description,1,300) FROM tasks
+            "SELECT id,title,status,priority,due_date,substr(description,1,300),
+                (SELECT name FROM projects WHERE id=project_id) FROM tasks
              WHERE deleted_at IS NULL AND {limited} AND status<>'cancelled'
-               AND (status<>'done' OR coalesce(completed_at,updated_at)>=?3)
+               AND (status<>'done' OR coalesce(completed_at,updated_at)>=?4)
              ORDER BY status='done',due_date IS NULL,due_date,updated_at DESC LIMIT {TASKS}"
         ))
         .map_err(err)?
-        .query_map(params![project, only, now.timestamp() - 7 * 86_400], |r| {
+        .query_map(params![project, only, all, now.timestamp() - 7 * 86_400], |r| {
             let title: String = r.get(1)?;
             let (status, priority): (String, String) = (r.get(2)?, r.get(3)?);
             let due = r
@@ -76,7 +80,8 @@ pub(super) fn read(
                 format!(": {}", about.trim())
             };
             let title = title.replace(['\n', '\r'], " ");
-            Ok((r.get(0)?, format!("- {title} ({status}, {priority}{due}){about}")))
+            let place = r.get::<_, Option<String>>(6)?.map(|name| format!(", project {name}")).unwrap_or_default();
+            Ok((r.get(0)?, format!("- {title} ({status}, {priority}{due}{place}){about}")))
         })
         .map_err(err)?
         .collect::<rusqlite::Result<_>>()
@@ -86,7 +91,17 @@ pub(super) fn read(
         parts.push(format!("[tasks]\n{}", lines.join("\n")));
         ids.extend(tasks.iter().map(|(id, _)| *id));
     }
-    if project.is_none() && !only {
+    if tasks.len() == TASKS {
+        let open: i64 = db
+            .query_row(
+                &format!("SELECT count(*) FROM tasks WHERE deleted_at IS NULL AND {limited} AND status NOT IN ('done','cancelled')"),
+                params![project, only, all],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        parts.push(format!("[not included] The user has {open} open tasks in all. Only the {TASKS} with the nearest dates are listed."));
+    }
+    if project.is_none() && !only && !all {
         let (open, late): (i64, i64) = db
             .query_row(
                 "SELECT count(*),coalesce(sum(due_date<?),0) FROM tasks WHERE deleted_at IS NULL
@@ -102,16 +117,17 @@ pub(super) fn read(
             ));
         }
     }
-    let topics = topics(what);
+    let topics = topics(&ask.what);
     let mut notes: Vec<(usize, i64, String, String)> = db
         .prepare(&format!(
             "SELECT title,body,updated_at,project_id FROM notes
              WHERE deleted_at IS NULL AND {limited}"
         ))
         .map_err(err)?
-        .query_map(params![project, only], |r| {
+        .query_map(params![project, only, all], |r| {
             let (title, body): (String, String) = (r.get(0)?, r.get(1)?);
-            let own = r.get::<_, Option<i64>>(3)?.is_some();
+            // Notes of the project the routine is about count without a matching word.
+            let own = project.is_some() && r.get::<_, Option<i64>>(3)?.is_some();
             let text = format!("{title}\n{body}").to_lowercase();
             let hits = topics.iter().filter(|word| text.contains(word.as_str())).count();
             Ok((hits * 2 + usize::from(own), r.get(2)?, title, body))

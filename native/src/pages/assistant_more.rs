@@ -4,6 +4,7 @@ use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use super::assistant::save_chats;
+use super::assistant_side::Listed;
 use super::parts::{Look, btn, face};
 use crate::App;
 use crate::i18n::t;
@@ -36,13 +37,14 @@ pub(super) fn open(s: &mut App, id: i64) {
     }
     if s.chat.chats.iter().any(|chat| chat.id == id) {
         s.chat.switch_draft(Some(id));
+        s.chat.close();
     }
     if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
         s.chat.slots = chat.slots.clone();
         s.chat.drafts = chat.drafts.clone();
         s.chat.outcomes = chat.outcomes.clone();
-        s.chat.learn.open(chat.marks.clone());
-        s.chat.work = None;
+        s.chat.deeds = chat.deeds.clone();
+        (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
         s.chat.web_terms = TextEdit::new(
             s.chat
                 .outcomes
@@ -66,9 +68,6 @@ pub(super) fn open(s: &mut App, id: i64) {
         );
         s.chat.current = Some(id);
         super::bot_view::show_chat(s);
-        s.chat.used.clear();
-        s.chat.plan = Default::default();
-        (s.chat.error, s.chat.said) = (None, None);
     }
 }
 
@@ -95,16 +94,7 @@ fn archive(s: &mut App, id: i64) {
         s.chat.archived.insert(0, chat.json());
     }
     s.chat.switch_draft(None);
-    (s.chat.thread, s.chat.current, s.chat.error) = (Vec::new(), None, None);
-    s.chat.acts.clear();
-    s.chat.slots.clear();
-    s.chat.drafts.clear();
-    s.chat.outcomes.clear();
-    s.chat.learn = Default::default();
-    s.chat.work = None;
-    s.chat.attachments.clear();
-    s.chat.context_used = None;
-    s.chat.context_size = None;
+    s.chat.close();
     save_chats(s);
 }
 
@@ -318,16 +308,6 @@ pub fn archived(s: &App, k: &Kit) -> Option<El> {
     Some(list)
 }
 
-fn first_line(said: &str, most: usize) -> String {
-    said.lines()
-        .next()
-        .unwrap_or("")
-        .trim_start_matches(['#', ' ', '*'])
-        .chars()
-        .take(most)
-        .collect()
-}
-
 /// The question an answer replied to: the nearest user turn before it.
 pub fn asked(thread: &[(bool, String)], answer: usize) -> Option<usize> {
     (0..answer.min(thread.len())).rev().find(|at| thread[*at].0)
@@ -343,14 +323,7 @@ fn regenerate(s: &mut App, answer: usize) {
     let question = s.chat.thread[at].1.clone();
     s.chat.prompt = TextEdit::new(&question);
     s.chat.said = None;
-    super::assistant::send(s, false, false);
-}
-
-fn follow_up(s: &mut App, said: &str) {
-    let title = first_line(said, 80);
-    super::open_sheet(s, super::SheetTab::Task, &title);
-    s.sheet.project = super::bot_view::scope(s);
-    s.sheet.about = TextEdit::new(said);
+    super::assistant::ask(s, false);
 }
 
 /// A document answer opens with its title as a heading: the title and the body under it.
@@ -378,53 +351,73 @@ fn export_docx(s: &mut App, said: &str) {
     });
 }
 
-/// The buttons under one answer. A report has its own save button and no question to repeat.
-pub fn answer_tools(index: usize, said: &str, report: bool, k: &Kit) -> El {
-    let (page, task, copy) = (said.to_owned(), said.to_owned(), said.to_owned());
-    let docx = document(said).map(|_| said.to_owned());
-    row()
-        .gap(6.0)
-        .w_full()
-        .center_y()
-        .flex_wrap()
-        .children((!report).then(|| {
-            btn(Some(&ui::NOTES), t("Save as page"), Look::Outline, true, k)
-                .key(format!("chat-save-{index}"))
-                .on_press(move |s: &mut App| {
-                    // A document opens with its title as a heading; the page already shows it.
-                    let body = document(&page).map_or(page.as_str(), |(_, body)| body);
-                    super::new_note(s, &first_line(&page, 60), "Inbox", "", body.trim_start());
-                })
-        }))
-        .children(docx.map(|said| {
-            btn(Some(&ui::DOWNLOAD), "DOCX", Look::Outline, true, k)
-                .key(format!("chat-docx-{index}"))
-                .on_press(move |s: &mut App| export_docx(s, &said))
-        }))
-        .child(
-            btn(
-                Some(&ui::SQUARE_CHECK),
-                t("Follow-up task"),
-                Look::Outline,
-                true,
-                k,
-            )
-            .key(format!("chat-task-{index}"))
-            .on_press(move |s: &mut App| follow_up(s, &task)),
-        )
-        .child(
-            tool(&ui::COPY, t("Copy answer"), k)
-                .size(26.0, 26.0)
-                .key(format!("chat-copy-{index}"))
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    tx.copy(copy.clone());
-                    s.chat.said = Some(t("Answer copied").to_owned());
-                }),
-        )
-        .children((!report).then(|| {
-            tool(&ui::REFRESH, t("Regenerate"), k)
-                .size(26.0, 26.0)
+/// Whether asking again makes sense: the newest answer of the model, with nothing of it done.
+fn repeatable(s: &App, index: usize) -> bool {
+    index + 1 == s.chat.thread.len()
+        && asked(&s.chat.thread, index).is_some()
+        && !s.chat.outcomes.iter().any(|out| out.turn == index)
+        && super::bot_do::told(s, index).is_none()
+}
+
+/// The quiet buttons under one answer, and what it was made from when that is opened.
+pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec<El> {
+    let own = s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, index))
+        || s.chat.drafts.iter().any(|draft| draft.turn == index)
+        || s.chat.slots.iter().any(|plan| plan.turn == index)
+        || s.chat.acts.iter().any(|act| act.turn == index)
+        || super::bot_requests::asks(s, index);
+    // Something that waits for a decision has buttons of its own.
+    if own {
+        return Vec::new();
+    }
+    let small = |glyph, label: &str| tool(glyph, label, k).size(26.0, 26.0);
+    let copy = super::bot_requests::full_text(s, index, &said.text);
+    let mut line = row().w_full().ml(-6.0).gap(2.0).center_y().flex_wrap().child(
+        small(&ui::COPY, t("Copy answer")).key(format!("chat-copy-{index}")).on_press_tx(
+            move |s: &mut App, tx: &mut Tx| {
+                tx.copy(copy.clone());
+                s.chat.said = Some(t("Answer copied").to_owned());
+            },
+        ),
+    );
+    if repeatable(s, index) {
+        line = line.child(
+            small(&ui::REFRESH, t("Regenerate"))
                 .key(format!("chat-again-{index}"))
-                .on_press(move |s: &mut App| regenerate(s, index))
-        }))
+                .on_press(move |s: &mut App| regenerate(s, index)),
+        );
+    }
+    if document(&said.text).is_some() {
+        let text = said.text.clone();
+        line = line.child(
+            btn(Some(&ui::DOWNLOAD), "DOCX", Look::Ghost, true, k)
+                .key(format!("chat-docx-{index}"))
+                .on_press(move |s: &mut App| export_docx(s, &text)),
+        );
+    }
+    let open = s.bot_ui.details == Some(index);
+    let grounded = super::assistant_side::grounded(s, index, said);
+    if grounded {
+        let mark = if open { &ui::CHEVRON_UP } else { &ui::CHEVRON_DOWN };
+        line = line.child(
+            row()
+                .key(format!("chat-details-{index}"))
+                .h(26.0)
+                .px(7.0)
+                .gap(4.0)
+                .center_y()
+                .radius(6.0)
+                .hover_fill(k.c.layer_02)
+                .role("button")
+                .label(t("Sources"))
+                .expanded(open)
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |s: &mut App| s.bot_ui.details = (!open).then_some(index))
+                .child(text(t("Sources")).font(face(12.0, 500.0)).color(k.c.text_faint))
+                .child(icon(mark, 11.0).color(k.c.text_faint)),
+        );
+    }
+    let list = (grounded && open).then(|| super::assistant_side::details(s, index, said, k));
+    std::iter::once(line).chain(list).collect()
 }

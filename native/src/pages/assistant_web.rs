@@ -1,8 +1,6 @@
 //! Search pages supply links. Only the publisher's page or dated data can supply an answer.
 //! With a model the answer is written from those pages, without one it is quoted from them.
 
-use super::assistant::Answer;
-use super::bot_model::Line;
 use super::bot_web::{Found, Page};
 use super::bot_work::Step;
 use crate::i18n::t;
@@ -27,12 +25,14 @@ mod reading;
 mod text;
 #[path = "assistant_web/watch.rs"]
 mod watch;
-pub(super) use answer::{MAY_SEARCH, requested};
+pub(super) use answer::{requested, stands, vetted};
 pub(super) use intent::{
-    Need, alone, common, followup, holds, local_only, need, own, public_half, query, reads, secret,
-    sensitive, wants, wants_current, without_private,
+    Need, alone, common, followup, holds, local_only, need, public_half, query, reads, secret,
+    sensitive, spelled, wants, wants_current, without_private,
 };
-use reading::{Body, Paper, Reader};
+#[cfg(test)]
+use reading::Body;
+use reading::{Paper, Reader};
 #[cfg(test)]
 pub(super) use watch::observe_deadline;
 pub use watch::{deadline, watch_url};
@@ -96,10 +96,12 @@ impl Drop for Open {
     }
 }
 
+#[cfg(test)]
 pub fn verified(question: &str) -> Result<String, String> {
     verified_with(question, || false)
 }
 
+#[cfg(test)]
 pub fn verified_with(question: &str, cancelled: impl Fn() -> bool) -> Result<String, String> {
     run(question, &cancelled, false)
 }
@@ -129,191 +131,135 @@ fn fits(terms: &str) -> bool {
     !terms.is_empty() && terms.len() <= 400
 }
 
-/// The text of the best public pages about `terms`.
-pub(super) fn read_pages(terms: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<Page>, String> {
-    let open = Open::default();
-    allowed(terms)
-        .and_then(|terms| {
-            let papers = reading::collect(&terms, &open.reader(), cancelled, &|_| {})?;
-            Ok(pages(&terms, &papers))
-        })
-        .map_err(|issue| issue.message().to_owned())
-}
-
 /// How many letters of one page a model reads. Five pages stay near 5,000 tokens.
 const SHARE: usize = 3600;
 
-fn pages(terms: &str, papers: &[Paper]) -> Vec<Page> {
+fn pages(terms: &str, papers: &[Paper], share: usize) -> Vec<Page> {
     let words = reading::words(terms).to_lowercase();
     let subjects = evidence::subjects(&words);
     let page = |paper: &Paper| Page {
         title: paper.text.title.replace('[', "(").replace(']', ")"),
         url: paper.url.to_string(),
         published: paper.text.date().map(str::to_owned),
-        text: text::focus(&paper.text, &subjects, SHARE),
+        text: text::focus(&paper.text, &subjects, share),
     };
     papers.iter().map(page).collect()
 }
+
+/// The words of one search as they leave this device. `None` when they hold a secret.
+fn searchable(words: &str) -> Option<String> {
+    let terms = Some(query(words)).filter(|terms| !terms.is_empty()).unwrap_or_else(|| words.trim().to_owned());
+    (fits(&terms) && !local_only(&terms) && !secret(&terms)).then_some(terms)
+}
+
+/// Pages kept from each search, and letters of each page, when a request needs several searches.
+const FEW: usize = 3;
+const SMALL: usize = 2400;
+
+/// The public pages read for one request. A page keeps its number over every search.
+#[derive(Default)]
+pub(super) struct Shelf {
+    papers: Vec<Paper>,
+    found: Found,
+}
+
+impl Shelf {
+    pub fn is_empty(&self) -> bool {
+        self.papers.is_empty()
+    }
+
+    /// Reads the best pages for every search at the same time, so call it from a worker
+    /// thread. Gives back the searches that brought nothing, with the reason.
+    pub fn fill(&mut self, searches: &[String], stopped: &AtomicBool, steps: &Sender<Step>) -> Vec<(String, String)> {
+        let open = Open::default();
+        let read = open.reader();
+        let look = |words: &str| {
+            let terms = searchable(words).ok_or(Issue::Private)?;
+            let tell = |step| drop(steps.send(step));
+            let papers = if market(&terms) {
+                vec![index(&read, &tell)?]
+            } else {
+                reading::collect(&terms, &read, &|| stopped.load(Ordering::Relaxed), &tell)?
+            };
+            Ok((terms, papers))
+        };
+        let found: Vec<Result<(String, Vec<Paper>), Issue>> = std::thread::scope(|scope| {
+            let hands: Vec<_> = searches.iter().map(|words| scope.spawn(|| look(words))).collect();
+            hands.into_iter().map(|hand| hand.join().unwrap_or(Err(Issue::Unreadable))).collect()
+        });
+        let (most, share) = if searches.len() > 1 { (FEW, SMALL) } else { (usize::MAX, SHARE) };
+        let mut missed = Vec::new();
+        for (words, found) in searches.iter().zip(found) {
+            let (terms, mut papers) = match found {
+                Ok(found) => found,
+                Err(issue) => {
+                    missed.push((words.clone(), issue.message().to_owned()));
+                    continue;
+                }
+            };
+            papers.retain(|paper| !self.papers.iter().any(|held| held.url == paper.url));
+            papers.truncate(most);
+            self.found.pages.extend(pages(&terms, &papers, share));
+            self.papers.extend(papers);
+        }
+        missed
+    }
+
+    /// The pages as numbered data for the model, with how to work with them.
+    pub fn prompt(&self) -> String {
+        format!("{}\n\n{}", answer::RULES, self.found.prompt())
+    }
+
+    /// The model's reply with checked page numbers, then the pages it used.
+    pub fn finish(&self, reply: &str, known: &str) -> String {
+        answer::finish(reply, known, &self.papers, &self.found)
+    }
+}
+
+/// The exchange's own number for the stock index, as a page.
+fn index(read: &Reader, steps: &dyn Fn(Step)) -> Result<Paper, Issue> {
+    let url = Url::parse(INDEX).unwrap();
+    steps(Step::Reading(vec!["finance.yahoo.com".to_owned()]));
+    let (url, body) = read(url)?;
+    let line = market_quote(url.clone(), &body, true)?;
+    let text = text::Text {
+        title: "IHSG".to_owned(),
+        published: Some(Local::now().format("%Y-%m-%d").to_string()),
+        lines: vec![line],
+        ..Default::default()
+    };
+    Ok(Paper { url, text })
+}
+
+const INDEX: &str = "https://query1.finance.yahoo.com/v8/finance/chart/%5EJKSE";
 
 /// What a model wrote after reading pages, with every link of its own removed.
 pub(super) fn without_links(text: &str) -> String {
     answer::bare(text)
 }
 
-/// A link that names the site next to the title the page gave itself.
-pub(super) fn link(url: &str, title: &str) -> String {
-    Url::parse(url).map_or_else(|_| title.replace(['[', ']'], ""), |url| evidence::link(&url, title, false))
-}
-
-/// One question for the web. The words were typed as a public question or confirmed on the
-/// card, and nothing else leaves this device.
+/// One question for the web without a model. The words were typed as a public question or
+/// confirmed on the card, and nothing else leaves this device.
 pub(super) struct Lookup {
     pub words: String,
-    /// Names from the workspace, which a further search by the model must not contain.
-    pub names: Vec<String>,
-    /// The bot's model, when one is connected.
-    pub line: Option<Line>,
-    pub reasoning: String,
     pub stopped: Arc<AtomicBool>,
     pub steps: Sender<Step>,
 }
 
 impl Lookup {
-    /// Sentences for a comparison that Vestra calculates itself.
+    /// The sentences that answer, each with its page.
     pub fn quotes(&self) -> Result<String, String> {
-        self.with_reader(&|terms, read| {
-            quotes(terms, read, &|| self.stopped(), &|step| self.tell(step), false)
-        })
-    }
-
-    /// An answer written by the model, or the sentences themselves when there is no model.
-    pub fn answer(&self) -> Result<Answer, String> {
-        self.with_reader(&|terms, read| {
-            let (stopped, tell) = (|| self.stopped(), |step| self.tell(step));
-            match self.line.as_ref().filter(|_| !market(terms)) {
-                Some(line) => write(terms, &self.names, read, &stopped, &tell, &|system, prompt| {
-                    self.ask(line, system, prompt)
-                }),
-                None => quotes(terms, read, &stopped, &tell, false).map(Answer::plain),
-            }
-        })
-    }
-
-    fn ask(&self, line: &Line, system: &str, prompt: &str) -> Result<Answer, String> {
-        let model = line.to.model.clone();
-        if !line.account() {
-            self.tell(Step::Waiting(model.clone()));
-        }
-        let steps = self.steps.clone();
-        let report = move |kind: crate::acp::StreamChunkKind, words: &str| {
-            if let Some(step) = super::bot_work::reported(kind.as_str(), words, &model) {
-                steps.send(step).ok();
-            }
-        };
-        line.ask(system, prompt, &[], &self.reasoning, Some(Box::new(report)))
-    }
-
-    fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::Relaxed)
-    }
-
-    fn tell(&self, step: Step) {
-        self.steps.send(step).ok();
-    }
-
-    fn with_reader<T>(
-        &self,
-        work: &dyn Fn(&str, &Reader) -> Result<T, Issue>,
-    ) -> Result<T, String> {
         let open = Open::default();
-        let terms = query(&self.words);
-        let done = if fits(&terms) && !local_only(&terms) && !secret(&terms) {
-            work(&terms, &open.reader())
-        } else {
-            Err(Issue::Private)
-        };
+        let done = searchable(&self.words).ok_or(Issue::Private).and_then(|terms| {
+            let stopped = || self.stopped.load(Ordering::Relaxed);
+            quotes(&terms, &open.reader(), &stopped, &|step| drop(self.steps.send(step)), false)
+        });
         done.map_err(|issue| issue.message().to_owned())
     }
 }
 
 fn checked() -> String {
     format!("{} · {}", t("Checked"), super::date_picker::stamp(Local::now()))
-}
-
-type Ask<'a> = dyn Fn(&str, &str) -> Result<Answer, String> + 'a;
-
-/// Lets the model answer from the pages. It may ask for one more search with other words.
-fn write(
-    terms: &str,
-    names: &[String],
-    read: &Reader,
-    cancelled: &dyn Fn() -> bool,
-    steps: &dyn Fn(Step),
-    ask: &Ask,
-) -> Result<Answer, Issue> {
-    let mut papers = reading::collect(terms, read, cancelled, steps)?;
-    let mut tokens = None;
-    for again in [true, false] {
-        let found = Found {
-            pages: pages(terms, &papers),
-        };
-        let reply = ask(&answer::system(again), &answer::prompt(terms, &found));
-        if cancelled() {
-            return Err(Issue::Cancelled);
-        }
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(error) => return Ok(Answer::plain(unwritten(terms, &papers, &error))),
-        };
-        tokens = tokens.or(Some(0)).zip(reply.tokens).map(|(a, b)| a + b).or(tokens);
-        match answer::reply(&reply.text) {
-            answer::Reply::Answer(text) => {
-                let text = answer::finish(&text, terms, &papers, &found);
-                let text = format!("{text}\n\n{}", checked());
-                return Ok(Answer { tokens, ..Answer::plain(text) });
-            }
-            // The user saw and sent the question. A name from the workspace that is not in it
-            // stays here, whatever a page told the model.
-            answer::Reply::Search(words)
-                if again && !names.iter().any(|name| {
-                    holds(&words.to_lowercase(), name) && !holds(&terms.to_lowercase(), name)
-                }) =>
-            {
-                match reading::collect(&words, read, cancelled, steps) {
-                    Ok(more) => papers = joined(more, papers),
-                    Err(Issue::Cancelled) => return Err(Issue::Cancelled),
-                    Err(_) => break,
-                }
-            }
-            _ => break,
-        }
-    }
-    let sites: Vec<_> = papers.iter().filter_map(|paper| paper.url.domain()).collect();
-    let text = t("I read these pages and did not find the answer: {0}. Try other words.")
-        .replace("{0}", &sites.join(", "));
-    Ok(Answer { tokens, ..Answer::plain(text) })
-}
-
-/// The pages of the second search, then the first ones that are not among them.
-fn joined(mut more: Vec<Paper>, papers: Vec<Paper>) -> Vec<Paper> {
-    for paper in papers {
-        if more.len() < 6 && !more.iter().any(|held| held.url == paper.url) {
-            more.push(paper);
-        }
-    }
-    more
-}
-
-/// The pages are still worth showing when only the model failed.
-fn unwritten(terms: &str, papers: &[Paper], error: &str) -> String {
-    let found = quoted(terms, papers, false).unwrap_or_else(|_| {
-        let list = papers.iter().enumerate();
-        list.map(|(at, paper)| format!("{}. {}", at + 1, evidence::source(paper)))
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
-    let why = t("The AI did not write an answer: {0}").replace("{0}", t(error));
-    format!("{why}\n\n{}\n\n{found}\n\n{}", t("This is what the pages say:"), checked())
 }
 
 fn quoted(terms: &str, papers: &[Paper], plain: bool) -> Result<String, Issue> {
@@ -334,7 +280,7 @@ fn quotes(
     plain: bool,
 ) -> Result<String, Issue> {
     let answer = if market(terms) {
-        let url = Url::parse("https://query1.finance.yahoo.com/v8/finance/chart/%5EJKSE").unwrap();
+        let url = Url::parse(INDEX).unwrap();
         steps(Step::Reading(vec!["finance.yahoo.com".to_owned()]));
         let (url, body) = read(url)?;
         market_quote(url, &body, plain)?
@@ -427,16 +373,4 @@ pub(super) fn verify_using(
 ) -> Result<String, Issue> {
     let read: Reader = Arc::new(read);
     quotes(&allowed(question)?, &read, &|| false, &|_| {}, plain)
-}
-
-/// The same answer with pages and a model that a test supplies.
-#[cfg(test)]
-pub(super) fn written_using(
-    question: &str,
-    read: impl Fn(Url) -> Body + Send + Sync + 'static,
-    steps: &dyn Fn(Step),
-    ask: &Ask,
-) -> Result<Answer, Issue> {
-    let read: Reader = Arc::new(read);
-    write(&allowed(question)?, &[], &read, &|| false, steps, ask)
 }

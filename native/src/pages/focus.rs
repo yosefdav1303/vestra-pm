@@ -721,7 +721,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border_muted)
         .child(icon(&ui::BELL, 15.0).color(c.text_muted))
         .child(
-            text(t("Reminders wait until the break"))
+            text(t("Reminders stay silent until the break"))
                 .font(face(13.0, 400.0))
                 .color(c.text_muted)
                 .truncate()

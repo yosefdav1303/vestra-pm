@@ -77,3 +77,42 @@ fn a_sentence_becomes_title_date_priority_and_repeat() {
         ("Upgrade to version 2.10 for 3 users", None)
     );
 }
+
+#[test]
+fn a_written_date_is_the_day_that_counts() {
+    // A Monday morning.
+    let now = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap();
+    let at = |y: i32, m: u32, d: u32, h: u32, min: u32| {
+        Some(Local.with_ymd_and_hms(y, m, d, h, min, 0).unwrap().timestamp())
+    };
+    for (words, due) in [
+        ("Bayar pajak 28 desember jam 9", at(2026, 12, 28, 9, 0)),
+        ("Bayar pajak tanggal 28 jam 9", at(2026, 12, 28, 9, 0)),
+        ("Bayar pajak tgl 5 jam 9 pagi", at(2027, 1, 5, 9, 0)),
+        ("Call Sam Dec 28 at 9", at(2026, 12, 28, 9, 0)),
+        ("Call Sam on December 28th, 2027 at 9", at(2027, 12, 28, 9, 0)),
+        ("Rapat Senin, 28 Desember 14:30", at(2026, 12, 28, 14, 30)),
+        ("Rapat 28/12 14:30", at(2026, 12, 28, 14, 30)),
+        ("Rapat 3/1 14:30", at(2027, 1, 3, 14, 30)),
+        ("Rapat 28/12/2027 14:30", at(2027, 12, 28, 14, 30)),
+        ("Rapat 2026-12-28 14:30", at(2026, 12, 28, 14, 30)),
+        ("Perpanjang paspor 3 januari", at(2027, 1, 3, 12, 0)),
+        ("Hari ini juga boleh, 7 desember 15:00", at(2026, 12, 7, 15, 0)),
+        ("Besok jam 9", at(2026, 12, 8, 9, 0)),
+    ] {
+        let read = super::quickadd::parse_with_clock(words, now, None, true);
+        assert_eq!(read.due, due, "{words}");
+    }
+    let task = parse("Rapat Senin, 28 Desember soal gaji 14:30 urgent", now);
+    assert_eq!(task.title, "Rapat, soal gaji");
+    assert_eq!((task.due, task.priority), (at(2026, 12, 28, 14, 30), "urgent"));
+}
+
+#[test]
+fn numbers_that_are_no_date_stay_in_the_title() {
+    let now = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap();
+    for words in ["Support 24/7 for Sam", "Baca bab 3/4", "We may 5 times retry", "Beli 28 buku", "Render 16/9 clip"] {
+        let read = parse(words, now);
+        assert_eq!((read.title.as_str(), read.due), (words, None), "{words}");
+    }
+}

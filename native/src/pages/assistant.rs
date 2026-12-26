@@ -8,38 +8,40 @@ use vestra_core::{
     CanvasPlacement, design_preset, design_prompt, encode_canvas_ui, parse_ui_design,
 };
 
+use super::assistant_attach::{self as attach, Doc, DocRef};
 use super::assistant_make::Want;
-use super::show_canvas;
-use crate::i18n::t;
+use super::bot_model::{self, Line, Shut};
+use super::bot_requests::{self, Outcome};
+use super::bot_work::{Step, Work};
+use super::{bot_do, bot_fold, bot_turn, bot_view, show_canvas};
+use crate::bots::Builtin;
+use crate::bots::orders::Order;
+use crate::i18n::{speaking, spoken, t};
 use crate::{App, Page};
-
-const CHAT_PROMPT: &str = "You are the assistant inside Vestra, a local-first notes and tasks app. Answer in Markdown, in the user's language. Start with the result or the decision in one or two sentences, without a greeting and without repeating the question. Then give only the details the user needs: a table when several items share the same fields, such as task, owner and due date, and otherwise a short list or plain sentences. Say plainly what is missing or unclear, such as a task without an owner or a date, and never fill it with a guess. When something is left for the user to do, end with one concrete next step. Never say that something was saved, sent or changed unless the conversation shows it. Never use emojis unless the user asks for them.";
-
-use super::bot_model::Shut;
-use super::bot_requests::Outcome;
-use super::bot_work::Step;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
 /// One provider answer, with the context use it reported when known.
+#[derive(Default)]
 pub struct Answer {
     pub text: String,
     pub tokens: Option<u64>,
     pub context_used: Option<u64>,
     pub context_size: Option<u64>,
+    /// What the model asked Vestra to do with it.
+    pub(super) orders: Vec<Order>,
+    /// The request stopped here until the user decides.
+    pub(super) halt: Option<Box<bot_turn::Halt>>,
+    /// Said below the answer.
+    pub(super) note: Option<String>,
 }
 
 impl Answer {
     /// Words from Vestra itself, which used no model.
     pub(super) fn plain(text: String) -> Self {
-        Self {
-            text,
-            tokens: None,
-            context_used: None,
-            context_size: None,
-        }
+        Self { text, ..Self::default() }
     }
 }
 
@@ -51,8 +53,6 @@ struct Sent {
     prompt: String,
     docs: Vec<super::assistant_attach::Doc>,
     design: bool,
-    /// The skill the user picked for it.
-    picked: super::bot_learn::Choice,
 }
 
 pub struct Chat {
@@ -60,7 +60,14 @@ pub struct Chat {
     pub(super) slots: Vec<super::bot_calendar::Plan>,
     pub(super) drafts: Vec<super::bot_actions::Draft>,
     pub outcomes: Vec<Outcome>,
-    pub learn: super::bot_learn::State,
+    /// What the bot did for each answer, with what is needed to take it back.
+    pub(super) deeds: Vec<bot_do::Deed>,
+    /// A request that waits for the user's permission.
+    pub(super) halt: Option<Box<bot_turn::Halt>>,
+    /// The older part of this conversation in short, and how many turns it stands for.
+    pub(super) summary: String,
+    pub(super) folded: usize,
+    pub(super) folding: Option<bot_fold::Folding>,
     /// What happened during the latest model request.
     pub(super) work: Option<super::bot_work::Work>,
     pub(super) web_terms: TextEdit,
@@ -68,12 +75,10 @@ pub struct Chat {
     pub web_cancel: Option<Arc<AtomicBool>>,
     /// No model reads the pages of this search, so the answer is quoted from them.
     quotes: bool,
-    /// The request in flight may be answered with words to search for.
-    may_search: bool,
     /// Tells the model request in flight that its answer is no longer wanted.
-    stopped: Option<Arc<AtomicBool>>,
+    pub(super) stopped: Option<Arc<AtomicBool>>,
     pub prompt: TextEdit,
-    unsent: std::collections::HashMap<Option<i64>, (TextEdit, Vec<super::assistant_attach::Doc>)>,
+    unsent: std::collections::HashMap<Option<i64>, (TextEdit, Vec<Doc>)>,
     pub error: Option<String>,
     /// The open conversation: who spoke (true for the user) and what was said.
     pub thread: Vec<(bool, String)>,
@@ -84,35 +89,31 @@ pub struct Chat {
     pub current: Option<i64>,
     pub folder: TextEdit,
     pub folders: Vec<String>,
-    pub wide: bool,
     pub edit: super::assistant_more::Edit,
     /// What the last answer button did, shown under the conversation.
     pub said: Option<String>,
     /// The notice or error on screen is solved by connecting an AI.
     pub(super) connect: bool,
-    /// The conversation as it was before Regenerate, put back if the new answer fails.
-    pub before: Option<Vec<(bool, String)>>,
     /// How hard a subscription agent should think: off, low, medium or high.
     pub reasoning: String,
     /// Workspace changes proposed in the open conversation.
     pub acts: Vec<super::assistant_act::Act>,
-    pub plan: super::assistant_plan::Plan,
     /// The notes and tasks sent with the latest question.
     pub used: Vec<super::assistant_ctx::Source>,
     /// Facts kept for the Assistant, and the one being typed.
     pub memory: super::assistant_side::Memory,
     /// Documents staged for the next question.
-    pub docs: Vec<super::assistant_attach::Doc>,
+    pub docs: Vec<Doc>,
     /// Spreadsheet attachments already sent in this conversation.
-    pub attachments: Vec<super::assistant_attach::DocRef>,
+    pub attachments: Vec<DocRef>,
     /// Context use of the latest answer in this conversation, when the provider reports it
     /// or returns token counts plus a known context window.
     pub context_used: Option<u64>,
     pub context_size: Option<u64>,
     /// The request in flight, and whether its answer is a screen to draw.
-    waiting: Option<(Receiver<Result<Answer, String>>, Want)>,
+    pub(super) waiting: Option<(Receiver<Result<Answer, String>>, Want)>,
     /// The provider the pending answer is counted for in this month's usage.
-    counted: Option<&'static str>,
+    pub(super) counted: Option<&'static str>,
 }
 
 impl Default for Chat {
@@ -123,12 +124,15 @@ impl Default for Chat {
             local_search: None,
             drafts: Vec::new(),
             outcomes: Vec::new(),
-            learn: Default::default(),
+            deeds: Vec::new(),
+            halt: None,
+            summary: String::new(),
+            folded: 0,
+            folding: None,
             work: None,
             web_terms: TextEdit::new(""),
             web_cancel: None,
             quotes: false,
-            may_search: false,
             stopped: None,
             prompt: TextEdit::new(""),
             unsent: Default::default(),
@@ -139,15 +143,12 @@ impl Default for Chat {
             current: None,
             folder: TextEdit::new(""),
             folders: Vec::new(),
-            wide: false,
             edit: Default::default(),
             said: None,
             connect: false,
-            before: None,
             reasoning: "off".to_owned(),
             acts: Vec::new(),
             used: Vec::new(),
-            plan: Default::default(),
             memory: Default::default(),
             docs: Vec::new(),
             attachments: Vec::new(),
@@ -163,7 +164,9 @@ pub struct SavedChat {
     pub(super) slots: Vec<super::bot_calendar::Plan>,
     pub(super) drafts: Vec<super::bot_actions::Draft>,
     pub outcomes: Vec<Outcome>,
-    pub marks: Vec<super::bot_learn::Mark>,
+    pub(super) deeds: Vec<bot_do::Deed>,
+    pub(super) summary: String,
+    pub(super) folded: usize,
     pub id: i64,
     pub title: String,
     pub folder: String,
@@ -171,14 +174,12 @@ pub struct SavedChat {
     /// Proposed workspace changes and where each stands, so Undo survives reopening.
     pub acts: Vec<super::assistant_act::Act>,
     /// Spreadsheet attachments sent in this conversation.
-    pub attachments: Vec<super::assistant_attach::DocRef>,
+    pub attachments: Vec<DocRef>,
     pub context_used: Option<u64>,
     pub context_size: Option<u64>,
 }
 
 pub(super) const CHATS: &str = "native.chats";
-
-const FIXED: &str = "Your saved skill was not used because this request has a fixed format.";
 
 pub(super) const NO_AI: &str = "No AI is connected yet, so only your workspace was searched. Connect Claude, ChatGPT or an API in Settings for other questions.";
 
@@ -228,25 +229,19 @@ pub fn switch_bot(s: &mut App, id: i64) {
         return;
     }
     let old = s.bot_ui.active;
-    let mut next = s.bot_ui.parked.remove(&id);
+    let next = s.bot_ui.parked.remove(&id);
     let current = std::mem::take(&mut s.chat);
-    s.chat.wide = current.wide;
     s.bot_ui.parked.insert(old, current);
     s.bot_ui.active = id;
-    if let Some(mut chat) = next.take() {
-        chat.wide = s.chat.wide;
-        s.chat = chat;
-    } else {
-        load_chats(s);
+    match next {
+        Some(chat) => s.chat = chat,
+        None => load_chats(s),
     }
 }
 
 pub fn load_chats(s: &mut App) {
     let id = s.bot_ui.active;
-    s.chat = Chat {
-        wide: s.chat.wide,
-        ..Chat::default()
-    };
+    s.chat = Chat::default();
     s.chat.prompt.focused = s.page == Page::Assistant;
     s.chat.reasoning = s
         .store
@@ -280,7 +275,9 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
                     slots: serde_json::from_value(chat["slots"].clone()).unwrap_or_default(),
                     drafts: serde_json::from_value(chat["drafts"].clone()).unwrap_or_default(),
                     outcomes: serde_json::from_value(chat["outcomes"].clone()).unwrap_or_default(),
-                    marks: serde_json::from_value(chat["marks"].clone()).unwrap_or_default(),
+                    deeds: serde_json::from_value(chat["deeds"].clone()).unwrap_or_default(),
+                    summary: chat["summary"].as_str().unwrap_or_default().to_owned(),
+                    folded: chat["folded"].as_u64().unwrap_or_default() as usize,
                     id: chat["id"].as_i64().unwrap_or_default(),
                     title: chat["title"].as_str().unwrap_or_default().to_owned(),
                     folder: chat["folder"].as_str().unwrap_or_default().to_owned(),
@@ -329,7 +326,9 @@ pub(super) fn save_chats(s: &mut App) {
                 chat.slots = s.chat.slots.clone();
                 chat.drafts = s.chat.drafts.clone();
                 chat.outcomes = s.chat.outcomes.clone();
-                chat.marks = s.chat.learn.marks.clone();
+                chat.deeds = s.chat.deeds.clone();
+                chat.summary = s.chat.summary.clone();
+                chat.folded = s.chat.folded;
                 (
                     chat.turns,
                     chat.acts,
@@ -359,7 +358,9 @@ pub(super) fn save_chats(s: &mut App) {
                         slots: s.chat.slots.clone(),
                         drafts: s.chat.drafts.clone(),
                         outcomes: s.chat.outcomes.clone(),
-                        marks: s.chat.learn.marks.clone(),
+                        deeds: s.chat.deeds.clone(),
+                        summary: s.chat.summary.clone(),
+                        folded: s.chat.folded,
                         id,
                         title,
                         folder: String::new(),
@@ -382,6 +383,23 @@ pub(super) fn save_chats(s: &mut App) {
 }
 
 impl Chat {
+    /// Puts the open conversation away, so another one can take its place. A draft, a failed
+    /// request and a question of the bot stay with the conversation they belong to.
+    pub(super) fn close(&mut self) {
+        (self.thread, self.current) = (Vec::new(), None);
+        (self.error, self.said, self.work, self.connect) = (None, None, None, false);
+        self.acts.clear();
+        self.slots.clear();
+        self.drafts.clear();
+        self.outcomes.clear();
+        self.deeds.clear();
+        self.used.clear();
+        self.attachments.clear();
+        self.summary.clear();
+        self.folded = 0;
+        (self.context_used, self.context_size) = (None, None);
+    }
+
     pub(super) fn switch_draft(&mut self, next: Option<i64>) {
         if self.current == next {
             return;
@@ -452,37 +470,23 @@ pub(super) fn retry(s: &mut App) {
     let turn = s.chat.thread.pop();
     let draft = std::mem::replace(&mut s.chat.prompt, TextEdit::new(&sent.prompt));
     let docs = std::mem::replace(&mut s.chat.docs, std::mem::take(&mut sent.docs));
-    if s.chat.learn.choice.is_none() {
-        s.chat.learn.choice = sent.picked;
-    }
-    sent.picked = s.chat.learn.choice;
-    send(s, sent.design, false);
-    s.chat.learn.choice = None;
+    ask(s, sent.design);
     s.chat.prompt = draft;
     let unsent = std::mem::replace(&mut s.chat.docs, docs);
     // Settings may have changed since, so the request can be refused before it leaves.
     if !s.chat.busy() && s.chat.thread.len() < sent.turns {
         s.chat.thread.extend(turn);
-        s.chat.sent = Some(Sent {
-            docs: unsent,
-            ..sent
-        });
-        s.chat.learn.asked_again();
+        s.chat.sent = Some(Sent { docs: unsent, ..sent });
     }
 }
 
 /// The model the open bot answers with.
 pub(super) fn model(s: &App) -> Option<crate::bots::ModelRef> {
-    super::bot_model::of(s, s.bot_ui.active)
+    bot_model::of(s, s.bot_ui.active)
 }
 
+/// Sends the composer.
 pub(super) fn ask(s: &mut App, design: bool) {
-    send(s, design, true);
-}
-
-/// Sends the composer. `typed` is false when the same words were already sent once, so a
-/// fact the user turned down is not offered again.
-pub(super) fn send(s: &mut App, design: bool, typed: bool) {
     let mut prompt = s.chat.prompt.text.trim().to_owned();
     if prompt.is_empty() && !s.chat.docs.is_empty() {
         prompt = t("Please read the attached file.").to_owned();
@@ -490,297 +494,201 @@ pub(super) fn send(s: &mut App, design: bool, typed: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
-    s.chat.said = None;
-    s.chat.error = None;
-    s.chat.connect = false;
-    if !design && typed {
-        super::assistant_side::propose(s, &prompt);
-    }
-    // This message is about the last answer, so no local command may take it.
-    let drafting = !design && super::bot_learn::drafting(s, &prompt);
-    if !design && !drafting && super::bot_requests::handle(s, &prompt) {
+    (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
+    let bare = !design && s.chat.docs.is_empty();
+    if bare && bot_turn::replied(s, &prompt) {
         return;
     }
-    if !design
-        && !drafting
-        && s.chat.docs.is_empty()
-        && super::bot_view::scope(s).is_none()
-        && super::palette::local(s, &prompt)
-    {
+    // Any other message goes past the question the bot asked.
+    s.chat.halt = None;
+    if bare && bot_view::scope(s).is_none() && super::palette::local(s, &prompt) {
         return;
     }
-    s.chat.said = None;
-    if let Some((answer, act)) = (!design && !drafting)
-        .then(|| super::assistant_act::plan(s, &prompt))
-        .flatten()
-    {
-        return super::assistant_act::propose(s, &prompt, answer, act);
-    }
-    if !design && super::bot_learn::unclear(s, &prompt) {
-        s.chat.thread.push((true, prompt));
-        s.chat.thread.push((
-            false,
-            t("Which part should I correct? Tell me what to change and when it applies.").into(),
-        ));
-        s.chat.prompt = cleared_prompt();
-        return save_chats(s);
-    }
+    let shaped = design || shaped(s, &prompt);
+    let exact = |s: &mut App| !shaped && speaking(spoken(&prompt), || bot_requests::exact(s, &prompt));
     // The request keeps this route even when the bot's model changes before it is answered.
-    let line = match super::bot_model::line(s, s.bot_ui.active) {
+    let line = match bot_model::line(s, s.bot_ui.active) {
         Ok(line) => line,
-        Err(Shut::Gone | Shut::NoModel)
-            if !design
-                && super::bot_learn::offer(
-                    s,
-                    &prompt,
-                    "No model is available for this bot, so it can’t draft a skill from your words. You can write it yourself.",
-                ) =>
-        {
-            return;
-        }
-        Err(Shut::NoModel)
-            if !design && super::bot_view::allows(s, crate::bots::Builtin::Workspace) =>
-        {
-            let (turns, results) = (s.chat.thread.len(), s.chat.outcomes.len());
-            let hint = if s.chat.docs.is_empty() { NO_AI } else { NO_AI_FILES };
-            super::bot_requests::search(s, &prompt);
-            // Nothing here answers it, so a public question may go to the web instead.
-            if super::bot_requests::found_nothing(s) {
-                let kept = (
-                    s.chat.thread.split_off(turns),
-                    s.chat
-                        .outcomes
-                        .split_off(results.min(s.chat.outcomes.len())),
-                );
-                if super::bot_requests::offer_web(s, &prompt) {
-                    s.chat.connect = true;
-                    return;
-                }
-                s.chat.thread.extend(kept.0);
-                s.chat.outcomes.extend(kept.1);
-            }
-            s.chat.said = Some(t(hint).into());
-            s.chat.connect = true;
-            return;
-        }
+        Err(Shut::NoModel) if !design => return without_model(s, &prompt),
         Err(shut) => {
-            s.chat.connect = true;
-            return s.chat.error = Some(shut.words(s, s.bot_ui.active));
+            if !exact(s) {
+                s.chat.connect = true;
+                s.chat.error = Some(shut.words(s, s.bot_ui.active));
+            }
+            return;
         }
     };
-    let teaches = !design && (drafting || super::bot_learn::correcting(s, &prompt));
-    let picked = s.chat.learn.choice;
+    if exact(s) {
+        return;
+    }
+    if shaped { shape(s, line, prompt, design) } else { converse(s, line, prompt) }
+}
+
+/// Whether the answer has a format of its own: a design, a diagram, a document, a skill the
+/// user called or a change to a workbook. "Bikin task: susun laporan" is none of these.
+fn shaped(s: &App, prompt: &str) -> bool {
+    let called = super::skills::called(&s.set.pack.skills, prompt).is_some();
+    if called || prompt.starts_with('/') && super::assistant_make::wanted(prompt).0 != Want::Chat {
+        return true;
+    }
     let sheet = |name: &str| super::assistant_excel::is_excel(name);
     let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
         || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
-    let fixed = !drafting
-        && (super::assistant_make::wanted(&prompt).0 != Want::Chat
-            || super::skills::called(&s.set.pack.skills, &prompt).is_some()
-            || super::assistant_excel::wants_edit(&prompt, has_sheet));
-    let mut rule = if design {
-        None
-    } else if fixed {
-        if super::bot_learn::set_aside(s, &prompt) {
-            s.chat.said = Some(t(FIXED).into());
+    !bot_turn::for_vestra(prompt)
+        && (super::assistant_make::wanted(prompt).0 != Want::Chat
+            || super::assistant_excel::wants_edit(prompt, has_sheet))
+}
+
+/// Without an AI Vestra does what it understands by itself, and says what the rest needs.
+fn without_model(s: &mut App, prompt: &str) {
+    let facts = super::assistant_side::stated(prompt);
+    if s.chat.docs.is_empty() && !facts.is_empty() {
+        s.chat.thread.push((true, prompt.to_owned()));
+        s.chat.thread.push((false, t("I will remember this.").to_owned()));
+        s.chat.prompt = cleared_prompt();
+        let turn = s.chat.thread.len() - 1;
+        bot_do::run(s, turn, facts.into_iter().map(Order::Remember).collect());
+        return save_chats(s);
+    }
+    if bot_requests::handle(s, prompt) {
+        return;
+    }
+    if let Some((answer, act)) = super::assistant_act::plan(s, prompt) {
+        return super::assistant_act::propose(s, prompt, answer, act);
+    }
+    s.chat.connect = true;
+    if !bot_view::allows(s, Builtin::Workspace) {
+        s.chat.error = Some(Shut::NoModel.words(s, s.bot_ui.active));
+        return;
+    }
+    let (turns, results) = (s.chat.thread.len(), s.chat.outcomes.len());
+    let hint = if s.chat.docs.is_empty() { NO_AI } else { NO_AI_FILES };
+    bot_requests::search(s, prompt);
+    // Nothing here answers it, so a public question may go to the web instead.
+    if bot_requests::found_nothing(s) {
+        let found = s.chat.outcomes.split_off(results.min(s.chat.outcomes.len()));
+        let kept = (s.chat.thread.split_off(turns), found);
+        if bot_requests::offer_web(s, prompt) {
+            return;
         }
-        None
-    } else {
-        match super::bot_learn::start(s, &prompt) {
-            super::bot_learn::Start::Send(rule) => rule,
-            super::bot_learn::Start::Held => return,
-        }
-    };
-    let docs = std::mem::take(&mut s.chat.docs);
-    super::assistant_attach::remember(s, &docs);
+        s.chat.thread.extend(kept.0);
+        s.chat.outcomes.extend(kept.1);
+    }
+    s.chat.said = Some(t(hint).into());
+}
+
+/// Joins the message to the conversation and remembers how to send it again.
+fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step> {
+    s.chat.docs.clear();
+    attach::remember(s, &docs);
+    s.chat.thread.push((true, attach::shown(&prompt, &docs)));
+    s.chat.prompt = cleared_prompt();
+    let mut known = Vec::new();
+    if !docs.is_empty() {
+        known.push(Step::Files(docs.iter().map(|doc| doc.name.clone()).collect()));
+    }
+    if !s.chat.used.is_empty() {
+        known.push(Step::Sources(s.chat.used.iter().map(|used| used.title.clone()).collect()));
+    }
+    let (chat, turns) = (s.chat.current, s.chat.thread.len());
+    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design });
+    known
+}
+
+/// Gives the message to the bot's model, which answers and may ask Vestra to do things.
+fn converse(s: &mut App, line: Line, prompt: String) {
+    let docs = s.chat.docs.clone();
+    let system = bot_turn::system(s, &prompt);
+    let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
+    let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs);
+    let known = begin(s, prompt, docs, false);
+    bot_turn::launch(s, trip, known);
+}
+
+/// One request whose answer has a fixed format.
+fn shape(s: &mut App, line: Line, asked: String, design: bool) {
+    let docs = s.chat.docs.clone();
     let earlier: Vec<_> = s
         .chat
         .thread
         .iter()
         .enumerate()
-        .filter(|(i, (user, _))| {
-            let response = *i + usize::from(*user);
-            // A skill is drafted from the user's words only, so a page has no part in it.
-            let kept = |o: &Outcome| o.turn != response || o.written || o.public() && !teaches;
-            s.chat.outcomes.iter().all(kept)
-                && !s.chat.slots.iter().any(|p| p.turn == response)
-                && !s.chat.drafts.iter().any(|d| d.turn == response)
-        })
-        .map(|(i, (user, words))| {
-            let public = !user && s.chat.outcomes.iter().any(|o| o.turn == i && o.public());
-            let words = if public {
-                format!("{PUBLIC}\n{words}")
-            } else {
-                words.clone()
-            };
-            (*user, words)
+        .map(|(turn, (user, words))| {
+            let public = !user && s.chat.outcomes.iter().any(|o| o.turn == turn && o.public());
+            (*user, if public { format!("{PUBLIC}\n{words}") } else { words.clone() })
         })
         .collect();
-    s.chat
-        .thread
-        .push((true, super::assistant_attach::shown(&prompt, &docs)));
-    let asked = prompt.clone();
-    s.chat.prompt = cleared_prompt();
-    let mut system = if design {
-        design_prompt(design_preset(&s.preset))
-    } else {
-        CHAT_PROMPT.to_owned()
-    };
     let remembered = s
         .chat
         .attachments
         .iter()
         .rev()
         .find(|doc| super::assistant_excel::is_excel(&doc.name))
-        .map(|doc| super::assistant_excel::Target {
-            name: doc.name.clone(),
-            path: doc.path.clone(),
-        })
+        .cloned()
+        .or_else(|| docs.iter().rev().find(|doc| super::assistant_excel::is_excel(&doc.name)).and_then(DocRef::of))
+        .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
         .filter(|target| target.path.is_file());
-    let excel_target = match design {
-        true => None,
-        false
-            if super::bot_view::scope(s).is_none()
-                && super::bot_view::allows(s, crate::bots::Builtin::Workspace) =>
-        {
-            remembered.or_else(|| super::assistant_excel::workspace_target(s))
-        }
-        false => remembered,
-    }
-    .filter(|_| !drafting && super::assistant_excel::wants_edit(&prompt, true));
+    let anywhere = bot_view::scope(s).is_none() && bot_view::allows(s, Builtin::Workspace);
+    let excel_target = Some(())
+        .filter(|()| !design && super::assistant_excel::wants_edit(&asked, true))
+        .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
     let (mut want, task) = match design {
-        true => (Want::Design, prompt.as_str()),
-        false if drafting => (Want::Chat, prompt.as_str()),
-        false => super::assistant_make::wanted(&prompt),
+        true => (Want::Design, asked.as_str()),
+        false => super::assistant_make::wanted(&asked),
     };
-    if let Some(target) = &excel_target {
+    if excel_target.is_some() {
         want = Want::Chat;
-        if !s.chat.attachments.iter().any(|doc| doc.path == target.path) {
-            s.chat.attachments.push(super::assistant_attach::DocRef {
-                name: target.name.clone(),
-                path: target.path.clone(),
-            });
-        }
     }
-    if want == Want::Design {
+    let mut system = match super::assistant_make::system(want) {
+        Some(system) => system,
         // A design asked for in plain words takes the same JSON screen format as the
-        // Design on Canvas composer mode, so `draw` can read the answer.
-        system = design_prompt(design_preset(&s.preset));
-    }
-    let mut prompt = task.to_owned();
-    if let Some(made) = super::assistant_make::system(want) {
-        system = made;
-    }
+        // Design on Canvas mode, so `draw` can read the answer.
+        None if want == Want::Design => design_prompt(design_preset(&s.preset)),
+        None => bot_turn::system(s, &asked),
+    };
+    let mut task = task.to_owned();
     let mut called_skill = None;
-    if let Some((skill, task)) = super::skills::called(&s.set.pack.skills, &prompt) {
-        system = format!(
-            "{system}\n\nFollow this skill ({}) as instructions only:\n{}",
-            skill.title, skill.prompt
-        );
+    if let Some((skill, rest)) = super::skills::called(&s.set.pack.skills, &task) {
+        system = format!("{system}\n\nFollow this skill ({}) as instructions only:\n{}", skill.title, skill.prompt);
         called_skill = Some(skill.id.clone());
-        prompt = task.to_owned();
-    }
-    // Fixed formats and slash commands come first; a learned skill never bends them.
-    let open_format = want == Want::Chat && excel_target.is_none();
-    if !open_format || called_skill.is_some() {
-        if rule.take().is_some() {
-            s.chat.said = Some(t(FIXED).into());
-        }
-    }
-    let teaches = teaches && open_format;
-    let may_search = open_format
-        && called_skill.is_none()
-        && !teaches
-        && super::bot_view::allows(s, crate::bots::Builtin::Web)
-        && !super::assistant_web::local_only(&asked);
-    if may_search {
-        system = format!("{system}\n\n{}", super::assistant_web::MAY_SEARCH);
+        task = rest.to_owned();
     }
     // Style skills — antislop, naskah-id, and anything named after them — apply to
     // every answer, whether or not the prompt spells them out.
     system = with_style_skills(system, &s.set.pack.skills, called_skill.as_deref());
-    // The plan panel is for work with real steps — designs, documents, diagrams, web or
-    // spreadsheet work. A plain question just gets its answer, no ceremony.
-    s.chat.plan = if want != Want::Chat || excel_target.is_some() {
-        super::assistant_plan::answering(want, false)
-    } else {
-        Default::default()
-    };
-    let known =
-        super::assistant_side::context(&s.chat.memory.facts, super::assistant_side::project(s));
-    if !design && !known.is_empty() {
-        system = format!("{system}\n\n{known}");
+    let known = super::assistant_side::context(s, &asked);
+    let mut around = Vec::new();
+    s.chat.used = Vec::new();
+    if want != Want::Design {
+        around.push(super::assistant_ctx::overview(s, chrono::Local::now()));
+        s.chat.used = super::assistant_ctx::find(s, &task);
+        around.push(super::assistant_ctx::context(&s.chat.used));
+        around.push(known);
     }
-    s.chat.used = match want {
-        Want::Design => Vec::new(),
-        _ if drafting => Vec::new(),
-        _ => super::assistant_ctx::find(s, &prompt),
-    };
-    super::bot_learn::sent(s, rule.as_ref(), teaches, &asked, &docs);
-    let mut around = super::assistant_ctx::context(&s.chat.used);
-    if !design && !drafting {
-        let facts = super::assistant_ctx::facts(s, &asked, chrono::Local::now());
-        around = if around.is_empty() {
-            facts
-        } else {
-            format!("{facts}\n\n{around}")
-        };
+    let words = attach::outgoing(&earlier, &docs, &task);
+    around.retain(|part| !part.is_empty());
+    around.push(words);
+    let mut prompt = around.join("\n\n");
+    let images = attach::images(&docs);
+    if let Some(target) = &excel_target
+        && !s.chat.attachments.iter().any(|doc| doc.path == target.path)
+    {
+        s.chat.attachments.push(DocRef { name: target.name.clone(), path: target.path.clone() });
     }
-    let mut prompt = super::assistant_attach::outgoing(&earlier, &docs, &prompt);
-    if !around.is_empty() {
-        prompt = format!("{around}\n\n{prompt}");
-    }
-    let images = super::assistant_attach::images(&docs);
-    let mut known = Vec::new();
-    if !docs.is_empty() {
-        known.push(Step::Files(
-            docs.iter().map(|doc| doc.name.clone()).collect(),
-        ));
-    }
-    if !s.chat.used.is_empty() {
-        known.push(Step::Sources(
-            s.chat.used.iter().map(|used| used.title.clone()).collect(),
-        ));
-    }
-    known.extend(
-        rule.as_ref()
-            .map(|rule| Step::Skill(rule.name.clone(), rule.version, rule.why.clone())),
-    );
+    let mut known = begin(s, asked, docs, design);
     if !line.account() {
         known.push(Step::Waiting(line.to.model.clone()));
     }
-    let (work, report) = super::bot_work::Work::start(known);
+    let (work, report) = Work::start(known);
     s.chat.work = Some(work);
-    s.chat.sent = Some(Sent {
-        chat: s.chat.current,
-        turns: s.chat.thread.len(),
-        prompt: asked,
-        docs,
-        design,
-        picked,
-    });
     s.chat.counted = line.maker();
     let reasoning = s.chat.reasoning.clone();
-    // Later text wins, so the learned skill sits between global style and the bot's own words.
-    let teach = teaches.then(|| {
-        use crate::bots::learn::{DRAFT, FORMAT, TEACH};
-        let ask = if drafting { DRAFT } else { TEACH };
-        let revise = rule.as_ref().map(|rule| format!("\n\n{}", rule.revise()));
-        format!("\n\n{ask}\n\n{FORMAT}{}", revise.unwrap_or_default())
-    });
-    let instructions: String = [
-        rule.map(|rule| format!("\n\n{}", rule.text())),
-        bot_prompt(&s.bot_ui.fleet.bots, s.bot_ui.active),
-        teach,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let instructions = bot_prompt(&s.bot_ui.fleet.bots, s.bot_ui.active).unwrap_or_default();
     let stopped = Arc::new(AtomicBool::new(false));
     s.chat.stopped = Some(stopped.clone());
     let (reply, inbox) = channel();
     let waiting_for = line.to.model.clone();
     let work = move || {
-        let mut system = system;
         if let Some(target) = excel_target.as_ref() {
             match super::assistant_excel::planner_input(target, &prompt) {
                 Ok(input) => {
@@ -814,14 +722,13 @@ pub(super) fn send(s: &mut App, design: bool, typed: bool) {
         reply.send(answer).ok();
         super::focus::wake_windows();
     };
-    if let Err(error) = std::thread::Builder::new()
-        .name("assistant".into())
-        .spawn(work)
-    {
-        return s.chat.error = Some(error.to_string());
+    match std::thread::Builder::new().name("assistant".into()).spawn(work) {
+        Ok(_) => s.chat.waiting = Some((inbox, want)),
+        Err(error) => {
+            s.chat.work = None;
+            s.chat.error = Some(error.to_string());
+        }
     }
-    (s.chat.error, s.chat.waiting) = (None, Some((inbox, want)));
-    s.chat.may_search = may_search;
 }
 
 /// Draws a designed screen on a canvas of its own and opens it.
@@ -857,45 +764,30 @@ fn draw(s: &mut App, answer: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Searches the public web for `words` and lets the bot's model answer from the pages.
-/// A price comparison is calculated by Vestra, so it needs no model.
+/// Searches the public web for `words` without a model: the answer is quoted from the pages,
+/// and a price comparison is calculated from them.
 pub(super) fn start_search(s: &mut App, words: String, offer: Option<super::bot_prices::Offer>) {
     if s.chat.busy() {
         return;
     }
-    let line = match &offer {
-        Some(_) => None,
-        None => super::bot_model::line(s, s.bot_ui.active).ok(),
-    };
     let (reply, inbox) = channel();
-    let (work, steps) = super::bot_work::Work::start([]);
+    let (work, steps) = Work::start([]);
     let stopped = Arc::new(AtomicBool::new(false));
-    s.chat.learn.forget_request();
     s.chat.used.clear();
-    s.chat.plan = Default::default();
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
-    s.chat.quotes = line.is_none() && offer.is_none() && !super::assistant_web::market(&words);
-    s.chat.counted = line.as_ref().and_then(super::bot_model::Line::maker);
+    s.chat.quotes = offer.is_none() && !super::assistant_web::market(&words);
+    s.chat.counted = None;
     s.chat.work = Some(work);
     s.chat.stopped = None;
     s.chat.web_cancel = Some(stopped.clone());
-    let lookup = super::assistant_web::Lookup {
-        words,
-        names: super::bot_requests::workspace_names(s),
-        line,
-        reasoning: s.chat.reasoning.clone(),
-        stopped,
-        steps,
-    };
+    let lookup = super::assistant_web::Lookup { words, stopped, steps };
     let search = move || {
-        let found = match &offer {
-            Some(offer) => lookup
-                .quotes()
-                .map(|found| Answer::plain(offer.compare(&found))),
-            None => lookup.answer(),
-        };
-        let failed = |why| Answer::plain(format!("{}\n\n{why}", t("Could not verify")));
-        reply.send(Ok(found.unwrap_or_else(failed))).ok();
+        let found = lookup.quotes().map(|found| match &offer {
+            Some(offer) => offer.compare(&found),
+            None => found,
+        });
+        let said = found.unwrap_or_else(|why| format!("{}\n\n{why}", t("Could not verify")));
+        reply.send(Ok(Answer::plain(said))).ok();
         super::focus::wake_windows();
     };
     match std::thread::Builder::new().name("web".into()).spawn(search) {
@@ -928,7 +820,7 @@ pub(super) fn stop(s: &mut App) {
             Some(_) => s.chat.work.as_mut().is_some_and(|work| work.with_model()),
             None => s.chat.stopped.is_some(),
         };
-    (s.chat.quotes, s.chat.may_search) = (false, false);
+    s.chat.quotes = false;
     s.chat.local_search = None;
     if let Some(cancel) = s.chat.web_cancel.take() {
         cancel.store(true, Ordering::Relaxed);
@@ -936,9 +828,7 @@ pub(super) fn stop(s: &mut App) {
     if let Some(stopped) = s.chat.stopped.take() {
         stopped.store(true, Ordering::Relaxed);
     }
-    s.chat.learn.forget_request();
     s.chat.waiting = None;
-    s.chat.plan = Default::default();
     let mut said = t("Stopped. No more results will be added.").to_owned();
     if asked {
         said = format!(
@@ -959,32 +849,31 @@ impl SavedChat {
         serde_json::json!({ "id": self.id, "title": self.title, "folder": self.folder,
             "turns": self.turns, "acts": self.acts, "attachments": self.attachments,
             "context_used": self.context_used, "context_size": self.context_size,
-            "slots":self.slots,"outcomes": self.outcomes, "drafts": self.drafts, "marks": self.marks })
+            "slots": self.slots, "outcomes": self.outcomes, "drafts": self.drafts, "deeds": self.deeds,
+            "summary": self.summary, "folded": self.folded })
     }
 }
 
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
-    let background: Vec<_> = s
-        .bot_ui
-        .parked
-        .iter()
-        .filter(|(_, chat)| chat.busy())
-        .map(|(id, _)| *id)
-        .collect();
+    let working = |chat: &Chat| chat.busy() || chat.folding.is_some();
+    let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
+    let background: Vec<_> = parked.collect();
     let mut changed = false;
     for id in background {
         let old = std::mem::replace(&mut s.bot_ui.active, id);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         changed |= poll_reply(s, tx);
+        bot_fold::poll(s);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         s.bot_ui.active = old;
     }
+    bot_fold::poll(s);
     poll_reply(s, tx) || changed
 }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     if s.chat.local_search.is_some() {
-        return super::bot_requests::poll_search(s, tx);
+        return bot_requests::poll_search(s, tx);
     }
     let Some((inbox, want)) = &s.chat.waiting else {
         return false;
@@ -998,57 +887,44 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         }
         Err(TryRecvError::Disconnected) => Err("The request stopped before it answered".to_owned()),
     };
-    s.chat.waiting = None;
-    s.chat.web_cancel = None;
+    (s.chat.waiting, s.chat.web_cancel) = (None, None);
     let quotes = std::mem::take(&mut s.chat.quotes);
-    let may_search = std::mem::take(&mut s.chat.may_search);
-    if reply.is_ok() {
-        s.chat.plan.finish();
-    }
-    let reply = reply.map(|answer| {
-        if let Some(id) = s.chat.counted.take() {
+    let counted = s.chat.counted.take();
+    if let Ok(answer) = &reply {
+        if let Some(id) = counted {
             super::settings_usage::count(s, id, answer.tokens);
         }
-        s.chat.context_used = answer.context_used;
-        s.chat.context_size = answer.context_size;
-        answer.text
-    });
+        (s.chat.context_used, s.chat.context_size) = (answer.context_used, answer.context_size);
+    }
+    let mut halt = None;
     match reply {
-        Ok(text) if want == Want::Diagram => match super::assistant_make::draw(s, &text) {
+        Ok(answer) if want == Want::Diagram => match super::assistant_make::draw(s, &answer.text) {
             Ok(drawn) => s.chat.thread.push((false, drawn)),
-            Err(error) => s.chat.thread.push((false, format!("{error}\n\n{text}"))),
+            Err(error) => s.chat.thread.push((false, format!("{error}\n\n{}", answer.text))),
         },
-        Ok(text) if want == Want::Design => match draw(s, &text) {
-            Ok(()) => s
-                .chat
-                .thread
-                .push((false, t("Drawn on a new canvas.").to_owned())),
+        Ok(answer) if want == Want::Design => match draw(s, &answer.text) {
+            Ok(()) => s.chat.thread.push((false, t("Drawn on a new canvas.").to_owned())),
             Err(error) => s.chat.error = Some(error),
         },
-        Ok(text) => {
-            let words = super::assistant_web::requested(&text).filter(|_| may_search);
-            if let Some(words) = words {
-                (s.chat.before, s.chat.sent, s.chat.work) = (None, None, None);
-                s.chat.learn.forget_request();
-                super::bot_requests::for_model(s, words);
-                return true;
-            }
-            let text = super::bot_learn::receive(s, text);
+        Ok(answer) => {
+            // A workbook or a called skill answers in one piece, so its orders are read here.
+            let (text, orders) = match answer.orders.is_empty() && answer.halt.is_none() && want == Want::Chat {
+                true => crate::bots::orders::split(&answer.text),
+                false => (answer.text, answer.orders),
+            };
+            let asked = s.chat.thread.last().map(|(_, words)| words.clone()).unwrap_or_default();
+            let turn = s.chat.thread.len();
             s.chat.thread.push((false, text));
+            s.chat.said = answer.note;
+            halt = answer.halt;
+            speaking(spoken(&asked), || bot_do::run(s, turn, orders));
             if quotes {
-                let answer = s.chat.thread[s.chat.thread.len() - 1].1.clone();
+                let answer = s.chat.thread[turn].1.clone();
                 quoted(s, &answer);
             }
         }
-        Err(error) => {
-            s.chat.learn.forget_request();
-            s.chat.error = Some(error);
-            if let Some(before) = s.chat.before.take() {
-                s.chat.thread = before;
-            }
-        }
+        Err(error) => s.chat.error = Some(error),
     }
-    s.chat.before = None;
     match s.chat.thread.len().checked_sub(1) {
         Some(turn) if s.chat.error.is_none() => {
             if let Some(work) = &mut s.chat.work {
@@ -1058,10 +934,15 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         _ => s.chat.work = None,
     }
     save_chats(s);
-    if s.chat.error.is_none() {
-        s.chat.sent = None;
-    } else if let Some(sent) = &mut s.chat.sent {
+    if let Some(sent) = &mut s.chat.sent {
         sent.chat = s.chat.current;
+    }
+    if let Some(mut held) = halt {
+        held.place(s.chat.thread.len() - 1, s.chat.current);
+        s.chat.halt = Some(held);
+    } else if s.chat.error.is_none() {
+        s.chat.sent = None;
+        bot_fold::start(s);
     }
     true
 }
@@ -1106,7 +987,6 @@ mod tests {
             prompt: "BRO".to_owned(),
             docs: Vec::new(),
             design: false,
-            picked: None,
         });
         assert!(chat.can_retry());
         chat.current = Some(4);

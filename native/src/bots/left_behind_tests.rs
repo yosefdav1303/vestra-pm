@@ -66,21 +66,19 @@ fn says_why_each_task_is_left_behind_most_urgent_first() {
 }
 
 #[test]
-fn a_reminder_or_failure_waits_only_until_it_is_read() {
+fn every_report_is_new_only_until_it_is_opened() {
     let mut db = db();
     let mut fleet = seeded(&db);
     task(&db, "Late", "todo", Some(at(8, 17, 0)), at(9, 8, 0));
     fleet.tick_at(&mut db, at(10, 9, 0)).unwrap();
     let id = fleet.runs[0].id;
-    assert!(fleet.runs[0].waits());
-    fleet.seen(&mut db, id).unwrap();
     let mut run = fleet.runs[0].clone();
-    assert!(!run.waits());
-    run.extra = Extra::Failed(super::super::Fix::Again);
-    assert!(!run.waits());
-    // An answer can still be saved as a note.
-    run.extra = Extra::Answer;
-    assert!(run.waits());
+    fleet.seen(&mut db, id).unwrap();
+    let mut read = fleet.runs[0].clone();
+    for extra in [run.extra.clone(), Extra::Failed(super::super::Fix::Again), Extra::Answer] {
+        (run.extra, read.extra) = (extra.clone(), extra);
+        assert!(run.unread() && !read.unread());
+    }
 }
 
 #[test]

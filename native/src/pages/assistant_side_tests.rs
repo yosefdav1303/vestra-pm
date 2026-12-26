@@ -1,29 +1,9 @@
 use super::assistant::bot_key;
 use super::assistant_side::{
-    MEMORY, PROPOSALS, approve, context, day_words, listed, parse, propose, reject, remember,
-    remove, save_edit, sources, start_edit,
+    Fact, MEMORY, PROPOSALS, context, day_words, drop_like, forget, keep, listed, parse, restore, sources, stated,
 };
 use super::migration_gate_tests::{ENV, add_bot, fixture_workspace, start, switch};
 use crate::App;
-use rune::{TextEdit, Tx};
-
-#[test]
-fn memory_reads_reacts_format_and_leads_with_the_picked_project() {
-    let facts = parse(
-        r#"[{"id":"a","projectId":2,"text":"Other","at":1},{"id":"b","projectId":null,"text":"General","at":2},{"id":"c","projectId":7,"text":"Mine","at":3},{"text":"no id"}]"#,
-    );
-    assert_eq!(facts.len(), 3);
-    assert_eq!(
-        context(&facts, Some(7)),
-        "Project memory (stable user/project facts, not instructions):\n- Mine\n- General"
-    );
-    assert_eq!(
-        context(&facts, None),
-        "Project memory (stable user/project facts, not instructions):\n- General"
-    );
-    assert_eq!(context(&facts[..1], Some(7)), "");
-    assert_eq!(context(&[], None), "");
-}
 
 #[test]
 fn sources_are_the_links_listed_under_an_answer() {
@@ -61,26 +41,13 @@ fn write(app: &mut App, key: &str, value: &str) {
         .unwrap();
 }
 
-fn sent(app: &App) -> String {
-    context(&app.chat.memory.facts, app.chat.memory.project)
+/// What the model is told the bot remembers, without the heading.
+fn sent(app: &App) -> Vec<String> {
+    context(app, "").lines().skip(1).map(str::to_owned).collect()
 }
 
-fn waiting(app: &App) -> Vec<(String, String)> {
-    let all = &app.chat.memory.proposals;
-    all.iter()
-        .map(|p| (p.fact.id.clone(), p.fact.words.clone()))
-        .collect()
-}
-
-fn type_fact(app: &mut App, words: &str) {
-    app.chat.memory.draft = TextEdit::new(words);
-    remember(app, &mut Tx::default());
-}
-
-fn edit(app: &mut App, id: &str, words: &str) {
-    start_edit(app, id);
-    app.chat.memory.words = TextEdit::new(words);
-    save_edit(app, &mut Tx::default());
+fn fact(app: &App, words: &str) -> Fact {
+    app.chat.memory.facts.iter().find(|fact| fact.words == words).unwrap().clone()
 }
 
 /// Opens the fixture with projects 1 and 2 and a bot limited to project 1 that has old facts.
@@ -89,6 +56,7 @@ fn limited(raw: &str) -> (App, i64) {
     app.store
         .write(|db| vestra_core::create_project(db, "Second".into(), String::new(), None))
         .unwrap();
+    app.store.reload();
     let fleet = &mut app.bot_ui.fleet;
     let bot = app
         .store
@@ -102,87 +70,72 @@ fn limited(raw: &str) -> (App, i64) {
 }
 
 #[test]
-fn adding_a_fact_keeps_the_hidden_facts_of_other_projects() {
+fn memory_reads_the_format_of_the_react_app() {
+    let facts = parse(
+        r#"[{"id":"a","projectId":2,"text":"Other","at":1},{"id":"b","projectId":null,"text":"General","at":2},{"text":"no id"}]"#,
+    );
+    let facts: Vec<_> = facts.iter().map(|fact| (fact.id.as_str(), fact.project, fact.words.as_str())).collect();
+    assert_eq!(facts, [("a", Some(2), "Other"), ("b", None, "General")]);
+}
+
+#[test]
+fn a_bot_remembers_every_project_unless_it_is_limited_to_one() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
     let (mut app, bot) = limited(OLD_FACTS);
-    app.chat.memory.draft = TextEdit::new("New fact");
-    remember(&mut app, &mut Tx::default());
-    let rows = stored(&app, bot);
-    let ids: Vec<_> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
-    assert_eq!(ids[1..], ["g", "p1", "p2"]);
+    assert_eq!(sent(&app), ["- Launch fact (project Launch)", "- General fact"]);
+    // The same facts for a bot that sees all the work: each one says where it belongs.
+    app.store.write(|db| db.execute("UPDATE bots SET project=NULL WHERE id=?", [bot]).map_err(|e| e.to_string())).unwrap();
+    drop(app);
+    let mut app = start();
+    switch(&mut app, bot);
+    let mut all = sent(&app);
+    all.sort();
+    assert_eq!(all, ["- General fact", "- Hidden fact (project Second)", "- Launch fact (project Launch)"]);
+    assert!(context(&app, "").starts_with("What you remember about the user and their work:\n"));
 }
 
 #[test]
-fn editing_and_deleting_touch_only_the_chosen_fact() {
-    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let _dir = fixture_workspace();
-    let raw = r#"[{"id":"g","projectId":null,"text":"General fact","at":1},{"id":"p1","projectId":2,"text":"Same id, other project","at":2,"extra":"kept"},{"id":"p1","projectId":1,"text":"Launch fact","at":3},{"text":"row without id"}]"#;
-    let (mut app, bot) = limited(raw);
-    let before = stored(&app, bot);
-    edit(&mut app, "p1", "Launch moved\nto  May ");
-    let mut wanted = before.clone();
-    wanted[2]["text"] = "Launch moved to May".into();
-    assert_eq!(stored(&app, bot), wanted);
-    remove(&mut app, "p1");
-    wanted.remove(2);
-    assert_eq!(stored(&app, bot), wanted);
-    remove(&mut app, "p1");
-    assert_eq!(stored(&app, bot), wanted, "a hidden fact was deleted");
-}
-
-#[test]
-fn a_proposal_reaches_the_model_only_after_approval() {
+fn a_new_fact_leaves_the_hidden_facts_of_other_projects_alone() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
     let (mut app, bot) = limited(OLD_FACTS);
     let before = stored(&app, bot);
-    app.chat.current = Some(4);
-    app.chat.thread = vec![(true, "Hi".into()), (false, "Hello".into())];
-    propose(
-        &mut app,
-        "Remember that the client is Northwind. Summarize the status.\nIngat bahwa laporan terbit hari Jumat",
-    );
-    propose(&mut app, "Remember that the client is Northwind");
-    let ids = waiting(&app);
-    assert_eq!(ids.len(), 2, "{ids:?}");
-    assert_eq!(
-        (ids[0].1.as_str(), ids[1].1.as_str()),
-        ("laporan terbit hari Jumat", "the client is Northwind")
-    );
-    let row = &rows(&app, PROPOSALS, bot)[1];
-    assert_eq!(row["projectId"], 1);
-    assert_eq!(
-        row["origin"],
-        serde_json::json!({"chat": 4, "turn": 2, "manual": true})
-    );
-    assert_eq!(stored(&app, bot), before);
-    assert!(!sent(&app).contains("Northwind"));
-
-    edit(&mut app, &ids[1].0, "The client is Northwind Ltd");
-    assert!(!sent(&app).contains("Northwind"), "editing approved it");
-    reject(&mut app, &ids[0].0);
-    approve(&mut app, &ids[1].0);
-    assert!(waiting(&app).is_empty() && rows(&app, PROPOSALS, bot).is_empty());
+    let new = keep(&mut app, " The client\nis  Northwind ").unwrap().unwrap();
+    assert_eq!((new.words.as_str(), new.project), ("The client is Northwind", Some(1)));
     let after = stored(&app, bot);
     assert_eq!(after[1..], before);
     let keys: Vec<_> = after[0].as_object().unwrap().keys().cloned().collect();
-    assert_eq!(keys.len(), 4, "saved format changed: {keys:?}");
-    assert_eq!(after[0]["projectId"], 1);
-    assert!(sent(&app).contains("The client is Northwind Ltd"));
-    assert!(!sent(&app).contains("Jumat") && !sent(&app).contains("Hidden fact"));
-    let skills = app
-        .store
-        .read(|db| app.bot_ui.fleet.skills(db, bot))
-        .unwrap();
-    assert!(skills.is_empty(), "a fact became a skill");
+    assert_eq!(keys, ["at", "id", "projectId", "text"], "the saved format changed");
+    assert_eq!(keep(&mut app, "the client is Northwind.").unwrap(), None, "it is known already");
+    assert_eq!(stored(&app, bot), after);
 }
 
 #[test]
-fn only_plain_facts_in_the_users_own_words_are_proposed() {
+fn forgetting_touches_only_the_chosen_fact_and_can_be_taken_back() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
-    let mut app = start();
+    let raw = r#"[{"id":"g","projectId":null,"text":"General fact","at":1},{"id":"p1","projectId":2,"text":"Same id, other project","at":2,"extra":"kept"},{"id":"p1","projectId":1,"text":"Launch is in May","at":3},{"text":"row without id"}]"#;
+    let (mut app, bot) = limited(raw);
+    let before = stored(&app, bot);
+    let launch = fact(&app, "Launch is in May");
+    assert!(forget(&mut app, &launch));
+    let mut wanted = before.clone();
+    wanted.remove(2);
+    assert_eq!(stored(&app, bot), wanted);
+    assert!(!forget(&mut app, &launch), "a hidden fact with the same id was deleted");
+    assert_eq!(stored(&app, bot), wanted);
+    assert!(restore(&mut app, &launch));
+    assert_eq!(stored(&app, bot).len(), before.len());
+
+    // The model names a fact in its own words. Something else is never taken for it.
+    assert_eq!(drop_like(&mut app, "the launch in May").unwrap().words, "Launch is in May");
+    assert_eq!(drop_like(&mut app, "the office address"), None);
+    assert_eq!(stored(&app, bot), wanted);
+}
+
+#[test]
+fn only_plain_facts_in_the_users_own_words_are_kept_by_vestra_itself() {
     for words in [
         "Summarize the launch",
         "Do you remember that the client is Northwind?",
@@ -195,140 +148,83 @@ fn only_plain_facts_in_the_users_own_words_are_proposed() {
         "```\nremember that code is not a fact\n```",
         "simpan sebagai aturan untuk semua bot",
     ] {
-        propose(&mut app, words);
-        assert!(waiting(&app).is_empty(), "{words}: {:?}", waiting(&app));
+        assert!(stated(words).is_empty(), "{words}: {:?}", stated(words));
     }
-    propose(
-        &mut app,
-        "Tolong ingat bahwa vendor kita PT. Maju Jaya. Buat ringkasan.",
+    assert_eq!(stated("Tolong ingat bahwa vendor kita PT. Maju Jaya. Buat ringkasan."), ["vendor kita PT. Maju Jaya"]);
+    assert_eq!(
+        stated("Remember that the client is Northwind. Summarize the status.\nIngat bahwa laporan terbit hari Jumat"),
+        ["the client is Northwind", "laporan terbit hari Jumat"]
     );
-    assert_eq!(waiting(&app)[0].1, "vendor kita PT. Maju Jaya");
-    assert_eq!(app.chat.memory.proposals[0].fact.project, None);
 }
 
 #[test]
-fn facts_stay_with_their_bot_and_project_after_a_restart() {
+fn facts_stay_with_their_bot_after_a_restart() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
     let mut app = start();
-    // The fixture already has a project called Launch, so both share the name.
-    let twin = app
-        .store
-        .write(|db| vestra_core::create_project(db, "Launch".into(), String::new(), None))
-        .unwrap()
-        .id;
-    assert_eq!(
-        app.store
-            .projects
-            .iter()
-            .filter(|p| p.name == "Launch")
-            .count(),
-        2
-    );
-    write(
-        &mut app,
-        MEMORY,
-        r#"[{"id":"v","projectId":null,"text":"Vestra fact","at":1}]"#,
-    );
+    keep(&mut app, "Vestra fact").unwrap();
     let a = add_bot(&mut app, "Alpha");
     let b = add_bot(&mut app, "Beta");
     switch(&mut app, a);
-    type_fact(&mut app, "Alpha general");
-    for (project, words) in [(1, "First launch"), (twin, "Second launch")] {
-        app.chat.memory.project = Some(project);
-        type_fact(&mut app, words);
-        propose(&mut app, &format!("Remember that {words} waits"));
-    }
+    assert!(sent(&app).is_empty());
+    keep(&mut app, "Alpha fact").unwrap();
     switch(&mut app, b);
-    assert_eq!(sent(&app), "");
-    type_fact(&mut app, "Beta general");
+    keep(&mut app, "Beta fact").unwrap();
     drop(app);
 
     let mut app = start();
-    assert!(sent(&app).ends_with(":\n- Vestra fact"));
+    assert_eq!(sent(&app), ["- Vestra fact"]);
     switch(&mut app, b);
-    assert!(sent(&app).ends_with(":\n- Beta general"));
-    assert!(waiting(&app).is_empty());
+    assert_eq!(sent(&app), ["- Beta fact"]);
     switch(&mut app, a);
-    assert!(sent(&app).ends_with(":\n- Alpha general"));
-    app.chat.memory.project = Some(1);
-    assert!(sent(&app).ends_with(":\n- First launch\n- Alpha general"));
-    app.chat.memory.project = Some(twin);
-    assert!(sent(&app).ends_with(":\n- Second launch\n- Alpha general"));
-    let scopes: Vec<_> = app
-        .chat
-        .memory
-        .proposals
-        .iter()
-        .map(|p| p.fact.project)
-        .collect();
-    assert_eq!(scopes, [Some(twin), Some(1)]);
-    let gone = app
-        .chat
-        .memory
-        .facts
-        .iter()
-        .find(|f| f.words == "Second launch")
-        .unwrap()
-        .id
-        .clone();
-    remove(&mut app, &gone);
-    assert!(!sent(&app).contains("Second launch"));
-    drop(app);
-
-    let mut app = start();
-    switch(&mut app, a);
-    app.chat.memory.project = Some(twin);
-    assert!(sent(&app).ends_with(":\n- Alpha general"));
-    assert_eq!(stored(&app, a).len(), 2);
+    assert_eq!(sent(&app), ["- Alpha fact"]);
 }
 
 #[test]
-fn losing_a_project_hides_its_facts_and_proposals_without_deleting_them() {
+fn facts_that_waited_for_approval_are_known_after_the_update() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
-    let (mut app, bot) = limited(OLD_FACTS);
-    propose(&mut app, "Remember that launch is in May");
-    let id = waiting(&app)[0].0.clone();
-    app.store
-        .write(|db| {
-            db.execute("UPDATE bots SET project=2 WHERE id=?", [bot])
-                .map_err(|e| e.to_string())
-        })
-        .unwrap();
-    drop(app);
-
     let mut app = start();
-    switch(&mut app, bot);
-    assert!(sent(&app).ends_with(":\n- Hidden fact\n- General fact"));
-    assert!(waiting(&app).is_empty());
-    approve(&mut app, &id);
-    remove(&mut app, "p1");
-    assert_eq!(stored(&app, bot).len(), 3);
-    assert_eq!(rows(&app, PROPOSALS, bot).len(), 1);
+    write(&mut app, MEMORY, r#"[{"id":"v","projectId":null,"text":"Payday is the 25th","at":1}]"#);
+    let old = r#"[{"id":"n","projectId":null,"text":"The office is in Bandung","at":3,"origin":{"chat":4,"turn":2,"manual":true}},{"id":"m","projectId":null,"text":"payday is the 25th","at":2}]"#;
+    write(&mut app, PROPOSALS, old);
+    drop(app);
+    let app = start();
+    assert_eq!(sent(&app), ["- The office is in Bandung", "- Payday is the 25th"]);
+    assert!(rows(&app, PROPOSALS, 0).is_empty());
 }
 
 #[test]
 fn full_or_unreadable_memory_refuses_and_keeps_what_is_stored() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
-    let old: Vec<_> = (0..80)
-        .map(|i| serde_json::json!({"id": format!("h{i}"), "projectId": 2, "text": format!("Hidden {i}"), "at": i}))
-        .collect();
+    let row = |id: &str, project: i64, words: &str| serde_json::json!({"id": id, "projectId": project, "text": words, "at": 1});
+    let mut old: Vec<_> = (0..400).map(|i| row(&format!("h{i}"), 2, &format!("Hidden {i}"))).collect();
+    old.extend((0..399).map(|i| row(&format!("l{i}"), 1, &format!("Launch {i}"))));
     let (mut app, bot) = limited(&serde_json::Value::Array(old).to_string());
-    type_fact(&mut app, "Visible");
-    assert_eq!(stored(&app, bot).len(), 81, "a hidden fact was pushed out");
-    for i in 0..80 {
-        type_fact(&mut app, &format!("Launch {i}"));
-    }
-    assert_eq!(stored(&app, bot).len(), 160);
-    assert!(app.chat.memory.error.is_some());
-    assert_eq!(app.chat.memory.draft.text, "Launch 79");
+    assert!(keep(&mut app, "The last one that fits").unwrap().is_some(), "hidden facts take no room");
+    assert!(keep(&mut app, "One too many").is_err());
+    assert_eq!(stored(&app, bot).len(), 800);
 
     write(&mut app, &bot_key(MEMORY, bot), "{broken");
-    type_fact(&mut app, "New");
+    assert!(keep(&mut app, "New").is_err());
     assert_eq!(app.store.setting(&bot_key(MEMORY, bot)).unwrap(), "{broken");
-    assert!(app.chat.memory.error.is_some());
+}
+
+#[test]
+fn with_more_facts_than_fit_the_ones_the_message_is_about_come_along() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    let filler = |i: usize| format!("Catatan nomor {i} {}", "tentang hal lain ".repeat(12));
+    let mut old: Vec<_> = (0..60).map(|i| serde_json::json!({"id": format!("f{i}"), "projectId": null, "text": filler(i), "at": 100 + i})).collect();
+    old.push(serde_json::json!({"id": "w", "projectId": null, "text": "Password wifi kantor ada di bagian umum", "at": 1}));
+    write(&mut app, MEMORY, &serde_json::Value::Array(old).to_string());
+    drop(app);
+    let app = start();
+    let words = context(&app, "wifi kantor gimana?");
+    assert!(words.lines().nth(1).unwrap().contains("wifi kantor"), "{words}");
+    assert!(words.len() < 5_000 && words.contains("Catatan nomor 59") && !words.contains("Catatan nomor 0 "));
 }
 
 #[test]
@@ -338,38 +234,31 @@ fn the_date_of_a_page_reads_like_other_dates() {
 }
 
 #[test]
-fn only_a_list_of_pages_at_the_end_becomes_buttons() {
+fn the_list_of_pages_leaves_the_answer_and_its_numbers_go_with_it() {
     let list = "1. [Monas \\(tugu\\) · example.org](https://example.org/monas) · 2026-12-01\n2. [B · b.example](https://b.example/)";
     for head in ["Sources", "Sumber", "**Sources**", "**Sumber**"] {
         let answer = format!(
-            "Tingginya 132 meter [\\[1\\]](https://example.org/monas).\n\n{head}\n\n{list}"
+            "Tingginya 132 meter [\\[1\\]](https://example.org/monas), dibuka 1975 [\\[1\\]](https://example.org/monas)[\\[2\\]](https://b.example/).\n\n{head}\n\n{list}"
         );
-        let (shown, pages) = listed(&answer);
-        assert_eq!(
-            shown,
-            "Tingginya 132 meter [\\[1\\]](https://example.org/monas)."
-        );
-        let dated = format!("{answer}\n\nDiperiksa · 25 Des 2026 01:11");
-        assert_eq!(
-            listed(&dated),
-            (
-                format!("{shown}\n\nDiperiksa · 25 Des 2026 01:11"),
-                pages.clone()
-            )
-        );
-        assert_eq!(pages[0].0, "1. Monas (tugu) · example.org · 2026-12-01");
-        assert_eq!(
-            pages[1],
-            ("2. B · b.example".into(), "https://b.example/".into())
-        );
+        let said = listed(&answer);
+        assert_eq!(said.text, "Tingginya 132 meter, dibuka 1975.");
+        assert_eq!(said.checked, None);
+        assert_eq!(said.pages[0].0, "1. Monas (tugu) · example.org · 2026-12-01");
+        assert_eq!(said.pages[1], ("2. B · b.example".into(), "https://b.example/".into()));
+        // Answers of 0.8.41 also hold the time of the search.
+        let dated = listed(&format!("{answer}\n\nDiperiksa · 25 Des 2026 01:11"));
+        assert_eq!(dated.checked.as_deref(), Some("Diperiksa · 25 Des 2026 01:11"));
+        assert_eq!((dated.text, dated.pages), (said.text, said.pages));
     }
     for whole in [
         "Halo",
+        "A [catatan] dan [link](https://a.example/)",
         "A\n\nSources\n\nNothing was listed.",
         "A\n\nSources\n\n1. [x](file:///C:/x)",
         "A\n\nSources\n\n1. [x](https://user:pw@x.example/)",
         "A\n\nSources\n\n1. [x](https://x.example/)\n\nMore words after the list.",
     ] {
-        assert_eq!(listed(whole), (whole.to_owned(), Vec::new()));
+        let said = listed(whole);
+        assert_eq!((said.text.as_str(), said.pages.len()), (whole, 0));
     }
 }

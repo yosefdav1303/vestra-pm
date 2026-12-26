@@ -10,7 +10,7 @@ use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
-use super::notch::{add_reminder_at, reminders, remove_reminder, time_in};
+use super::notch::{add_reminder_at, moment_in, reminders, remove_reminder};
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
 use crate::{App, Page};
@@ -766,7 +766,7 @@ fn add_reminder(s: &mut App, _: &mut Tx) {
     if words.is_empty() {
         return;
     }
-    let at = time_in(&words);
+    let at = moment_in(&words);
     if add_reminder_at(s, words, at) {
         s.day.reminder = rune::TextEdit::new("");
         s.day.reminding = false;

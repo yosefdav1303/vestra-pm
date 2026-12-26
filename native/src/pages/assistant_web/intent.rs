@@ -182,6 +182,13 @@ pub(in crate::pages) fn holds(text: &str, term: &str) -> bool {
     spot(text, term).is_some()
 }
 
+/// The bare words of a search or an address, however they are joined or escaped.
+pub(in crate::pages) fn spelled(text: &str) -> String {
+    let open: String = url::form_urlencoded::parse(text.as_bytes()).map(|(name, value)| format!("{name} {value} ")).collect();
+    let lower = open.to_lowercase();
+    lower.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 fn plain(question: &str) -> String {
     let lower = question.to_lowercase().replace(['’', '‘'], "'");
     lower.split_whitespace().collect::<Vec<_>>().join(" ")

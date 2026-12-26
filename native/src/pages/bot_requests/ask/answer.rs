@@ -101,15 +101,36 @@ fn unread(list: &[Word], also: &[&str]) -> Vec<String> {
         .collect()
 }
 
+pub(super) type Read = fn(&App, &str, DateTime<Local>) -> Option<Reply>;
+type Way = fn(&App, &str, &[Word], NaiveDate, Now) -> Option<Reply>;
+
+fn short(prompt: &str) -> bool {
+    prompt.len() <= 300 && !prompt.contains('\n') && !prompt.contains("://")
+}
+
 pub(super) fn read(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply> {
-    if prompt.len() > 300 || prompt.contains('\n') || prompt.contains("://") {
+    if !short(prompt) {
+        return None;
+    }
+    talk(s, &words::split(prompt, &super::known(s))).or_else(|| {
+        look_up(s, prompt, now, &[
+            focus, sprint_end, progress, projects, calendar, reminders, items, one_task, first, tasks,
+        ])
+    })
+}
+
+/// Only the answers that are a list, a date or a number from the workspace, without small talk
+/// and without advice.
+pub(super) fn plain(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply> {
+    look_up(s, prompt, now, &[focus, sprint_end, progress, projects, calendar, reminders, one_task, tasks])
+}
+
+fn look_up(s: &App, prompt: &str, now: DateTime<Local>, ways: &[Way]) -> Option<Reply> {
+    if !short(prompt) {
         return None;
     }
     let today = now.date_naive();
     let list = words::split(prompt, &super::known(s));
-    if let Some(reply) = talk(s, &list) {
-        return Some(reply);
-    }
     if let Some(reply) = follow(s, prompt, &list, now) {
         return Some(reply);
     }
@@ -126,8 +147,7 @@ pub(super) fn read(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply>
     if defines || rest.iter().take(4).any(general) {
         return None;
     }
-    let asks = [focus, sprint_end, progress, projects, calendar, reminders, items, one_task, first, tasks];
-    let mut reply = asks.iter().find_map(|ask| ask(s, prompt, &list, today, now))?;
+    let mut reply = ways.iter().find_map(|way| way(s, prompt, &list, today, now))?;
     if reply.act.is_none() && reply.search.is_none() && reply.wants.is_none() {
         reply.asked = vec![prompt.to_owned()];
     }
@@ -200,7 +220,7 @@ fn follow(s: &App, prompt: &str, list: &[Word], now: Now) -> Option<Reply> {
 
 type Now = DateTime<Local>;
 
-/// Greetings, thanks and "what can you do" have one good answer, with or without a model.
+/// Greetings, thanks and "what can you do" when no AI is connected.
 fn talk(s: &App, list: &[Word]) -> Option<Reply> {
     let name = words::name(crate::pages::bot_view::name(s));
     let left: Vec<&Word> = list
@@ -208,21 +228,11 @@ fn talk(s: &App, list: &[Word]) -> Option<Reply> {
         .filter(|w| !filler(&w.typed) && !name.contains(&w.typed) && !["bro", "gan", "min", "kak"].contains(&w.typed.as_str()))
         .collect();
     let all = |fits: &dyn Fn(&Word) -> bool| !left.is_empty() && left.iter().all(|w| fits(w));
-    let options = || {
-        [t("What should I work on first?"), t("What is on my calendar today?"), t("Which tasks are overdue?")]
-            .iter()
-            .map(|ask| ((*ask).to_owned(), (*ask).to_owned()))
-            .collect()
-    };
     let greets = |w: &Word| {
         ["halo", "pagi", "siang", "sore", "malam"].contains(&w.is) || ["selamat", "good", "permisi"].contains(&w.typed.as_str())
     };
     if all(&greets) || all(&|w| greets(w) || w.is == "apa" || w.typed == "kabar") && has(list, "halo") {
-        return Some(Reply {
-            say: t("Hi. What would you like to check or do?").to_owned(),
-            options: options(),
-            ..Reply::default()
-        });
+        return Some(Reply { say: t("Hi. What would you like to check or do?").to_owned(), ..Reply::default() });
     }
     let thanks = |w: &Word| w.is == "terima" || ["terima", "banyak", "much", "so", "very", "sekali"].contains(&w.typed.as_str());
     if all(&|w| thanks(w) || w.is == "kamu" || w.is == "kasih") && list.iter().any(thanks) {
@@ -235,8 +245,7 @@ fn talk(s: &App, list: &[Word]) -> Option<Reply> {
     let can = has(list, "bantu") || has(list, "bisa") && (has(list, "kamu") || has(list, "apa"));
     if all(&helps) && can {
         return Some(Reply {
-            say: t("I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval.\n\nTry one of these, or write it in your own words.").to_owned(),
-            options: options(),
+            say: t("I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval.").to_owned(),
             ..Reply::default()
         });
     }
@@ -943,10 +952,12 @@ fn found(s: &App, mut filter: Filter, strange: &[String], grouped: bool, today: 
         return Reply {
             say: format!("{say}\n\n- {}", lines.join("\n- ")),
             needs: Some(Builtin::Reports),
+            unsure: !notes.is_empty(),
             ..Reply::default()
         };
     }
     let mut reply = self::list(s, &found, today, say);
+    reply.unsure = !notes.is_empty();
     if found.is_empty() && !filter.plain() {
         let all = t("Show my open tasks");
         reply.options = vec![(all.to_owned(), all.to_owned())];

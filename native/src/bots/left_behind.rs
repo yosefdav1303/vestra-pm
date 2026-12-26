@@ -302,7 +302,7 @@ fn tell(
     let title = format!(
         "{}{scope} · {}",
         t("Task reminder"),
-        now.format("%Y-%m-%d %H:%M")
+        super::jobs::moment(now)
     );
     let ids: Vec<i64> = items.iter().map(|item| item.id).collect();
     let extra = Extra::Reminder {

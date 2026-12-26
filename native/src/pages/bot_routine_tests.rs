@@ -1,0 +1,111 @@
+//! Runs a routine from its button to its report. The model and the web are served by the test.
+
+use super::*;
+use crate::bots::Extra;
+use crate::bots::routine::{Ask, When};
+use crate::pages::assistant_side::listed;
+use crate::pages::migration_gate_tests::{ENV, fixture_workspace};
+use crate::pages::test_model::{Web, next, nothing, open_with, receiver};
+
+const REQUEST: &str = "ingetin gue tiap kamis jam 8 info kurs dolar, harga cabai, harga beras dll ya";
+
+fn pages() -> Web {
+    Web::pages(vec![
+        ("kurs", "<title>Kurs dolar</title><p>Kurs dolar hari ini Rp16.250 per USD.</p>"),
+        ("cabai", "<title>Harga cabai</title><p>Harga cabai rawit hari ini Rp48.500 per kilo.</p>"),
+    ])
+}
+
+fn saved(app: &mut App, topics: &[&str], searches: &[&str]) -> i64 {
+    let now = chrono::Local::now();
+    let ask = Ask {
+        what: format!("Belanja Kamis\n- {}", topics.join("\n- ")),
+        web: Some(searches.join("\n")),
+        ..Ask::default()
+    };
+    let mut job = Job::asking(0, ask, When::Days(0b1000, 8 * 60), now).unwrap();
+    job.request = REQUEST.to_owned();
+    job.approve(now);
+    change(app, |fleet, db| fleet.save_job(db, &job)).unwrap()
+}
+
+fn report(app: &mut App, id: i64) -> Run {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(run) = app.bot_ui.fleet.runs.iter().find(|run| run.job == Some(id)) {
+            return run.clone();
+        }
+        assert!(Instant::now() < until, "no report: {:?}", app.bot_ui.error);
+        poll(app, &mut Tx::default());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn every_topic_is_looked_up_and_one_without_a_result_is_named() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let web = pages();
+    let searches = ["kurs dolar rupiah", "harga cabai rawit", "harga beras medium"];
+    let id = saved(&mut app, &["Kurs dolar", "Harga cabai", "Harga beras"], &searches);
+    run_now(&mut app, id);
+    let call = next(&inbox);
+    for part in ["- Kurs dolar\n- Harga cabai\n- Harga beras", REQUEST, "16.250", "48.500"] {
+        assert!(call.prompt().contains(part), "{part}: {}", call.prompt());
+    }
+    assert!(call.system().contains("one short section for each"));
+    let (_, gaps) = call.prompt().split_once("These web searches brought nothing").expect("the missing topic");
+    assert!(gaps.contains("harga beras medium") && !gaps.contains("kurs dolar"), "{gaps}");
+    for words in searches {
+        assert!(web.asked().iter().any(|asked| asked == words), "{words}: {:?}", web.asked());
+    }
+    let words = "## Kurs dolar\nRp16.250 [1]\n\n## Harga cabai\nRp48.500 [2]\n\n## Harga beras\nTidak ada hasil.";
+    call.reply.send(words.into()).unwrap();
+    let run = report(&mut app, id);
+    assert_eq!(run.extra, Extra::Answer);
+    let said = listed(&run.body);
+    assert_eq!(said.text, "## Kurs dolar\nRp16.250\n\n## Harga cabai\nRp48.500\n\n## Harga beras\nTidak ada hasil.");
+    assert_eq!(said.pages.len(), 2, "{}", run.body);
+}
+
+#[test]
+fn a_run_that_finds_nothing_says_so_and_asks_no_model() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let _web = Web::pages(Vec::new());
+    let id = saved(&mut app, &["Kurs dolar"], &["kurs dolar rupiah"]);
+    run_now(&mut app, id);
+    let run = report(&mut app, id);
+    assert!(matches!(run.extra, Extra::Failed(_)), "{}", run.body);
+    nothing(&inbox);
+}
+
+#[test]
+fn a_search_that_names_the_workspace_by_now_stays_here_and_the_rest_goes_on() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let web = pages();
+    let id = saved(&mut app, &["Kurs dolar", "Sewa tenda"], &["kurs dolar rupiah", "sewa tenda gunung merbabu raya"]);
+    let alone = saved(&mut app, &["Tenda"], &["tenda gunung merbabu raya"]);
+    app.store
+        .write(|db| vestra_core::create_project(db, "Gunung Merbabu Raya".into(), String::new(), None))
+        .unwrap();
+    app.store.reload();
+    run_now(&mut app, id);
+    let call = next(&inbox);
+    assert!(call.prompt().contains("sewa tenda gunung merbabu raya”: not searched"), "{}", call.prompt());
+    assert!(!web.asked().iter().any(|words| words.contains("merbabu")), "{:?}", web.asked());
+    call.reply.send("## Kurs dolar\nRp16.250 [1]".into()).unwrap();
+    assert_eq!(report(&mut app, id).extra, Extra::Answer);
+
+    // With no other search there is nothing to run for.
+    run_now(&mut app, alone);
+    assert_eq!(report(&mut app, alone).extra, Extra::Failed(Fix::Wait));
+    nothing(&inbox);
+}

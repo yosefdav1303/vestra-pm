@@ -424,6 +424,12 @@ pub(super) fn open(s: &mut App, id: i64) {
     super::assistant::save_chats(s);
 }
 
+/// Where the card about a new report in the Notch leads.
+pub fn open_report(s: &mut App, id: i64) {
+    bot_view::enter(s, true);
+    open(s, id);
+}
+
 /// Where the notification about new reports leads.
 pub fn open_newest(s: &mut App) {
     bot_view::enter(s, true);

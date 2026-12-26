@@ -28,6 +28,10 @@ const TUCKED_HEIGHT: f32 = 6.0;
 const TOP_EDGE: f32 = 3.0;
 /// The smallest and largest Notch size the Settings slider offers.
 pub const ZOOM: (f32, f32) = (0.6, 1.6);
+/// The card of a reminder: how wide it is, and how high with one and with two lines of words.
+const CARD: (f32, f32, f32) = (540.0, 56.0, 74.0);
+/// The line about a reminder under the open panel.
+pub const STRIP: f32 = 48.0;
 /// The gap a floating island keeps from the top edge.
 const GAP: f32 = 8.0;
 /// How far the bar's top corners curve out along the screen edge, collapsed and open.
@@ -200,6 +204,9 @@ impl Prefs {
 /// What the pill says, most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pill {
+    /// The card of a reminder or report, which stays until the user closes it; true when its
+    /// words take two lines.
+    Alert(bool),
     Level,
     Idle,
     Clock,
@@ -220,6 +227,8 @@ pub enum Pill {
 /// What there is to say in the pill.
 #[derive(Clone, Copy, Default)]
 pub struct Told {
+    /// Something waits to be closed; true when its words are long.
+    pub alert: Option<bool>,
     pub level: bool,
     pub overdue: usize,
     pub today: usize,
@@ -232,7 +241,9 @@ pub struct Told {
 
 impl Pill {
     pub fn pick(prefs: &Prefs, told: Told) -> Self {
-        if told.level {
+        if let Some(long) = told.alert {
+            Pill::Alert(long)
+        } else if told.level {
             Pill::Level
         } else if prefs.overdue && told.overdue > 0 {
             Pill::Tasks {
@@ -277,6 +288,7 @@ impl Pill {
             return 56.0;
         }
         match self {
+            Pill::Alert(_) => CARD.0,
             Pill::Idle => PILL.0,
             Pill::Clock => 76.0,
             Pill::Sky => 128.0,
@@ -287,6 +299,14 @@ impl Pill {
             Pill::Level => 230.0,
             Pill::Focus => 248.0,
             Pill::Lyric => 312.0,
+        }
+    }
+
+    pub(super) fn height(self) -> f32 {
+        match self {
+            Pill::Alert(false) => CARD.1,
+            Pill::Alert(true) => CARD.2,
+            _ => PILL.1,
         }
     }
 }
@@ -344,6 +364,8 @@ pub struct Shell {
     panel_height: f32,
     /// The Ask chat waits for an outside click instead of following the pointer closed.
     pinned: bool,
+    /// The card of a reminder shows. It keeps its place until the user closes it.
+    ringing: bool,
     /// The taller height a just-shrunk panel came from, while the pointer is still below the
     /// smaller panel because it clicked a tab in the bottom rail.
     shrunk_from: Option<f32>,
@@ -377,6 +399,7 @@ impl Default for Shell {
             size: (0.0, 0.0),
             panel_height: PANEL.1,
             pinned: false,
+            ringing: false,
             shrunk_from: None,
             shape: (0.0, 0.0),
             redraw: false,
@@ -460,7 +483,7 @@ impl Shell {
         let t = self.expansion();
         let width = PANEL.0 - (PANEL.0 - pill.width(&self.prefs)) * (1.0 - t).powi(3);
         let h = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
-        let height = PILL.1 + (self.panel_height - PILL.1) * h * h * (3.0 - 2.0 * h);
+        let height = pill.height() + (self.panel_height - pill.height()) * h * h * (3.0 - 2.0 * h);
         (width, height)
     }
 
@@ -518,6 +541,13 @@ impl Shell {
     /// Moves between modes; `idle` says the pill has nothing but the clock to show.
     pub fn step(&mut self, event: Event, idle: bool) {
         let behavior = self.prefs.behavior;
+        // The pointer comes for the buttons of the card, so it neither moves the card aside
+        // nor opens the panel over it.
+        if self.ringing && !self.open() && !matches!(event, Event::Open | Event::Summon) {
+            self.approach = None;
+            self.hovered = false;
+            return self.turn(Mode::Pill);
+        }
         match event {
             Event::Entered(depth) => {
                 self.summoned = false;
@@ -660,7 +690,7 @@ impl Shell {
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
             Mode::Pill => (
                 (pill.width(&self.prefs) + ears(0.0)) * zoom,
-                (PILL.1 + gap) * zoom,
+                (pill.height() + gap) * zoom,
             ),
         }
     }
@@ -775,6 +805,7 @@ fn told(s: &App) -> Told {
     };
     let desk = &s.island.desk;
     Told {
+        alert: s.island.card.alert().map(super::notch_alert::Alert::long),
         level: desk.level.is_some(),
         overdue,
         today,
@@ -865,6 +896,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let before = s.island.shell.mode;
     let from = s.island.shell.expansion();
     s.island.shell.pinned = ask_chat_open(s) || lyrics_locked(s);
+    s.island.shell.ringing = s.island.card.alert().is_some();
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         let shell = &mut s.island.shell;
@@ -1047,7 +1079,11 @@ pub fn sync_panel_height(s: &mut App) -> bool {
     }
     let lyrics = lyrics_locked(s);
     s.island.shell.pinned = ask_chat_open(s) || lyrics;
-    let next = next_panel_height(s.island.shell.open(), fill_of(s, lyrics));
+    let mut next = next_panel_height(s.island.shell.open(), fill_of(s, lyrics));
+    if s.island.shell.open() && s.island.card.alert().is_some() {
+        // The window is as high as the tallest panel, so the page gives way in that one.
+        next = (next + STRIP).min(ASK_PANEL.1);
+    }
     let shell = &mut s.island.shell;
     let previous = shell.panel_height;
     if next < previous && shell.open() {
@@ -1183,6 +1219,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         crate::corners::restore_window(&s.island.key);
         tx.focus("notch-ask-input", false);
     }
+    let card_changed = super::notch_alert::tick(s, tx);
     let desk = crate::desk::read();
     let desk_changed = desk != s.island.desk;
     if desk_changed {
@@ -1194,7 +1231,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         None => {}
     }
     let redraw = std::mem::take(&mut s.island.shell.redraw);
-    let mut changed = redraw || desk_changed;
+    let mut changed = redraw || desk_changed || card_changed;
     if let Some((center, top, _)) = s.island.anchor {
         crate::corners::hang_notch(&s.island.key, center, top);
     }
@@ -1288,7 +1325,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
                 Event::Pointer {
                     near_pill: below
                         && x.abs() <= pill
-                        && y <= (PILL.1 + shell.prefs.gap()) * zoom + MARGIN,
+                        && y <= (pill_of(s).height() + shell.prefs.gap()) * zoom + MARGIN,
                     on_panel: below && x.abs() <= half + MARGIN && y <= open_bottom + MARGIN,
                     at_edge: below && x.abs() <= pill && y <= TOP_EDGE,
                     pill_depth: (below
