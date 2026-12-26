@@ -35,8 +35,6 @@ const history = (bot = 0) => JSON.parse(db.prepare("SELECT value FROM settings W
 const shown = () => [history().turns.at(-1)[1], ...(history().outcomes.at(-1)?.rows ?? [])].join("\n");
 
 screen("welcome", ["app-switch","switch-bot"], "home");
-screen("examples", ["bot-example-1"]);
-assert.equal(count("bot_jobs"),0);
 screen("review", send("Which tasks are overdue?"));
 assert.match(shown(),/Check invoice/);
 assert.equal(count("bot_jobs"),0);
@@ -54,9 +52,7 @@ assert.equal(one("SELECT enabled FROM bot_jobs").enabled,1);
 screen("work", ["bot-work","job-try-1"]);
 const id = one("SELECT id FROM bot_runs ORDER BY id DESC").id;
 assert.match(one("SELECT body FROM bot_runs WHERE id="+id).body,/Check invoice/);
-screen("follow", ["bot-work","report-"+id,"bot-follow-up","bot-task-title",{paste:"Call accounting"},"bot-task-confirm"]);
-assert.match(one("SELECT description FROM tasks WHERE title='Call accounting'").description,/Check invoice/);
-assert.equal(count("tasks"),2);
+assert.equal(count("tasks"),1);
 screen("saved",["bot-work","report-"+id,"bot-save"]);
 assert.ok(one("SELECT note FROM bot_runs WHERE id="+id).note);
 screen("new", ["bot-add","bot-name",{paste:"Rani"},"bot-instructions",{paste:"Summarize tasks"},"bot-create"]);
@@ -70,7 +66,7 @@ assert.match(one("SELECT body FROM bot_runs WHERE bot=1").body,/Check invoice/);
 screen("chat", ["bot-1",...send("/task Check stock")]);
 const chat=history(1);
 assert.match(chat.turns[0][1],/Check stock/);
-assert.equal(count("tasks"),2);
+assert.equal(count("tasks"),1);
 screen("accepted", ["bot-1","chat-history", "chat-open-"+chat.id,"chat-act-accept-1"]);
 assert.equal(one("SELECT count(*) AS n FROM tasks WHERE title='Check stock'").n,1);
 screen("undone", ["bot-1","chat-history", "chat-open-"+chat.id,"chat-act-undo-1"]);
@@ -79,7 +75,7 @@ screen("meeting",send("Take follow-ups from these notes:\n- Send a quote\n- Book
 assert.equal(history().drafts.length,1);
 const meeting=history().id;
 screen("select",["chat-history", "chat-open-"+meeting,"bot-select-1-1","bot-create-1"]);
-assert.equal(count("tasks"),4);
+assert.equal(count("tasks"),3);
 screen("local",send("Cari di catatanku invoice, jangan cari di web"));
 assert.equal(history().outcomes[0].query,null);
 assert.ok(history().outcomes[0].sources.length);

@@ -14,15 +14,18 @@ const exe = resolve(process.argv[2] || "native/target/debug/vestra-native.exe");
 const temp = mkdtempSync(resolve("native/target/bot-routines-"));
 console.log(temp);
 const rest = (wait) => ({ wait, type: "scroll", x: 640, y: 400, dy: 0 });
-const ask = (words) => ["chat-input", { paste: words }, "ask", rest(0.5)];
+const ask = (words) => ["chat-input", { paste: words }, "ask", rest(1.5)];
+const orders = (...list) => "\n```vestra\n" + list.map((one) => JSON.stringify(one)).join("\n") + "\n```";
 
 async function standIn() {
-  const model = { status: 200, calls: [] };
+  // `say` answers a message in the chat, and gives nothing for the report of a routine.
+  const model = { status: 200, calls: [], say: () => undefined };
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (part) => (body += part)).on("end", () => {
       model.calls.push(JSON.parse(body));
-      const answer = model.status === 200 ? { choices: [{ message: { content: "Tiga ide:\n\n- Resep cepat\n- Di balik layar\n- Tanya jawab" } }] }
+      const content = model.say(model.calls.at(-1).messages.at(-1).content) ?? "Tiga ide:\n\n- Resep cepat\n- Di balik layar\n- Tanya jawab";
+      const answer = model.status === 200 ? { choices: [{ message: { content } }] }
         : { error: { message: "internal stack trace 0x51" } };
       response.writeHead(model.status, { "content-type": "application/json" }).end(JSON.stringify(answer));
     });
@@ -111,7 +114,7 @@ async function reminders({ screen, told, one, run }) {
   for (const words of [/Telat 2 hari/, /Jatuh tempo hari ini/, /Belum disentuh 4 hari/]) assert.match(opened.text, words);
   assert.doesNotMatch(opened.text, /Baru disentuh|Nanti saja|Sudah beres/);
   assert.equal(one("SELECT mark FROM bot_runs").mark, 2, "opening it marks it as read");
-  assert.doesNotMatch(opened.text, /Laporan perlu ditinjau/, "a read reminder needs no review");
+  assert.doesNotMatch(opened.text, /Laporan baru/, "a reminder that was read is not new any more");
   const report = ["bot-work", `report-${reminder.id}`];
   const later = await screen("snoozed", [...report, `remind-later-${late}`, rest(0.3)]);
   assert.match(later.text, /Diingatkan lagi besok/);
@@ -139,17 +142,25 @@ async function reminders({ screen, told, one, run }) {
 }
 
 async function routines({ screen, told, model, base, calls, one, run, set, use }) {
-  // An AI routine from chat: one card, nothing runs before the approval.
-  const news = await screen("card-web", ask("Setiap Senin jam 8 cari berita AI terbaru dan ringkas"));
-  for (const words of [/Setiap Senin · 08:00/, /qa-one/, /Ya, untuk “berita AI terbaru”/, /AI dipakai 1 kali per minggu/, /Vestra harus berjalan/]) assert.match(news.text, words);
-  const idea = ask("Setiap hari jam 7 pagi tulis tiga ide konten");
-  await screen("card", idea);
+  // An AI routine from chat: it is saved at once, runs nothing yet and can be undone.
+  model.say = (prompt) => (/cari berita AI terbaru/.test(prompt) ? "Siap." + orders({ do: "routine", title: "Berita AI",
+    topics: ["Berita AI terbaru"], days: ["mon"], time: "08:00", search: ["berita AI terbaru"] })
+    : /Setiap hari jam 7 pagi/.test(prompt) ? "Siap, tiap jam 7 pagi." + orders({ do: "routine", title: "Ide konten",
+      topics: ["Tulis tiga ide konten"], days: ["daily"], time: "07:00", workspace: false }) : undefined);
+  const wanted = ask("Setiap Senin jam 8 cari berita AI terbaru dan ringkas");
+  const news = await screen("card-web", wanted);
+  for (const words of [/Setiap Senin · 08:00/, /Berita AI terbaru/]) assert.match(news.text, words);
+  assert.equal(one("SELECT COUNT(*) n FROM bot_jobs").n, 1);
+  await screen("taken-back", ["chat-history", "chat-open-1", "bot-did-undo-1", rest(0.3)]);
   assert.equal(one("SELECT COUNT(*) n FROM bot_jobs").n, 0);
-  assert.equal(calls.length, 0);
-  await screen("approved", [...idea, "bot-confirm", rest(0.5)]);
+  assert.equal(calls.length, 1);
+  await screen("saved", ask("Setiap hari jam 7 pagi tulis tiga ide konten"));
   const job = one("SELECT id,config FROM bot_jobs");
-  assert(job, "one press saves it");
-  assert.equal(calls.length, 0);
+  assert(job, "one message saves it");
+  assert.equal(one("SELECT COUNT(*) n FROM bot_runs").n, 0);
+  assert.equal(calls.length, 2);
+  model.say = () => undefined;
+  calls.length = 0;
   run("INSERT INTO tasks(title,status,created_at,updated_at) VALUES('Rahasia dapur','todo',?,?)", Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000));
   const due = (id) => {
     const config = JSON.parse(one("SELECT config FROM bot_jobs WHERE id=?", id).config);
@@ -167,9 +178,9 @@ async function routines({ screen, told, model, base, calls, one, run, set, use }
   assert.equal(calls.length, 1);
   assert.equal(told().length, 1);
   const answer = one("SELECT id FROM bot_runs WHERE job=? ORDER BY id DESC", job.id);
+  await screen("result-chat", [`bot-latest-${answer.id}`, rest(0.5)]);
   const result = await screen("result", ["bot-work", `report-${answer.id}`, rest(0.3)]);
   assert.match(result.text, /Resep cepat/);
-  await screen("result-chat", [`bot-latest-${answer.id}`, rest(0.5)]);
   await screen("result-note", ["bot-work", `report-${answer.id}`, "bot-save", rest(0.3)]);
   assert.equal(one("SELECT COUNT(*) n FROM notes WHERE body LIKE '%Resep cepat%'").n, 1);
 
@@ -215,12 +226,13 @@ async function routines({ screen, told, model, base, calls, one, run, set, use }
   await screen("result-english", ["bot-work", `report-${answer.id}`, "bot-open-chat", rest(0.5)], { lang: "en" });
 }
 
-async function form({ screen, one }) {
+async function form({ screen, model, one }) {
   // The form, a starting point, and managing a routine.
   const form = ["bot-work", "routine-new", "routine-what", { paste: "Buat ringkasan tugas yang selesai minggu ini" }];
   await screen("form", [...form, rest(0.3)]);
   const formed = await screen("form-card", [...form, "routine-continue", rest(0.5)]);
   assert(formed.keys.has("bot-confirm"));
+  for (const words of [/qa-one/, /AI dipakai \d+ kali per/, /Vestra harus berjalan/]) assert.match(formed.text, words);
   await screen("form-saved", [...form, "routine-continue", { wait: 0.5, key: "bot-confirm" }, rest(0.5)]);
   const job = one("SELECT id,config FROM bot_jobs");
   assert(JSON.parse(job.config).output.Ask, "a list of open tasks does not answer what was finished");
@@ -230,7 +242,13 @@ async function form({ screen, one }) {
   assert.equal(JSON.parse(local).output, "Brief", "the morning summary needs no model");
   await screen("paused", ["bot-work", `job-toggle-${job.id}`, rest(0.3)]);
   assert.equal(one("SELECT enabled FROM bot_jobs WHERE id=?", job.id).enabled, 0);
-  await screen("chat-delete", [...ask("hapus rutinitas tugas selesai"), "routine-drop", rest(0.3)]);
+  // The model may ask for a deletion, but only the user's press carries it out.
+  model.say = (prompt) => (/hapus rutinitas tugas selesai/.test(prompt) ? "Tekan Hapus kalau yakin." + orders({ do: "delete", routine: job.id }) : undefined);
+  const deleting = ask("hapus rutinitas tugas selesai");
+  const asks = await screen("chat-delete-asks", deleting);
+  assert(asks.keys.has("bot-did-delete-1") && asks.keys.has("bot-did-keep-1"));
+  assert.equal(one("SELECT COUNT(*) n FROM bot_jobs WHERE id=?", job.id).n, 1);
+  await screen("chat-delete", ["chat-new", ...deleting, "bot-did-delete-1", rest(0.3)]);
   assert.equal(one("SELECT COUNT(*) n FROM bot_jobs WHERE id=?", job.id).n, 0);
 
   await screen("work", ["bot-work", rest(0.3)]);

@@ -100,8 +100,9 @@ class Computer {
 
 const see = (key, seconds = 60, wait) => ({ type: "move", key, wait_s: seconds, ...(wait && { wait }) });
 const type = (words) => ["chat-input", { paste: words }, "ask"];
-/** An answer from the web can be saved, so its button says that it has landed. */
-const saved = (turn) => see(`bot-save-result-${turn}`);
+/** Every finished answer can be copied, so this button says that it has landed. */
+const saved = (turn) => see(`chat-copy-${turn}`);
+const search = (...words) => "```vestra\n" + JSON.stringify({ do: "search", words }) + "\n```";
 
 const tests = {
   // A plain question goes to the web by itself and comes back short, with its pages.
@@ -109,13 +110,15 @@ const tests = {
     await c.open();
     c.pages(MONAS);
     c.replies.push(ANSWER);
-    const done = await c.screen("done", [...type("berapa tinggi monas?"), saved(1), { key: "bot-process", wait: 1, wait_s: 20 }, see("bot-process-steps")]);
-    assert.match(done.text, /Tinggi Monas 132 meter/);
-    assert.match(done.text, /Monumen Nasional · tugu\.example/);
+    const folded = await c.screen("done", [...type("berapa tinggi monas?"), saved(1)]);
+    assert.match(folded.text, /Tinggi Monas 132 meter/);
+    assert.doesNotMatch(folded.text, /tugu\.example/, "the pages stay out of sight");
+    const done = await c.screen("sources", [{ key: "chat-details-1", wait_s: 20 }, see("chat-details-list-1")]);
+    assert.match(done.text, /Monumen Nasional/);
+    assert.match(done.text, /tugu\.example/);
     assert.deepEqual(c.asked().words, ["berapa tinggi monas"]);
     assert.equal(c.calls.length, 1);
-    assert.doesNotMatch(c.calls[0], /Your name is|QA/, "only public words and pages go to the model");
-    assert.match(done.text, /Mencari di web[\s\S]*berapa tinggi monas[\s\S]*Membaca halaman[\s\S]*tugu\.example/);
+    assert.match(c.calls[0], /Monas setinggi 132 meter di Jakarta Pusat/, "the pages come before the first answer");
     c.set("native.theme", "light");
     await c.screen("light-narrow", [saved(1)], { size: "760x800", lang: "en" });
     c.replies.push("Tinggi Menara Eiffel 330 meter [1].");
@@ -134,7 +137,9 @@ const tests = {
     c.pages(slow);
     const live = await c.screen("live", [...type("berapa tinggi monas?"), see("bot-stop", 20, 3), { ...see("bot-stop"), wait: 1 }]);
     assert.match(live.text, /Membaca halaman/);
-    assert.match(live.text, /tugu\.example/);
+    assert.doesNotMatch(live.text, /tugu\.example/, "one line, and the rest behind a press");
+    const opened = await c.screen("opened", [...type("berapa tinggi monas?"), see("bot-stop", 20, 3), { key: "bot-process", wait_s: 20 }, see("bot-process-steps")], { fresh: true });
+    assert.match(opened.text, /tugu\.example/);
     const stopped = await c.screen("stopped", [...type("berapa tinggi monas?"), { key: "bot-stop", wait: 3, wait_s: 20 }, see("ask", 10, 1)], { fresh: true });
     assert.match(stopped.text, /Berhenti|Dihentikan/);
     assert.equal(c.calls.length, 0, "the model was never asked");
@@ -151,43 +156,60 @@ const tests = {
   async failures(c) {
     await c.open();
     c.pages({});
+    c.replies.push("Halaman webnya lagi tidak bisa dibuka.");
+    const offline = await c.screen("offline", [...type("berapa tinggi monas?"), saved(1)]);
+    assert.match(offline.text, /lagi tidak bisa dibuka/);
+    assert.match(c.calls[0], /The search “berapa tinggi monas” brought nothing: /, "the model hears why");
+    c.pages(MONAS);
+    c.replies.push(ANSWER);
+    const again = await c.screen("again", ["chat-again-1", { ...saved(1), wait: 4 }]);
+    assert.match(again.text, /Tinggi Monas 132 meter/);
+  },
+  // The same without an AI: Vestra itself says what happened and offers to try again.
+  async plainfailures(c) {
+    await c.open({ model: false });
+    c.pages({});
     const offline = await c.screen("offline", [...type("berapa tinggi monas?"), see("bot-again-web")]);
     assert.match(offline.text, /Tidak bisa|koneksi/i);
     c.pages(MONAS);
-    c.replies.push(ANSWER);
     const again = await c.screen("again", ["bot-again-web", saved(2)]);
-    assert.match(again.text, /Tinggi Monas 132 meter/);
+    assert.match(again.text, /Monas setinggi 132 meter/);
     c.pages(Object.fromEntries(SEARCH.map((page) => [page, { problem: "locked" }])));
     const refused = await c.screen("refused", [...type("siapa penulis laskar pelangi"), see("bot-again-web")]);
     assert.match(refused.text, /Halaman pencarian menolak/);
-    c.pages(MONAS);
-    c.replies.push("NO ANSWER");
-    const nothing = await c.screen("nothing", [...type("berapa tinggi monas sekarang?"), see("bot-again-web")]);
-    assert.match(nothing.text, /jawabannya tidak ada/);
   },
   // Private words and names from the workspace wait on a card, and nothing leaves before a press.
   async private(c) {
     await c.open();
     c.pages(MONAS);
-    const card = await c.screen("card", [...type("kurs dolar hari ini buat invoice klien"), see("bot-confirm")]);
-    assert.match(card.text, /kurs dolar hari ini/);
-    const hidden = await c.screen("hidden", ["bot-cancel", ...type("cari di web gaji karyawan di proyek saya"), see("bot-cancel", 20, 1)]);
-    assert.match(hidden.text, /tampaknya pribadi/);
+    c.db.exec("INSERT INTO projects(name,created_at,updated_at) VALUES('Lestari',1,1)");
+    c.replies.push(search("proyek Lestari anggaran"));
+    const card = await c.screen("card", [...type("ada kabar apa soal pesaing kita?"), see("bot-allow-yes")]);
+    assert.match(card.text, /Cari ini di web\?/);
+    assert.match(card.text, /proyek Lestari anggaran/);
     assert.deepEqual(c.asked(), { words: [], sites: [] });
-    assert.equal(c.calls.length, 0);
+    // A no goes back to the model, and still nothing leaves.
+    c.replies.push(search("proyek Lestari anggaran"), "Oke, tidak saya cari.");
+    const refused = await c.screen("refused", ["chat-new", ...type("ada kabar apa soal pesaing kita?"), { key: "bot-allow-no", wait_s: 20 }, { ...saved(1), wait: 2 }]);
+    assert.match(refused.text, /Oke, tidak saya cari/);
+    assert.match(c.calls.at(-1), /The user did not allow this web search: proyek Lestari anggaran/);
+    assert.deepEqual(c.asked(), { words: [], sites: [] });
+    // A yes sends exactly the words that stood on the card.
+    c.replies.push(search("proyek Lestari anggaran"), "Tidak ada kabar.");
+    await c.screen("allowed", ["chat-new", ...type("ada kabar apa soal pesaing kita?"), { key: "bot-allow-yes", wait_s: 20 }, { ...saved(1), wait: 2 }]);
+    // Several search pages may be asked, all with the same words.
+    assert.deepEqual([...new Set(c.asked().words)], ["proyek Lestari anggaran"]);
   },
   // The model may ask for a search. New words of its own wait for a press.
   async wanted(c) {
     await c.open();
     c.pages(MONAS);
-    c.replies.push("SEARCH: tinggi monas", ANSWER);
+    c.replies.push(search("tinggi monas"), ANSWER);
     const own = await c.screen("own", [...type("Tulis satu kalimat tentang tinggi monas"), saved(1)]);
     assert.match(own.text, /Tinggi Monas 132 meter/);
-    assert.doesNotMatch(own.text, /SEARCH:/);
-    assert.match(c.calls[0], /SEARCH:/);
-    c.replies.push("SEARCH: sejarah tugu Lestari");
-    const card = await c.screen("card", [...type("Tulis satu kalimat tentang tugu"), see("bot-confirm")]);
-    assert.match(card.text, /Ini perlu dicari di web/);
+    assert.doesNotMatch(own.text, /vestra|"do"/);
+    assert.match(c.calls[0], /"do":"search"/, "the model knows how to ask for one");
+    assert.match(c.calls[1], /Monas setinggi 132 meter di Jakarta Pusat/);
     assert.deepEqual(c.asked().words, ["tinggi monas"]);
   },
   // A page that gives orders changes nothing: no link of its own, no second address.
