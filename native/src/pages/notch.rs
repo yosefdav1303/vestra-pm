@@ -453,6 +453,19 @@ pub fn tick_alerts(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
+/// The reminders the Notch Today tab shows, same rule as the Today page: no date, or before
+/// local midnight tonight. Later ones wait for their day.
+pub(super) fn today_reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
+    let end = (ui::today() + Duration::days(1))
+        .and_hms_opt(0, 0, 0)
+        .and_then(|at| at.and_local_timezone(Local).single())
+        .map_or(i64::MAX, |at| at.timestamp());
+    reminders(s)
+        .into_iter()
+        .filter(|item| item.2.is_none_or(|at| at < end))
+        .collect()
+}
+
 pub fn reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
     let mut items: Vec<_> = saved_reminders(s)
         .into_iter()
@@ -1377,7 +1390,7 @@ pub(super) fn divider() -> El {
 }
 
 fn today_tab(s: &App) -> El {
-    if due_counts(s) == (0, 0) && reminders(s).is_empty() && super::update_notice::news(s).is_none()
+    if due_counts(s) == (0, 0) && today_reminders(s).is_empty() && super::update_notice::news(s).is_none()
     {
         return all_clear(s);
     }
@@ -1444,7 +1457,7 @@ fn all_clear(s: &App) -> El {
 
 fn agenda(s: &App) -> El {
     let mut found = buckets(&s.store.tasks);
-    let mut items = reminders(s);
+    let mut items = today_reminders(s);
     let count = found.overdue.len() + found.today.len();
     let update = super::update_notice::notch_row(s);
     let rows = count + items.len() + usize::from(update.is_some());
@@ -3098,9 +3111,9 @@ mod tests {
         app
     }
 
-    /// The reminders the Notch Today tab lists. Before the fix the tab lists every open reminder.
+    /// The reminders the Notch Today tab lists.
     fn notch_today_reminders(s: &App) -> Vec<(i64, String, Option<i64>)> {
-        reminders(s)
+        today_reminders(s)
     }
 
     #[test]
