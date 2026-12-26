@@ -321,9 +321,12 @@ fn regenerate(s: &mut App, answer: usize) {
         return;
     };
     let question = s.chat.thread[at].1.clone();
-    s.chat.prompt = TextEdit::new(&question);
+    let draft = std::mem::replace(&mut s.chat.prompt, TextEdit::new(&question));
+    let docs = std::mem::take(&mut s.chat.docs);
     s.chat.said = None;
     super::assistant::ask(s, false);
+    s.chat.prompt = draft;
+    s.chat.docs = docs;
 }
 
 /// A document answer opens with its title as a heading: the title and the body under it.

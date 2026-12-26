@@ -29,6 +29,16 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
     match s.store.move_to(target.as_deref()) {
         Ok(adopted) => {
             s.timer.task = None;
+            let canvas = s.store.canvases.last().map_or(1, |canvas| canvas.id);
+            s.store.canvas = canvas;
+            s.store.reload();
+            super::show_canvas(s, canvas);
+            s.tasks = super::TaskView { hidden: std::mem::take(&mut s.tasks.hidden), ..Default::default() };
+            s.edits = Default::default();
+            s.project_filter = None;
+            s.projects = Default::default();
+            s.scrum = Default::default();
+            s.sprint = None;
             s.nv.extract = None;
             s.cal = Default::default();
             s.month = s.cal.selected;

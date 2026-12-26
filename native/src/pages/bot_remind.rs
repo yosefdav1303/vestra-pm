@@ -387,7 +387,7 @@ pub(super) fn dot(k: &Kit) -> El {
 
 /// Opens a report as a conversation, so its questions and answers stay together.
 pub(super) fn open(s: &mut App, id: i64) {
-    let Some(run) = s.bot_ui.fleet.runs.iter().find(|run| run.id == id).cloned() else {
+    let Some(run) = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, id)) else {
         return;
     };
     super::assistant::switch_bot(s, run.bot);

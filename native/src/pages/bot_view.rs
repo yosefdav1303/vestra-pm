@@ -1056,7 +1056,7 @@ fn work(s: &App, k: &Kit) -> El {
         let mut actions = row()
             .gap(6.)
             .flex_wrap()
-            .child(
+            .children((!job.completed_once()).then(||
                 btn(
                     None,
                     t(if enabled { "Pause" } else { "Resume" }),
@@ -1067,8 +1067,8 @@ fn work(s: &App, k: &Kit) -> El {
                 .key(format!("job-toggle-{id}"))
                 .on_press(move |s: &mut App| {
                     change(s, |f, db| f.enable_job(db, id, !enabled));
-                }),
-            )
+                })
+            ))
             .child(
                 btn(None, t("Edit"), Look::Ghost, true, k)
                     .key(format!("job-edit-{id}"))
@@ -1129,6 +1129,7 @@ fn work(s: &App, k: &Kit) -> El {
             .child(label(
                 t(match (running, enabled) {
                     (true, _) => "Running now",
+                    _ if job.completed_once() => "Completed",
                     (_, true) => "Active",
                     _ => "Paused",
                 }),
@@ -1227,6 +1228,9 @@ fn activity(s: &App, k: &Kit) -> El {
         if !open {
             continue;
         }
+        let Some(ref r) = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, id)) else {
+            continue;
+        };
         let reminder = super::bot_remind::is_reminder(r);
         let said = super::assistant_side::listed(&r.body);
         if !reminder {

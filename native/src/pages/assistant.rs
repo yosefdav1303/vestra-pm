@@ -627,14 +627,11 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             (*user, if public { format!("{PUBLIC}\n{words}") } else { words.clone() })
         })
         .collect();
-    let remembered = s
-        .chat
-        .attachments
-        .iter()
-        .rev()
+    let remembered = docs.iter().rev()
         .find(|doc| super::assistant_excel::is_excel(&doc.name))
-        .cloned()
-        .or_else(|| docs.iter().rev().find(|doc| super::assistant_excel::is_excel(&doc.name)).and_then(DocRef::of))
+        .and_then(DocRef::of)
+        .or_else(|| s.chat.attachments.iter().rev()
+            .find(|doc| super::assistant_excel::is_excel(&doc.name)).cloned())
         .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
         .filter(|target| target.path.is_file());
     let anywhere = bot_view::scope(s).is_none() && bot_view::allows(s, Builtin::Workspace);
@@ -838,6 +835,7 @@ pub(super) fn stop(s: &mut App) {
         stopped.store(true, Ordering::Relaxed);
     }
     s.chat.waiting = None;
+    s.chat.sent = None;
     let mut said = t("Stopped. No more results will be added.").to_owned();
     if asked {
         said = format!(
@@ -959,6 +957,17 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_releases_sent_files_before_parking() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = crate::test_app(dir.path());
+        let doc = attach::image_bytes("test.png", "image/png", &[42; 1024], None).unwrap();
+        begin(&mut s, "Hello".into(), vec![doc], false);
+        assert!(s.chat.sent.is_some());
+        stop(&mut s);
+        assert!(s.chat.sent.is_none());
+    }
 
     #[test]
     fn only_the_selected_bot_adds_instructions() {

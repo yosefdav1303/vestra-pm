@@ -28,6 +28,7 @@ pub fn flush_note(s: &mut App) {
     if title.is_none() && body.is_none() {
         return;
     }
+    s.blank_note = None;
     let (id, edited_title, edited_body) = (note.id, title.is_some(), body.is_some());
     let saved = s.store.write(|connection| {
         let now = vestra_core::get_note(connection, id)?;
@@ -68,6 +69,9 @@ fn untouched(saved_title: &str, saved_body: &str, title: &str, body: &str) -> bo
 /// The row is purged rather than sent to Trash: there is no content worth recovering.
 pub fn discard_untouched_note(s: &mut App) -> bool {
     let Some(id) = s.note else { return false };
+    if s.blank_note != Some(id) {
+        return false;
+    }
     let Some(note) = s.store.note(id) else { return false };
     let untouched = untouched(
         &note.title,
@@ -127,6 +131,7 @@ pub(super) fn close_note(s: &mut App) {
     s.nv.zoom = None;
     s.note_body = TextEdit::new("");
     s.note_title = TextEdit::new("");
+    s.blank_note = None;
     s.note = None;
     s.note_dirty = None;
 }
@@ -138,6 +143,23 @@ pub(super) fn edited(s: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::untouched;
+
+    #[test]
+    fn clearing_a_saved_page_preserves_its_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = crate::test_app(dir.path());
+        crate::pages::new_note(&mut s, "Untitled", "", "", "");
+        assert!(super::discard_untouched_note(&mut s));
+        crate::pages::new_note(&mut s, "Untitled", "", "", "");
+        let id = s.note.unwrap();
+        for body in ["First draft", ""] {
+            s.note_body = rune::TextEdit::new(body);
+            super::edited(&mut s);
+            super::flush_note(&mut s);
+        }
+        assert!(!super::discard_untouched_note(&mut s));
+        assert!(s.store.note(id).is_some());
+    }
 
     #[test]
     fn only_an_untitled_note_without_text_is_untouched() {

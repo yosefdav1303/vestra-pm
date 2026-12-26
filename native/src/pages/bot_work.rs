@@ -93,6 +93,7 @@ impl Work {
 
     pub fn stop(&mut self, turn: usize) {
         self.close(turn, Step::Stopped);
+        self.inbox = channel().1;
     }
 
     fn close(&mut self, turn: usize, last: Step) {

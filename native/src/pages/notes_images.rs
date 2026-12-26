@@ -189,6 +189,9 @@ pub fn remove(s: &mut App, id: i64) -> bool {
         return false;
     };
     doc::remove(&mut s.note_body, at);
+    if !doc::parts(&s.note_body.text).iter().any(|part| part.what == doc::What::Picture(id)) {
+        s.nv.tools.pictures.0.remove(&id);
+    }
     super::notes::edited(s);
     true
 }

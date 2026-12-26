@@ -178,6 +178,9 @@ impl Trip {
             let last = self.round + 1 >= ROUNDS;
             let ask = self.words();
             let reply = self.ask(&ask, last, steps)?;
+            if stopped.load(Ordering::Relaxed) {
+                return Err(t("Stopped").to_owned());
+            }
             self.round += 1;
             let (mut text, more) = self.sort(&reply);
             if more && !last {
@@ -198,7 +201,7 @@ impl Trip {
                 continue;
             }
             let expected = shut || tells(&self.asked) || claims(&text);
-            if self.orders.is_empty() && expected && !self.nudged && !last {
+            if !stopped.load(Ordering::Relaxed) && self.orders.is_empty() && expected && !self.nudged && !last {
                 self.nudged = true;
                 let ask = format!("{}\n\nYou answered:\n{text}\n\n{}", self.words(), if shut { ABLE } else { NUDGE });
                 // The answer itself is there, so a failure here costs nothing.

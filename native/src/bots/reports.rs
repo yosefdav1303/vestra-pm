@@ -228,6 +228,7 @@ impl Job {
              UNION ALL
              SELECT b.task,b.title,b.due,NULL,
                CASE WHEN t.id IS NULL OR t.deleted_at IS NOT NULL OR (?1 IS NOT NULL AND t.project_id IS NOT ?1) THEN 'unavailable'
+               WHEN t.status NOT IN ('done','cancelled') AND ?3 IS NOT NULL AND t.priority IS NOT ?3 THEN 'filtered'
                ELSE t.status END
              FROM bot_job_deadlines b
                LEFT JOIN active a ON a.id=b.task
@@ -254,6 +255,7 @@ impl Job {
                 .map_err(err)?
                 .replace(['\n', '\r'], " ");
             let status: String = row.get(4).map_err(err)?;
+            if status == "filtered" { continue; }
             let kind = match status.as_str() {
                 "done" => self.label("Completed"),
                 "cancelled" => self.label("Cancelled"),

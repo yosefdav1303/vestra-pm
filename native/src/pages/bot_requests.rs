@@ -877,7 +877,7 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         actions = actions.children(super::bot_remind::answer_buttons(s, k));
     }
     if let Some(id) = out.run {
-        let run = s.bot_ui.fleet.runs.iter().find(|run| run.id == id)?;
+        let run = &s.bot_ui.fleet.report(s.store.reader()?, id)?;
         body = body.children(super::bot_remind::live(s, run, k));
         if !super::bot_remind::is_reminder(run) {
             actions = actions.children(bot_view::keep_buttons(run, k));
