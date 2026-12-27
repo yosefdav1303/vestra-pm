@@ -187,9 +187,11 @@ impl Timer {
         self.shown = self.from;
     }
 
+    /// Holds the time that is left. A phase whose time is up is not paused: the next tick ends
+    /// it and logs the session.
     pub fn pause(&mut self) {
-        if self.running.is_some() {
-            let left = self.left().max(1);
+        let left = self.left();
+        if self.running.is_some() && left > 0 {
             self.running = None;
             self.paused = Some(left);
             self.shown = left;
@@ -338,12 +340,12 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
     if s.timer.running.is_none() {
         return taken;
     }
-    if should_check_lock() && desktop_locked() {
+    let left = s.timer.left();
+    if left > 0 && should_check_lock() && desktop_locked() {
         s.timer.pause();
         sync_timer(s);
         return true;
     }
-    let left = s.timer.left();
     if left == 0 {
         // The window that sees the end first logs the session; the other takes its result.
         let was_break = s.timer.on_break;
@@ -1085,4 +1087,38 @@ pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(16.0)
         .child(main_card(s, k, layer))
         .child(side(s, k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A timer started `ago` seconds back with `from` seconds on the clock.
+    fn started(from: i64, ago: u64) -> Timer {
+        let mut timer = Timer {
+            paused: Some(from),
+            began: Some(1),
+            ..Timer::default()
+        };
+        timer.start();
+        let start = Instant::now() - std::time::Duration::from_secs(ago);
+        timer.running = Some((start, 1));
+        timer
+    }
+
+    #[test]
+    fn a_pause_after_the_time_is_up_lets_the_session_end() {
+        let mut timer = started(5, 60);
+        timer.pause();
+        assert!(timer.paused.is_none(), "one second was put back on the clock");
+        assert!(timer.running.is_some());
+    }
+
+    #[test]
+    fn a_pause_keeps_what_is_left() {
+        let mut timer = started(60, 20);
+        timer.pause();
+        assert!(timer.running.is_none());
+        assert!(matches!(timer.paused, Some(39 | 40)));
+    }
 }

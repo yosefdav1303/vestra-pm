@@ -780,6 +780,9 @@ pub fn t(source: &str) -> &str {
         "Reminder · 5 minutes before" => "Ingatkan 5 menit sebelumnya",
         "This session ends after the deadline." => "Sesi ini berakhir setelah tenggat.",
         "Choose a free time in the future with the end after the start." => "Pilih waktu kosong mendatang. Jam selesai harus setelah jam mulai.",
+        "None of the selected tasks can move to {status} from where they are." => {
+            "Tidak ada task terpilih yang bisa pindah ke {status} dari posisinya sekarang."
+        }
         "Enter a valid date and time (HH:MM)." => "Masukkan tanggal dan jam yang valid (JJ:MM).",
         "Change due date" => "Ubah tenggat",
         "Work session" => "Waktu kerja",

@@ -148,7 +148,7 @@ fn cells(month: NaiveDate) -> Vec<NaiveDate> {
     }
 }
 
-fn by_day<'a>(s: &'a App, end: NaiveDate) -> HashMap<NaiveDate, Vec<Entry<'a>>> {
+fn by_day<'a>(s: &'a App, start: NaiveDate, end: NaiveDate) -> HashMap<NaiveDate, Vec<Entry<'a>>> {
     let mut map: HashMap<NaiveDate, Vec<Entry<'a>>> = HashMap::new();
     if s.cal.sprints {
         for sprint in &s.store.sprints {
@@ -202,7 +202,8 @@ fn by_day<'a>(s: &'a App, end: NaiveDate) -> HashMap<NaiveDate, Vec<Entry<'a>>> 
             continue;
         }
         let mut at = due;
-        for _ in 0..400 {
+        // Enough for a daily task of 27 years; a task from long ago still reaches today.
+        for _ in 0..10_000 {
             let Some(next) = vestra_core::add_recurrence(at, &task.recurrence) else {
                 break;
             };
@@ -210,6 +211,9 @@ fn by_day<'a>(s: &'a App, end: NaiveDate) -> HashMap<NaiveDate, Vec<Entry<'a>>> 
                 break;
             };
             at = next;
+            if day < start {
+                continue;
+            }
             map.entry(day).or_default().push(Entry {
                 at: next,
                 work: false,
@@ -645,19 +649,11 @@ fn submit(s: &mut App, _: &mut Tx) {
     }
     let day = s.cal.selected;
     let done = if s.cal.reminder {
-        let Some((hour, minute)) = s.cal.time.text.trim().split_once(':') else {
+        let Some(at) = super::planning::at(day, &s.cal.time.text) else {
+            s.store.error = Some(t("Enter a valid date and time (HH:MM).").to_owned());
             return;
         };
-        let Some(at) = hour
-            .parse()
-            .ok()
-            .zip(minute.parse().ok())
-            .and_then(|(hour, minute)| day.and_hms_opt(hour, minute, 0))
-            .and_then(|moment| moment.and_local_timezone(Local).single())
-        else {
-            return;
-        };
-        add_reminder_at(s, words, Some(at.timestamp()))
+        add_reminder_at(s, words, Some(at))
     } else {
         s.store
             .write(|connection| {
@@ -1058,7 +1054,8 @@ pub fn calendar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let days = cells(s.month);
     let end = days.last().copied().unwrap_or(s.month);
-    let map = by_day(s, end.max(s.cal.selected));
+    let start = days.first().copied().unwrap_or(s.month);
+    let map = by_day(s, start.min(s.cal.selected), end.max(s.cal.selected));
     let saved = reminders(s);
     let mut main = col().grow(1.0).w(0.0).h_full().child(head(s, k));
     if s.cal.span == Span::Day {

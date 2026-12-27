@@ -184,3 +184,140 @@ fn every_page_says_why_a_change_was_not_saved() {
         s = rt.state;
     }
 }
+
+#[test]
+fn a_daily_task_from_long_ago_still_shows_on_the_calendar() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.store
+        .write(|db| {
+            db.execute(
+                "INSERT INTO tasks(title, status, priority, recurrence, due_date, created_at, updated_at)
+                 VALUES ('Feed the cat', 'todo', 'medium', 'daily', ?1, 0, 0)",
+                [chrono::Local::now().timestamp() - 700 * 86_400],
+            )
+            .map_err(|error| error.to_string())
+        })
+        .unwrap();
+    s.page = Page::Calendar;
+    let rt = window(s, ROOM);
+    assert!(says(&rt, "Feed the cat"));
+}
+
+#[test]
+fn a_reminder_with_a_time_that_does_not_exist_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Calendar;
+    s.cal.reminder = true;
+    s.cal.time = rune::TextEdit::new("25:99");
+    s.cal.text = rune::TextEdit::new("Call Ana");
+    let mut rt = window(s, ROOM);
+    rt.click("cal-add");
+    settle(&mut rt);
+    assert!(rt.state.store.error.is_some(), "nothing says why it was not added");
+    assert_eq!(rt.state.cal.text.text, "Call Ana");
+}
+
+#[test]
+fn choosing_a_project_in_scrum_leaves_the_other_projects_sprint() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Scrum;
+    s.scrum.project = Some(Some(1));
+    s.sprint = Some(1);
+    let mut rt = window(s, ROOM);
+    let chip = nodes(&rt)
+        .into_iter()
+        .find(|node| node["key"] == "project-2")
+        .expect("the Lantern chip");
+    click(&mut rt, &chip);
+    assert_eq!(rt.state.scrum.project, Some(Some(2)));
+    assert_eq!(super::scrum_crumbs(&rt.state).1, "Lantern one");
+}
+
+#[test]
+fn the_plus_over_the_task_table_always_starts_a_task() {
+    for setup in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = seeded(dir.path());
+        s.page = Page::Tasks;
+        match setup {
+            0 => s.tasks.group = 1,
+            1 => s.tasks.closed = ["p0", "p1", "p2"].map(str::to_owned).into(),
+            _ => {
+                s.store
+                    .write(|db| {
+                        db.execute_batch("DELETE FROM tasks")
+                            .map_err(|error| error.to_string())
+                    })
+                    .unwrap();
+            }
+        }
+        let mut rt = window(s, ROOM);
+        let plus = named(&nodes(&rt), "New task").cloned().expect("the plus");
+        click(&mut rt, &plus);
+        type_in(&mut rt, "Tar the deck");
+        press(&mut rt, Key::Enter);
+        assert!(
+            rt.state.store.tasks.iter().any(|task| task.title == "Tar the deck"),
+            "setup {setup}: the plus does nothing"
+        );
+    }
+}
+
+#[test]
+fn a_bulk_status_no_task_can_take_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Tasks;
+    s.tasks.picked = [5].into();
+    s.open = Some("bulk-status-menu".into());
+    let mut rt = window(s, ROOM);
+    // Backlog cannot go straight to Review.
+    let choice = nodes(&rt)
+        .into_iter()
+        .find(|node| node["key"] == "bulk-status-menu-3")
+        .expect("Review in the menu");
+    click(&mut rt, &choice);
+    assert!(rt.state.store.error.is_some());
+}
+
+#[test]
+fn a_canvas_link_is_made_once_and_never_to_a_stroke() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    super::show_canvas(&mut s, 1);
+    let links = |s: &App| {
+        s.store
+            .canvas_items
+            .iter()
+            .filter(|item| item.kind == "connector")
+            .count()
+    };
+    for (from, to) in [(1, 2), (1, 2), (2, 1)] {
+        super::canvas_tools::link(&mut s, from);
+        super::canvas_tools::link(&mut s, to);
+    }
+    assert_eq!(links(&s), 1);
+    for (from, to) in [(1, 3), (3, 2)] {
+        super::canvas_tools::link(&mut s, from);
+        super::canvas_tools::link(&mut s, to);
+        s.board.tools.link_from = None;
+    }
+    assert_eq!(links(&s), 1);
+}
+
+#[test]
+fn the_timeline_form_opens_on_today_even_after_midnight() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Timeline;
+    let old = crate::ui::today() - chrono::Duration::days(3);
+    s.timeline.from = rune_kit::DateFieldState::new(Some(super::date_picker::value(old)));
+    let mut rt = window(s, ROOM);
+    rt.click("tl-add-open");
+    settle(&mut rt);
+    let from = super::date_picker::selected(&rt.state.timeline.from);
+    assert_eq!(from, Some(crate::ui::today()));
+}
