@@ -194,6 +194,12 @@ fn the_switcher_stands_in_the_same_place_on_both_sides() {
     assert!(rect(&rt, "app-switch-tip").is_none() && rect(&rt, "app-switch-menu").is_some());
     press(&mut rt, "switch-bot");
     assert!(rt.state.page == Page::Assistant && rect(&rt, "app-switch-news").is_none());
+    // The number of new reports leaves room for the tick of the side that is open.
+    press(&mut rt, "app-switch");
+    let [left, _, wide, _] = rect(&rt, "app-switch-menu").unwrap();
+    let [x, _, w, _] = rect(&rt, "switch-here").unwrap();
+    assert!(x > left && x + w <= left + wide - 8.0, "{x} {w} in {left} {wide}");
+    press(&mut rt, "switch-bot");
 
     rt.set_viewport((760.0, 700.0), 1.0);
     frames(&mut rt);
