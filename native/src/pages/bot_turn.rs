@@ -237,7 +237,7 @@ impl Trip {
         let searches = std::mem::take(&mut self.searches);
         if !searches.is_empty() {
             steps.send(Step::Searching(searches.join(", "))).ok();
-            for (words, why) in self.shelf.fill(&searches, stopped, steps) {
+            for (words, why) in self.shelf.fill(&searches, &self.typed, stopped, steps) {
                 self.found.push(format!("The search “{words}” brought nothing: {why}"));
             }
         }

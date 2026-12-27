@@ -270,7 +270,27 @@ fn thread(s: &App, k: &Kit) -> El {
                 .w_full(),
         );
     }
-    if let Some(error) = &s.chat.error {
+    // A full model is a wait and not a mistake, so it does not stand there in red.
+    let full = s.chat.error.as_deref().is_some_and(crate::acp::errors::says_full);
+    if let Some(words) = s.chat.error.as_ref().filter(|_| full) {
+        list = list.child(
+            row()
+                .key("chat-full")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(icon(&ui::CLOCK, 14.0).color(c.text_muted))
+                .child(
+                    text(words.clone())
+                        .font(face(13.0, 400.0))
+                        .color(c.text_base)
+                        .wrap()
+                        .grow(1.0)
+                        .w(0.0),
+                ),
+        );
+    }
+    if let Some(error) = s.chat.error.as_ref().filter(|_| !full) {
         list = list.child(
             text(error.clone())
                 .font(face(13.0, 400.0))
@@ -795,7 +815,11 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(spacer()),
         );
     }
-    page.child(
+    // Reports that came in stay in sight above an open conversation, until they are read.
+    let news = super::bot_remind::unread(s, "chat-news", k).map(|list| {
+        el().w_full().px(20.).pt(10.).border_sides([0., 0., 1., 0.], k.c.border_muted).child(list)
+    });
+    page.children(news).child(
         col()
             .w_full()
             .grow(1.)
