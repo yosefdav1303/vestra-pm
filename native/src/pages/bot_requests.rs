@@ -19,6 +19,8 @@ mod ask;
 mod local;
 mod public;
 #[cfg(test)]
+mod reminder_tests;
+#[cfg(test)]
 mod typed;
 use local::Source;
 pub(super) use ask::{status_words, tasks_asked};
@@ -1101,6 +1103,11 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         }
     }
     Some(body.child(actions))
+}
+
+#[cfg(test)]
+pub(self) fn notch_reminder_pending_for_test(app: &App) -> Option<usize> {
+    app.chat.outcomes.last().filter(|o| o.pending).map(|o| o.turn)
 }
 
 #[cfg(test)]
