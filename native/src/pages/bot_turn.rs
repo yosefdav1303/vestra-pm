@@ -21,6 +21,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
+#[path = "bot_turn/advice.rs"]
+mod advice;
 #[path = "bot_turn/aim.rs"]
 mod aim;
 #[path = "bot_turn/brief.rs"]
@@ -81,6 +83,8 @@ pub(super) struct Trip {
     orders: Vec<Order>,
     round: usize,
     nudged: bool,
+    /// What an answer about a choice still has to look up: the options, then their prices.
+    advice: Vec<&'static str>,
     tokens: u64,
     /// The context use the provider reported last, and its limit.
     used: (Option<u64>, Option<u64>),
@@ -153,6 +157,7 @@ impl Trip {
             orders: Vec::new(),
             round: 0,
             nudged: false,
+            advice: if web && advice::wants(asked) { vec![advice::PRICES, advice::LOOK] } else { Vec::new() },
             tokens: 0,
             used: (None, None),
         }
@@ -193,6 +198,17 @@ impl Trip {
                 self.round = ROUNDS - 1;
                 continue;
             }
+            // A choice named from memory, or without what it costs, is looked up once more.
+            if !last && self.orders.is_empty() && self.incomplete(&text) {
+                let ask = format!("{}\n\nYou answered:\n{text}\n\n{}", self.words(), self.advice.pop().unwrap_or_default());
+                let reply = self.ask(&ask, false, steps).unwrap_or_default();
+                self.round += 1;
+                if self.sort(&reply).1 {
+                    said = String::new();
+                    continue;
+                }
+                return Ok(self.finished(text));
+            }
             let shut = !self.looked && denies(&text, &self.asked);
             // The words themselves say what to look at, so Vestra does not depend on the model here.
             let aim = if self.looked || last { None } else { aim::look(&self.asked, shut) };
@@ -217,6 +233,16 @@ impl Trip {
             }
             return Ok(self.finished(text));
         }
+    }
+
+    /// Whether an answer about a choice still lacks something. What it lacks stands last in
+    /// `advice`.
+    fn incomplete(&mut self, text: &str) -> bool {
+        if !self.shelf.is_empty() {
+            self.advice.retain(|ask| *ask != advice::LOOK);
+        }
+        let priced = advice::priced(text) && !self.shelf.is_empty();
+        !self.advice.is_empty() && !priced && text.chars().count() > 60
     }
 
     /// Searches and reads what was asked for. Anything the user has to allow comes back

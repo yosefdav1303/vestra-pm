@@ -820,3 +820,79 @@ fn an_order_needs_words_of_the_user_once_something_from_outside_was_read() {
         assert_eq!(backed(order, asked), wanted, "{order:?}: {asked}");
     }
 }
+
+/// "Majoo atau Kasir Pintar" helps nobody decide. The bot looks up what fits and what it costs
+/// before it names a pick, also when the model would answer from memory.
+#[test]
+fn a_question_about_what_to_buy_gets_options_and_prices_from_pages() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let web = Web::pages(vec![
+        ("toko bangunan", "<title>Aplikasi toko bangunan</title><p>Aplikasi toko bangunan yang cocok: Beepos dan Kledo punya multi satuan.</p>"),
+        ("harga", "<title>Harga Beepos</title><p>Harga Beepos paket UKM Rp131.000 per bulan bayar tahunan, belum PPN.</p>"),
+        ("printer", "<title>Printer kasir</title><p>Printer kasir termal 58 mm dipakai banyak toko kecil.</p>"),
+    ]);
+    let question = "menurut anda apa yang cocok untuk toko bangunan , apk apa";
+    submit(&mut app, question);
+    let call = next(&inbox);
+    assert!(call.system().contains(advice::RULES));
+    call.reply.send("Untuk toko bangunan bisa pakai Majoo atau Kasir Pintar, dua-duanya punya kasir, stok dan catatan bon.".into()).unwrap();
+    let call = next(&inbox);
+    assert!(call.prompt().ends_with(advice::LOOK), "{}", call.prompt());
+    assert!(web.asked().is_empty());
+    call.reply.send(block(r#"{"do":"search","words":["aplikasi kasir toko bangunan multi satuan"]}"#)).unwrap();
+    let call = next(&inbox);
+    assert!(call.prompt().contains("Beepos dan Kledo"));
+    call.reply.send("**Beepos** paling pas buat toko bangunan karena sudah punya multi satuan sejak awal [1].".into()).unwrap();
+    let call = next(&inbox);
+    assert!(call.prompt().ends_with(advice::PRICES), "{}", call.prompt());
+    call.reply.send(block(r#"{"do":"search","words":["harga Beepos 2026"]}"#)).unwrap();
+    let call = next(&inbox);
+    assert!(call.prompt().contains("Rp131.000"));
+    let table = "**Beepos** paling pas, mulai Rp131.000 per bulan [2].\n\n| Aplikasi | Harga |\n|---|---|\n| Beepos | Rp131.000 [2] |";
+    answer(&mut app, &call, table);
+    assert!(last(&app).starts_with("**Beepos** paling pas"), "{}", last(&app));
+    let said = listed(last(&app));
+    assert_eq!(said.pages.len(), 1);
+    // A price in a table shows which page it is from. Plain words stay without numbers.
+    assert_eq!(said.shown(), said.cited);
+    assert!(said.shown().contains("](https://tugu.example/1)") && !said.text.contains("tugu.example"));
+    let plain = listed("Kopi [\\[1\\]](https://a.example/).\n\nSources\n\n1. [a](https://a.example/)");
+    assert_eq!(plain.shown(), plain.text);
+    assert_eq!(super::super::assistant_side::sources_named(&said), format!("{}: tugu.example", t("Sources")));
+
+    // A model that has nothing more to look up keeps its answer.
+    submit(&mut app, "kalau printer, rekomendasi yang mana?");
+    next(&inbox).reply.send(block(r#"{"do":"search","words":["printer kasir termal"]}"#)).unwrap();
+    let words = "Printer termal 58 mm sudah cukup, karena struknya pendek dan kertasnya mudah dicari di mana saja.";
+    next(&inbox).reply.send(words.into()).unwrap();
+    let call = next(&inbox);
+    assert!(call.prompt().ends_with(advice::PRICES));
+    answer(&mut app, &call, "NONE");
+    assert!(last(&app).starts_with(words), "{}", last(&app));
+
+    // Small talk and small choices are asked once, without all this.
+    for words in ["mending teh apa kopi?", "halo"] {
+        submit(&mut app, words);
+        let call = next(&inbox);
+        assert!(!call.system().contains(advice::RULES));
+        answer(&mut app, &call, "Kopi.");
+    }
+    nothing(&inbox);
+}
+
+#[test]
+fn without_the_web_a_pick_comes_without_prices() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    change(&mut app, |fleet, db| fleet.set_builtins(db, 0, &[Builtin::Web])).unwrap();
+    submit(&mut app, "aplikasi kasir apa yang cocok buat warung?");
+    let call = next(&inbox);
+    assert!(call.system().contains(advice::OFFLINE));
+    answer(&mut app, &call, "**Kasir Pintar**, karena paling ringan buat satu kasir. Harga terbarunya belum kucek karena web dimatikan.");
+    nothing(&inbox);
+}

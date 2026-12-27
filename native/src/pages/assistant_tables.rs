@@ -121,8 +121,17 @@ fn needs_formula_guard(cell: &str) -> bool {
     }
 }
 
+/// A cell without the numbers of its pages, which mean nothing in a spreadsheet.
+fn unnumbered(cell: &str) -> String {
+    let numbered = |word: &&str| {
+        let inner = word.strip_prefix('[').and_then(|rest| rest.strip_suffix(']'));
+        !inner.is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    };
+    cell.split(' ').filter(numbered).collect::<Vec<_>>().join(" ")
+}
+
 fn clean_cell(raw: &str) -> String {
-    let clean = raw.trim().replace(['\t', '\n', '\r'], " ");
+    let clean = unnumbered(raw.trim().replace(['\t', '\n', '\r'], " ").trim());
     if needs_formula_guard(&clean) {
         format!("'{clean}")
     } else {

@@ -1,5 +1,6 @@
 //! What the bot's model is told: who it is, how it works in Vestra, and what the message is about.
 
+use super::advice;
 use crate::App;
 use crate::bots::Builtin;
 use crate::i18n::spoken;
@@ -10,9 +11,11 @@ use chrono::{DateTime, Local};
 const TALK: &str = "HOW YOU TALK
 - Use the language and the tone of the user's last message. A casual message gets a casual answer.
 - Answer first, in one to three sentences. Use a list or a table only when there are several items.
+- A question that needs more, such as how to do something, why something happens or what to choose, gets what the user needs to act on it: short steps, a few points or a small table after that first answer. Be concrete: names, numbers, dates.
 - Give only what was asked. No introduction, no announcement of what you will do, no offer of more help, and no remark that nothing is missing.
+- When something that matters for the answer could not be confirmed, say what in one short sentence.
 - A greeting or thanks gets one short friendly sentence, without a list of what you can do.
-- No emojis unless the user uses them.
+- No emojis unless the user uses them, and no long dashes.
 - Take facts about the user and their work only from what Vestra gives you here. When something is not there, say so in a few words.";
 
 const WORK: &str = "HOW YOU WORK
@@ -77,6 +80,9 @@ pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
     parts.extend([TALK.to_owned(), WORK.to_owned()]);
     let mut orders = vec![ORDERS];
     let on = |what| bot_view::allows(s, what);
+    if advice::wants(asked) {
+        parts.push(if on(Builtin::Web) { advice::RULES } else { advice::OFFLINE }.to_owned());
+    }
     if on(Builtin::Workspace) {
         orders.push(ITEMS);
     }
