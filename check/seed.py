@@ -13,7 +13,7 @@ live = project("Product launch", "active", now - 9 * day)
 hidden = project("Buka Toko Bangunan", "archived", now - 600)
 for i, title in enumerate(["Tentukan lokasi dan anggaran toko", "Urus perizinan", "Pilih supplier", "Pasang aplikasi kasir", "Cek kesiapan akhir"]):
     task(title, hidden, now + (i + 7) * day, now - 60)
-task("Draft brief", live, now - day, now - 5 * day); task("Kirim undangan", live, now + 3600, now - 5 * day)
+task("Draft brief", live, now - day, now - 5 * day); task("Kirim undangan", live, now + 3 * day, now - 5 * day)
 turns = [[True, "gambarkan flow pesanan toko"], [False, answer]]
 put("native.chats", json.dumps({"folders": ["Toko"], "chats": [{"id": 1, "title": "Flow pesanan", "folder": "", "turns": turns}, {"id": 2, "title": "Lama", "folder": "Toko", "turns": [[True, "halo"], [False, "Hai."]]}], "archived": [], "current": 1}))
 for title in ["Tugas telat", "Ringkasan pagi"]:
