@@ -469,7 +469,7 @@ fn has_work(s: &App) -> bool {
     s.bot_ui.fleet.runs.iter().any(|r| r.bot == s.bot_ui.active)
         || s.bot_ui.fleet.jobs.iter().any(|j| j.bot == s.bot_ui.active)
 }
-/// One line about a bot: what it is doing, what waits for review, or its last words.
+/// One line about a bot: what it is doing or its last words. New reports stand beside it.
 fn preview(s: &App, bot: &Bot) -> String {
     let chat = if bot.id == s.bot_ui.active {
         Some(&s.chat)
@@ -478,10 +478,6 @@ fn preview(s: &App, bot: &Bot) -> String {
     };
     if chat.is_some_and(|c| c.busy()) {
         return t("Working…").into();
-    }
-    let new = s.bot_ui.fleet.runs.iter().filter(|run| run.bot == bot.id && run.unread()).count();
-    if new > 0 {
-        return format!("{}: {new}", t("New reports"));
     }
     let last = match chat {
         Some(chat) => chat
@@ -553,14 +549,7 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
                             .truncate(),
                     ),
             )
-            .children(
-                s.bot_ui
-                    .fleet
-                    .runs
-                    .iter()
-                    .any(|run| run.bot == id && run.unread())
-                    .then(|| super::bot_remind::dot(k)),
-            );
+            .children(super::bot_remind::badge(s, id, k));
         if s.bot_ui.active == id && s.bot_ui.mode != Mode::Add {
             item = item.fill(k.c.layer_02);
         }
@@ -765,7 +754,7 @@ fn conversations(s: &App, wide: f32, k: &Kit) -> El {
                 .key("chat-find"),
         )
         .child(el().h(12.))
-        .children(super::bot_remind::unread(s, k));
+        .children(super::bot_remind::unread(s, "chat-report", k));
     drawer(
         "chat-history-panel",
         t("Conversations"),
@@ -1005,18 +994,7 @@ pub(super) fn welcome(s: &App, k: &Kit) -> El {
 }
 /// The newest reports this bot has ready, under the empty chat.
 pub(super) fn waiting(s: &App, k: &Kit) -> El {
-    let mut body = col().w_full().px(20.).gap(2.).pb(20.);
-    for r in s
-        .bot_ui
-        .fleet
-        .runs
-        .iter()
-        .filter(|r| r.bot == s.bot_ui.active && r.unread())
-        .take(3)
-    {
-        body = body.child(super::bot_remind::report_row(r, "bot-latest", k));
-    }
-    body
+    el().w_full().px(20.).pb(20.).children(super::bot_remind::unread(s, "bot-latest", k))
 }
 
 fn work(s: &App, k: &Kit) -> El {

@@ -161,6 +161,12 @@ fn names_host(error: &str, sentence: &str) -> bool {
 
 /// Sorts a raw error into something the user can act on.
 fn trouble(error: &str) -> Trouble {
+    if crate::acp::errors::says_full(error) {
+        return Trouble {
+            words: t("The AI was full, so this routine did not finish. Try again later.").to_owned(),
+            kind: Kind::Connection,
+        };
+    }
     let lower = error.to_lowercase();
     let has = |list: &[&str]| list.iter().any(|part| lower.contains(part));
     let host = t("Could not find {host}. Check your internet connection or the provider address in Settings, then try again.");
@@ -303,7 +309,7 @@ impl Errand {
         let mut shelf = Shelf::default();
         let missed = match self.searches.is_empty() {
             true => Vec::new(),
-            false => shelf.fill(&self.searches, stopped, &channel().0),
+            false => shelf.fill(&self.searches, &self.searches.join("\n"), stopped, &channel().0),
         };
         if stopped.load(Ordering::Relaxed) {
             return None;

@@ -82,6 +82,27 @@ fn every_report_is_new_only_until_it_is_opened() {
 }
 
 #[test]
+fn the_number_of_new_reports_falls_once_for_each_and_all_at_once_for_one_bot() {
+    let mut db = db();
+    let mut fleet = seeded(&db);
+    let other = fleet.add_scoped(&mut db, "Riset".into(), String::new(), None).unwrap();
+    for bot in [0, 0, 0, other] {
+        super::super::news::add(&db, bot, None, None, at(10, 9, 0), "Harga", "Isi", &[], &Extra::Plain).unwrap();
+    }
+    fleet.refresh(&db).unwrap();
+    fleet.news(&mut db, false).unwrap();
+    assert_eq!((fleet.unread(0), fleet.unread(other)), (3, 1));
+    let id = fleet.runs.iter().find(|run| run.bot == 0).unwrap().id;
+    for _ in 0..2 {
+        fleet.seen(&mut db, id).unwrap();
+        assert_eq!(fleet.unread(0), 2, "opened twice");
+    }
+    fleet.seen_all(&mut db, 0).unwrap();
+    assert_eq!((fleet.unread(0), fleet.unread(other)), (0, 1));
+    assert_eq!(super::super::news::waiting(&db).len(), 1, "their cards in the Notch are closed too");
+}
+
+#[test]
 fn every_kind_of_change_counts_as_touching_a_task() {
     let mut db = db();
     let mut fleet = seeded(&db);

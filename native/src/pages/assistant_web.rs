@@ -32,7 +32,7 @@ pub(super) use intent::{
 };
 #[cfg(test)]
 use reading::Body;
-use reading::{Paper, Reader};
+use reading::{Haul, Paper, Reader};
 #[cfg(test)]
 pub(super) use watch::observe_deadline;
 pub use watch::{deadline, watch_url};
@@ -67,6 +67,19 @@ impl Issue {
             Self::Cancelled => t("Search stopped."),
         }
     }
+}
+
+/// Says which addresses the user gave could not be read, above an answer from other pages.
+fn unread(closed: &[(String, Issue)]) -> String {
+    let line = |(host, issue): &(String, Issue)| {
+        let words = match issue {
+            Issue::Offline => t("{0} did not respond, so this comes from other public pages. What the site itself says is not verified."),
+            Issue::Locked => t("{0} restricted access, so this comes from other public pages. What the site itself says is not verified."),
+            _ => t("{0} could not be read, so this comes from other public pages. What the site itself says is not verified."),
+        };
+        format!("{}\n\n", words.replace("{0}", host))
+    };
+    closed.iter().map(line).collect()
 }
 
 /// How long one page may take, with every address it leads to.
@@ -161,6 +174,8 @@ const SMALL: usize = 2400;
 pub(super) struct Shelf {
     papers: Vec<Paper>,
     found: Found,
+    /// Addresses the user gave that could not be read.
+    closed: Vec<(String, Issue)>,
 }
 
 impl Shelf {
@@ -169,34 +184,40 @@ impl Shelf {
     }
 
     /// Reads the best pages for every search at the same time, so call it from a worker
-    /// thread. Gives back the searches that brought nothing, with the reason.
-    pub fn fill(&mut self, searches: &[String], stopped: &AtomicBool, steps: &Sender<Step>) -> Vec<(String, String)> {
+    /// thread. Gives back the searches that brought nothing, with the reason. `typed` is what the
+    /// user wrote, which tells their addresses from those of the model.
+    pub fn fill(&mut self, searches: &[String], typed: &str, stopped: &AtomicBool, steps: &Sender<Step>) -> Vec<(String, String)> {
         let open = Open::default();
         let read = open.reader();
         let look = |words: &str| {
             let terms = searchable(words).ok_or(Issue::Private)?;
             let tell = |step| drop(steps.send(step));
-            let papers = if market(&terms) {
-                vec![index(&read, &tell)?]
+            let haul = if market(&terms) {
+                Haul { papers: vec![index(&read, &tell)?], ..Haul::default() }
             } else {
-                reading::collect(&terms, &read, &|| stopped.load(Ordering::Relaxed), &tell)?
+                reading::collect(&terms, typed, &read, &|| stopped.load(Ordering::Relaxed), &tell)?
             };
-            Ok((terms, papers))
+            Ok((terms, haul))
         };
-        let found: Vec<Result<(String, Vec<Paper>), Issue>> = std::thread::scope(|scope| {
+        let found: Vec<Result<(String, Haul), Issue>> = std::thread::scope(|scope| {
             let hands: Vec<_> = searches.iter().map(|words| scope.spawn(|| look(words))).collect();
             hands.into_iter().map(|hand| hand.join().unwrap_or(Err(Issue::Unreadable))).collect()
         });
         let (most, share) = if searches.len() > 1 { (FEW, SMALL) } else { (usize::MAX, SHARE) };
         let mut missed = Vec::new();
         for (words, found) in searches.iter().zip(found) {
-            let (terms, mut papers) = match found {
+            let (terms, Haul { mut papers, closed }) = match found {
                 Ok(found) => found,
                 Err(issue) => {
                     missed.push((words.clone(), issue.message().to_owned()));
                     continue;
                 }
             };
+            for shut in closed {
+                if !self.closed.iter().any(|(host, _)| *host == shut.0) {
+                    self.closed.push(shut);
+                }
+            }
             papers.retain(|paper| !self.papers.iter().any(|held| held.url == paper.url));
             papers.truncate(most);
             self.found.pages.extend(pages(&terms, &papers, share));
@@ -207,12 +228,17 @@ impl Shelf {
 
     /// The pages as numbered data for the model, with how to work with them.
     pub fn prompt(&self) -> String {
-        format!("{}\n\n{}", answer::RULES, self.found.prompt())
+        let shut: String = self
+            .closed
+            .iter()
+            .map(|(host, _)| format!("\n- {host} could not be opened. The pages below are other sources. Vestra tells the user so itself, so never write as if you read {host}."))
+            .collect();
+        format!("{}{shut}\n\n{}", answer::RULES, self.found.prompt())
     }
 
     /// The model's reply with checked page numbers, then the pages it used.
     pub fn finish(&self, reply: &str, known: &str) -> String {
-        answer::finish(reply, known, &self.papers, &self.found)
+        format!("{}{}", unread(&self.closed), answer::finish(reply, known, &self.papers, &self.found))
     }
 }
 
@@ -266,7 +292,9 @@ fn quoted(terms: &str, papers: &[Paper], plain: bool) -> Result<String, Issue> {
     let words = reading::words(terms);
     match evidence::report(&words, papers, plain) {
         // "Ringkas https://..." names a page and nothing to look for in it.
-        Err(Issue::Irrelevant) if words != terms => evidence::gist(papers, plain),
+        Err(Issue::Irrelevant) if words != terms || terms.split_whitespace().any(|word| intent::typed_site(word).is_some()) => {
+            evidence::gist(papers, plain)
+        }
         report => report,
     }
 }
@@ -279,15 +307,18 @@ fn quotes(
     steps: &dyn Fn(Step),
     plain: bool,
 ) -> Result<String, Issue> {
+    let mut note = String::new();
     let answer = if market(terms) {
         let url = Url::parse(INDEX).unwrap();
         steps(Step::Reading(vec!["finance.yahoo.com".to_owned()]));
         let (url, body) = read(url)?;
         market_quote(url, &body, plain)?
     } else {
-        quoted(terms, &reading::collect(terms, read, cancelled, steps)?, plain)?
+        let haul = reading::collect(terms, terms, read, cancelled, steps)?;
+        note = unread(&haul.closed);
+        quoted(terms, &haul.papers, plain)?
     };
-    Ok(format!("{answer}\n\n{}", checked()))
+    Ok(format!("{note}{answer}\n\n{}", checked()))
 }
 
 /// The index itself, which the exchange data answers with an exact time.
