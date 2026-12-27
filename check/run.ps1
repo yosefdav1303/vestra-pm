@@ -11,6 +11,24 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out R r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref P p);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr a, int x, int y, int cx, int cy, uint f);
+  private delegate bool Each(IntPtr w, IntPtr d);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(Each e, IntPtr d);
+  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr w, System.Text.StringBuilder s, int n);
+  static string Title(IntPtr w) { var s = new System.Text.StringBuilder(200); GetWindowText(w, s, 200); return s.ToString(); }
+  static bool Ours(IntPtr w) { uint p; GetWindowThreadProcessId(w, out p); try { return System.Diagnostics.Process.GetProcessById((int)p).ProcessName == "Vestra"; } catch { return false; } }
+  // The main window is the one of ours that is tall enough; the Notch and widgets are small.
+  public static IntPtr Main() {
+    var found = IntPtr.Zero;
+    EnumWindows((w, d) => { R r; if (IsWindowVisible(w) && Ours(w) && Title(w) == "Vestra" && GetWindowRect(w, out r) && r.b - r.t > 380) { found = w; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
+  public static string All() {
+    var s = "";
+    EnumWindows((w, d) => { R r; GetWindowRect(w, out r); if (Ours(w)) s += Title(w) + " " + IsWindowVisible(w) + " " + r.l + "," + r.t + "," + r.r + "," + r.b + "\n"; return true; }, IntPtr.Zero);
+    return s;
+  }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
@@ -18,8 +36,19 @@ public static class W {
 "@
 $script:x = 0; $script:y = 0
 function Place {
-  $w = [W]::FindWindow($null, "Vestra")
-  if ($w -eq [IntPtr]::Zero) { throw "no Vestra window" }
+  $w = [IntPtr]::Zero
+  foreach ($i in 1..25) {
+    $w = [W]::Main()
+    if ($w -ne [IntPtr]::Zero) { break }
+    Start-Sleep -Seconds 1
+  }
+  if ($w -eq [IntPtr]::Zero) {
+    $script:x = 0; $script:y = 0; Shot "no-window"
+    Get-Process Vestra -ErrorAction SilentlyContinue | Format-List Id, MainWindowTitle, StartTime
+    [W]::All()
+    throw "no Vestra window"
+  }
+  Start-Sleep -Seconds 3
   $o = New-Object W+R; $c = New-Object W+R
   [W]::GetWindowRect($w, [ref]$o) | Out-Null; [W]::GetClientRect($w, [ref]$c) | Out-Null
   $dw = ($o.r - $o.l) - $c.r; $dh = ($o.b - $o.t) - $c.b
