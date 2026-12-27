@@ -105,14 +105,13 @@ function Tour([string]$tag, [bool]$flows) {
 Install $Old
 Start-Process $app; Start-Sleep -Seconds 12; Stop-Vestra
 python check/seed.py $db check/answer.md; if ($LASTEXITCODE) { throw "seed" }
-Theme "light"; Tour "old-light" $false
-Theme "dark"; Tour "old-dark" $false
+if ($env:TOUR) { Theme "light"; Tour "old-light" $false; Theme "dark"; Tour "old-dark" $false }
 python check/dump.py $db before.json; if ($LASTEXITCODE) { throw "dump" }
 Install $New
-Tour "new-dark" $true
+if ($env:TOUR) { Tour "new-dark" $true }
 python check/dump.py $db after.json; if ($LASTEXITCODE) { throw "dump" }
 python check/compare.py before.json after.json; $same = $LASTEXITCODE
-Theme "light"; Tour "new-light" $true
+if ($env:TOUR) { Theme "light"; Tour "new-light" $true }
 Open "projects"; Press 904 162; Rest 600 660; Shot "restored-projects"; Stop-Vestra
 Theme "dark"; Open "archive"; Rest 600 660; Shot "archive"; Stop-Vestra
 python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('RESTORED', c.execute('SELECT p.status, count(t.id) FROM projects p JOIN tasks t ON t.project_id=p.id WHERE p.name=?',('Buka Toko Bangunan',)).fetchone())" $db

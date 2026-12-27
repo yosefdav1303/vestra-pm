@@ -1,5 +1,5 @@
 """A stand-in for Ollama that thinks for a while."""
-import http.server, json, time, sys
+import http.server, json, os, time
 class H(http.server.BaseHTTPRequestHandler):
     def say(self, code, data):
         body = json.dumps(data).encode(); self.send_response(code)
@@ -7,9 +7,11 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self): self.say(200, {"models": [{"name": "fake"}], "data": [{"id": "fake"}]})
     def do_POST(self):
         asked = self.rfile.read(int(self.headers["content-length"])).decode()
-        print(time.strftime("%H:%M:%S"), self.path, len(asked), flush=True)
+        turns = json.loads(asked)["messages"]
+        print(time.strftime("%H:%M:%S"), self.path, [len(turn["content"]) for turn in turns], flush=True)
+        open("prompt.txt", "w", encoding="utf-8").write("\n=====\n".join(turn["content"] for turn in turns))
         time.sleep(11)
-        if "gagal" in asked.split('"role": "user"')[-1].split('"role":"user"')[-1]: return self.say(500, {"error": {"message": "stand-in failed"}})
+        if os.path.exists("fail.txt"): return self.say(500, {"error": {"message": "stand-in failed"}})
         self.say(200, {"choices": [{"message": {"content": "Kopi enak diminum pagi hari."}}], "usage": {"total_tokens": 9}})
         print(time.strftime("%H:%M:%S"), "answered", flush=True)
     def log_message(self, *a): pass

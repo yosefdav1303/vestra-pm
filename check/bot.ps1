@@ -28,7 +28,7 @@ function Watch([string]$name, [int]$seconds, [hashtable]$at) {
 function Ask([string]$words) {
   Press 600 632; [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 500; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep -Milliseconds 400
 }
-Open "assistant"; $main = [W]::Main()
+Open "assistant"; $main = [W]::Main(); Press 890 68
 Ask "tulis satu kalimat tentang kopi"; Shot "bot-asked"
 [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
 "minimized $([N]::IsIconic($main))"
@@ -40,14 +40,20 @@ Ask "satu kalimat lagi tentang teh"; [N]::ShowWindow($main, 6) | Out-Null; [W]::
 Watch "bot-press" 20 @{ 13 = { [W]::SetCursorPos([int]($screen.Width / 2), 12) | Out-Null; Start-Sleep -Milliseconds 150; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 90; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); [W]::SetCursorPos(300, 500) | Out-Null } }
 "after the press minimized $([N]::IsIconic($main)) front $([N]::GetForegroundWindow() -eq $main)"
 [N]::ShowWindow($main, 9) | Out-Null; [W]::SetForegroundWindow($main) | Out-Null; Start-Sleep 2; Shot "bot-pressed"
+[N]::ShowWindow($main, 9) | Out-Null; [W]::SetForegroundWindow($main) | Out-Null; Start-Sleep 2
+"x" > fail.txt; Ask "coba gagal sekali"; [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
+Watch "bot-failed" 18 @{}
+[N]::ShowWindow($main, 9) | Out-Null; [W]::SetForegroundWindow($main) | Out-Null; Start-Sleep 2; Shot "bot-end"
+Watch "bot-looked" 3 @{}
+Remove-Item fail.txt
+# Windows keeps quiet in the first hour of a new user, so that hour is over first.
+$q = 0; Set-Date (Get-Date).AddHours(3) | Out-Null; Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep 8
+[N]::SHQueryUserNotificationState([ref]$q) | Out-Null; "state after the first hour $q"
+[W]::SetForegroundWindow($main) | Out-Null; Start-Sleep 2
 Ask "satu kalimat lagi tentang susu"
 $full = New-Object System.Windows.Forms.Form; $full.FormBorderStyle = "None"; $full.BackColor = "DarkGreen"; $full.Bounds = $screen; $full.StartPosition = "Manual"
 $full.Show(); $full.Bounds = $screen; $full.Activate(); [W]::SetForegroundWindow($full.Handle) | Out-Null
 Watch "bot-fullscreen" 28 @{ 17 = { $full.WindowState = "Minimized"; $full.Hide() } }
-[N]::ShowWindow($main, 9) | Out-Null; [W]::SetForegroundWindow($main) | Out-Null; Start-Sleep 2
-Ask "coba gagal sekali"; [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
-Watch "bot-failed" 18 @{}
-[N]::ShowWindow($main, 9) | Out-Null; [W]::SetForegroundWindow($main) | Out-Null; Start-Sleep 2; Shot "bot-end"
-Watch "bot-looked" 3 @{}
+Set-Date (Get-Date).AddHours(-3) | Out-Null
 "alive $((Get-Process Vestra -ErrorAction SilentlyContinue | Measure-Object).Count)"
-Stop-Vestra; Stop-Process -Id $model.Id -Force; Get-Content model.txt
+Stop-Vestra; Stop-Process -Id $model.Id -Force; Get-Content model.txt; "PROMPT"; Get-Content prompt.txt -Encoding utf8 | ForEach-Object { $_.Substring(0, [Math]::Min(150, $_.Length)) } | Select-Object -First 400
