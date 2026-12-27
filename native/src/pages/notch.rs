@@ -1390,7 +1390,7 @@ pub(super) fn divider() -> El {
 }
 
 fn today_tab(s: &App) -> El {
-    if due_counts(s) == (0, 0) && today_reminders(s).is_empty() && super::update_notice::news(s).is_none()
+    if due_counts(s) == (0, 0) && reminders(s).is_empty() && super::update_notice::news(s).is_none()
     {
         return all_clear(s);
     }
@@ -1457,7 +1457,7 @@ fn all_clear(s: &App) -> El {
 
 fn agenda(s: &App) -> El {
     let mut found = buckets(&s.store.tasks);
-    let mut items = today_reminders(s);
+    let mut items = reminders(s);
     let count = found.overdue.len() + found.today.len();
     let update = super::update_notice::notch_row(s);
     let rows = count + items.len() + usize::from(update.is_some());
@@ -3152,5 +3152,59 @@ mod tests {
         let mut ids: Vec<i64> = notch_today_reminders(&app).into_iter().map(|item| item.0).collect();
         ids.sort();
         assert_eq!(ids, [1], "23:59 today stays, 00:00 tomorrow and later do not");
+    }
+
+    /// Body of a function in this file, braces included.
+    fn function_body(src: &str, signature: &str) -> String {
+        let start = src.find(signature).unwrap_or_else(|| panic!("missing {signature}"));
+        let open = start + src[start..].find('{').unwrap();
+        let mut depth = 0;
+        for (i, c) in src[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return src[open..=open + i].to_owned();
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("unclosed {signature}");
+    }
+
+    /// Calls to the unfiltered reminder list, not to today_reminders or saved_reminders.
+    fn unfiltered_reminder_calls(body: &str) -> usize {
+        let bytes = body.as_bytes();
+        let mut count = 0;
+        let mut from = 0;
+        while let Some(pos) = body[from..].find("reminders(") {
+            let at = from + pos;
+            let before = if at == 0 { b' ' } else { bytes[at - 1] };
+            if !(before.is_ascii_alphanumeric() || before == b'_') {
+                count += 1;
+            }
+            from = at + "reminders(".len();
+        }
+        count
+    }
+
+    /// The Notch Today tab and its agenda must build from the filtered list, not every open reminder.
+    #[test]
+    fn notch_today_wiring_uses_the_filtered_reminders() {
+        let src = include_str!("notch.rs");
+        for signature in ["fn today_tab(", "fn agenda("] {
+            let body = function_body(src, signature);
+            assert!(
+                body.contains("today_reminders("),
+                "{signature} must use today_reminders so tomorrow's reminders stay out"
+            );
+            assert_eq!(
+                unfiltered_reminder_calls(&body),
+                0,
+                "{signature} must not take every unclosed reminder: {body}"
+            );
+        }
     }
 }
