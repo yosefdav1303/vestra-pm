@@ -390,15 +390,6 @@ fn classic_kit(light: bool, palette: Option<&str>) -> Kit {
     k
 }
 
-/// When SQLite last wrote the workspace. New writes sit in the `-wal` file beside it until they
-/// are folded in, so the database's own time alone can be hours old.
-fn saved_at(folder: &std::path::Path) -> Option<std::time::SystemTime> {
-    ["workspace.db", "workspace.db-wal"]
-        .iter()
-        .filter_map(|name| std::fs::metadata(folder.join(name)).ok()?.modified().ok())
-        .max()
-}
-
 /// The main window: warm paper by day, soft black by night, or the saved palette.
 fn kit(light: bool, palette: Option<&str>) -> Kit {
     let mut k = classic_kit(light, palette);
@@ -747,26 +738,6 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
             nav = pages_tree(s, k, nav);
         }
     }
-    let saved = if s.store.error.is_some() {
-        (k.c.danger.fg, t("Not saved").to_owned())
-    } else {
-        // The workspace file's own clock: when SQLite last wrote it.
-        let at = s
-            .store
-            .root
-            .as_ref()
-            .and_then(|root| saved_at(&root.join(".vestra")))
-            .map(|time| {
-                chrono::DateTime::<chrono::Local>::from(time)
-                    .format("%H:%M")
-                    .to_string()
-            });
-        let words = match at {
-            Some(at) => format!("{} {at}", t("Local · saved")),
-            None => t("Local").to_owned(),
-        };
-        (k.c.success.fg, words)
-    };
     let mut foot = col()
         .w_full()
         .pt(8.0)
@@ -820,23 +791,25 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
     foot = foot
         .children(card)
         .child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
-    let foot = if slim {
-        foot
-    } else {
-        foot.child(
-            row()
-                .px(8.0)
-                .py(4.0)
-                .gap(7.0)
-                .center_y()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(saved.0))
-                .child(
-                    text(saved.1)
-                        .font(TextStyle::new(12.0, 400.0))
-                        .color(k.c.text_faint),
-                ),
-        )
-    };
+    // Saving happens by itself, so only a failure is worth a line, also in the narrow sidebar.
+    let foot = foot.children(s.store.error.is_some().then(|| {
+        let mut line = row()
+            .key("not-saved")
+            .w_full()
+            .px(8.0)
+            .py(4.0)
+            .gap(7.0)
+            .center_y()
+            .role("status")
+            .label(t("Not saved").to_owned())
+            .child(el().size(6.0, 6.0).radius(3.0).fill(k.c.danger.fg));
+        if slim {
+            line = line.px(0.0).center();
+        } else {
+            line = line.child(text(t("Not saved")).font(TextStyle::new(12.0, 500.0)).color(k.c.danger.fg));
+        }
+        line
+    }));
     col()
         .w(if slim { 52.0 } else { 236.0 })
         .h_full()
@@ -1769,17 +1742,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_saved_time_counts_writes_still_in_the_log() {
-        let folder = std::env::temp_dir().join(format!("vestra-saved-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        assert!(saved_at(&folder).is_none());
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(4000);
-        let write = |name: &str| std::fs::File::create(folder.join(name)).unwrap();
-        write("workspace.db").set_modified(old).unwrap();
-        assert_eq!(saved_at(&folder), Some(old));
-        write("workspace.db-wal");
-        assert!(saved_at(&folder).unwrap() > old);
-        std::fs::remove_dir_all(&folder).unwrap();
+    fn the_sidebar_speaks_of_saving_only_when_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+        let mut rt = rune::Runtime::new(app, view, (1280.0, 860.0), rune::Env::new(true, 1.0));
+        let shown = |rt: &rune::Runtime<App>| rt.elements().iter().any(|el| el.key.as_deref() == Some("not-saved") && !el.exiting);
+        // The narrow sidebar of a small window has no words, so its dot has to say it.
+        for width in [1280.0, 760.0] {
+            rt.set_viewport((width, 860.0), 1.0);
+            rt.state.store.error = None;
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(!shown(&rt), "{width}");
+            rt.state.store.error = Some("disk I/O error".into());
+            rt.set_viewport((width + 1.0, 860.0), 1.0);
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(shown(&rt), "{width}");
+        }
     }
 
     #[test]
