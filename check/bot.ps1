@@ -5,6 +5,7 @@ public static class N {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
   [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int s);
 }
 "@
@@ -28,6 +29,7 @@ function Watch([string]$name, [int]$seconds, [hashtable]$at) {
 function Ask([string]$words) {
   Press 600 632; [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 500; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep -Milliseconds 400
 }
+"animations on $([N]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3))"
 Open "assistant"; $main = [W]::Main(); Press 890 68
 Ask "tulis satu kalimat tentang kopi"; Shot "bot-asked"
 [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
@@ -50,7 +52,7 @@ Remove-Item fail.txt
 $q = 0; Set-Date (Get-Date).AddHours(3) | Out-Null; Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep 8
 [N]::SHQueryUserNotificationState([ref]$q) | Out-Null; "state after the first hour $q"
 [W]::SetForegroundWindow($main) | Out-Null; Start-Sleep 2
-Ask "satu kalimat lagi tentang susu"
+Ask "satu kalimat lagi tentang susu"; [N]::ShowWindow($main, 6) | Out-Null
 $full = New-Object System.Windows.Forms.Form; $full.FormBorderStyle = "None"; $full.BackColor = "DarkGreen"; $full.Bounds = $screen; $full.StartPosition = "Manual"
 $full.Show(); $full.Bounds = $screen; $full.Activate(); [W]::SetForegroundWindow($full.Handle) | Out-Null
 Watch "bot-fullscreen" 28 @{ 17 = { $full.WindowState = "Minimized"; $full.Hide() } }
