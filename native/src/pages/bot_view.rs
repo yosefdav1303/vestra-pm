@@ -48,8 +48,9 @@ pub struct BotUi {
     pub(super) unfolded: Option<usize>,
     /// The bot under the right-click menu and where it was pressed, and the one about to be deleted.
     row_menu: Option<(i64, f32, f32)>,
-    /// The chat message under the right-click Copy menu (its turn) and where it was pressed.
-    pub(super) msg_menu: Option<(usize, f32, f32)>,
+    /// The text of the chat message under the right-click Copy menu, taken when it opened,
+    /// and where it was pressed.
+    pub(super) msg_menu: Option<(String, f32, f32)>,
     deleting: Option<i64>,
     expanded: Option<i64>,
     /// My work lists every report instead of the latest ones.
