@@ -93,7 +93,8 @@ pub(super) fn prepare(s: &App, claim: &Claim, line: Option<Line>, now: DateTime<
 impl Errand {
     /// `None` when it was stopped. Nothing is written down then, so nothing is lost either.
     pub fn run(self, stopped: &AtomicBool) -> Option<Brought> {
-        let haul = scan::look(&self.plan, stopped);
+        // What a page is said to say stands in the language of the message.
+        let haul = speaking(self.spoken, || scan::look(&self.plan, stopped));
         if stopped.load(Ordering::Relaxed) {
             return None;
         }

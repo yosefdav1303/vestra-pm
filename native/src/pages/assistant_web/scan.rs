@@ -15,7 +15,7 @@ use url::Url;
 const TOTAL: Duration = Duration::from_secs(4 * 60);
 const PAGES: usize = 60;
 const FRESH: usize = 30;
-/// Pages of one site in one look.
+/// Pages of one site in each part of a look, so checking many known jobs leaves room for new ones.
 const EACH: usize = 12;
 /// The pause between two pages of one site, unless its rules ask for a longer one.
 const PAUSE: Duration = Duration::from_secs(2);
@@ -187,7 +187,7 @@ impl Look<'_> {
         let pause = if self.pause.is_zero() { self.pause } else { self.pause.max(rules.pause) };
         let mut found = Vec::new();
         let mut shut = None;
-        for url in urls {
+        for (at, url) in urls.into_iter().enumerate() {
             let count = {
                 let mut opened = self.opened.lock().unwrap();
                 let count = opened.entry(host.to_owned()).or_default();
@@ -195,7 +195,7 @@ impl Look<'_> {
                 *count
             };
             // A site that asks for very long pauses gets one page in a look.
-            if count > EACH || self.over() || pause > LONGEST && count > 1 {
+            if at >= EACH || self.over() || pause > LONGEST && count > 1 {
                 break;
             }
             if !rules.allow(&url) {

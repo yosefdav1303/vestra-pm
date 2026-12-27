@@ -120,3 +120,12 @@ fn stopping_ends_a_look_before_its_next_page() {
     let haul = walk(&Plan { known, ..plan() }, read.clone(), read, Duration::from_secs(9), &AtomicBool::new(true));
     assert!(haul.checks.is_empty() && asked.lock().unwrap().len() <= 1);
 }
+
+#[test]
+fn many_known_jobs_of_one_site_leave_room_for_a_new_one() {
+    let known: Vec<String> = (0..20).map(|n| format!("https://portal.example/job/{n}")).collect();
+    let plan = Plan { known, ..plan() };
+    let (haul, asked) = run(&plan, vec![("https://portal.example/new", Ok(job("BA-99")))], found(&[("https://portal.example/new", "Treasury new")]));
+    assert!(haul.checks.iter().any(|check| check.seen.as_ref().is_ok_and(|job| job.ids == ["BA-99"])));
+    assert_eq!(asked.len(), 1 + EACH + 1, "the rules, a part of the known jobs, and the new one");
+}
