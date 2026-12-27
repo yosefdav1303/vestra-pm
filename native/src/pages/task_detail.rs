@@ -869,7 +869,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     );
     if s.detail_title.text.trim().is_empty() {
         fields = fields.child(ui::muted(
-            t("A title is required — the previous title is kept when saving"),
+            t("A title is required. The previous title is kept when saving."),
             k,
         ));
     }
@@ -1066,7 +1066,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             value(
                 &s.edits.estimate,
                 "detail-estimate",
-                "—",
+                "–",
                 |s| &mut s.edits.estimate,
                 k,
             ),
@@ -1078,7 +1078,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             value(
                 &s.edits.duration,
                 "detail-duration",
-                "—",
+                "–",
                 |s| &mut s.edits.duration,
                 k,
             ),

@@ -154,7 +154,7 @@ pub fn preview(s: &App, k: &Kit) -> Option<El> {
                             format!(
                                 "{} {} → {}",
                                 tasks.len(),
-                                if tasks.len() == 1 { "task" } else { "tasks" },
+                                if tasks.len() == 1 { t("task") } else { t("tasks") },
                                 t(ui::status_label(status))
                             ),
                             c.text_muted,

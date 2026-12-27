@@ -529,6 +529,12 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
             .child(
                 row()
                     .key("pages-new")
+                    .size(24.0, 24.0)
+                    .my(-4.0)
+                    .mr(-6.0)
+                    .center()
+                    .radius(6.0)
+                    .hover_fill(k.c.hover)
                     .role("button")
                     .press_on_return()
                     .label(t("New page"))
@@ -577,8 +583,10 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
                 (s.open, s.confirm) = (None, None);
                 pages::open_note(s, id);
             })
-            .on_secondary_press(move |s: &mut App, point, _tx| {
+            // The Menu key and Shift+F10 open it as well, so the keyboard goes into it.
+            .on_secondary_press(move |s: &mut App, point, tx| {
                 s.ctx_menu = Some((id, point.x, point.y));
+                tx.focus("ctx-open", false);
             });
         if on {
             item = item.fill(k.c.layer_02);
@@ -1186,8 +1194,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 return true;
             }
             if matches!(key.key, rune::Key::Escape) && s.page==Page::Assistant && s.ctx_menu.is_none() && !s.palette.open && s.open.is_none() && !s.sheet.open && s.detail.is_none() && pages::bot_view::escape(s) {return true;}
-            if matches!(key.key, rune::Key::Escape) && s.ctx_menu.is_some() {
-                s.ctx_menu = None;
+            if matches!(key.key, rune::Key::Escape)
+                && let Some((page, ..)) = s.ctx_menu.take()
+            {
+                tx.focus(format!("page-{page}"), false);
                 return true;
             }
             if key.is_command('s') {
@@ -1561,6 +1571,8 @@ fn window_controls(k: &Kit, maximized: bool) -> El {
             .hover_fill(k.c.hover)
             .role("button")
             .label(t(name))
+            .focusable(true)
+            .press_on_return()
             .child(icon(glyph, 13.0).color(k.c.text_faint))
     };
     let (name, glyph) = if maximized {

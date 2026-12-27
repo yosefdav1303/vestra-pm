@@ -152,6 +152,10 @@ fn task_line(s: &App, task: &Task, timing: Option<&str>, wide: bool, first: bool
         .grow(1.0)
         .w(0.0)
         .key(format!("home-open-{id}"))
+        .role("button")
+        .label(task.title.clone())
+        .focusable(true)
+        .press_on_return()
         .on_press(move |s: &mut App| s.edit_task(id));
     let mut line = ui::line(first, 40.0, k)
         .key(format!("home-task-{id}"))
@@ -574,6 +578,8 @@ pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
                     k,
                 )
                 .key("home-stat-due")
+                .focusable(true)
+                .press_on_return()
                 .on_press(|s: &mut App| s.page = Page::Today),
             )
             .child(ui::stat(
@@ -619,6 +625,8 @@ pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
                 k,
             )
             .key("home-stat-sprint")
+                .focusable(true)
+                .press_on_return()
             .on_press(|s: &mut App| s.page = Page::Scrum),
         );
     }
@@ -641,6 +649,8 @@ pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
                 k,
             )
             .key("home-stat-focus")
+                .focusable(true)
+                .press_on_return()
             .on_press(|s: &mut App| s.page = Page::Focus),
         );
     }
@@ -685,9 +695,18 @@ pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
             list = list.child(
                 ui::line(rows.is_empty(), 36.0, k)
                     .key("home-undated")
+                    .focusable(true)
+                    .press_on_return()
                     .child(icon(&ui::INBOX, 15.0).color(c.text_faint))
                     .child(
-                        text(format!("{undated} {}", t("open tasks have no due date")))
+                        text(format!(
+                            "{undated} {}",
+                            if undated == 1 {
+                                t("open task has no due date")
+                            } else {
+                                t("open tasks have no due date")
+                            }
+                        ))
                             .font(face(13.0, 400.0))
                             .color(c.text_muted),
                     )
@@ -728,7 +747,18 @@ pub fn home(s: &App, k: &Kit, body: El, room: f32) -> El {
             cards = cards.child(recent_card(item, index, k));
         }
         main = main.child(if empty {
-            panel(k).child(words(t("No pages or files yet."), k))
+            panel(k)
+                .gap(10.0)
+                .child(words(t("No pages or files yet."), k))
+                .child(
+                    row().child(
+                        btn(Some(&ui::PLUS), t("New page"), Look::Outline, true, k)
+                            .key("home-first-page")
+                            .on_press(|s: &mut App| {
+                                super::new_note(s, "Untitled", "Inbox", "", "");
+                            }),
+                    ),
+                )
         } else {
             cards
         });

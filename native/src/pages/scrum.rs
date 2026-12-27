@@ -230,9 +230,9 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
                         })),
                 )
                 .child(
-                    el().size(20.0, 20.0)
+                    el().size(24.0, 24.0)
                         .center()
-                        .radius(5.0)
+                        .radius(6.0)
                         .hover_fill(c.hover)
                         .role("button")
                         .label(format!("{} {}", t("Move to"), name_of(next)))
@@ -393,7 +393,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         );
     }
     head = head.child(
-        el().size(22.0, 22.0)
+        el().size(24.0, 24.0)
             .center()
             .radius(6.0)
             .hover_fill(c.hover)
@@ -832,10 +832,15 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         let active = sprint.status == "active";
         pick = pick.child(ui::pill(
             if active {
-                t("active").to_owned()
+                t("Active")
             } else {
-                sprint.status.clone()
-            },
+                match sprint.status.as_str() {
+                    "planned" => t("Planned"),
+                    "completed" | "done" => t("Done"),
+                    other => other,
+                }
+            }
+            .to_owned(),
             active.then_some(c.success.fg),
             k,
         ));
@@ -990,7 +995,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         &ui::ROWS,
                         format!(
                             "Swimlane: {}",
-                            if view.swimlane { "project" } else { t("off") }
+                            if view.swimlane { t("project") } else { t("off") }
                         ),
                         true,
                         k,

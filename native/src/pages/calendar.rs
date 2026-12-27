@@ -416,6 +416,8 @@ fn event(entry: &Entry, day: NaiveDate, k: &Kit) -> El {
             .key(format!("cal-ev-{id}-{day}"))
             .role("button")
             .label(entry.label.clone())
+            .focusable(true)
+            .press_on_return()
             .on_press(move |s: &mut App| {
                 s.cal.selected = day;
                 s.edit_task(id);
@@ -949,6 +951,10 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                             .truncate()
                             .grow(1.0)
                             .key(format!("cal-open-{id}-{}", entry.projected))
+                            .role("button")
+                            .label(entry.label.clone())
+                            .focusable(true)
+                            .press_on_return()
                             .on_press(move |s: &mut App| s.edit_task(id)),
                     ),
                 )

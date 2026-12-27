@@ -1068,6 +1068,7 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
         .shadow(12.0, 32.0, rune::Color::BLACK.alpha(0.45))
         .absolute(x.min(760.0), top)
         .key("ctx-menu")
+        .focus_group()
         .child(item(
             &ui::NOTES,
             t("Open").to_owned(),

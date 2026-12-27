@@ -79,7 +79,7 @@ fn choose_location(_: &mut App, tx: &mut Tx) {
 
 pub(super) fn workspace(s: &App, k: &Kit) -> El {
     let database = s.store.root.as_ref().map_or_else(
-        || "—".to_owned(),
+        || "–".to_owned(),
         |root| vestra_core::display_path(&vestra_core::database_path(root)),
     );
     let folders = ["Notes", "Projects", "Files", "Exports"]
