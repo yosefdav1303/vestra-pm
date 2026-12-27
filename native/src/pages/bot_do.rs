@@ -135,6 +135,9 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
         scope: scope(s),
     };
     let request = asked(s, turn);
+    // One new routine waits on a card. Several of them at once keep the list with its Undo.
+    let fresh = |order: &Order| matches!(order, Order::Routine(ask) if ask.id.is_none() || ask.on.is_none() && !ask.run);
+    let alone = first.iter().filter(|order| fresh(order)).count() == 1;
     for order in first {
         let title = order.title();
         let made = match order {
@@ -149,7 +152,14 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
                     .map(|id| (name, Kind::Bot(id), None))
                     .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())
             }
-            Order::Routine(ask) => routine(s, &names, ask, &request),
+            Order::Routine(ask) => match routine(s, &names, ask, &request, alone) {
+                Ok(Planned::Made(title, kind, note)) => Ok((title, kind, note)),
+                Ok(Planned::Asks(job, note)) => {
+                    asks::offer(s, turn, *job, note);
+                    continue;
+                }
+                Err(error) => Err(error),
+            },
             Order::Remind { title, at, project } => remind(s, &names, title, at, project.as_deref()),
             Order::Remember(words) => match memory::keep(s, &words) {
                 Ok(Some(fact)) => Ok((words, Kind::Fact(fact), None)),
@@ -388,7 +398,13 @@ fn remind(s: &mut App, names: &Names, title: String, at: Option<i64>, project: O
     made.map(|id| (title, Kind::Reminder(id), note)).ok_or_else(|| t("Not saved").to_owned())
 }
 
-fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
+/// A routine that is saved, or one that starts or shares more only after the user's yes.
+enum Planned {
+    Made(String, Kind, Option<String>),
+    Asks(Box<Job>, Option<String>),
+}
+
+fn routine(s: &mut App, names: &Names, ask: Routine, request: &str, alone: bool) -> Result<Planned, String> {
     if !allows(s, Builtin::Schedules) {
         return Err(asks::off_words(Builtin::Schedules));
     }
@@ -429,7 +445,9 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
         None => {
             let when = ask.when.ok_or_else(|| t("Choose when to run this job.").to_owned())?;
             let made = Ask { what: what.clone(), all: true, ..Ask::default() };
-            Job::asking(bot, made, when, now)?
+            let mut job = Job::asking(bot, made, when, now)?;
+            job.keep_zone(request, when, now)?;
+            job
         }
     };
     if let Some(when) = ask.when.filter(|_| held.is_some()) {
@@ -455,7 +473,13 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
         job.enabled = on;
     }
     if let Some(same) = s.bot_ui.fleet.identical_job(&job).filter(|_| held.is_none()) {
-        return Ok((same.short(), Kind::Held(same.id), Some(t("This is already in My work.").to_owned())));
+        return Ok(Planned::Made(same.short(), Kind::Held(same.id), Some(t("This is already in My work.").to_owned())));
+    }
+    let note = joined([missing, left_out]);
+    let wider = held.as_ref().is_some_and(|old| !old.impact(&job, now).shared.is_empty());
+    // "Jalankan sekarang" in the same message is a yes of its own.
+    if alone && !ask.run && (held.is_none() && job.enabled || wider) {
+        return Ok(Planned::Asks(Box::new(job), note));
     }
     let id = bot_view::change(s, |f, db| f.save_job(db, &job))
         .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())?;
@@ -466,7 +490,7 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
         }
     }
     let old = held.and_then(|job| serde_json::to_value(job).ok()).map(Box::new);
-    Ok((job.short(), Kind::Routine(id, old), joined([missing, left_out])))
+    Ok(Planned::Made(job.short(), Kind::Routine(id, old), note))
 }
 
 /// What would be deleted, checked before the user is asked.

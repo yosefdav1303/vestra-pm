@@ -4,6 +4,7 @@ use chrono::TimeZone;
 use chrono::{DateTime, Local, NaiveDate};
 use rusqlite::{Connection, TransactionBehavior, params};
 
+mod edits;
 mod gather;
 pub mod history;
 mod jobs;
@@ -19,6 +20,7 @@ mod routine_words;
 mod skills;
 mod timing;
 mod web;
+pub use edits::Impact;
 pub use jobs::{Job, day_words};
 pub use language::parse_at;
 #[cfg(test)]

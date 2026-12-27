@@ -39,7 +39,7 @@ const ITEMS: &str = "- {\"do\":\"task\",\"title\":\"\",\"project\":\"\",\"sprint
 - {\"do\":\"remind\",\"title\":\"\",\"at\":\"YYYY-MM-DD HH:MM\"}  One short reminder at one moment.";
 
 const ROUTINE: &str = "- {\"do\":\"routine\",\"title\":\"\",\"topics\":[\"\",\"\"],\"days\":[\"mon\"],\"time\":\"09:00\",\"search\":[\"\",\"\"],\"workspace\":true}
-  For work that repeats, or that has to be prepared for a later moment. At that time you write a report about every topic. \"days\" can also be \"daily\" or \"weekdays\", \"date\":\"YYYY-MM-DD\" runs it once, \"every\":60 runs it every 60 minutes. \"search\" holds one web search for each topic that needs current public facts. \"workspace\" is true when it needs the user's tasks or notes. To change one, add its \"id\"; \"on\":false pauses it and \"run\":true runs it now.";
+  For work that repeats, or that has to be prepared for a later moment. At that time you write a report about every topic. \"days\" can also be \"daily\" or \"weekdays\", \"date\":\"YYYY-MM-DD\" runs it once, \"every\":60 runs it every 60 minutes. \"search\" holds one web search for each topic that needs current public facts. \"workspace\" is true when it needs the user's tasks or notes. To change one, add its \"id\"; \"on\":false pauses it and \"run\":true runs it now. A new routine stands on a card under your answer and starts when the user presses Activate routine there, so say that it is ready and not that it runs already.";
 
 const MEMORY: &str = "- {\"do\":\"remember\",\"fact\":\"\"}  Keeps one lasting fact, wish or correction about the user or how they want things done, as one short sentence. Do this by yourself whenever you learn one. Not for things that are a task or a note, and never for passwords.
 - {\"do\":\"forget\",\"fact\":\"\"}  When something you remember is no longer true. When a new fact replaces an old one, forget the old one too.
@@ -59,7 +59,7 @@ You:
 {\"do\":\"read\",\"find\":\"kontrak pinjaman\"}
 ```",
     "User: ingetin tiap jumat jam 4 sore soal tugas yang belum kelar, harga minyak sama kurs yen
-You: Siap, tiap Jumat jam 16.00 gue siapin tugas yang belum kelar, harga minyak, dan kurs yen.
+You: Siap, tiap Jumat jam 16.00 gue siapin tugas yang belum kelar, harga minyak, dan kurs yen. Tinggal aktifkan di bawah.
 ```vestra
 {\"do\":\"routine\",\"title\":\"Ringkasan Jumat\",\"topics\":[\"Tugas yang belum selesai\",\"Harga minyak dunia\",\"Kurs yen ke rupiah\"],\"days\":[\"fri\"],\"time\":\"16:00\",\"search\":[\"harga minyak Brent hari ini\",\"kurs yen rupiah hari ini\"],\"workspace\":true}
 ```",

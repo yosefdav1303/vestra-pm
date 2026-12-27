@@ -514,6 +514,7 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
         let mut ask = found.ask;
         ask.reads |= project.is_some();
         let mut job = Job::asking(bot, ask, found.when, now)?;
+        job.keep_zone(&words, found.when, now)?;
         job.request = words.clone();
         if let Some(project) = project {
             job.restrict(project);
@@ -545,13 +546,19 @@ fn manage(s: &mut App, prompt: &str) -> bool {
         "tentang", "about", "untuk", "for", "dong",
     ];
     let has = |list: &[&str]| said.iter().take(3).any(|word| list.contains(word));
+    // "Ubah rutinitas lowongan: tambah Summit" names the routine first and the change after it.
+    let (named, wish) = match prompt.split_once(':') {
+        Some((named, wish)) if has(EDIT) && !wish.trim().is_empty() => (named.to_lowercase(), Some(wish.trim())),
+        _ => (lower.clone(), None),
+    };
     if !has(&[RUN, DROP, RESUME, PAUSE, EDIT].concat())
         || !said.iter().any(|word| NOUN.contains(word))
-        || Job::repeats(prompt)
+        || Job::repeats(&named)
     {
         return false;
     }
     let lists = [NOUN, RUN, DROP, RESUME, PAUSE, EDIT, SPARE];
+    let said: Vec<&str> = named.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     let topic: Vec<&str> = said
         .iter()
         .copied()
@@ -584,6 +591,12 @@ fn manage(s: &mut App, prompt: &str) -> bool {
     if has(DROP) {
         let words = t("Delete “{0}”? Its earlier reports stay.").replace("{0}", name);
         bot_requests::answer(s, prompt, words, Outcome::dropping(id));
+    } else if let Some(wish) = wish {
+        let job = s.bot_ui.fleet.jobs.iter().find(|job| job.id == id).cloned();
+        match job.ok_or_else(|| t("Not found").to_owned()).and_then(|job| job.reworded(wish, chrono::Local::now())) {
+            Ok(job) => bot_requests::propose(s, prompt, job),
+            Err(error) => bot_requests::answer(s, prompt, error, Outcome::default()),
+        }
     } else if has(EDIT) {
         super::bot_form::edit(s, id);
         s.chat.prompt = super::assistant::cleared_prompt();
@@ -650,7 +663,8 @@ pub(super) fn refused(s: &App, job: &Job) -> Option<String> {
     if !bot_view::allows(s, Builtin::Web) {
         return Some(bot_requests::off_words(Builtin::Web));
     }
-    (terms.trim().is_empty() || bot_requests::private(s, terms))
+    // One search stands on each line, and a line break alone is no secret.
+    (terms.trim().is_empty() || terms.lines().any(|line| bot_requests::private(s, line)))
         .then(|| t("Use only public search words without names from your workspace. Press Edit to change them.").into())
 }
 

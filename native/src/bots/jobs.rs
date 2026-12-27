@@ -70,9 +70,9 @@ pub struct Job {
     pub(super) filter: String,
     pub(super) draft: bool,
     pub(super) start: String,
-    pub(super) zone: Option<i32>,
+    pub zone: Option<i32>,
     pub(super) legacy: bool,
-    period: Option<String>,
+    pub(super) period: Option<String>,
     /// The day it was last switched on again. What passed before that was not missed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) resumed: Option<String>,
