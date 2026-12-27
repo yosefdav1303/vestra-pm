@@ -598,10 +598,14 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let project = picking.then(|| {
         super::assistant_side::project_picker(s, "chat-project", t("No project"), k, layer)
     });
-    let actions = row()
+    // One row like a chat bar: + , the text field, the model picker, Send. The field takes
+    // the space between + and the model, and grows upward when the text has several lines,
+    // so the controls stay on its last line.
+    let line = row()
+        .key("composer-line")
         .w_full()
         .gap(8.0)
-        .center_y()
+        .items_end()
         .child(
             tool(if s.bot_ui.tools { &ui::CLOSE } else { &ui::PLUS }, t("Files and tools"), k)
                 .size(32.0, 32.0)
@@ -611,7 +615,33 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("bot-tools")
                 .on_press(|s: &mut App| s.bot_ui.tools = !s.bot_ui.tools),
         )
-        .child(spacer())
+        .child(
+            TextArea::new(&s.chat.prompt)
+                .plain()
+                .width(None)
+                .auto_grow(1, 160)
+                .placeholder(if s.chat.thread.is_empty() {
+                    t("Write work for {0}").replace("{0}", super::bot_view::name(s))
+                } else {
+                    t("Ask a follow-up…").to_owned()
+                })
+                .on_edit(|s: &mut App| &mut s.chat.prompt)
+                .on_input_paste(|s: &mut App, content, _| {
+                    super::assistant_attach::paste(s, content)
+                })
+                // Enter sends; Shift+Enter keeps its newline.
+                .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+                    if key.key != rune::Key::Enter || key.mods.shift {
+                        return false;
+                    }
+                    ask_latest(s, tx, false);
+                    true
+                })
+                .build(k)
+                .key("chat-input")
+                .grow(1.0)
+                .min_w(0.0),
+        )
         .child(if connected {
             select(
                 s,
@@ -637,8 +667,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(8.0)
         .children(s.bot_ui.tools.then_some(controls))
         // Its own line, so a long project name never pushes Send out of a narrow window.
-        .children(project.map(|picker| row().w_full().child(picker)))
-        .child(actions);
+        .children(project.map(|picker| row().w_full().child(picker)));
     let card = col()
         .key("chat-composer-card")
         .w_full()
@@ -653,32 +682,8 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(if ui::theme().light { c.layer_01 } else { c.layer_02 })
         .children(super::assistant_attach::chips(s, k))
         .children(skill_hints(s, k))
-        .child(
-            TextArea::new(&s.chat.prompt)
-                .plain()
-                .width(None)
-                .auto_grow(1, 160)
-                .placeholder(if s.chat.thread.is_empty() {
-                    t("Write work for {0}").replace("{0}", super::bot_view::name(s))
-                } else {
-                    t("Ask a follow-up…").to_owned()
-                })
-                .on_edit(|s: &mut App| &mut s.chat.prompt)
-                .on_input_paste(|s: &mut App, content, _| {
-                    super::assistant_attach::paste(s, content)
-                })
-                // Enter sends; Shift+Enter keeps its newline.
-                .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
-                    if key.key != rune::Key::Enter || key.mods.shift {
-                        return false;
-                    }
-                    ask_latest(s, tx, false);
-                    true
-                })
-                .build(k)
-                .key("chat-input"),
-        )
-        .child(tools);
+        .children((s.bot_ui.tools || picking).then_some(tools))
+        .child(line);
     col().w_full().px(20.0).pb(20.0).child(card)
 }
 
