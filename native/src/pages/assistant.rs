@@ -272,6 +272,13 @@ pub fn load_chats(s: &mut App) {
         .unwrap_or_default();
     s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
     s.chat.chats = read_chats(&saved);
+    let target = saved["current"]
+        .as_i64()
+        .filter(|id| s.chat.chats.iter().any(|chat| chat.id == *id))
+        .or_else(|| s.chat.chats.first().map(|chat| chat.id));
+    if let Some(id) = target {
+        super::assistant_more::reopen(s, id);
+    }
 }
 
 pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
@@ -387,7 +394,7 @@ pub(super) fn save_chats(s: &mut App) {
         }
     }
     let chats: Vec<serde_json::Value> = s.chat.chats.iter().map(|chat| chat.json()).collect();
-    let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
+    let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived, "current": s.chat.current })
         .to_string();
     let key = bot_key(CHATS, s.bot_ui.active);
     s.store

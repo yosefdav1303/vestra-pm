@@ -1168,6 +1168,7 @@ mod tests {
         assert!(app.store.error.is_none(), "{:?}", app.store.error);
         crate::pages::bot_view::load(&mut app);
         crate::pages::load_chats(&mut app);
+        app.chat.close();
         app
     }
 
