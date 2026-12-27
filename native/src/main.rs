@@ -144,6 +144,8 @@ pub struct App {
     pub widget: Option<pages::Widget>,
     pub wv: pages::WidgetView,
     pub(crate) refreshed: Instant,
+    /// Closing was held once because an edit could not be saved.
+    warned: bool,
 }
 
 impl App {
@@ -291,6 +293,7 @@ fn app_on(store: Store, notch: bool) -> App {
         widget: None,
         wv: pages::WidgetView::default(),
         refreshed: Instant::now(),
+        warned: false,
     }
 }
 
@@ -528,7 +531,9 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
                     .label(t("New page"))
                     .focusable(true)
                     .child(icon(&ui::PLUS, 12.0).color(k.c.text_faint))
-                    .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", "")),
+                    .on_press(|s: &mut App| {
+                        pages::new_note(s, "Untitled", "", "", "");
+                    }),
             ),
     );
     let roots = s.store.notes.iter().filter(|note| {
@@ -618,8 +623,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
                 return pages::open_palette(s, tx);
             }
             s.palette.open = false;
-            pages::flush_note(s);
-            if page == Page::Notes {
+            // Notes stays on a page whose edit could not be saved, and says so.
+            if pages::leave_note(s) && page == Page::Notes {
                 pages::discard_untouched_note(s);
                 (s.note, s.nv.block) = (None, None);
             }
@@ -1141,6 +1146,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     } else {
         body.scroll(rune::ScrollSpec::default())
     };
+    let trouble = matches!(
+        s.page,
+        Page::Today
+            | Page::Tasks
+            | Page::Scrum
+            | Page::Timeline
+            | Page::Projects
+            | Page::Focus
+            | Page::Notes
+            | Page::Canvas
+    )
+    .then(|| trouble(s, &k))
+    .flatten();
     let main = col()
         .key("workspace-main")
         .grow(1.0)
@@ -1148,6 +1166,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         // The bot page has a header of its own.
         .children((s.page != Page::Assistant).then_some(top))
+        .children(trouble)
         .child(body.grow(1.0).min_h(0.0));
     // Pages and sections change in place: nothing the window gains or loses fades.
     let shell = row()
@@ -1205,6 +1224,38 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
 }
 
+/// Why the last change was not saved, under the top bar of the pages with no place of their own
+/// for it.
+fn trouble(s: &App, k: &Kit) -> Option<El> {
+    let error = s.store.error.as_ref()?;
+    Some(
+        row()
+            .key("trouble")
+            .w_full()
+            .pl(28.0)
+            .pr(16.0)
+            .py(6.0)
+            .gap(12.0)
+            .center_y()
+            .fill(k.c.danger.bg)
+            .role("alert")
+            .label(t(error).to_owned())
+            .child(
+                text(t(error).to_owned())
+                    .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                    .color(k.c.danger.fg)
+                    .wrap()
+                    .grow(1.0)
+                    .w(0.0),
+            )
+            .child(
+                pages::dismiss_button(k)
+                    .key("trouble-close")
+                    .on_press(|s: &mut App| s.store.error = None),
+            ),
+    )
+}
+
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if let Some(widget) = s.widget {
         return pages::desk_widgets::poll(s, widget, tx);
@@ -1240,6 +1291,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     }
     if !s.notch {
         changed |= pages::bot_view::poll(s, tx);
+        changed |= pages::follow_saved(s);
         if s.page != Page::Notes {
             changed |= pages::discard_untouched_note(s);
         }
@@ -1311,8 +1363,19 @@ fn tick_bots_in_tray(s: &mut App, tx: &mut Tx) -> bool {
     pages::bot_view::poll(s, tx)
 }
 
+/// Saves what is still being typed on any page. False when something could not be saved.
+fn keep_edits(s: &mut App) -> bool {
+    if s.notch {
+        return true;
+    }
+    pages::save_name(s);
+    let note = pages::leave_note(s);
+    let canvas = pages::commit_editing(s);
+    pages::save_detail(s) && note && canvas
+}
+
 fn save_on_exit(s: &mut App, _: &mut Tx) {
-    pages::flush_note(s);
+    keep_edits(s);
     pages::discard_untouched_note(s);
     // A sign-in window must not outlive the app that reads it.
     let closed = look::close();
@@ -1598,7 +1661,17 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
 }
 
 /// An Assistant reply still on its way is saved only by this window, so it minimizes instead.
+/// Words that could not be saved keep the window open once, with the reason; closing it again
+/// closes it.
 fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
+    if keep_edits(s) {
+        s.warned = false;
+    } else if !std::mem::replace(&mut s.warned, true) {
+        if s.note_dirty.is_some() && s.detail.is_none() {
+            s.page = Page::Notes;
+        }
+        return rune::CloseResponse::Defer;
+    }
     if s.chat.busy() || s.bot_ui.parked.values().any(|chat|chat.busy()) {
         tx.minimize();
         rune::CloseResponse::Defer
@@ -1611,7 +1684,7 @@ fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
 /// the tray's Quit ends it. Without a tray (Linux) closing quits.
 fn close_main(s: &mut App, tx: &mut Tx) {
     MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
-    pages::flush_note(s);
+    keep_edits(s);
     if !cfg!(windows) || cfg!(feature = "dev-install") {
         quit_on_close(s, tx);
     }

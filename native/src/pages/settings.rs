@@ -278,9 +278,12 @@ fn field(edit: &TextEdit, hint: &str, width: f32, k: &Kit) -> TextInput {
     TextInput::new(edit).placeholder(hint).width(Some(width))
 }
 
-fn save_name(s: &mut App, _: &mut Tx) {
+/// Saves the name when it differs from the saved one.
+pub fn save_name(s: &mut App) {
     let name = s.set.name.text.trim().to_owned();
-    save(s, NAME, &name);
+    if s.set.loaded && name != saved(s, NAME, "") {
+        save(s, NAME, &name);
+    }
 }
 
 fn save_city(s: &mut App, _: &mut Tx) {
@@ -365,7 +368,12 @@ fn appearance(s: &App, k: &Kit) -> El {
             Some(
                 field(&s.set.name, "", 200.0, k)
                     .on_edit(|s: &mut App| &mut s.set.name)
-                    .on_submit(save_name)
+                    .on_submit(|s: &mut App, _: &mut Tx| save_name(s))
+                    .on_focus_change(|s: &mut App, focused, _| {
+                        if !focused {
+                            save_name(s);
+                        }
+                    })
                     .build(k)
                     .key("set-name"),
             ),
@@ -929,6 +937,7 @@ pub fn load_settings(s: &mut App) {
 }
 
 pub fn select_settings(s: &mut App, section: usize) {
+    save_name(s);
     s.set.section = section;
     s.set.said = None;
     // Saving replaces the editor. Until then, keep edits across navigation.

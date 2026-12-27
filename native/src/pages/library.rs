@@ -48,9 +48,11 @@ pub(super) const TEMPLATES: [(&str, &str, &str, &str, &str); 6] = [
     ),
 ];
 
-/// Creates a note and opens it in the editor.
-pub fn new_note(s: &mut App, title: &str, folder: &str, tags: &str, body: &str) {
-    super::flush_note(s);
+/// Creates a note and opens it in the editor. False when it could not be made.
+pub fn new_note(s: &mut App, title: &str, folder: &str, tags: &str, body: &str) -> bool {
+    if !super::leave_note(s) {
+        return false;
+    }
     let (title, folder, tags, body) = (
         title.to_owned(),
         folder.to_owned(),
@@ -60,10 +62,12 @@ pub fn new_note(s: &mut App, title: &str, folder: &str, tags: &str, body: &str) 
     let made = s.store.write(|connection| {
         vestra_core::create_note(connection, title, folder, tags, body, None, None)
     });
+    let done = made.is_some();
     if let Some(note) = made {
         super::open_note(s, note.id);
         s.blank_note = (note.title == "Untitled" && note.body.is_empty()).then_some(note.id);
         s.note_reading = false;
         s.page = Page::Notes;
     }
+    done
 }

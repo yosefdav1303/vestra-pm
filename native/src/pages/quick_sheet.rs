@@ -93,8 +93,9 @@ fn save_note(s: &mut App, _: &mut Tx) {
         return;
     }
     let (folder, tags) = (s.sheet.folder.clone(), s.sheet.tags.text.trim().to_owned());
-    close(s);
-    super::new_note(s, &title, &folder, &tags, &body);
+    if super::new_note(s, &title, &folder, &tags, &body) {
+        close(s);
+    }
 }
 
 fn sync_due(sheet: &mut Sheet) {
@@ -669,6 +670,14 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .scroll(rune::ScrollSpec::default())
                 .child(marks(form, k)),
         )
+        .children(s.store.error.as_ref().map(|error| {
+            el().w_full().px(20.0).pt(8.0).child(
+                text(t(error).to_owned())
+                    .font(face(13.0, 500.0).lh(18.0))
+                    .color(k.c.danger.fg)
+                    .wrap(),
+            )
+        }))
         .child(foot);
     rune_kit::headless::Dialog::new("quick-sheet")
         .open(true)

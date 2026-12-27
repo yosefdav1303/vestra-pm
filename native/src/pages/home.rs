@@ -105,8 +105,9 @@ fn capture(s: &mut App, _: &mut Tx) {
         return;
     }
     if s.capture_kind == 1 {
-        super::new_note(s, &words, "Inbox", "", "");
-        clear_capture(s);
+        if super::new_note(s, &words, "Inbox", "", "") {
+            clear_capture(s);
+        }
         return;
     }
     let made = s.store.write(|connection| {

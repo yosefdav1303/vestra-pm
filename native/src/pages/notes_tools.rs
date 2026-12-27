@@ -7,7 +7,7 @@ use rune::{El, Icon, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::{Note, NoteVersion};
 
-use super::notes::{flush_note, open_note};
+use super::notes::{flush_note, leave_note, open_note};
 use super::notes_live::{self as live, FIELD};
 use super::notes_page::{Font, face};
 use super::notes_text::{self as doc, Part, What, parts};
@@ -761,7 +761,9 @@ pub fn toggle_favorite(s: &mut App, id: i64) {
 }
 
 pub fn subpage(s: &mut App, parent: i64) {
-    flush_note(s);
+    if !leave_note(s) {
+        return;
+    }
     let (folder, project) = s.store.note(parent).map_or((String::new(), None), |note| {
         (note.folder.clone(), note.project_id)
     });
@@ -785,8 +787,7 @@ pub fn subpage(s: &mut App, parent: i64) {
 }
 
 pub fn to_task(s: &mut App, id: i64) {
-    flush_note(s);
-    if s.note_dirty.is_some() {
+    if !leave_note(s) {
         return;
     }
     if s.store
@@ -805,15 +806,15 @@ fn load_history(s: &mut App, id: i64) {
 }
 
 fn restore(s: &mut App, id: i64, version: i64) {
-    flush_note(s);
+    if !leave_note(s) {
+        return;
+    }
     let back = s
         .store
         .write(|connection| vestra_core::restore_note_version(connection, id, version));
-    if let Some(note) = back {
-        s.note_title = TextEdit::new(note.title);
-        s.note_body = TextEdit::new(note.body);
+    if back.is_some() {
+        super::notes::follow_saved(s);
         s.nv.block = None;
-        s.nv.live.clear();
         load_history(s, id);
     }
 }
@@ -1112,8 +1113,8 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
             t("Archive").to_owned(),
             false,
             |s, id| {
-                flush_note(s);
-                if s.store
+                if leave_note(s)
+                    && s.store
                     .write(|connection| vestra_core::archive_note(connection, id))
                     .is_some()
                     && s.note == Some(id)
@@ -1128,8 +1129,8 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
             t("Move to trash").to_owned(),
             true,
             |s, id| {
-                flush_note(s);
-                if s.store
+                if leave_note(s)
+                    && s.store
                     .write(|connection| vestra_core::delete_note(connection, id))
                     .is_some()
                     && s.note == Some(id)

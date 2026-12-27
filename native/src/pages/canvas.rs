@@ -78,6 +78,10 @@ impl Board {
 }
 
 pub fn show_canvas(s: &mut App, id: i64) {
+    // Words still being typed belong to the canvas that is open now.
+    if !commit_editing(s) {
+        return;
+    }
     if s.store.canvas != id {
         s.store.canvas = id;
         s.store.reload();
@@ -421,7 +425,9 @@ fn start_editing(s: &mut App, id: i64, tx: &mut Tx) {
     if s.board.editing == Some(id) {
         return;
     }
-    commit_editing(s);
+    if !commit_editing(s) {
+        return;
+    }
     let Some(words) = s
         .store
         .canvas_items
@@ -439,9 +445,11 @@ fn start_editing(s: &mut App, id: i64, tx: &mut Tx) {
     tx.focus(format!("edit-{id}"), false);
 }
 
-fn commit_editing(s: &mut App) {
+/// Saves the words being typed on the canvas. False when they could not be saved: the editor
+/// then stays open with them.
+pub fn commit_editing(s: &mut App) -> bool {
     let Some(id) = s.board.editing.take() else {
-        return;
+        return true;
     };
     let draft = std::mem::take(&mut s.board.draft.text);
     s.board.draft.focused = false;
@@ -465,21 +473,21 @@ fn commit_editing(s: &mut App) {
             )
         })
     else {
-        return;
+        return true;
     };
     // React removes a text item left empty, so it does not leave an invisible object behind.
     if kind == "text" && draft.trim().is_empty() {
         tools::delete(s, id);
-        return;
+        return true;
     }
     let Some(edited) = edited_text(&kind, &old_text, &draft) else {
-        return;
+        return true;
     };
     if edited == old_text {
-        return;
+        return true;
     }
     tools::before_set(s, &[id]);
-    s.store.write(|connection| {
+    let saved = s.store.write(|connection| {
         vestra_core::update_canvas_item(
             connection,
             id,
@@ -489,6 +497,11 @@ fn commit_editing(s: &mut App) {
             },
         )
     });
+    if saved.is_none() {
+        s.board.draft.text = draft;
+        s.board.editing = Some(id);
+    }
+    saved.is_some()
 }
 
 fn edit_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
@@ -527,7 +540,9 @@ fn editing_view(s: &App, item: &CanvasItem, k: &Kit) -> El {
         .auto_grow(1, 5)
         .return_inserts_newline(true)
         .on_edit(|s: &mut App| &mut s.board.draft)
-        .on_submit(|s: &mut App, _| commit_editing(s))
+        .on_submit(|s: &mut App, _| {
+            commit_editing(s);
+        })
         .on_key(edit_keys)
         .on_focus_change(|s: &mut App, focused, _| {
             if !focused {
