@@ -170,6 +170,45 @@ mod right_click_copy_ui {
     }
 
     #[test]
+    fn the_button_beside_a_sent_message_copies_that_message() {
+        let (_dir, mut rt, board) = setup(chat_a());
+        for (index, words) in [(0, "tanya satu"), (2, "tanya dua")] {
+            let c = rect(&rt, &format!("chat-mine-copy-{index}")).expect("a copy button beside the bubble");
+            let bubble = rect(&rt, &format!("chat-mine-{index}")).unwrap();
+            assert!(c[0] + c[2] <= bubble[0], "the button stays off the bubble: {c:?} {bubble:?}");
+            click(&mut rt, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+            assert_eq!(clip(&board).as_deref(), Some(words));
+        }
+        assert!(rt.state.chat.said.is_some(), "it says that the message was copied");
+        assert!(rect(&rt, "chat-mine-copy-1").is_none(), "an answer keeps its own button");
+    }
+
+    #[test]
+    fn a_long_message_stays_inside_a_narrow_window() {
+        let long = "tolong rapikan daftar tugas proyek toko bangunan minggu ini ".repeat(4);
+        let (_dir, mut rt, _board) = setup(vec![(true, long), (false, "siap".into())]);
+        for width in [1280.0, 760.0, 560.0] {
+            rt.set_viewport((width, 860.0), 1.0);
+            frames(&mut rt, 5);
+            let line = rect(&rt, "chat-turn-1").unwrap();
+            let bubble = rect(&rt, "chat-mine-0").unwrap();
+            let copy = rect(&rt, "chat-mine-copy-0").unwrap();
+            assert!(bubble[0] + bubble[2] <= line[0] + line[2] + 1.0, "{width}: {bubble:?} {line:?}");
+            assert!(copy[0] >= line[0] - 1.0, "{width}: {copy:?} {line:?}");
+        }
+    }
+
+    #[test]
+    fn right_click_copy_of_an_answer_leaves_out_its_addresses() {
+        let answer = "Kurs dolar Rp16.250 [\\[1\\]](https://tugu.example/0)\n\nSources\n\n1. [Kurs](https://tugu.example/0)";
+        let (_dir, mut rt, board) = setup(vec![(true, "kurs dolar".into()), (false, answer.into())]);
+        right_click_turn(&mut rt, 1);
+        let c = rect(&rt, "chat-msg-copy").unwrap();
+        click(&mut rt, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+        assert_eq!(clip(&board).as_deref(), Some("Kurs dolar Rp16.250"));
+    }
+
+    #[test]
     fn copy_menu_does_not_survive_new_chat() {
         let (_dir, mut rt, board) = setup(chat_a());
         right_click_turn(&mut rt, 3);
@@ -205,9 +244,6 @@ mod right_click_copy_ui {
         assert_eq!(clip(&board), None, "Copy after switching chat must not copy a message");
         assert!(!menu_drawn(&rt), "switching chat closes the Copy menu");
     }
-
-
-
 
     #[test]
     fn copy_keeps_the_text_of_the_message_the_menu_was_opened_on() {

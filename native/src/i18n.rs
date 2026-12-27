@@ -1355,6 +1355,8 @@ pub fn t(source: &str) -> &str {
         "Archived chats" => "Chat diarsipkan",
         "Chat title" => "Judul chat",
         "Copy answer" => "Salin jawaban",
+        "Copy message" => "Salin pesan",
+        "Message copied" => "Pesan disalin",
         "Continue with" => "Lanjutkan dengan",
         "Which tasks are due this week?" => "Tugas apa yang jatuh tempo minggu ini?",
         "Which tasks are urgent?" => "Tugas mana yang mendesak?",

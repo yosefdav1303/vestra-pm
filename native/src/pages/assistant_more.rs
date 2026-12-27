@@ -426,6 +426,26 @@ pub(super) fn message_copy_text(thread: &[(bool, String)], index: usize) -> Opti
     thread.get(index).map(|(_, words)| words.clone())
 }
 
+/// What copying the answer at `index` gives, the same as its Copy answer button: the words and
+/// rows shown, without the addresses kept behind Sources.
+pub(super) fn answer_copy_text(s: &App, index: usize) -> Option<String> {
+    let (_, words) = s.chat.thread.get(index)?;
+    let said = super::assistant_side::listed(words);
+    Some(super::bot_requests::full_text(s, index, &said.text))
+}
+
+/// The button beside a message the user sent. It copies that message.
+pub(super) fn copy_mine(index: usize, words: &str, k: &Kit) -> El {
+    let words = words.to_owned();
+    tool(&ui::COPY, t("Copy message"), k)
+        .size(26.0, 26.0)
+        .key(format!("chat-mine-copy-{index}"))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            tx.copy(words.clone());
+            s.chat.said = Some(t("Message copied").to_owned());
+        })
+}
+
 /// The right-click menu of one chat message: Copy, anchored where the press landed.
 /// A full-window catcher behind it closes it on any press.
 pub(super) fn message_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
@@ -469,6 +489,7 @@ pub(super) fn message_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     // The chat may have changed since this menu was drawn; then it copies nothing.
                     if s.bot_ui.msg_menu.take().is_some() {
                         tx.copy(copy.clone());
+                        s.chat.said = Some(t("Message copied").to_owned());
                     }
                 }),
         );
