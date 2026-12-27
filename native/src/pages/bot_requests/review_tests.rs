@@ -11,11 +11,22 @@ use std::sync::Arc;
 fn review_a_curly_quoted_title_does_not_crash() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
-    for words in ["buat tugas “Beli susu”", "create a task “Buy milk”", "ingetin gue “Beli susu” besok"] {
+    for words in ["buat tugas “Beli susu”", "create a task “Buy milk”"] {
         let mut app = open();
         submit(&mut app, words);
         assert!(!app.chat.acts.is_empty(), "{words}: {:?}", app.chat.thread);
         assert!(app.chat.acts[0].title.starts_with('B'), "{}", app.chat.acts[0].title);
+    }
+    {
+        let mut app = open();
+        let acts_before = app.chat.acts.len();
+        submit(&mut app, "ingetin gue “Beli susu” besok");
+        assert_eq!(app.chat.acts.len(), acts_before, "reminder must not propose task card: {:?}", app.chat.acts);
+        let reminders = crate::pages::notch::reminders(&app);
+        assert!(
+            reminders.iter().any(|(_, text, _)| text.starts_with('B')),
+            "expected saved reminder starting with B, got: {reminders:?}"
+        );
     }
 }
 

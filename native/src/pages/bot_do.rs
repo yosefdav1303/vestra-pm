@@ -123,6 +123,18 @@ fn fail(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Records a directly saved reminder under a chat turn so the user gets the same Undo button.
+pub(super) fn record_reminder(s: &mut App, turn: usize, title: String, id: i64) {
+    s.chat.deeds.push(Deed {
+        turn,
+        title,
+        kind: Kind::Reminder(id),
+        state: State::Done,
+        note: None,
+    });
+    super::assistant::save_chats(s);
+}
+
 /// Does everything the model listed for this answer.
 pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
     // A project comes first, because tasks of the same reply may belong to it.
