@@ -2669,6 +2669,6 @@ pub fn t(source: &str) -> &str {
         "I will remember this." => "Aku akan mengingat ini.",
         "I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval." => "Aku bisa menjawab soal tugas, catatan, file, jadwal, dan waktu fokus, membuat dan mengubah tugas atau catatan, serta menjalankan pengecekan terjadwal. Setiap perubahan menunggu persetujuanmu.",
         "Attach the files first with the + button, then send this again." => "Lampirkan filenya dulu lewat tombol +, lalu kirim lagi.",
-        other => other,
+        other => crate::i18n_routines::words(other),
     }
 }

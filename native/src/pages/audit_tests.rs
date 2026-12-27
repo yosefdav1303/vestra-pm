@@ -570,7 +570,9 @@ fn fixed_words_are_translated_and_hold_no_em_dash() {
         }
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let table = std::fs::read_to_string(root.join("i18n.rs")).unwrap();
+    let mut table = std::fs::read_to_string(root.join("i18n.rs")).unwrap();
+    // The routines panel keeps its Indonesian in a table of its own, which `i18n.rs` asks last.
+    table.push_str(&std::fs::read_to_string(root.join("i18n_routines.rs")).unwrap());
     let mut files = Vec::new();
     walk(&root, &mut files);
     let mut out = Vec::new();

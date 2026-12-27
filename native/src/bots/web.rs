@@ -1,3 +1,4 @@
+use super::history::{self, Begin, Came};
 use super::{Fleet, Job, Report, err, jobs::Trigger, t};
 use crate::pages::assistant_web;
 use chrono::{DateTime, Local};
@@ -187,7 +188,12 @@ impl Fleet {
         {
             return Ok(false);
         }
+        let start = Begin { job: &job, period: None, hand: false, tries: 1, now };
+        if let Err(why) = &result {
+            history::repeat(&tx, &start, Came::Failed, why)?;
+        }
         if let Ok((date, evidence)) = result {
+            let mut told = None;
             if let Some(previous) = &job.web_date
                 && previous != &date
                 && (!job.web_postponed || previous < &date)
@@ -203,14 +209,19 @@ impl Fleet {
                     "{}\n{previous} → {date}\n\n{old}\n\n{evidence}",
                     t("Changed since the last check")
                 );
-                job.queue(
+                told = Some(job.queue(
                     &tx,
                     now,
                     Report {
                         body,
                         tasks: Vec::new(),
                     },
-                )?;
+                )?);
+            }
+            match (told, &job.web_date) {
+                (Some(run), _) => history::note(&tx, &start, Came::Sent, "", Some(run))?,
+                (None, None) => history::note(&tx, &start, Came::First, "", None)?,
+                (None, Some(_)) => history::repeat(&tx, &start, Came::Quiet, "")?,
             }
             tx.execute(
                 "UPDATE bot_web_checks SET day=?,evidence=? WHERE job=?",

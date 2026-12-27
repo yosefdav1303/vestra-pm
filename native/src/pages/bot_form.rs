@@ -77,6 +77,13 @@ fn open(s: &mut App, form: Form) {
     s.bot_ui.form = Some(form);
 }
 
+/// Opens an empty form, whatever the bot page shows.
+pub(super) fn fresh(s: &mut App, tx: &mut Tx) {
+    super::bot_panel::close(s);
+    open(s, Form::new("", WEEKDAYS, 9 * 60));
+    tx.focus("routine-what", false);
+}
+
 /// Opens a saved routine. A report made on this device is changed by typing instead.
 pub(super) fn edit(s: &mut App, id: i64) {
     let job = s.bot_ui.fleet.jobs.iter().find(|job| job.id == id).cloned();
@@ -151,10 +158,7 @@ pub(super) fn starts(s: &App, k: &Kit) -> El {
                 .child(
                     btn(Some(&ui::PLUS), t("New routine"), Look::Outline, true, k)
                         .key("routine-new")
-                        .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                            open(s, Form::new("", WEEKDAYS, 9 * 60));
-                            tx.focus("routine-what", false);
-                        }),
+                        .on_press_tx(fresh),
                 ),
         );
     for start in &STARTS {

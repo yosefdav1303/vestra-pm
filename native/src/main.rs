@@ -9,6 +9,7 @@ mod corners;
 mod hotkey;
 mod desk;
 mod i18n;
+mod i18n_routines;
 mod illus;
 mod look;
 mod pages;
