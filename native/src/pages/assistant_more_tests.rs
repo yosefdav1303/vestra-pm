@@ -61,3 +61,148 @@ fn right_click_on_a_chat_message_offers_copy_of_that_message() {
     );
     assert_eq!(message_copy_text(&thread, 2), None);
 }
+
+// Right-click Copy through the real UI runtime: right clicks and Copy clicks are real pointer events,
+// and the clipboard is the runtime's memory clipboard.
+mod right_click_copy_ui {
+    use rune::Runtime;
+
+    type Board = rune::clipboard::MemoryClipboard;
+
+    fn frames(rt: &mut Runtime<crate::App>, n: usize) {
+        for _ in 0..n {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn rect(rt: &Runtime<crate::App>, key: &str) -> Option<[f32; 4]> {
+        rt.elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key) && !el.exiting)
+            .map(|el| el.rect)
+    }
+
+    fn right_click(rt: &mut Runtime<crate::App>, x: f32, y: f32) {
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        frames(rt, 3);
+    }
+
+    fn click(rt: &mut Runtime<crate::App>, x: f32, y: f32) {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frames(rt, 3);
+    }
+
+    fn clip(board: &Board) -> Option<String> {
+        board.text().map(|t| t.to_string()).filter(|t| !t.is_empty())
+    }
+
+    /// A Vestra Bot chat showing the given thread, drawn by the real app view.
+    fn setup(thread: Vec<(bool, String)>) -> (tempfile::TempDir, Runtime<crate::App>, Board) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        crate::pages::bot_view::load(&mut app);
+        crate::pages::load_chats(&mut app);
+        app.store
+            .write(|db| vestra_core::write_setting(db, "native.onboarded", "1"))
+            .unwrap();
+        crate::pages::bot_view::enter(&mut app, true);
+        app.chat.thread = thread;
+        app.chat.current = None;
+        crate::pages::assistant::save_chats(&mut app);
+        let mut rt = Runtime::new(app, crate::view, (1280.0, 860.0), rune::Env::new(true, 1.0));
+        let board = rune::clipboard::memory();
+        rt.use_clipboard(&board);
+        frames(&mut rt, 5);
+        (dir, rt, board)
+    }
+
+    fn chat_a() -> Vec<(bool, String)> {
+        vec![
+            (true, "tanya satu".to_owned()),
+            (false, "jawab satu".to_owned()),
+            (true, "tanya dua".to_owned()),
+            (false, "Jawaban bot kedua".to_owned()),
+        ]
+    }
+
+    /// Right-clicks a turn (a user bubble or a bot reply) and returns where it was pressed.
+    fn right_click_turn(rt: &mut Runtime<crate::App>, index: usize) -> (f32, f32) {
+        let mine = rt.state.chat.thread[index].0;
+        let (x, y) = if mine {
+            let r = rect(rt, &format!("chat-mine-{index}")).expect("user bubble drawn");
+            (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+        } else {
+            let r = rect(rt, &format!("chat-turn-{index}")).expect("bot reply drawn");
+            (r[0] + 60.0, r[1] + 10.0)
+        };
+        right_click(rt, x, y);
+        (x, y)
+    }
+
+    fn menu_drawn(rt: &Runtime<crate::App>) -> bool {
+        rect(rt, "chat-msg-menu").is_some()
+    }
+
+    #[test]
+    fn right_click_on_the_user_bubble_then_copy_copies_that_message() {
+        let (_dir, mut rt, board) = setup(chat_a());
+        right_click_turn(&mut rt, 2);
+        assert!(menu_drawn(&rt), "right click on the user bubble opens the Copy menu");
+        let c = rect(&rt, "chat-msg-copy").unwrap();
+        click(&mut rt, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+        assert_eq!(clip(&board).as_deref(), Some("tanya dua"));
+        assert!(!menu_drawn(&rt), "Copy closes the menu");
+    }
+
+    #[test]
+    fn right_click_on_the_bot_reply_then_copy_copies_that_message() {
+        let (_dir, mut rt, board) = setup(chat_a());
+        right_click_turn(&mut rt, 1);
+        assert!(menu_drawn(&rt), "right click on the bot reply opens the Copy menu");
+        let c = rect(&rt, "chat-msg-copy").unwrap();
+        click(&mut rt, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+        assert_eq!(clip(&board).as_deref(), Some("jawab satu"));
+        assert!(!menu_drawn(&rt), "Copy closes the menu");
+    }
+
+    #[test]
+    fn copy_menu_does_not_survive_new_chat() {
+        let (_dir, mut rt, board) = setup(chat_a());
+        right_click_turn(&mut rt, 3);
+        assert!(menu_drawn(&rt));
+        let c = rect(&rt, "chat-msg-copy").unwrap();
+        crate::pages::assistant_view::new_chat(&mut rt.state);
+        frames(&mut rt, 3);
+        assert!(rt.state.chat.thread.is_empty());
+        // Click where Copy was, the way a user would.
+        click(&mut rt, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+        assert_eq!(clip(&board), None, "Copy after New chat must not copy the old chat's message");
+        assert!(!menu_drawn(&rt), "New chat closes the Copy menu");
+    }
+
+    #[test]
+    fn copy_menu_does_not_survive_switching_chat() {
+        let (_dir, mut rt, board) = setup(chat_a());
+        let first = rt.state.chat.current.unwrap();
+        crate::pages::assistant_view::new_chat(&mut rt.state);
+        rt.state.chat.thread = vec![
+            (true, "percakapan kedua".to_owned()),
+            (false, "jawaban kedua".to_owned()),
+        ];
+        crate::pages::assistant::save_chats(&mut rt.state);
+        frames(&mut rt, 3);
+        right_click_turn(&mut rt, 1);
+        assert!(menu_drawn(&rt));
+        let c = rect(&rt, "chat-msg-copy").unwrap();
+        crate::pages::assistant_more::open(&mut rt.state, first);
+        frames(&mut rt, 3);
+        assert_eq!(rt.state.chat.current, Some(first));
+        click(&mut rt, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+        assert_eq!(clip(&board), None, "Copy after switching chat must not copy a message");
+        assert!(!menu_drawn(&rt), "switching chat closes the Copy menu");
+    }
+}
