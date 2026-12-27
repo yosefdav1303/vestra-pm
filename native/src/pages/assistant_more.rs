@@ -75,6 +75,7 @@ pub(super) fn open(s: &mut App, id: i64) {
         s.chat.close();
     }
     if reopen(s, id) {
+        s.bot_ui.msg_menu = None;
         super::bot_view::show_chat(s);
     }
 }
@@ -428,10 +429,7 @@ pub(super) fn message_copy_text(thread: &[(bool, String)], index: usize) -> Opti
 /// The right-click menu of one chat message: Copy, anchored where the press landed.
 /// A full-window catcher behind it closes it on any press.
 pub(super) fn message_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    let Some((index, x, y)) = s.bot_ui.msg_menu else {
-        return;
-    };
-    let Some(copy) = message_copy_text(&s.chat.thread, index) else {
+    let Some((copy, x, y)) = s.bot_ui.msg_menu.clone() else {
         return;
     };
     layer.push(
@@ -468,8 +466,10 @@ pub(super) fn message_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .child(icon(&ui::COPY, 14.).color(k.c.text_muted))
                 .child(text(t(label)).font(face(13., 500.)).color(k.c.text_base))
                 .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    s.bot_ui.msg_menu = None;
-                    tx.copy(copy.clone());
+                    // The chat may have changed since this menu was drawn; then it copies nothing.
+                    if s.bot_ui.msg_menu.take().is_some() {
+                        tx.copy(copy.clone());
+                    }
                 }),
         );
     layer.push(ui::Finish::floating(menu, k));

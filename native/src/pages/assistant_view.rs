@@ -29,6 +29,7 @@ pub(super) fn new_chat(s: &mut App) {
     }
     s.chat.switch_draft(None);
     s.chat.close();
+    s.bot_ui.msg_menu = None;
     super::bot_view::show_chat(s);
 }
 
@@ -202,7 +203,8 @@ fn thread(s: &App, k: &Kit) -> El {
                 row().w_full().child(spacer()).child(
                     el().key(format!("chat-mine-{index}"))
                         .on_secondary_press(move |s: &mut App, at, _| {
-                            s.bot_ui.msg_menu = Some((index, at.x, at.y));
+                            s.bot_ui.msg_menu = super::assistant_more::message_copy_text(&s.chat.thread, index)
+                                .map(|words| (words, at.x, at.y));
                         })
                         .max_w(578.0)
                         .min_w(0.0)
@@ -231,7 +233,8 @@ fn thread(s: &App, k: &Kit) -> El {
                 .child(
                     col()
                         .on_secondary_press(move |s: &mut App, at, _| {
-                            s.bot_ui.msg_menu = Some((index, at.x, at.y));
+                            s.bot_ui.msg_menu = super::assistant_more::message_copy_text(&s.chat.thread, index)
+                                .map(|words| (words, at.x, at.y));
                         })
                         .grow(1.0)
                         .w(0.0)
