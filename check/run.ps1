@@ -52,7 +52,7 @@ function Place {
   $o = New-Object W+R; $c = New-Object W+R
   [W]::GetWindowRect($w, [ref]$o) | Out-Null; [W]::GetClientRect($w, [ref]$c) | Out-Null
   $dw = ($o.r - $o.l) - $c.r; $dh = ($o.b - $o.t) - $c.b
-  [W]::SetWindowPos($w, [IntPtr]::Zero, 12, 44, 1000 + $dw, 680 + $dh, 0) | Out-Null
+  [W]::SetWindowPos($w, [IntPtr]::Zero, 12, 56, 1000 + $dw, 680 + $dh, 0) | Out-Null
   [W]::SetForegroundWindow($w) | Out-Null
   Start-Sleep -Milliseconds 900
   $p = New-Object W+P; [W]::ClientToScreen($w, [ref]$p) | Out-Null; [W]::GetClientRect($w, [ref]$c) | Out-Null
@@ -112,5 +112,8 @@ Tour "new-dark" $true
 python check/dump.py $db after.json; if ($LASTEXITCODE) { throw "dump" }
 python check/compare.py before.json after.json; $same = $LASTEXITCODE
 Theme "light"; Tour "new-light" $true
+Open "projects"; Press 904 162; Rest 600 660; Shot "restored-projects"; Stop-Vestra
+Theme "dark"; Open "archive"; Rest 600 660; Shot "archive"; Stop-Vestra
+python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('RESTORED', c.execute('SELECT p.status, count(t.id) FROM projects p JOIN tasks t ON t.project_id=p.id WHERE p.name=?',('Buka Toko Bangunan',)).fetchone())" $db
 if ($same) { throw "the update changed the data" }
 "UPDATE KEEPS DATA"
