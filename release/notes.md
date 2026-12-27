@@ -1,4 +1,18 @@
-Vestra 0.9.2 brings back the last chat after an update and starts Vestra and the Notch when you log in.
+Vestra 0.9.3 fixes chat, update and autostart problems, and adds reminders from chat, message copy, routines and flows in Vestra Bot.
 
-- After an update or restart, Vestra Bot opens the last chat you had open again. Chat history is not lost.
-- Vestra and the Notch start automatically when you log in to Windows.
+- Vestra Bot chat: wide tables scroll sideways, with a Copy button on each table. (#277)
+- Reminders can be created directly from chat without a model. (#280)
+- Tray routines run with the AI chosen after start. (#282)
+- Any message in Vestra Bot can be copied. (#283)
+- Five chat problems are fixed. (#284)
+- The sidebar speaks of saving only when saving fails. (#285)
+- Edits that were not saved yet are kept. (#286)
+- Buttons and timers that did nothing or stopped early work again. (#287)
+- Only the update that was checked is run. (#288)
+- Routines panel beside the chat, with the history of every run. (#289)
+- Readable light theme, and a window that fits at 960 px. (#290)
+- Flows in the chat, better answers, and projects that never go missing. (#291)
+- Every control can be reached from the keyboard, and the words are finished. (#292)
+- Start with Windows shows as on only for this copy of Vestra. (#293)
+- Notch Today wiring tests. (#271)
+- Single-row Vestra Bot composer. (#274)
