@@ -165,6 +165,33 @@ fn buttons(s: &App, k: &Kit) -> [El; 2] {
     if on { [change, switch] } else { [switch, change] }
 }
 
+/// The reminder as a line in the panel beside the chat, where its switch is enough.
+pub(super) fn panel_row(s: &App, k: &Kit) -> El {
+    let held = s.bot_ui.fleet.reminder(s.bot_ui.active);
+    let on = held.is_some_and(|held| held.enabled);
+    let under = held.filter(|_| on).map_or_else(|| t("Off").to_owned(), Reminder::when);
+    row()
+        .w_full()
+        .gap(10.)
+        .px(12.)
+        .py(8.)
+        .center_y()
+        .child(rune::icon(&ui::BELL, 14.).color(k.c.text_muted))
+        .child(
+            col()
+                .grow(1.)
+                .w(0.)
+                .gap(2.)
+                .child(label(t("Task reminder"), k))
+                .child(hint(&under, k)),
+        )
+        .child(
+            super::settings::toggle(on, t("Task reminder"), k)
+                .key("panel-remind")
+                .on_press(toggle),
+        )
+}
+
 /// The reminder's place in My work.
 pub(super) fn settings(s: &App, k: &Kit) -> El {
     let held = s.bot_ui.fleet.reminder(s.bot_ui.active).filter(|held| held.enabled);
