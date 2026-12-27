@@ -51,6 +51,7 @@ mod assistant_old;
 mod assistant_side;
 #[cfg(test)]
 mod assistant_side_tests;
+mod assistant_tables;
 mod assistant_view;
 pub(crate) mod assistant_web;
 #[cfg(test)]
@@ -212,3 +213,6 @@ pub use island::{notch_restored, prefs_saved};
 pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String> {
     assistant_docs::text(name, bytes)
 }
+
+#[cfg(test)]
+mod assistant_tables_tests;
