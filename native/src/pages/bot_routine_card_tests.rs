@@ -34,6 +34,10 @@ fn a_routine_from_one_sentence_is_shaped_in_words_and_starts_on_a_yes() {
     let moved = held(&app).job.clone().unwrap();
     assert_eq!((moved.id, moved.when(), moved.zone), (0, Some(When::Days(127, 540)), Some(480)));
     assert_eq!(moved.ask(), first.ask());
+    // Words that could mean either leave it waiting.
+    for unclear in ["jadi", "sekarang", "ya tapi yang remote", ""] {
+        assert!(!crate::pages::bot_requests::settle_card(&mut app, unclear) && held(&app).pending, "{unclear}");
+    }
     typed(&mut app, "ya, aktifkan");
     assert_eq!(app.bot_ui.fleet.jobs.len(), 1);
     assert!(!held(&app).pending);

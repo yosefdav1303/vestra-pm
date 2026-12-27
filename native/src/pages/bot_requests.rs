@@ -446,10 +446,16 @@ pub(super) fn settle_card(s: &mut App, prompt: &str) -> bool {
     let said: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     const YES: &[&str] = &[
         "ya", "iya", "yes", "ok", "oke", "okay", "sip", "setuju", "boleh", "aktifkan", "aktifin", "activate", "gas",
-        "lanjut", "simpan", "save", "izinkan", "allow", "jadwalnya", "aja", "dong", "please", "tolong", "sekarang", "it",
+        "lanjut", "simpan", "save", "izinkan", "allow",
     ];
-    const NO: &[&str] = &["batal", "batalkan", "batalin", "cancel", "jangan", "tidak", "nggak", "gak", "ga", "no", "jadi", "dulu"];
-    let all = |list: &[&str]| !said.is_empty() && said.len() <= 4 && said.iter().all(|word| list.contains(word));
+    const NO: &[&str] = &["batal", "batalkan", "batalin", "cancel", "jangan", "tidak", "nggak", "gak", "ga", "no"];
+    // These say neither yes nor no by themselves: "jadi" alone could be either.
+    const WITH: &[&str] = &["jadwalnya", "rutinitasnya", "aja", "dong", "please", "tolong", "sekarang", "it", "jadi", "dulu", "deh"];
+    let all = |list: &[&str]| {
+        said.len() <= 4
+            && said.iter().any(|word| list.contains(word))
+            && said.iter().all(|word| list.contains(word) || WITH.contains(word))
+    };
     if all(NO) {
         cancel(s, turn);
         s.chat.prompt = assistant::cleared_prompt();
