@@ -1390,7 +1390,7 @@ pub(super) fn divider() -> El {
 }
 
 fn today_tab(s: &App) -> El {
-    if due_counts(s) == (0, 0) && reminders(s).is_empty() && super::update_notice::news(s).is_none()
+    if due_counts(s) == (0, 0) && today_reminders(s).is_empty() && super::update_notice::news(s).is_none()
     {
         return all_clear(s);
     }
@@ -1457,7 +1457,7 @@ fn all_clear(s: &App) -> El {
 
 fn agenda(s: &App) -> El {
     let mut found = buckets(&s.store.tasks);
-    let mut items = reminders(s);
+    let mut items = today_reminders(s);
     let count = found.overdue.len() + found.today.len();
     let update = super::update_notice::notch_row(s);
     let rows = count + items.len() + usize::from(update.is_some());
