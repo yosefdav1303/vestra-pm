@@ -105,6 +105,7 @@ function Tour([string]$tag, [bool]$flows) {
 Install $Old
 Start-Process $app; Start-Sleep -Seconds 12; Stop-Vestra
 python check/seed.py $db check/answer.md; if ($LASTEXITCODE) { throw "seed" }
+Theme "light"; Tour "old-light" $false
 Theme "dark"; Tour "old-dark" $false
 python check/dump.py $db before.json; if ($LASTEXITCODE) { throw "dump" }
 Install $New
