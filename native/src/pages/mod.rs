@@ -51,6 +51,7 @@ mod assistant_old;
 mod assistant_side;
 #[cfg(test)]
 mod assistant_side_tests;
+mod assistant_tables;
 mod assistant_view;
 pub(crate) mod assistant_web;
 #[cfg(test)]

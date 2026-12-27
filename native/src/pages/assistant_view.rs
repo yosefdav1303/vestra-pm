@@ -11,7 +11,7 @@ use crate::i18n::t;
 use crate::ui::{self, Finish};
 use crate::{App, select};
 
-fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
+pub(super) fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
     el().size(28.0, 28.0)
         .center()
         .radius(7.0)
@@ -229,7 +229,7 @@ fn thread(s: &App, k: &Kit) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
-                        .child(article(&said.text, k))
+                        .child(super::assistant_tables::reply(&said.text, index, k))
                         .children(super::bot_do::card(s, index, k))
                         .children(super::bot_turn::card(s, index, k))
                         .children(super::assistant_act::card(s, index, k))
