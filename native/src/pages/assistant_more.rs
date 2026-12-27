@@ -346,6 +346,28 @@ fn repeatable(s: &App, index: usize) -> bool {
         && super::bot_do::told(s, index).is_none()
 }
 
+/// Whether an answer is something to keep as a file: a report, a document the user asked for, or
+/// a longer text. A greeting, one line of facts and an error are not.
+fn worth_a_file(s: &App, index: usize, words: &str) -> bool {
+    const LONG: usize = 60;
+    let words = words.trim();
+    let failed = [
+        t("Could not verify"),
+        t("Stopped. No more results will be added."),
+        t("The AI sent an empty answer. Try again."),
+    ];
+    if words.is_empty() || failed.iter().any(|said| words.starts_with(said)) {
+        return false;
+    }
+    let report = s.chat.outcomes.iter().any(|out| out.turn == index && out.run.is_some());
+    let asked = asked(&s.chat.thread, index).is_some_and(|at| {
+        let prompt = s.chat.thread[at].1.to_lowercase();
+        super::assistant_make::wanted(&prompt).0 == super::assistant_make::Want::Document || prompt.contains("docx")
+    });
+    let formed = words.lines().any(|line| line.starts_with('#') || line.trim_start().starts_with('|'));
+    s.chat.documents.contains_key(&index) || report || asked || formed || words.split_whitespace().count() >= LONG
+}
+
 /// The quiet buttons under one answer, and what it was made from when that is opened.
 pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec<El> {
     let own = s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, index))
@@ -378,7 +400,7 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
         line = line.child(btn(Some(&ui::NOTES), t("Preview"), Look::Outline, true, k)
             .key(format!("chat-preview-{index}"))
             .on_press(move |s: &mut App| s.chat.preview = Some(turn)));
-    } else if !said.text.trim().is_empty() {
+    } else if worth_a_file(s, index, &said.text) {
         let ready = s.chat.documents.contains_key(&index);
         line = line.child(
             btn(Some(&ui::DOWNLOAD), if ready { t("Preview") } else { "DOCX" }, Look::Ghost, true, k)
