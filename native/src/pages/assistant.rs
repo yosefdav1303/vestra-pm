@@ -272,6 +272,13 @@ pub fn load_chats(s: &mut App) {
         .unwrap_or_default();
     s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
     s.chat.chats = read_chats(&saved);
+    let target = saved["current"]
+        .as_i64()
+        .filter(|id| s.chat.chats.iter().any(|chat| chat.id == *id))
+        .or_else(|| s.chat.chats.first().map(|chat| chat.id));
+    if let Some(id) = target {
+        super::assistant_more::reopen(s, id);
+    }
 }
 
 pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
@@ -387,7 +394,7 @@ pub(super) fn save_chats(s: &mut App) {
         }
     }
     let chats: Vec<serde_json::Value> = s.chat.chats.iter().map(|chat| chat.json()).collect();
-    let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived })
+    let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived, "current": s.chat.current })
         .to_string();
     let key = bot_key(CHATS, s.bot_ui.active);
     s.store
@@ -1051,5 +1058,42 @@ mod tests {
             let saved = history(id, Some(raw.to_owned()), || panic!("unexpected import"));
             assert_eq!(read_chats(&saved)[0].turns, [(true, "Hello".to_owned())]);
         }
+    }
+
+    #[test]
+    fn load_chats_reopens_latest_chat_after_update_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        app.page = Page::Home;
+
+        // Pre-0.9.2 format: no "current" or "documents" key, just saved conversations.
+        let legacy_090 = r#"{"folders":[],"chats":[{"id":2,"title":"Newest","folder":"","turns":[[true,"Bikin flow"],[false,"Siap."]]},{"id":1,"title":"Older","folder":"","turns":[[true,"Halo"],[false,"Hai."]]}],"archived":[]}"#;
+        app.store
+            .write(|db| vestra_core::write_setting(db, CHATS, legacy_090))
+            .unwrap();
+
+        load_chats(&mut app);
+        assert_eq!(app.chat.current, Some(2));
+        assert_eq!(
+            app.chat.thread,
+            vec![(true, "Bikin flow".to_owned()), (false, "Siap.".to_owned())]
+        );
+        assert!(!app.chat.prompt.focused);
+
+        // Saving while on an older chat restores that exact chat after the next restart.
+        super::super::assistant_more::open(&mut app, 1);
+        app.chat.thread.push((true, "Lanjut".to_owned()));
+        save_chats(&mut app);
+        app.page = Page::Home;
+        load_chats(&mut app);
+        assert_eq!(app.chat.current, Some(1));
+        assert_eq!(
+            app.chat.thread,
+            vec![
+                (true, "Halo".to_owned()),
+                (false, "Hai.".to_owned()),
+                (true, "Lanjut".to_owned()),
+            ]
+        );
     }
 }

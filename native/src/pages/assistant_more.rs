@@ -31,6 +31,41 @@ fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 13.0).color(k.c.text_faint))
 }
 
+pub(super) fn reopen(s: &mut App, id: i64) -> bool {
+    let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) else {
+        return false;
+    };
+    s.chat.slots = chat.slots.clone();
+    s.chat.drafts = chat.drafts.clone();
+    s.chat.outcomes = chat.outcomes.clone();
+    s.chat.deeds = chat.deeds.clone();
+    s.chat.documents = chat.documents.clone();
+    (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
+    s.chat.web_terms = TextEdit::new(
+        s.chat
+            .outcomes
+            .last()
+            .and_then(|o| o.query.as_deref())
+            .unwrap_or_default(),
+    );
+
+    (
+        s.chat.thread,
+        s.chat.acts,
+        s.chat.attachments,
+        s.chat.context_used,
+        s.chat.context_size,
+    ) = (
+        chat.turns.clone(),
+        chat.acts.clone(),
+        chat.attachments.clone(),
+        chat.context_used,
+        chat.context_size,
+    );
+    s.chat.current = Some(id);
+    true
+}
+
 pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
@@ -39,35 +74,7 @@ pub(super) fn open(s: &mut App, id: i64) {
         s.chat.switch_draft(Some(id));
         s.chat.close();
     }
-    if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
-        s.chat.slots = chat.slots.clone();
-        s.chat.drafts = chat.drafts.clone();
-        s.chat.outcomes = chat.outcomes.clone();
-        s.chat.deeds = chat.deeds.clone();
-        s.chat.documents = chat.documents.clone();
-        (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
-        s.chat.web_terms = TextEdit::new(
-            s.chat
-                .outcomes
-                .last()
-                .and_then(|o| o.query.as_deref())
-                .unwrap_or_default(),
-        );
-
-        (
-            s.chat.thread,
-            s.chat.acts,
-            s.chat.attachments,
-            s.chat.context_used,
-            s.chat.context_size,
-        ) = (
-            chat.turns.clone(),
-            chat.acts.clone(),
-            chat.attachments.clone(),
-            chat.context_used,
-            chat.context_size,
-        );
-        s.chat.current = Some(id);
+    if reopen(s, id) {
         super::bot_view::show_chat(s);
     }
 }
