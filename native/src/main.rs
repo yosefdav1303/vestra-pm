@@ -305,6 +305,7 @@ fn workspace(notch: bool) -> App {
         if wanted.iter().any(|arg| arg == "traydemo") {
             pages::notch_tray::seed_demo();
         }
+        pages::notch_bot::seed_demo(&wanted);
         app.island.shell.prefs = pages::notch_prefs(&app);
         pages::load_ai(&mut app);
         pages::load_skills(&mut app);
@@ -1333,6 +1334,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed |= pages::tick_skills(s);
         changed |= pages::tick_usage(s);
         changed |= pages::tick_models(s, tx);
+        pages::notch_bot::share(s);
     }
     pages::tick_backup(s, tx);
     changed |= pages::tick_focus(s, tx);
@@ -1631,6 +1633,8 @@ pub enum NotchJump {
     /// The newest bot report nobody opened yet.
     Reports,
     Report(i64),
+    /// The chat of this bot.
+    Chat(i64),
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1666,6 +1670,7 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
         }
         NotchJump::Reports => pages::bot_remind::open_newest(s),
         NotchJump::Report(id) => pages::bot_remind::open_report(s, id),
+        NotchJump::Chat(bot) => pages::bot_view::open_chat(s, bot),
     }
 }
 
@@ -1675,6 +1680,8 @@ fn reread(s: &mut App, focused: bool, _: &mut Tx) {
     if focused {
         refresh_main(s, take_notch_jump());
     }
+    // A window that is minimized next may not poll again before the bot has answered.
+    pages::notch_bot::share(s);
 }
 
 static MAIN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1712,6 +1719,7 @@ fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
 fn close_main(s: &mut App, tx: &mut Tx) {
     MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
     keep_edits(s);
+    pages::notch_bot::left();
     if !cfg!(windows) || cfg!(feature = "dev-install") {
         quit_on_close(s, tx);
     }
