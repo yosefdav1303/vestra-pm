@@ -1869,6 +1869,7 @@ pub fn t(source: &str) -> &str {
         "open task" => "task terbuka",
         "open tasks" => "task terbuka",
         "overdue" => "terlambat",
+        "overdue or due {0}" => "telat atau jatuh tempo {0}",
         "tasks today" | "task today" => "task hari ini",
         "Pause focus timer" => "Jeda timer fokus",
         "Just captured" => "Baru disimpan",

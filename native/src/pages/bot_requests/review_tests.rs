@@ -208,3 +208,49 @@ fn review_a_name_inside_a_title_waits_for_a_press() {
     assert!(!app.chat.busy(), "the search started without a press");
     assert!(app.chat.outcomes.last().is_some_and(|out| out.pending));
 }
+
+/// "Telat" and "hari ini" taken together never match a task, so the answer was always that
+/// there are none. The user asks for both lists.
+#[test]
+fn review_overdue_and_due_today_are_two_lists_in_one_answer() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = open();
+    let noon = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap().and_local_timezone(chrono::Local).unwrap();
+    for (title, days) in [("Bayar listrik", -3), ("Kirim faktur", 0), ("Cat pagar", 5)] {
+        let due = (noon + chrono::Duration::days(days)).timestamp();
+        app.store
+            .write(move |db| {
+                let id = vestra_core::create_task(db, title.into(), String::new(), "medium".into(), None, None)?.id;
+                db.execute("UPDATE tasks SET due_date=? WHERE id=?", [due, id]).map_err(|e| e.to_string())
+            })
+            .unwrap();
+    }
+    app.store.reload();
+    let mut ask = |words: &str| {
+        submit(&mut app, words);
+        let turn = app.chat.thread.len() - 1;
+        let shown = app.chat.outcomes.iter().filter(|o| o.turn == turn).flat_map(|o| &o.sources);
+        let names: Vec<_> = shown
+            .filter_map(|source| match source {
+                super::super::local::Source::Task(id) => app.store.task(*id).map(|task| task.title.clone()),
+                _ => None,
+            })
+            .collect();
+        format!("{}\n{}", app.chat.thread[turn].1, names.join("\n"))
+    };
+    for words in [
+        "tugas yang telat dan jatuh tempo hari ini apa aja?",
+        "tugas telat sama yang jatuh tempo hari ini",
+        "which tasks are overdue or due today?",
+    ] {
+        let said = ask(words);
+        assert!(said.contains("Bayar listrik") && said.contains("Kirim faktur"), "{words}: {said}");
+        assert!(!said.contains("Cat pagar"), "{words}: {said}");
+        assert!(["overdue or due", "telat atau jatuh tempo"].iter().any(|label| said.contains(label)), "{said}");
+    }
+    let said = ask("tugas yang telat apa aja?");
+    assert!(said.contains("Bayar listrik") && !said.contains("Kirim faktur"), "{said}");
+    let said = ask("tugas yang jatuh tempo hari ini apa aja?");
+    assert!(!said.contains("Bayar listrik") && said.contains("Kirim faktur"), "{said}");
+}

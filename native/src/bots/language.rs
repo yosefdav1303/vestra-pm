@@ -1103,7 +1103,15 @@ pub fn parse_at(
         if has(&["invoice", "invoices"]) {
             job.filter = "invoice".into();
         }
-        if overdue {
+        // Overdue tasks together with those of today are what a brief shows.
+        let both = overdue
+            && has(&[
+                "due today", "tempo hari ini", "tenggat hari ini", "tenggatnya hari ini", "deadline hari ini",
+                "dan hari ini", "sama hari ini", "and today",
+            ]);
+        if both {
+            job.output = Output::Brief;
+        } else if overdue {
             job.output = Output::Overdue;
         } else if priority || has(&["tiga poin", "three points"]) {
             job.output = Output::Priorities;
