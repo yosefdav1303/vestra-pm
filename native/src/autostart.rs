@@ -64,3 +64,77 @@ pub fn supported() -> bool {
 pub fn launched_at_login() -> bool {
     std::env::args().any(|arg| arg == FLAG)
 }
+
+/// Turns "Start with Windows" on once, the first time Vestra runs, so the Notch
+/// appears at sign-in. After that the choice in Settings stays. The marker is the
+/// one the Tauri app wrote, in the same app data folder.
+pub fn enable_once() {
+    if cfg!(debug_assertions) || !cfg!(windows) || cfg!(feature = "dev-install") {
+        return;
+    }
+    let Some(folder) = crate::store::app_data_dir() else {
+        return;
+    };
+    enable_once_in(&folder, || {
+        let _ = set(true);
+    });
+}
+
+fn enable_once_in(folder: &std::path::Path, enable: impl FnOnce()) {
+    let marker = folder.join("autostart-initialized");
+    if marker.exists() {
+        return;
+    }
+    enable();
+    if std::fs::create_dir_all(folder).is_ok() {
+        let _ = std::fs::write(&marker, b"1");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("vestra-autostart-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        folder
+    }
+
+    /// A fresh Rune install never had the Run entry written, so Windows never
+    /// starts Vestra (and its Notch) at sign-in. The first launch must register it.
+    #[test]
+    fn a_fresh_install_registers_start_with_windows_once() {
+        let folder = folder("fresh");
+        let registered = Cell::new(false);
+        super::enable_once_in(&folder, || registered.set(true));
+        assert!(
+            registered.get(),
+            "a fresh install never writes the Run entry, so the Notch does not start at login"
+        );
+        assert!(folder.join("autostart-initialized").is_file());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Once initialized, the choice made in Settings (including off) stays.
+    #[test]
+    fn an_initialized_install_keeps_the_settings_choice() {
+        let folder = folder("kept");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("autostart-initialized"), b"1").unwrap();
+        let registered = Cell::new(false);
+        super::enable_once_in(&folder, || registered.set(true));
+        assert!(!registered.get(), "Start with Windows was turned back on after it was initialized");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The app must run that first-launch registration at startup.
+    #[test]
+    fn startup_enables_start_with_windows_once() {
+        let main = include_str!("main.rs");
+        assert!(
+            main.contains("autostart::enable_once()"),
+            "startup never turns on Start with Windows, so the Notch does not start at login"
+        );
+    }
+}
