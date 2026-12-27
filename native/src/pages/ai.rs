@@ -458,12 +458,19 @@ pub fn send(
         Err(ureq::Error::Status(code, response)) => {
             let data: serde_json::Value = response.into_json().unwrap_or_default();
             let message = data["error"]["message"].as_str().or(data["error"].as_str());
-            return Err(
-                message.map_or_else(|| format!("Provider returned HTTP {code}"), str::to_owned)
-            );
+            // The code tells a full model from a wrong key when the message does not.
+            return Err(match message {
+                Some(message) if matches!(code, 429 | 503 | 529) => format!("{message} (HTTP {code})"),
+                Some(message) => message.to_owned(),
+                None => format!("Provider returned HTTP {code}"),
+            });
         }
         Err(ureq::Error::Transport(error)) => return Err(unreachable(&error)),
     };
+    // Some gateways send an error with the status of a success.
+    if let Some(message) = data["error"]["message"].as_str().filter(|_| answer_text(&route.kind, &data).is_empty()) {
+        return Err(message.to_owned());
+    }
     let tokens = tokens_used(&route.kind, &data);
     Some(answer_text(&route.kind, &data))
         .filter(|text| !text.is_empty())

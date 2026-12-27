@@ -62,9 +62,9 @@ fn review_noon_is_twelve() {
         let mut wrong = Vec::new();
         for words in ["remind me tomorrow at noon to pay rent", "remind me next friday at noon to pay rent", "remind me tomorrow at midday to pay rent"] {
             let seen = send(app, words);
-            let time = day_minute(&seen.act["kind"]["Create"]["due"]).map(|(_, minute)| minute);
-            if !seen.model && !seen.act.is_null() && time != Some(720) {
-                wrong.push(format!("{words} -> minute {time:?}, title {}", seen.act["title"]));
+            let time = day_minute(&seen.reminder["at"]).map(|(_, minute)| minute);
+            if !seen.model && !seen.reminder.is_null() && time != Some(720) {
+                wrong.push(format!("{words} -> minute {time:?}, title {}", seen.reminder["text"]));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -95,7 +95,7 @@ fn review_not_turns_the_list_around() {
             let seen = send(app, words);
             let kind = &seen.act["kind"]["Create"];
             let fine = match words {
-                "ingetin minum obat 2 jam lagi" => kind["due"].as_i64() == Some((now() + Duration::hours(2)).timestamp()) && seen.act["title"] == "minum obat",
+                "ingetin minum obat 2 jam lagi" => seen.act.is_null() && seen.reminder["at"].as_i64() == Some((now() + Duration::hours(2)).timestamp()) && seen.reminder["text"] == "minum obat",
                 "bikinin task urgent: telpon PLN besok pagi" => kind["priority"] == "urgent" && seen.act["title"] == "telpon PLN",
                 _ => seen.act.is_null() && seen.asks() && !seen.head().contains("telat”"),
             };

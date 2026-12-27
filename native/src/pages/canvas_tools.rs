@@ -277,13 +277,22 @@ pub fn pick_tool(s: &mut App, tool: Tool) {
 
 /// The first press picks where the connector starts, the second where it ends.
 pub fn link(s: &mut App, id: i64) {
+    let kind = |id: i64| s.store.canvas_items.iter().find(|item| item.id == id).map(|item| item.kind.as_str());
+    // A pen stroke has no edge to tie a line to.
+    if matches!(kind(id), Some("stroke" | "connector")) {
+        return;
+    }
     let Some(from) = s.board.tools.link_from.take() else {
         s.board.tools.link_from = Some(id);
         s.board.pick = Some(id);
         return;
     };
     s.board.pick = None;
-    if from == id {
+    let linked = s.store.canvas_items.iter().any(|item| {
+        item.kind == "connector"
+            && [(from, id), (id, from)].contains(&(item.from_id.unwrap_or(0), item.to_id.unwrap_or(0)))
+    });
+    if from == id || linked {
         return;
     }
     let canvas = s.store.canvas;

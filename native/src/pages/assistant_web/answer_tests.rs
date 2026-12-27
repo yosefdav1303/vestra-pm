@@ -23,7 +23,7 @@ fn papers() -> Vec<Paper> {
 fn shelf() -> Shelf {
     let papers = papers();
     let found = Found { pages: pages(QUESTION, &papers, SHARE) };
-    Shelf { papers, found }
+    Shelf { papers, found, ..Shelf::default() }
 }
 
 fn shown(text: &str) -> String {
@@ -58,7 +58,7 @@ fn an_amount_in_another_notation_brings_no_warning() {
     let text = "USD beli 18.360,00 jual 18.480,00 tengah 18.420,57. Emas Rp 2.650.000 per gram. Laba 1,2 triliun, bunga 4.75%, stok 12,000 unit, tutup 16:30.";
     let papers = vec![paper("https://bank.example/kurs", "Kurs hari ini", None, &[text])];
     let found = Found { pages: pages(QUESTION, &papers, SHARE) };
-    let shelf = Shelf { papers, found };
+    let shelf = Shelf { papers, found, ..Shelf::default() };
     let warned = |said: &str| shelf.finish(said, "").contains(t("Check this first: {0} is not on the pages Vestra read.").split('{').next().unwrap());
     for said in [
         "Beli Rp18.360 dan jual Rp18.480 [1].",
@@ -84,7 +84,7 @@ fn an_amount_in_another_notation_brings_no_warning() {
 fn warned(pages_say: &str, said: &str, question: &str) -> bool {
     let papers = vec![paper("https://toko.example/harga", "Harga hari ini", None, &[pages_say])];
     let found = Found { pages: pages(QUESTION, &papers, SHARE) };
-    let shelf = Shelf { papers, found };
+    let shelf = Shelf { papers, found, ..Shelf::default() };
     let note = t("Check this first: {0} is not on the pages Vestra read.").split('{').next().unwrap();
     shelf.finish(said, question).contains(note)
 }

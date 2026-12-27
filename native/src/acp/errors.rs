@@ -24,6 +24,9 @@ pub const STOPPED: &str = "The AI agent stopped unexpectedly";
 pub const LATE: &str = "The AI agent took too long to answer";
 pub const MISSING: &str = "Install this provider first";
 
+/// The model has no room for another request right now. Asking again later helps.
+pub const FULL: &str = "The AI is full right now and did not answer. Your message and its files are kept, so you can try again in a moment.";
+
 const KNOWN: [&str; 12] = [
     NO_NODE,
     OFFLINE,
@@ -65,6 +68,40 @@ pub fn offline(raw: &str) -> bool {
             "error sending request",
         ],
     )
+}
+
+/// The provider turned the request away because too many others are asking. An account that ran
+/// out of credit says something alike, but waiting does not help there.
+pub fn full(raw: &str) -> bool {
+    let low = raw.to_lowercase();
+    let spent = ["quota", "billing", "credit", "usage limit", "insufficient", "balance"];
+    !has(&low, &spent)
+        && has(
+            &low,
+            &[
+                "at capacity", "over capacity", "overloaded", "too busy", "is busy", "high demand", "too many requests",
+                "rate limit", "http 429", "http 503", "http 529", "error 429", "error 503", "error 529", "error: 429",
+                "error: 503", "error: 529",
+            ],
+        )
+}
+
+/// Whether this is the sentence about a full model. An answer speaks the language of its
+/// question, which need not be the one of the window.
+pub fn says_full(words: &str) -> bool {
+    [true, false].into_iter().any(|indonesian| crate::i18n::speaking(Some(indonesian), || t(FULL) == words))
+}
+
+/// Whether the words an agent sent as its answer are the error of its provider. Only a short
+/// text that opens like one counts, so an answer about errors stays an answer.
+pub fn posing(answer: &str) -> bool {
+    let low = answer.trim().to_lowercase();
+    let opens = |any: &[&str]| any.iter().any(|part| low.starts_with(part));
+    low.len() <= 600
+        && (opens(&["api error:", "{\"error\":", "{\"type\":\"error\"", "selected model is at capacity"])
+            || full(&low)
+                && low.len() <= 300
+                && opens(&["error:", "error 4", "error 5", "the model is", "this model is", "model is", "upstream"]))
 }
 
 /// Another program, such as a virus scanner, had a file open at that moment.
@@ -136,4 +173,36 @@ pub fn in_chat(raw: &str) -> String {
 
 pub fn gone(model: &str) -> String {
     t("The model {0} is no longer offered. Choose another model.").replace("{0}", model)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_model_is_told_from_an_empty_account_and_from_an_answer() {
+        for words in [
+            "Selected model is at capacity. Please try a different model.",
+            "Overloaded",
+            "Service is too busy. (HTTP 503)",
+            "Rate limit reached for requests (HTTP 429)",
+            "Provider returned HTTP 529",
+        ] {
+            assert!(full(words), "{words}");
+        }
+        for words in ["Insufficient Balance (HTTP 429)", "You exceeded your current quota", "Usage limit reached", "Invalid API key"] {
+            assert!(!full(words), "{words}");
+        }
+        for words in ["API Error: 529 Overloaded", "{\"error\":{\"message\":\"busy\"}}", "Error: the server is busy"] {
+            assert!(posing(words), "{words}");
+        }
+        for words in [
+            "HTTP 429 berarti terlalu banyak permintaan.",
+            "Selected colours suit the logo.",
+            "Kalimat itu berarti \u{201c}the model is overloaded\u{201d}.",
+            "The model is a small train set.",
+        ] {
+            assert!(!posing(words), "{words}");
+        }
+    }
 }

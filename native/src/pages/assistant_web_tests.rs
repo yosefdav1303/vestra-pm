@@ -378,7 +378,7 @@ fn record(number: usize, kind: &str, question: &str) -> String {
     };
     let took = started.elapsed().as_secs();
     let mut shelf = Shelf::default();
-    let missed = shelf.fill(&[question.to_owned()], &Default::default(), &std::sync::mpsc::channel().0);
+    let missed = shelf.fill(&[question.to_owned()], question, &Default::default(), &std::sync::mpsc::channel().0);
     let read = if shelf.is_empty() { format!("ERROR {missed:?}") } else { shelf.prompt() };
     format!(
         "## {number}. {question} ({kind})\nroute: {route} · {took} s\n\n{answer}\n\n<<< pages\n{read}\n>>>\n\n"

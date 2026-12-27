@@ -11,7 +11,7 @@ use crate::i18n::t;
 use crate::ui::{self, Finish};
 use crate::{App, select};
 
-fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
+pub(super) fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
     el().size(28.0, 28.0)
         .center()
         .radius(7.0)
@@ -29,6 +29,7 @@ pub(super) fn new_chat(s: &mut App) {
     }
     s.chat.switch_draft(None);
     s.chat.close();
+    s.bot_ui.msg_menu = None;
     super::bot_view::show_chat(s);
 }
 
@@ -198,22 +199,35 @@ fn thread(s: &App, k: &Kit) -> El {
     let mut list = col().w_full().py(26.0).gap(18.0);
     for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
         if *mine {
+            let bubble = el()
+                .key(format!("chat-mine-{index}"))
+                .on_secondary_press(move |s: &mut App, at, _| {
+                    s.bot_ui.msg_menu = super::assistant_more::message_copy_text(&s.chat.thread, index)
+                        .map(|words| (words, at.x, at.y));
+                })
+                .max_w(578.0)
+                .shrink()
+                .min_w(0.0)
+                .px(14.0)
+                .py(10.0)
+                .fill(c.layer_02)
+                .corners([14.0, 14.0, 4.0, 14.0])
+                .child(
+                    text(words.clone())
+                        .font(face(14.0, 400.0).lh(20.0))
+                        .color(c.text_base)
+                        .wrap()
+                        .max_w(550.0)
+                        .min_w(0.0),
+                );
             list = list.child(
-                row().w_full().child(spacer()).child(
-                    el().max_w(578.0)
-                        .min_w(0.0)
-                        .px(14.0)
-                        .py(10.0)
-                        .fill(c.layer_02)
-                        .corners([14.0, 14.0, 4.0, 14.0])
-                        .child(
-                            text(words.clone())
-                                .font(face(14.0, 400.0).lh(20.0))
-                                .color(c.text_base)
-                                .wrap()
-                                .max_w(550.0),
-                        ),
-                ),
+                row()
+                    .w_full()
+                    .gap(4.0)
+                    .center_y()
+                    .child(spacer())
+                    .child(super::assistant_more::copy_mine(index, words, k))
+                    .child(bubble),
             );
             continue;
         }
@@ -226,10 +240,14 @@ fn thread(s: &App, k: &Kit) -> El {
                 .child(super::bot_view::still_face(s, 26.0, k))
                 .child(
                     col()
+                        .on_secondary_press(move |s: &mut App, at, _| {
+                            s.bot_ui.msg_menu = super::assistant_more::answer_copy_text(s, index)
+                                .map(|words| (words, at.x, at.y));
+                        })
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
-                        .child(article(&said.text, k))
+                        .child(super::assistant_tables::reply(&said.text, index, k))
                         .children(super::bot_do::card(s, index, k))
                         .children(super::bot_turn::card(s, index, k))
                         .children(super::assistant_act::card(s, index, k))
@@ -252,7 +270,27 @@ fn thread(s: &App, k: &Kit) -> El {
                 .w_full(),
         );
     }
-    if let Some(error) = &s.chat.error {
+    // A full model is a wait and not a mistake, so it does not stand there in red.
+    let full = s.chat.error.as_deref().is_some_and(crate::acp::errors::says_full);
+    if let Some(words) = s.chat.error.as_ref().filter(|_| full) {
+        list = list.child(
+            row()
+                .key("chat-full")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(icon(&ui::CLOCK, 14.0).color(c.text_muted))
+                .child(
+                    text(words.clone())
+                        .font(face(13.0, 400.0))
+                        .color(c.text_base)
+                        .wrap()
+                        .grow(1.0)
+                        .w(0.0),
+                ),
+        );
+    }
+    if let Some(error) = s.chat.error.as_ref().filter(|_| !full) {
         list = list.child(
             text(error.clone())
                 .font(face(13.0, 400.0))
@@ -777,7 +815,11 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(spacer()),
         );
     }
-    page.child(
+    // Reports that came in stay in sight above an open conversation, until they are read.
+    let news = super::bot_remind::unread(s, "chat-news", k).map(|list| {
+        el().w_full().px(20.).pt(10.).border_sides([0., 0., 1., 0.], k.c.border_muted).child(list)
+    });
+    page.children(news).child(
         col()
             .w_full()
             .grow(1.)

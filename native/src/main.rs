@@ -145,6 +145,8 @@ pub struct App {
     pub widget: Option<pages::Widget>,
     pub wv: pages::WidgetView,
     pub(crate) refreshed: Instant,
+    /// Closing was held once because an edit could not be saved.
+    warned: bool,
 }
 
 impl App {
@@ -292,6 +294,7 @@ fn app_on(store: Store, notch: bool) -> App {
         widget: None,
         wv: pages::WidgetView::default(),
         refreshed: Instant::now(),
+        warned: false,
     }
 }
 
@@ -391,15 +394,6 @@ fn classic_kit(light: bool, palette: Option<&str>) -> Kit {
     k
 }
 
-/// When SQLite last wrote the workspace. New writes sit in the `-wal` file beside it until they
-/// are folded in, so the database's own time alone can be hours old.
-fn saved_at(folder: &std::path::Path) -> Option<std::time::SystemTime> {
-    ["workspace.db", "workspace.db-wal"]
-        .iter()
-        .filter_map(|name| std::fs::metadata(folder.join(name)).ok()?.modified().ok())
-        .max()
-}
-
 /// The main window: warm paper by day, soft black by night, or the saved palette.
 fn kit(light: bool, palette: Option<&str>) -> Kit {
     let mut k = classic_kit(light, palette);
@@ -443,6 +437,9 @@ fn kit(light: bool, palette: Option<&str>) -> Kit {
         k.c.layer_01 = ui::blend(page, ink, 0.05);
         k.c.layer_02 = ui::blend(page, ink, 0.11);
     }
+    let on = [k.c.page, side, sunk, k.c.layer_01, k.c.layer_02];
+    k.c.text_muted = ui::legible(k.c.text_muted, k.c.text_base, &on);
+    k.c.text_faint = ui::legible(k.c.text_faint, k.c.text_base, &on);
     let tint = |alpha: f32| {
         if light { hex("#201e18") } else { Color::WHITE }.alpha(alpha)
     };
@@ -533,12 +530,20 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
             .child(
                 row()
                     .key("pages-new")
+                    .size(24.0, 24.0)
+                    .my(-4.0)
+                    .mr(-6.0)
+                    .center()
+                    .radius(6.0)
+                    .hover_fill(k.c.hover)
                     .role("button")
                     .press_on_return()
                     .label(t("New page"))
                     .focusable(true)
                     .child(icon(&ui::PLUS, 12.0).color(k.c.text_faint))
-                    .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", "")),
+                    .on_press(|s: &mut App| {
+                        pages::new_note(s, "Untitled", "", "", "");
+                    }),
             ),
     );
     let roots = s.store.notes.iter().filter(|note| {
@@ -579,8 +584,10 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
                 (s.open, s.confirm) = (None, None);
                 pages::open_note(s, id);
             })
-            .on_secondary_press(move |s: &mut App, point, _tx| {
+            // The Menu key and Shift+F10 open it as well, so the keyboard goes into it.
+            .on_secondary_press(move |s: &mut App, point, tx| {
                 s.ctx_menu = Some((id, point.x, point.y));
+                tx.focus("ctx-open", false);
             });
         if on {
             item = item.fill(k.c.layer_02);
@@ -628,8 +635,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
                 return pages::open_palette(s, tx);
             }
             s.palette.open = false;
-            pages::flush_note(s);
-            if page == Page::Notes {
+            // Notes stays on a page whose edit could not be saved, and says so.
+            if pages::leave_note(s) && page == Page::Notes {
                 pages::discard_untouched_note(s);
                 (s.note, s.nv.block) = (None, None);
             }
@@ -748,26 +755,6 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
             nav = pages_tree(s, k, nav);
         }
     }
-    let saved = if s.store.error.is_some() {
-        (k.c.danger.fg, t("Not saved").to_owned())
-    } else {
-        // The workspace file's own clock: when SQLite last wrote it.
-        let at = s
-            .store
-            .root
-            .as_ref()
-            .and_then(|root| saved_at(&root.join(".vestra")))
-            .map(|time| {
-                chrono::DateTime::<chrono::Local>::from(time)
-                    .format("%H:%M")
-                    .to_string()
-            });
-        let words = match at {
-            Some(at) => format!("{} {at}", t("Local · saved")),
-            None => t("Local").to_owned(),
-        };
-        (k.c.success.fg, words)
-    };
     let mut foot = col()
         .w_full()
         .pt(8.0)
@@ -821,23 +808,25 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
     foot = foot
         .children(card)
         .child(row_for(Page::Settings, "Settings", &ui::SETTINGS));
-    let foot = if slim {
-        foot
-    } else {
-        foot.child(
-            row()
-                .px(8.0)
-                .py(4.0)
-                .gap(7.0)
-                .center_y()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(saved.0))
-                .child(
-                    text(saved.1)
-                        .font(TextStyle::new(12.0, 400.0))
-                        .color(k.c.text_faint),
-                ),
-        )
-    };
+    // Saving happens by itself, so only a failure is worth a line, also in the narrow sidebar.
+    let foot = foot.children(s.store.error.is_some().then(|| {
+        let mut line = row()
+            .key("not-saved")
+            .w_full()
+            .px(8.0)
+            .py(4.0)
+            .gap(7.0)
+            .center_y()
+            .role("status")
+            .label(t("Not saved").to_owned())
+            .child(el().size(6.0, 6.0).radius(3.0).fill(k.c.danger.fg));
+        if slim {
+            line = line.px(0.0).center();
+        } else {
+            line = line.child(text(t("Not saved")).font(TextStyle::new(12.0, 500.0)).color(k.c.danger.fg));
+        }
+        line
+    }));
     col()
         .w(if slim { 52.0 } else { 236.0 })
         .h_full()
@@ -985,8 +974,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         text(words.to_owned())
             .font(TextStyle::new(13.0, 500.0).lh(16.0))
             .color(ink)
+            .truncate()
+            .min_w(0.0)
     };
-    let mut crumbs = row().gap(6.0).center_y();
+    // Long names give way before the window's buttons do.
+    let mut crumbs = row().gap(6.0).center_y().shrink().min_w(0.0);
     if !group.is_empty() && group != "System" {
         crumbs = crumbs
             .child(crumb(t(group), k.c.text_muted))
@@ -1039,7 +1031,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .child(spacer())
         .child(pages::notes_actions(s, &k, &mut layer, available))
-        .child(if compact_notes || narrow {
+        .child(if compact_notes || narrow || room < 780.0 {
             el().key("top-search")
                 .size(28., 28.)
                 .center()
@@ -1169,6 +1161,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     } else {
         body.scroll(rune::ScrollSpec::default())
     };
+    let trouble = matches!(
+        s.page,
+        Page::Today
+            | Page::Tasks
+            | Page::Scrum
+            | Page::Timeline
+            | Page::Projects
+            | Page::Focus
+            | Page::Notes
+            | Page::Canvas
+    )
+    .then(|| trouble(s, &k))
+    .flatten();
     let main = col()
         .key("workspace-main")
         .grow(1.0)
@@ -1176,6 +1181,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         // The bot page has a header of its own.
         .children((s.page != Page::Assistant).then_some(top))
+        .children(trouble)
         .child(body.grow(1.0).min_h(0.0));
     // Pages and sections change in place: nothing the window gains or loses fades.
     let shell = row()
@@ -1189,8 +1195,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 return true;
             }
             if matches!(key.key, rune::Key::Escape) && s.page==Page::Assistant && s.ctx_menu.is_none() && !s.palette.open && s.open.is_none() && !s.sheet.open && s.detail.is_none() && pages::bot_view::escape(s) {return true;}
-            if matches!(key.key, rune::Key::Escape) && s.ctx_menu.is_some() {
-                s.ctx_menu = None;
+            if matches!(key.key, rune::Key::Escape)
+                && let Some((page, ..)) = s.ctx_menu.take()
+            {
+                tx.focus(format!("page-{page}"), false);
                 return true;
             }
             if key.is_command('s') {
@@ -1233,6 +1241,38 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
 }
 
+/// Why the last change was not saved, under the top bar of the pages with no place of their own
+/// for it.
+fn trouble(s: &App, k: &Kit) -> Option<El> {
+    let error = s.store.error.as_ref()?;
+    Some(
+        row()
+            .key("trouble")
+            .w_full()
+            .pl(28.0)
+            .pr(16.0)
+            .py(6.0)
+            .gap(12.0)
+            .center_y()
+            .fill(k.c.danger.bg)
+            .role("alert")
+            .label(t(error).to_owned())
+            .child(
+                text(t(error).to_owned())
+                    .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                    .color(k.c.danger.fg)
+                    .wrap()
+                    .grow(1.0)
+                    .w(0.0),
+            )
+            .child(
+                pages::dismiss_button(k)
+                    .key("trouble-close")
+                    .on_press(|s: &mut App| s.store.error = None),
+            ),
+    )
+}
+
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if let Some(widget) = s.widget {
         return pages::desk_widgets::poll(s, widget, tx);
@@ -1268,6 +1308,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     }
     if !s.notch {
         changed |= pages::bot_view::poll(s, tx);
+        changed |= pages::follow_saved(s);
         if s.page != Page::Notes {
             changed |= pages::discard_untouched_note(s);
         }
@@ -1339,8 +1380,19 @@ fn tick_bots_in_tray(s: &mut App, tx: &mut Tx) -> bool {
     pages::bot_view::poll(s, tx)
 }
 
+/// Saves what is still being typed on any page. False when something could not be saved.
+fn keep_edits(s: &mut App) -> bool {
+    if s.notch {
+        return true;
+    }
+    pages::save_name(s);
+    let note = pages::leave_note(s);
+    let canvas = pages::commit_editing(s);
+    pages::save_detail(s) && note && canvas
+}
+
 fn save_on_exit(s: &mut App, _: &mut Tx) {
-    pages::flush_note(s);
+    keep_edits(s);
     pages::discard_untouched_note(s);
     // A sign-in window must not outlive the app that reads it.
     let closed = look::close();
@@ -1520,6 +1572,8 @@ fn window_controls(k: &Kit, maximized: bool) -> El {
             .hover_fill(k.c.hover)
             .role("button")
             .label(t(name))
+            .focusable(true)
+            .press_on_return()
             .child(icon(glyph, 13.0).color(k.c.text_faint))
     };
     let (name, glyph) = if maximized {
@@ -1626,7 +1680,17 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
 }
 
 /// An Assistant reply still on its way is saved only by this window, so it minimizes instead.
+/// Words that could not be saved keep the window open once, with the reason; closing it again
+/// closes it.
 fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
+    if keep_edits(s) {
+        s.warned = false;
+    } else if !std::mem::replace(&mut s.warned, true) {
+        if s.note_dirty.is_some() && s.detail.is_none() {
+            s.page = Page::Notes;
+        }
+        return rune::CloseResponse::Defer;
+    }
     if s.chat.busy() || s.bot_ui.parked.values().any(|chat|chat.busy()) {
         tx.minimize();
         rune::CloseResponse::Defer
@@ -1639,7 +1703,7 @@ fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
 /// the tray's Quit ends it. Without a tray (Linux) closing quits.
 fn close_main(s: &mut App, tx: &mut Tx) {
     MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
-    pages::flush_note(s);
+    keep_edits(s);
     if !cfg!(windows) || cfg!(feature = "dev-install") {
         quit_on_close(s, tx);
     }
@@ -1770,17 +1834,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_saved_time_counts_writes_still_in_the_log() {
-        let folder = std::env::temp_dir().join(format!("vestra-saved-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        assert!(saved_at(&folder).is_none());
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(4000);
-        let write = |name: &str| std::fs::File::create(folder.join(name)).unwrap();
-        write("workspace.db").set_modified(old).unwrap();
-        assert_eq!(saved_at(&folder), Some(old));
-        write("workspace.db-wal");
-        assert!(saved_at(&folder).unwrap() > old);
-        std::fs::remove_dir_all(&folder).unwrap();
+    fn the_sidebar_speaks_of_saving_only_when_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+        let mut rt = rune::Runtime::new(app, view, (1280.0, 860.0), rune::Env::new(true, 1.0));
+        let shown = |rt: &rune::Runtime<App>| rt.elements().iter().any(|el| el.key.as_deref() == Some("not-saved") && !el.exiting);
+        // The narrow sidebar of a small window has no words, so its dot has to say it.
+        for width in [1280.0, 760.0] {
+            rt.set_viewport((width, 860.0), 1.0);
+            rt.state.store.error = None;
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(!shown(&rt), "{width}");
+            rt.state.store.error = Some("disk I/O error".into());
+            rt.set_viewport((width + 1.0, 860.0), 1.0);
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(shown(&rt), "{width}");
+        }
     }
 
     #[test]

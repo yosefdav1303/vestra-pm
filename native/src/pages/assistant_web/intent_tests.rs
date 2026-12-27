@@ -322,3 +322,54 @@ fn a_short_reply_goes_on_with_the_last_search() {
         assert_eq!(followup("harga emas antam hari ini", reply, 2026), None, "{reply}");
     }
 }
+
+#[test]
+fn public_pay_is_searched_and_a_payroll_is_not() {
+    for words in [
+        "berapa kisaran gaji backend engineer di Jakarta?",
+        "cariin kisaran gaji data analyst jakarta",
+        "Rata-rata gaji karyawan di Jakarta berapa?",
+        "kisaran gaji fresh graduate akuntansi 2026",
+        "what is the average salary of a nurse in Singapore?",
+    ] {
+        assert!(need(words) == Need::Web && !sensitive(words), "{words}");
+    }
+    assert_eq!(query("berapa kisaran gaji backend engineer di Jakarta?"), "berapa kisaran gaji backend engineer di Jakarta");
+    // It may be about one person, so the words are shown before they leave.
+    assert_eq!(need("gaji programmer di jakarta berapa?"), Need::Unsure);
+    for words in [
+        "cek kisaran gaji dari data payroll internal",
+        "cari di web slip gaji Budi",
+        "berapa kisaran gaji di kantor ini?",
+        "bandingin gaji tim kita sama kisaran pasar",
+        "gaji karyawan PT Maju",
+        "berapa gaji gue seharusnya",
+        "average salary from our payroll data",
+    ] {
+        assert!(sensitive(words), "{words}");
+    }
+    for words in ["gue mau nego kisaran gaji sama hrd besok", "gaji Budi berapa?", "buatkan tugas riset kisaran gaji developer"] {
+        assert_eq!(need(words), Need::No, "{words}");
+    }
+}
+
+#[test]
+fn an_address_counts_without_its_https() {
+    for (word, address) in [
+        ("vstra.id", "https://vstra.id/"),
+        ("vstra.id?", "https://vstra.id/"),
+        ("(www.example.com/harga),", "https://www.example.com/harga"),
+        ("Tokopedia.com", "https://tokopedia.com/"),
+    ] {
+        assert_eq!(typed_site(word).map(String::from).as_deref(), Some(address), "{word}");
+    }
+    for word in ["node.js", "laporan.pdf", "main.rs", "a@example.com", "2.5", "3.id", "rp.500", "nas.local", "contoh.com:8080", "x.com?token=abc", "dr.", "kerja.dong"] {
+        assert_eq!(typed_site(word), None, "{word}");
+    }
+    for words in ["vstra.id itu apa?", "cek vstra.id dong", "ringkas www.example.com/harga", "buka vstra.id/pricing."] {
+        assert_eq!(need(words), Need::Web, "{words}");
+    }
+    for words in ["website klien acme.co.id error kenapa?", "meeting sama acme.com jam 3", "buat tugas dari vstra.id", "what is node.js 24?", "jangan buka internet, vstra.id itu apa?"] {
+        assert!(need(words) != Need::Web || sensitive(words), "{words}");
+    }
+}

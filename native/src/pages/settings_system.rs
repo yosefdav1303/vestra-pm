@@ -22,8 +22,7 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
         s.store.error = Some(t("Stop the focus timer before changing the location").to_owned());
         return;
     }
-    super::flush_note(s);
-    if s.note_dirty.is_some() {
+    if !super::leave_note(s) || !super::commit_editing(s) {
         return;
     }
     match s.store.move_to(target.as_deref()) {
@@ -80,7 +79,7 @@ fn choose_location(_: &mut App, tx: &mut Tx) {
 
 pub(super) fn workspace(s: &App, k: &Kit) -> El {
     let database = s.store.root.as_ref().map_or_else(
-        || "—".to_owned(),
+        || "–".to_owned(),
         |root| vestra_core::display_path(&vestra_core::database_path(root)),
     );
     let folders = ["Notes", "Projects", "Files", "Exports"]
@@ -94,6 +93,8 @@ pub(super) fn workspace(s: &App, k: &Kit) -> El {
         chip(t("not yet"), false, k)
     };
     let mut actions = row()
+        .w_full()
+        .flex_wrap()
         .gap(8.0)
         .pt(14.0)
         .child(
