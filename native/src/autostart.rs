@@ -65,6 +65,32 @@ pub fn launched_at_login() -> bool {
     std::env::args().any(|arg| arg == FLAG)
 }
 
+/// Turns "Start with Windows" on once, the first time Vestra runs, so the Notch
+/// appears at sign-in. After that the choice in Settings stays. The marker is the
+/// one the Tauri app wrote, in the same app data folder.
+pub fn enable_once() {
+    if cfg!(debug_assertions) || !cfg!(windows) || cfg!(feature = "dev-install") {
+        return;
+    }
+    let Some(folder) = crate::store::app_data_dir() else {
+        return;
+    };
+    enable_once_in(&folder, || {
+        let _ = set(true);
+    });
+}
+
+fn enable_once_in(folder: &std::path::Path, enable: impl FnOnce()) {
+    let marker = folder.join("autostart-initialized");
+    if marker.exists() {
+        return;
+    }
+    enable();
+    if std::fs::create_dir_all(folder).is_ok() {
+        let _ = std::fs::write(&marker, b"1");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

@@ -1747,6 +1747,7 @@ fn main() {
             windows
         });
     }
+    autostart::enable_once();
     tray::start();
     hotkey::start();
     rune::run_windows(|displays| {
