@@ -187,9 +187,11 @@ impl Timer {
         self.shown = self.from;
     }
 
+    /// Holds the time that is left. A phase whose time is up is not paused: the next tick ends
+    /// it and logs the session.
     pub fn pause(&mut self) {
-        if self.running.is_some() {
-            let left = self.left().max(1);
+        let left = self.left();
+        if self.running.is_some() && left > 0 {
             self.running = None;
             self.paused = Some(left);
             self.shown = left;
@@ -338,12 +340,12 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
     if s.timer.running.is_none() {
         return taken;
     }
-    if should_check_lock() && desktop_locked() {
+    let left = s.timer.left();
+    if left > 0 && should_check_lock() && desktop_locked() {
         s.timer.pause();
         sync_timer(s);
         return true;
     }
-    let left = s.timer.left();
     if left == 0 {
         // The window that sees the end first logs the session; the other takes its result.
         let was_break = s.timer.on_break;
@@ -351,11 +353,11 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
         turn(s, whole, false);
         chime();
         if was_break {
-            crate::tray::notify("Vestra Focus", t("Break finished — ready to focus."));
+            crate::tray::notify("Vestra Focus", t("Break finished. Ready to focus."));
         } else {
             // The tray shows one notification at a time, so what the session held back joins it.
             let held = super::notch::claim_held_alerts(s, Local::now().timestamp());
-            let mut words = vec![t("Focus session finished — time for a break.").to_owned()];
+            let mut words = vec![t("Focus session finished. Time for a break.").to_owned()];
             words.extend(held);
             crate::tray::notify("Vestra Focus", &words.join("\n"));
         }
@@ -592,6 +594,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         Some(picked.as_deref().unwrap_or("")),
                         |s, value| s.timer.task = value.parse().ok(),
                     )
+                    .label(t("Task"))
                     .build(k, layer)
                     .w_full(),
                 )
@@ -615,7 +618,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(8.0)
         .center_y()
         .child(
-            button(&ui::RESET, "Reset", false, k)
+            button(&ui::RESET, t("Reset"), false, k)
                 .key("reset")
                 .on_press(|s: &mut App| {
                     s.timer.on_break = false;
@@ -824,6 +827,7 @@ fn side(s: &App, k: &Kit) -> El {
     let days_of = |count: i32| if count == 1 { t("day") } else { t("days") };
     let stats = row()
         .w_full()
+        .flex_wrap()
         .gap(12.0)
         .child(ui::stat(
             &ui::TIMER,
@@ -832,7 +836,7 @@ fn side(s: &App, k: &Kit) -> El {
             format!("{today_count} {} {TARGET} {}", t("of"), t("sessions")),
             (today_count > 0).then(|| ui::rgb(OK)),
             k,
-        ))
+        ).min_w(132.0))
         .child(ui::stat(
             &ui::CALENDAR,
             t("This week"),
@@ -840,7 +844,7 @@ fn side(s: &App, k: &Kit) -> El {
             format!("{week_count} {}", many(week_count)),
             None,
             k,
-        ))
+        ).min_w(132.0))
         .child(ui::stat(
             &ui::ZAP,
             t("In a row"),
@@ -848,7 +852,7 @@ fn side(s: &App, k: &Kit) -> El {
             format!("{} {best} {}", t("Best was"), days_of(best)),
             None,
             k,
-        ));
+        ).min_w(132.0));
     // One block per session, so a day reads as a count and not as a height.
     let most = week
         .iter()
@@ -1085,4 +1089,38 @@ pub fn focus(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(16.0)
         .child(main_card(s, k, layer))
         .child(side(s, k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A timer started `ago` seconds back with `from` seconds on the clock.
+    fn started(from: i64, ago: u64) -> Timer {
+        let mut timer = Timer {
+            paused: Some(from),
+            began: Some(1),
+            ..Timer::default()
+        };
+        timer.start();
+        let start = Instant::now() - std::time::Duration::from_secs(ago);
+        timer.running = Some((start, 1));
+        timer
+    }
+
+    #[test]
+    fn a_pause_after_the_time_is_up_lets_the_session_end() {
+        let mut timer = started(5, 60);
+        timer.pause();
+        assert!(timer.paused.is_none(), "one second was put back on the clock");
+        assert!(timer.running.is_some());
+    }
+
+    #[test]
+    fn a_pause_keeps_what_is_left() {
+        let mut timer = started(60, 20);
+        timer.pause();
+        assert!(timer.running.is_none());
+        assert!(matches!(timer.paused, Some(39 | 40)));
+    }
 }

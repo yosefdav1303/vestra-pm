@@ -67,7 +67,7 @@ pub(super) fn load(s: &mut App) {
     let key = super::assistant::bot_key(PROJECT, s.bot_ui.active);
     let picked = s.store.setting(&key).and_then(|id| id.parse().ok());
     s.chat.memory.project = super::bot_view::scope(s)
-        .or(picked.filter(|id| s.store.projects.iter().any(|project| project.id == *id)));
+        .or(picked.filter(|id| s.store.projects.iter().any(|project| project.id == *id && project.status != "archived")));
     refresh(s);
     settle(s);
 }
@@ -440,16 +440,31 @@ pub fn sources(answer: &str) -> Vec<(String, String)> {
 pub(super) struct Listed {
     /// Its words, without the numbers that point to the list of pages.
     pub text: String,
+    /// The same with those numbers as links, for an answer that compares things in a table: a
+    /// price has to show which page it is from.
+    pub cited: String,
     /// The label and the address of every page at its end.
     pub pages: Vec<(String, String)>,
     /// When those pages were read.
     pub checked: Option<String>,
 }
 
+impl Listed {
+    /// The words the chat draws: with their page numbers only where a table compares things.
+    pub fn shown(&self) -> &str {
+        let ruled = |line: &str| {
+            let line = line.trim();
+            line.starts_with('|') && line.contains("--") && line.chars().all(|c| "|-: ".contains(c))
+        };
+        let compares = self.text.lines().any(ruled);
+        if compares { &self.cited } else { &self.text }
+    }
+}
+
 /// Takes the list of pages off the end of an answer. An answer whose last part is anything
 /// else stays whole.
 pub(super) fn listed(answer: &str) -> Listed {
-    let whole = || Listed { text: answer.to_owned(), ..Listed::default() };
+    let whole = || Listed { text: answer.to_owned(), cited: answer.to_owned(), ..Listed::default() };
     let heads = ["\n\nSources\n\n", "\n\nSumber\n\n", "\n\n**Sources**\n\n", "\n\n**Sumber**\n\n"];
     let Some((at, head)) = heads.iter().filter_map(|h| Some((answer.rfind(h)?, *h))).max() else {
         return whole();
@@ -478,7 +493,7 @@ pub(super) fn listed(answer: &str) -> Listed {
     };
     let lines = tail.lines().filter(|line| !line.trim().is_empty());
     match lines.map(page).collect::<Option<Vec<_>>>() {
-        Some(pages) if !pages.is_empty() => Listed { text: unnumbered(&answer[..at]), pages, checked },
+        Some(pages) if !pages.is_empty() => Listed { text: unnumbered(&answer[..at]), cited: answer[..at].to_owned(), pages, checked },
         _ => whole(),
     }
 }
@@ -514,6 +529,24 @@ pub(super) fn day_words(date: &str) -> String {
 /// The notes and tasks sent along with the question of this answer. Only the latest is known.
 fn used(s: &App, turn: usize) -> &[super::assistant_ctx::Source] {
     if turn + 1 == s.chat.thread.len() { &s.chat.used } else { &[] }
+}
+
+/// "Sources: majoo.id, kledo.com +2", so the user sees where an answer is from before opening
+/// the list. An answer without pages of the web keeps the bare word.
+pub(super) fn sources_named(said: &Listed) -> String {
+    const NAMED: usize = 2;
+    let mut sites: Vec<String> = Vec::new();
+    for (_, address) in &said.pages {
+        let site = url::Url::parse(address).ok().and_then(|url| url.domain().map(|host| host.trim_start_matches("www.").to_owned()));
+        sites.extend(site.filter(|site| !sites.contains(site)));
+    }
+    if sites.is_empty() {
+        return t("Sources").to_owned();
+    }
+    let rest = sites.len().saturating_sub(NAMED);
+    sites.truncate(NAMED);
+    let more = if rest > 0 { format!(" +{rest}") } else { String::new() };
+    format!("{}: {}{more}", t("Sources"), sites.join(", "))
 }
 
 /// Whether there is anything to say about what this answer was made from.

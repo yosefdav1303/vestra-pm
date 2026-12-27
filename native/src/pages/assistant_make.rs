@@ -44,6 +44,12 @@ const DRAW_ONLY: [&str; 4] = ["gambar", "gambarkan", "draw", "design"];
 /// Colloquial or converting verbs that only ask for a diagram, so "jadikan tampilan rapi"
 /// or "bikinin proposal" keep their old reading.
 const DRAW_FLOW: [&str; 5] = ["bikinin", "buatin", "gambarin", "jadikan", "jadiin"];
+/// Verbs that ask to see something. They only count next to the name of a drawing, and money
+/// that flows is none.
+const SHOW: [&str; 14] = [
+    "kasih", "kasihin", "kasi", "berikan", "tampilkan", "tampilin", "tunjukkan", "tunjukin", "menggambarkan", "visualisasikan",
+    "show", "give", "visualize", "illustrate",
+];
 /// A task order such as "bikin task review alur checkout" is not a drawing.
 const TASKS: [&str; 3] = ["task", "tugas", "todo"];
 const ALUR: [&str; 2] = ["alur", "alurnya"];
@@ -190,7 +196,8 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
         .collect();
     let document = asks(&text, &writes, &DOCUMENTS);
     // A bare "alur" gives way to a named document: "buat laporan alur kas" is a report.
-    let drawn = asks(&plain, &flows, &DIAGRAMS) || (!document && asks(&plain, &flows, &ALUR));
+    let shown = asks(&plain.replace("cash flow", "").replace("flow kas", ""), &SHOW, &DIAGRAMS);
+    let drawn = shown || asks(&plain, &flows, &DIAGRAMS) || (!document && asks(&plain, &flows, &ALUR));
     if drawn && how_to {
         return (Want::Chat, trimmed);
     }

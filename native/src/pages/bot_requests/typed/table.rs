@@ -20,6 +20,8 @@ pub(super) enum Want {
     Says(&'static [&'static str]),
     /// A new task: title, days from today, minutes of the day, priority, project.
     New(&'static str, Option<i64>, Option<u32>, &'static str, Option<i64>),
+    /// A saved reminder: title, days from today, minutes of the day, project.
+    Remind(&'static str, i64, Option<u32>, Option<i64>),
     /// A new note with this title.
     Note(&'static str),
     Status(i64, &'static str),
@@ -201,9 +203,9 @@ pub(super) const FINDS: &[(&str, Want)] = &[
 ];
 
 pub(super) const CHANGES: &[(&str, Want)] = &[
-    ("ingetin gue bayar air lusa jam 9", New("bayar air", Some(2), Some(540), "medium", None)),
-    ("ingatkan saya telepon Budi besok jam 2 siang", New("telepon Budi", Some(1), Some(840), "medium", None)),
-    ("remind me to call mom tomorrow at 5pm", New("call mom", Some(1), Some(1020), "medium", None)),
+    ("ingetin gue bayar air lusa jam 9", Remind("bayar air", 2, Some(540), None)),
+    ("ingatkan saya telepon Budi besok jam 2 siang", Remind("telepon Budi", 1, Some(840), None)),
+    ("remind me to call mom tomorrow at 5pm", Remind("call mom", 1, Some(1020), None)),
     ("buat tugas cek invoice Gama", New("cek invoice Gama", None, None, "medium", None)),
     ("bikin task beli kabel tgl 5", New("beli kabel", Some(12), None, "medium", None)),
     ("tambahin tugas revisi banner ke proyek Alpha prioritas tinggi deadline jumat", New("revisi banner", Some(1), None, "high", Some(1))),
@@ -213,8 +215,8 @@ pub(super) const CHANGES: &[(&str, Want)] = &[
     ("buat task projek roket mainan", New("projek roket mainan", None, None, "medium", None)),
     ("bikin tugas belom ada judul", New("belom ada judul", None, None, "medium", None)),
     ("Buat tugas \"Rapat besok pagi\" untuk lusa", New("Rapat besok pagi", Some(2), None, "medium", None)),
-    ("jangan lupa ingetin beli susu besok", New("beli susu", Some(1), None, "medium", None)),
-    ("ingetin gue bayar iuran 3 hari lagi", New("bayar iuran", Some(3), None, "medium", None)),
+    ("jangan lupa ingetin beli susu besok", Remind("beli susu", 1, None, None)),
+    ("ingetin gue bayar iuran 3 hari lagi", Remind("bayar iuran", 3, None, None)),
     ("ingetin gue ganti oli", Ask),
     ("buat catatan ide promo lebaran", Note("ide promo lebaran")),
     ("catat: password wifi kantor baru", Note("password wifi kantor baru")),
@@ -309,7 +311,7 @@ pub(super) const FRESH: &[(&str, Want)] = &[
     ("do I have any meetings on Monday", Says(&["Rapat tim desain"])),
     ("fokus gue kemarin berapa menit", Focus("started_at>=@-1 AND started_at<@0")),
     ("sejauh mana proyek toko online", Progress(2)),
-    ("ingetin dong besok pagi jam 8 kirim paket ke Bandung", New("kirim paket ke Bandung", Some(1), Some(480), "medium", None)),
+    ("ingetin dong besok pagi jam 8 kirim paket ke Bandung", Remind("kirim paket ke Bandung", 1, Some(480), None)),
     ("tambah task beli tinta printer di proyek Rumah buat hari sabtu", New("beli tinta printer", Some(2), None, "medium", Some(3))),
     ("new task: call the bank tomorrow, high priority", New("call the bank", Some(1), None, "high", None)),
     ("catetin nomor resi JNE 0123", Note("nomor resi JNE 0123")),
@@ -381,7 +383,7 @@ pub(super) const THIRD: &[(&str, Want)] = &[
     ("hapus aja tugas daftar bpjs", Trash(42)),
     ("lagi ngerjain uji pembayaran nih, ubah jadi in progress", Status(10, "in_progress")),
     ("masukin servis ac ke proyek alpha", Project(20, 1)),
-    ("ingetin meeting sama pak budi senin jam 10", New("meeting sama pak budi", Some(4), Some(600), "medium", None)),
+    ("ingetin meeting sama pak budi senin jam 10", Remind("meeting sama pak budi", 4, Some(600), None)),
     ("tambahin tugas cuci mobil hari minggu", New("cuci mobil", Some(3), None, "medium", None)),
     ("tandai perbaiki login selesai", Which(&[9, 26])),
     ("tugas gue yang telat >> yang alpha aja", Tasks("SELECT id FROM tasks WHERE late AND project_id=1")),
@@ -426,7 +428,7 @@ pub(super) const FOURTH: &[(&str, Want)] = &[
     ("kunci rilis v2 udah beres, centang ya", Status(23, "done")),
     // "Minggu depan" is its Monday for a moved task. The first run expected the Saturday.
     ("beli kado ulang tahun pindah ke minggu depan aja", Due(21, 4, None)),
-    ("ntar jam 4 sore ingetin gue jemput anak", New("jemput anak", Some(0), Some(960), "medium", None)),
+    ("ntar jam 4 sore ingetin gue jemput anak", Remind("jemput anak", 0, Some(960), None)),
     ("turunin prioritas bayar listrik ke sedang", Priority(5, "medium")),
     ("riset kompetitor ga jadi, batalin aja", Status(13, "cancelled")),
     ("add buy milk to my tasks for tomorrow", New("buy milk", Some(1), None, "medium", None)),
@@ -435,7 +437,7 @@ pub(super) const FOURTH: &[(&str, Want)] = &[
     ("tugas minggu ini >> yg urgent doang", Tasks("SELECT id FROM tasks WHERE open AND priority='urgent' AND due_date>=@-3 AND due_date<@4")),
     ("tugas proyek alpha >> kalo toko online?", Tasks("SELECT id FROM tasks WHERE open AND project_id=2")),
     ("besok ada acara apa >> kalo senin?", Says(&["Rapat tim desain"])),
-    ("ingetin gue beli obat >> besok jam 7 pagi", New("beli obat", Some(1), Some(420), "medium", None)),
+    ("ingetin gue beli obat >> besok jam 7 pagi", Remind("beli obat", 1, Some(420), None)),
 ];
 
 /// Messages that correct themselves.
@@ -443,14 +445,14 @@ pub(super) const SLIPS: &[(&str, Want)] = &[
     ("tugas besok eh maksudnya lusa", Tasks("SELECT id FROM tasks WHERE open AND due_date>=@2 AND due_date<@3")),
     ("tasks in alpha, I mean Rumah", Tasks("SELECT id FROM tasks WHERE open AND project_id=3")),
     ("tugas prioritas rendah, ralat, prioritas tinggi", Tasks("SELECT id FROM tasks WHERE open AND priority='high'")),
-    ("ingetin gue beli obat besok jam 8 eh jam 9", New("beli obat", Some(1), Some(540), "medium", None)),
+    ("ingetin gue beli obat besok jam 8 eh jam 9", Remind("beli obat", 1, Some(540), None)),
     ("pindahin rapat vendor ke senin eh bukan, selasa", Due(7, 5, None)),
     ("pindahin siapkan presentasi besok ke senin eh selasa", Due(3, 5, None)),
     ("tugas yang ga di alpha", Tasks("SELECT id FROM tasks WHERE open AND (project_id IS NULL OR project_id!=1)")),
     ("rapat vendor ga jadi", Status(7, "cancelled")),
     ("masukin beli kado natal ke daftar tugas", New("beli kado natal", None, None, "medium", None)),
     ("tambahin beli galon ke daftar tugas", New("beli galon", None, None, "medium", None)),
-    ("besok pagi ingetin gue sarapan", New("sarapan", Some(1), Some(540), "medium", None)),
+    ("besok pagi ingetin gue sarapan", Remind("sarapan", 1, Some(540), None)),
     ("catat: besok libur eh maksudnya lusa", Note("besok libur eh maksudnya lusa")),
 ];
 
@@ -499,8 +501,8 @@ pub(super) const FIFTH: &[(&str, Want)] = &[
     ("tolong ganti deadline servis ac jadi tgl 10", Due(20, 17, None)),
     ("majuin audit keamanan 2 hari", Due(24, 10, None)),
     ("foto produk baru taro di proyek alpha", Project(15, 1)),
-    ("jangan lupa bayar kosan tgl 1", New("bayar kosan", Some(8), None, "medium", None)),
-    ("remind me to water the plants tomorrow at 7am", New("water the plants", Some(1), Some(420), "medium", None)),
+    ("jangan lupa bayar kosan tgl 1", Remind("bayar kosan", 8, None, None)),
+    ("remind me to water the plants tomorrow at 7am", Remind("water the plants", 1, Some(420), None)),
     ("telepon bank bikin jadi prioritas rendah aja", Priority(28, "low")),
     ("buang tugas rencana kuartal", Trash(27)),
     ("tugas alpha >> yang telat aja", Tasks("SELECT id FROM tasks WHERE late AND project_id=1")),

@@ -114,6 +114,24 @@ const FACTS: &[&str] = &[
     "visa", "pph", "pemenang", "juara", "won the", "gejala", "symptoms", "kalori", "calories",
 ];
 
+/// Pay in general, which job sites and surveys publish.
+const PAY: &[&str] = &["gaji", "upah", "salary", "salaries", "wage", "wages"];
+const RANGES: &[&str] = &[
+    "kisaran", "rata-rata", "rata rata", "rentang", "standar", "pasaran", "range", "average", "typical", "median", "benchmark",
+];
+const ROLES: &[&str] = &[
+    "engineer", "developer", "programmer", "designer", "desainer", "analyst", "analis", "manager", "manajer", "admin",
+    "akuntan", "accountant", "auditor", "marketing", "sales", "supervisor", "teller", "kasir", "barista", "driver", "sopir",
+    "guru", "teacher", "dosen", "dokter", "doctor", "perawat", "nurse", "apoteker", "pilot", "pramugari", "pns", "asn",
+    "fresh graduate", "freshgraduate", "magang", "intern", "internship", "data scientist", "product owner",
+];
+/// Files and lists of what real people are paid. They are private whatever stands next to them.
+const PAYROLLS: &[&str] = &[
+    "slip gaji", "daftar gaji", "data gaji", "data penggajian", "data payroll", "payroll data", "file payroll",
+    "laporan payroll", "payroll karyawan", "payroll perusahaan", "payroll internal", "internal payroll", "payslip",
+    "payslips", "salary slip", "salary list",
+];
+
 /// Words that mean the outside world as often as the user's own work.
 const CHANGING: &[&str] = &[
     "harga", "price", "saham", "stock", "market", "version", "versi", "release", "rilis", "news",
@@ -361,6 +379,27 @@ pub(in crate::pages) fn on_device(question: &str) -> bool {
     nearby(&text) && mentions(&text, LOOKS) && !mentions(&text, KEPT) && !wants(question)
 }
 
+/// The public address a word names without its "https://", such as "vstra.id" or
+/// "www.example.com/harga". Names of files and code, such as "node.js", are none.
+pub(in crate::pages) fn typed_site(word: &str) -> Option<Url> {
+    const ENDS: &[&str] = &[
+        "com", "org", "net", "id", "io", "ai", "dev", "app", "co", "gov", "edu", "info", "xyz", "tech", "store", "shop",
+        "cloud", "uk", "sg", "jp", "de", "au", "eu",
+    ];
+    let bare = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '/').trim_end_matches('/');
+    let host = bare.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    let label = |label: &&str| {
+        !label.is_empty() && !label.starts_with('-') && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let named = labels.len() >= 2 && labels.iter().all(|part| label(&part)) && ENDS.contains(labels.last()?);
+    // "2.id" is no site, and an address with '@' or ':' is another kind of address.
+    let worded = labels.iter().rev().nth(1).is_some_and(|name| name.len() >= 2 && name.contains(|c: char| c.is_ascii_alphabetic()));
+    let link = format!("https://{bare}");
+    (named && worded && !word.contains(['@', ':']) && open_link(&link)).then(|| network::public_url(&link))?
+}
+
 /// The message gives a public page to read, such as "ringkas https://...".
 pub(in crate::pages) fn reads(question: &str) -> bool {
     const READS: &[&str] = &[
@@ -431,6 +470,9 @@ pub(in crate::pages) fn need(question: &str) -> Need {
         return Need::No;
     }
     let words = parts(&text);
+    if asks_site(question, &text, &words) {
+        return Need::Web;
+    }
     // "Harga emas setiap pagi" is a routine, not one answer.
     if words.first().is_some_and(|first| ORDERS.contains(first))
         || own(question)
@@ -442,6 +484,17 @@ pub(in crate::pages) fn need(question: &str) -> Need {
     let asks = question.trim_end().ends_with('?')
         || mentions(&text, QUESTIONS)
         || words.iter().take(3).any(|said| OPENERS.contains(said));
+    // "Cariin kisaran gaji data analyst" asks as much as a question does.
+    let looks = VERBS.iter().any(|verb| lead(&text).strip_prefix(verb).is_some_and(|rest| rest.starts_with(' ')));
+    if mentions(&text, PAY) && (asks || looks || words.len() <= 6) {
+        if mentions(&text, RANGES) {
+            return Need::Web;
+        }
+        // "Gaji manager Budi" can be about one person, so the words are shown first.
+        if mentions(&text, ROLES) {
+            return Need::Unsure;
+        }
+    }
     let now = mentions(&text, CURRENT_WORDS);
     let meaning = text.starts_with("what does ") && holds(&text, "mean");
     if mentions(&text, LIVE) && (asks || now || words.len() <= 5)
@@ -454,6 +507,23 @@ pub(in crate::pages) fn need(question: &str) -> Need {
     } else {
         Need::No
     }
+}
+
+/// "Vstra.id itu apa?" and "ringkas example.com/harga" are about the page at that address.
+fn asks_site(question: &str, text: &str, words: &[&str]) -> bool {
+    const OPENS: &[&str] = &[
+        "buka", "bukain", "baca", "bacain", "kunjungi", "ringkas", "rangkum", "jelaskan", "open", "visit", "read",
+        "summarize", "explain",
+    ];
+    let start = lead(text);
+    let first = parts(start).first().copied().unwrap_or_default();
+    let asks = question.trim_end().ends_with('?') || mentions(text, QUESTIONS) || OPENERS.contains(&first);
+    let looks = OPENS.contains(&first) || VERBS.contains(&first);
+    question.split_whitespace().any(|word| typed_site(word).is_some())
+        && (asks || looks)
+        && (OPENS.contains(&first) || !words.first().is_some_and(|first| ORDERS.contains(first)))
+        && !own(question)
+        && !Job::repeats(question)
 }
 
 /// "Gunung itu" and "this release" point at something said before, which a search page
@@ -589,7 +659,20 @@ pub(in crate::pages) fn sensitive(question: &str) -> bool {
             })
         }),
     });
-    mine || belongs(&words) || points(&words)
+    mine || belongs(&words) || points(&words) || payroll(&text)
+}
+
+/// What the people of one workplace are paid, unlike "rata-rata gaji karyawan di Jakarta".
+fn payroll(text: &str) -> bool {
+    const STAFF: &[&str] = &[
+        "gaji karyawan", "gaji pegawai", "gaji staf", "gaji staff", "gaji tim", "employee salaries", "staff salaries",
+    ];
+    const INSIDE: &[&str] = &[
+        "internal", "kantor ini", "perusahaan ini", "di kantor", "this company", "in the office",
+    ];
+    mentions(text, PAYROLLS)
+        || mentions(text, STAFF) && !mentions(text, RANGES)
+        || mentions(text, PAY) && mentions(text, INSIDE)
 }
 
 /// Words that only ever name someone's own work or a secret.
@@ -599,7 +682,7 @@ fn belongs(words: &[&str]) -> bool {
         &[
             "klien", "tugas", "proyek", "catatan", "rapat", "workspace", "lampiran", "attachment",
             "invoice", "rahasia", "confidential", "api key", "api_key", "kata sandi", "credential",
-            "credentials", "gaji karyawan", "internal report", "internal memo", "laporan internal",
+            "credentials", "internal report", "internal memo", "laporan internal",
             "dokumen internal", "client's", "tasks", "projects", "notes",
         ],
     )

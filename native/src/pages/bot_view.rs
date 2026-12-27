@@ -45,9 +45,14 @@ pub struct BotUi {
     pub(super) process: bool,
     /// The answer whose sources are open, and the one that lists everything it did.
     pub(super) details: Option<usize>,
+    /// The pointer rests on the switcher at the top left, which then says what its number counts.
+    pub(super) tip: bool,
     pub(super) unfolded: Option<usize>,
     /// The bot under the right-click menu and where it was pressed, and the one about to be deleted.
     row_menu: Option<(i64, f32, f32)>,
+    /// The text of the chat message under the right-click Copy menu, taken when it opened,
+    /// and where it was pressed.
+    pub(super) msg_menu: Option<(String, f32, f32)>,
     deleting: Option<i64>,
     expanded: Option<i64>,
     /// My work lists every report instead of the latest ones.
@@ -91,8 +96,10 @@ impl Default for BotUi {
             beat: None,
             process: false,
             details: None,
+            tip: false,
             unfolded: None,
             row_menu: None,
+            msg_menu: None,
             deleting: None,
             expanded: None,
             all_reports: false,
@@ -307,6 +314,8 @@ pub(super) fn keep_buttons(r: &crate::bots::Run, k: &Kit) -> Vec<El> {
 pub fn escape(s: &mut App) -> bool {
     if s.bot_ui.deleting.is_some() {
         s.bot_ui.deleting = None;
+    } else if s.bot_ui.msg_menu.is_some() {
+        s.bot_ui.msg_menu = None;
     } else if s.bot_ui.row_menu.is_some() {
         s.bot_ui.row_menu = None;
     } else if s.bot_ui.panel.escape() {
@@ -335,12 +344,6 @@ pub fn escape(s: &mut App) -> bool {
     }
     true
 }
-fn back(k: &Kit) -> El {
-    tool(&ui::ARROW_LEFT, t("Back"), false, k)
-        .key("bot-back")
-        .on_press(leave)
-}
-
 /// Goes back to the page and project the user came from.
 pub fn leave(s: &mut App) {
     s.page = s.bot_ui.previous.take().unwrap_or(Page::Home);
@@ -474,7 +477,7 @@ fn has_work(s: &App) -> bool {
     s.bot_ui.fleet.runs.iter().any(|r| r.bot == s.bot_ui.active)
         || s.bot_ui.fleet.jobs.iter().any(|j| j.bot == s.bot_ui.active)
 }
-/// One line about a bot: what it is doing, what waits for review, or its last words.
+/// One line about a bot: what it is doing or its last words. New reports stand beside it.
 fn preview(s: &App, bot: &Bot) -> String {
     let chat = if bot.id == s.bot_ui.active {
         Some(&s.chat)
@@ -483,10 +486,6 @@ fn preview(s: &App, bot: &Bot) -> String {
     };
     if chat.is_some_and(|c| c.busy()) {
         return t("Working…").into();
-    }
-    let new = s.bot_ui.fleet.runs.iter().filter(|run| run.bot == bot.id && run.unread()).count();
-    if new > 0 {
-        return format!("{}: {new}", t("New reports"));
     }
     let last = match chat {
         Some(chat) => chat
@@ -558,14 +557,7 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
                             .truncate(),
                     ),
             )
-            .children(
-                s.bot_ui
-                    .fleet
-                    .runs
-                    .iter()
-                    .any(|run| run.bot == id && run.unread())
-                    .then(|| super::bot_remind::dot(k)),
-            );
+            .children(super::bot_remind::badge(s, id, k));
         if s.bot_ui.active == id && s.bot_ui.mode != Mode::Add {
             item = item.fill(k.c.layer_02);
         }
@@ -590,12 +582,11 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
     let head = row()
         .w_full()
         .h(HEAD)
-        .pl(if docked { lead.max(10.) } else { 14. })
+        .pl(if docked { lead.max(8.) } else { 14. })
         .pr(10.)
         .gap(6.)
         .center_y()
         .window_drag()
-        .children(docked.then(|| back(k)))
         .child(super::switcher::button(s, false, k))
         .child(spacer())
         .child(
@@ -648,13 +639,13 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
         .key("assistant-toolbar")
         .w_full()
         .h(HEAD)
-        .pl(if docked { 16. } else { lead.max(10.) })
+        .pl(if docked { 16. } else { lead.max(8.) })
         .pr(12.)
         .gap(4.)
         .center_y()
         .window_drag();
     if !docked {
-        bar = bar.child(back(k)).child(
+        bar = bar.child(super::switcher::button(s, true, k)).child(
             tool(&ui::PANEL, t("My bots"), s.bot_ui.menu, k)
                 .key("bot-menu")
                 .on_press(|s: &mut App| s.bot_ui.menu = true),
@@ -771,7 +762,7 @@ fn conversations(s: &App, wide: f32, k: &Kit) -> El {
                 .key("chat-find"),
         )
         .child(el().h(12.))
-        .children(super::bot_remind::unread(s, k));
+        .children(super::bot_remind::unread(s, "chat-report", k));
     drawer(
         "chat-history-panel",
         t("Conversations"),
@@ -1011,18 +1002,7 @@ pub(super) fn welcome(s: &App, k: &Kit) -> El {
 }
 /// The newest reports this bot has ready, under the empty chat.
 pub(super) fn waiting(s: &App, k: &Kit) -> El {
-    let mut body = col().w_full().px(20.).gap(2.).pb(20.);
-    for r in s
-        .bot_ui
-        .fleet
-        .runs
-        .iter()
-        .filter(|r| r.bot == s.bot_ui.active && r.unread())
-        .take(3)
-    {
-        body = body.child(super::bot_remind::report_row(r, "bot-latest", k));
-    }
-    body
+    el().w_full().px(20.).pb(20.).children(super::bot_remind::unread(s, "bot-latest", k))
 }
 
 fn work(s: &App, k: &Kit) -> El {
@@ -1378,6 +1358,7 @@ pub fn assistant(
     page = page.child(content);
     row_menu(s, k, layer);
     deletion(s, k, layer);
+    super::assistant_more::message_menu(s, k, layer);
     super::bot_routine_view::view(s, k, layer);
     if profile {
         let panel = drawer("bot-profile-panel", t("Bot profile"), width.min(480.), show_chat, k);

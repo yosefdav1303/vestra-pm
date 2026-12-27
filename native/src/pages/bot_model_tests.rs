@@ -182,6 +182,35 @@ fn a_failed_request_is_sent_again_with_its_files_and_keeps_a_newer_draft() {
     assert_eq!((app.chat.thread.len(), last(&app)), (2, "Selesai"));
 }
 
+/// An agent words a full model as its answer. It must neither stand in the chat as one nor
+/// lose what was asked.
+#[test]
+fn a_full_model_keeps_the_question_and_its_files_for_another_try() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    app.chat.docs = vec![doc("bank.csv", "id,ref\nB4,R99")];
+    submit(&mut app, "Tinjau berkas ini");
+    for words in [
+        "Selected model is at capacity. Please try a different model.",
+        "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}",
+    ] {
+        next(&inbox).reply.send(words.into()).unwrap();
+        settle(&mut app, |app| !app.chat.busy());
+        assert!(app.chat.error.as_deref().is_some_and(crate::acp::errors::says_full), "{words}: {:?}", app.chat.error);
+        assert_eq!(app.chat.thread.len(), 1, "{:?}", app.chat.thread);
+        assert!(app.chat.can_retry());
+        let saved = &app.chat.chats[0].turns;
+        assert!(saved.len() == 1 && saved[0].0, "{saved:?}");
+        assistant::retry(&mut app);
+    }
+    let call = next(&inbox);
+    assert!(call.all().contains("B4,R99"));
+    answer(&mut app, &call, "Selesai");
+    assert_eq!((app.chat.thread.len(), last(&app)), (2, "Selesai"));
+}
+
 /// Stop closes the request. What the model still sends is not shown, and nothing of it is done.
 #[test]
 fn a_stopped_request_adds_nothing_when_its_reply_arrives() {

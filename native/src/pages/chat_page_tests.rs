@@ -1,0 +1,185 @@
+//! The chat page as it is drawn, so what stands on it can be looked up by its key.
+
+use rune::Runtime;
+
+fn frames(rt: &mut Runtime<crate::App>) {
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn page(thread: &[(bool, &str)]) -> (tempfile::TempDir, Runtime<crate::App>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(dir.path());
+    crate::pages::bot_view::load(&mut app);
+    crate::pages::load_chats(&mut app);
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    crate::pages::bot_view::enter(&mut app, true);
+    app.chat.thread = thread.iter().map(|(mine, words)| (*mine, (*words).to_owned())).collect();
+    let mut rt = Runtime::new(app, crate::view, (1280.0, 860.0), rune::Env::new(true, 1.0));
+    frames(&mut rt);
+    (dir, rt)
+}
+
+fn rect(rt: &Runtime<crate::App>, key: &str) -> Option<[f32; 4]> {
+    rt.elements().iter().find(|el| el.key.as_deref() == Some(key) && !el.exiting).map(|el| el.rect)
+}
+
+fn press(rt: &mut Runtime<crate::App>, key: &str) {
+    let [x, y, w, h] = rect(rt, key).unwrap_or_else(|| panic!("missing {key}"));
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(rt);
+}
+
+#[test]
+fn a_word_file_is_offered_for_a_report_and_not_for_a_greeting() {
+    let long = "Harga semen naik sejak awal bulan karena ongkos kirim. ".repeat(9);
+    let (_dir, rt) = page(&[
+        (true, "halo"),
+        (false, "Halo, ada yang bisa kubantu?"),
+        (true, "harga semen gimana"),
+        (false, &long),
+        (true, "buatkan laporan singkat"),
+        (false, "# Laporan\n\nHarga stabil."),
+        (true, "cek lagi"),
+        (false, crate::i18n::t("Stopped. No more results will be added.")),
+    ]);
+    for (turn, offered) in [(1, false), (3, true), (5, true), (7, false)] {
+        assert_eq!(rect(&rt, &format!("chat-docx-{turn}")).is_some(), offered, "{turn}");
+    }
+}
+
+fn two_reports(rt: &mut Runtime<crate::App>) {
+    let ui = &mut rt.state.bot_ui;
+    rt.state
+        .store
+        .with_bots(|db| {
+            for title in ["Satu", "Dua"] {
+                db.execute(
+                    "INSERT INTO bot_runs(bot,title,body,at,sources,status,extra) VALUES(0,?1,'Isi laporan',?2,'[]','pending',NULL)",
+                    rusqlite::params![title, chrono::Local::now().timestamp_millis()],
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            ui.fleet.seen(db, 0)?;
+            ui.fleet.news(db, true)
+        })
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn new_reports_stay_in_sight_until_they_are_read() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    assert!(rect(&rt, "chat-news-list").is_none() && rect(&rt, "bot-reports-0").is_none());
+    two_reports(&mut rt);
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    // The list of bots says so with a mark of its own, next to the last words of the chat.
+    assert!(rect(&rt, "bot-reports-0").is_some() && rect(&rt, "chat-news-list").is_some());
+    let first = rt.state.bot_ui.fleet.runs[0].id;
+    press(&mut rt, &format!("chat-news-{first}"));
+    assert_eq!(rt.state.bot_ui.fleet.unread(0), 1);
+    press(&mut rt, "chat-news-read-all");
+    assert_eq!(rt.state.bot_ui.fleet.unread(0), 0);
+    assert!(rect(&rt, "chat-news-list").is_none() && rect(&rt, "bot-reports-0").is_none());
+}
+
+const FLOWS: &str = "Pesanan dicek dulu, baru dikirim.\n\n**Pesanan**\n\n```mermaid\nflowchart LR\n  a[\"Pesanan masuk\"] --> b{\"Stok ada?\"}\n  b -->|Ya| c[\"Kirim barang\"]\n  b -->|Tidak| d[\"Pesan ke pemasok (PO)\"]\n  d --> b\n```\n\n**Sistem**\n\n```mermaid\nflowchart TD\n  subgraph toko[\"Toko\"]\n    kasir[\"Kasir\"]\n    gudang[\"Gudang\"]\n  end\n  kasir --> pusat[\"Kantor pusat\"]\n  gudang --> pusat\n  pusat --> laporan[\"Laporan harian\"]\n```\n\nPemasok dihubungi lewat telepon.";
+
+/// A flow stands between the words of the answer and opens over the whole window, where it can
+/// be zoomed, fitted and closed again.
+#[test]
+fn flows_are_drawn_in_the_answer_and_open_full_screen() {
+    use super::assistant_flow as flow;
+    assert_eq!(flow::sources(FLOWS).len(), 2);
+    assert!(flow::drawn(FLOWS));
+    let (_dir, mut rt) = page(&[(true, "gambarkan flow pesanan"), (false, FLOWS)]);
+    for size in [(1280.0, 860.0), (760.0, 700.0)] {
+        rt.set_viewport(size, 1.0);
+        frames(&mut rt);
+        for n in 0..2 {
+            let [x, _, w, h] = rect(&rt, &format!("chat-flow-picture-1-{n}")).unwrap();
+            assert!(x >= 0.0 && x + w <= size.0 && h > 60.0, "{n} at {size:?}: {x} {w} {h}");
+        }
+        assert!(rect(&rt, "chat-flow-view").is_none());
+        press(&mut rt, "chat-flow-open-1-1");
+        let [x, y, w, h] = rect(&rt, "chat-flow-view").unwrap();
+        assert!((x, y) == (0.0, 0.0) && w == size.0 && h == size.1, "{x} {y} {w} {h}");
+        let start = rt.state.chat.flow.zoom.scale();
+        press(&mut rt, "chat-flow-in");
+        assert!(rt.state.chat.flow.zoom.scale() > start);
+        press(&mut rt, "chat-flow-out");
+        press(&mut rt, "chat-flow-out");
+        assert!(rt.state.chat.flow.zoom.scale() < start);
+        press(&mut rt, "chat-flow-fit");
+        assert!((rt.state.chat.flow.zoom.scale() - start).abs() < 0.01);
+        assert!(rect(&rt, "chat-flow-save").is_some());
+        press(&mut rt, "chat-flow-close");
+        assert!(rect(&rt, "chat-flow-view").is_none() && rt.state.chat.flow.open.is_none());
+    }
+    // The picture itself opens it too, and Escape closes it.
+    press(&mut rt, "chat-flow-picture-1-0");
+    assert!(rect(&rt, "chat-flow-view").is_some());
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    frames(&mut rt);
+    assert!(rect(&rt, "chat-flow-view").is_none());
+}
+
+/// What cannot be drawn stays readable, and the picture that is saved holds every word.
+#[test]
+fn a_flow_that_cannot_be_drawn_stays_as_it_was_written() {
+    use super::assistant_flow as flow;
+    let odd = "Ini kodenya.\n\n```mermaid\nzzz ini bukan diagram\n```";
+    assert!(flow::sources(odd).is_empty() && !flow::drawn(odd) && !flow::drawn("a → b → c"));
+    let (dir, rt) = page(&[(true, "flow"), (false, odd)]);
+    assert!(rect(&rt, "chat-flow-1-0").is_none());
+    for source in flow::sources(FLOWS) {
+        let drawing = flow::svg(&source, &crate::kit_of(&rt.state)).unwrap();
+        assert!(["Kirim barang", "Kantor pusat"].iter().any(|word| drawing.contains(word)));
+        let name = format!("flow-{}.png", source.len());
+        let saved = super::canvas_tools::save_export(dir.path().join(name), "png", drawing).unwrap();
+        assert!(std::fs::metadata(&saved).unwrap().len() > 4_000);
+        if let Ok(folder) = std::env::var("VESTRA_SHOTS") {
+            std::fs::copy(&saved, std::path::Path::new(&folder).join(saved.file_name().unwrap())).unwrap();
+        }
+    }
+}
+
+/// The switcher looks and stands the same in Vestra and in Vestra Bot, says how many reports
+/// wait, and is the way back in a wide and in a narrow window.
+#[test]
+fn the_switcher_stands_in_the_same_place_on_both_sides() {
+    use crate::Page;
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let bot = rect(&rt, "app-switch").unwrap();
+    assert!(rect(&rt, "bot-back").is_none());
+    press(&mut rt, "app-switch");
+    press(&mut rt, "switch-vestra");
+    assert!(rt.state.page != Page::Assistant);
+    let main = rect(&rt, "app-switch").unwrap();
+    assert_eq!((main[0], main[1], main[3]), (bot[0], bot[1], bot[3]));
+    assert!(rect(&rt, "app-switch-news").is_none() && rect(&rt, "app-switch-tip").is_none());
+
+    two_reports(&mut rt);
+    rt.set_viewport((1282.0, 860.0), 1.0);
+    frames(&mut rt);
+    let [x, y, w, h] = rect(&rt, "app-switch-news").unwrap();
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "app-switch-tip").is_some());
+    press(&mut rt, "app-switch");
+    assert!(rect(&rt, "app-switch-tip").is_none() && rect(&rt, "app-switch-menu").is_some());
+    press(&mut rt, "switch-bot");
+    assert!(rt.state.page == Page::Assistant && rect(&rt, "app-switch-news").is_none());
+
+    rt.set_viewport((760.0, 700.0), 1.0);
+    frames(&mut rt);
+    press(&mut rt, "app-switch");
+    press(&mut rt, "switch-vestra");
+    assert!(rt.state.page != Page::Assistant);
+}

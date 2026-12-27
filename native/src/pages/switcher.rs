@@ -4,7 +4,7 @@ use super::parts::{Look, btn, face};
 use crate::i18n::t;
 use crate::ui::{self, Finish};
 use crate::{App, Page};
-use rune::{El, HasPopup, col, el, icon, row, spacer, text};
+use rune::{El, HasPopup, Tx, col, el, icon, row, spacer, text};
 use rune_kit::Kit;
 
 /// The value of `App::open` while the menu is shown.
@@ -17,11 +17,28 @@ fn waiting(s: &App) -> usize {
     s.bot_ui.fleet.runs.iter().filter(|run| run.unread()).count()
 }
 
+/// The logo of the side: the same in the button and in its menu.
+fn mark(bot: bool, size: f32, k: &Kit) -> El {
+    if bot { super::mascot::face(Default::default(), None, size, k) } else { icon(&ui::MARK, size) }
+}
+
+/// How many new reports wait in Vestra Bot, drawn like the number beside Today.
+fn count(news: usize, k: &Kit) -> El {
+    ui::pill(news.to_string(), Some(ui::rgb("#6bbfe8")), k).h(18.0).radius(9.0)
+}
+
+fn told(news: usize) -> String {
+    match news {
+        1 => t("1 new report in Vestra Bot").to_owned(),
+        n => t("{0} new reports in Vestra Bot").replace("{0}", &n.to_string()),
+    }
+}
+
 /// The button with the name of the side that is open. `small` shows the mark alone.
 pub fn button(s: &App, small: bool, k: &Kit) -> El {
     let c = &k.c;
     let bot = s.page == Page::Assistant;
-    let news = !bot && waiting(s) > 0;
+    let news = if bot { 0 } else { waiting(s) };
     let open = s.open.as_deref() == Some(OPEN);
     let name = if bot { "Vestra Bot" } else { "Vestra" };
     let mut button = row()
@@ -39,19 +56,22 @@ pub fn button(s: &App, small: bool, k: &Kit) -> El {
         .expanded(open)
         .focusable(true)
         .press_on_return()
+        .on_hover_change(|s: &mut App, over: bool, _: &mut Tx| s.bot_ui.tip = over)
         .on_press(|s: &mut App| {
+            s.bot_ui.tip = false;
             s.open = if s.open.as_deref() == Some(OPEN) { None } else { Some(OPEN.to_owned()) };
         });
     if open {
         button = button.fill(c.layer_02);
     }
-    if !bot {
-        button = button.child(icon(&ui::MARK, if small { 20.0 } else { 22.0 }));
+    if news > 0 {
+        button = button.description(told(news));
     }
+    button = button.child(mark(bot, if small { 20.0 } else { 22.0 }, k));
     if !small {
         button = button
             .child(text(name).font(ui::display(13.0, 500.0)).color(c.text_base))
-            .children(news.then(|| super::bot_remind::dot(k)));
+            .children((news > 0).then(|| count(news, k).key("app-switch-news")));
     }
     button.child(icon(&ui::CHEVRON_DOWN, if small { 10.0 } else { 14.0 }).color(c.text_base))
 }
@@ -130,11 +150,23 @@ fn go(s: &mut App, bot: bool) {
 
 /// The menu itself, over the page.
 pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    if s.open.as_deref() != Some(OPEN) {
-        return;
-    }
     let c = &k.c;
     let on_bot = s.page == Page::Assistant;
+    if s.open.as_deref() != Some(OPEN) {
+        let news = if on_bot { 0 } else { waiting(s) };
+        if s.bot_ui.tip && news > 0 {
+            layer.push(
+                el().key("app-switch-tip")
+                    .px(8.0)
+                    .py(5.0)
+                    .radius(7.0)
+                    .floating(k)
+                    .absolute(8.0, if cfg!(target_os = "macos") { 74.0 } else { 46.0 })
+                    .child(text(told(news)).font(face(12.0, 500.0)).color(c.text_base)),
+            );
+        }
+        return;
+    }
     layer.push(
         el().absolute(0.0, 0.0)
             .w_full()
@@ -145,11 +177,6 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let item = |key: &'static str, name: &'static str, about: &'static str, bot: bool| {
         let here = bot == on_bot;
         let news = if bot { waiting(s) } else { 0 };
-        let mark = if bot {
-            super::mascot::face(Default::default(), None, 22.0, k)
-        } else {
-            icon(&ui::MARK, 22.0)
-        };
         row()
             .key(key)
             .w_full()
@@ -163,7 +190,7 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .label(name)
             .focusable(true)
             .press_on_return()
-            .child(mark)
+            .child(mark(bot, 22.0, k))
             .child(
                 col()
                     .gap(1.0)
@@ -171,11 +198,10 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     .child(text(t(about)).font(face(12.0, 400.0)).color(c.text_muted)),
             )
             .child(spacer())
-            .children((news > 0).then(|| text(news.to_string()).font(face(12.0, 600.0)).color(c.text_muted)))
+            .children((news > 0).then(|| count(news, k)))
             .children(here.then(|| icon(&ui::CHECK, 13.0).color(c.text_base)))
             .on_press(move |s: &mut App| go(s, bot))
     };
-    let left = if on_bot && !s.bot_ui.menu { 40.0 } else { 8.0 };
     let top = match () {
         _ if on_bot && s.bot_ui.menu => 88.0,
         _ if cfg!(target_os = "macos") && !on_bot => 74.0,
@@ -189,7 +215,7 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .gap(1.0)
             .radius(10.0)
             .floating(k)
-            .absolute(left, top)
+            .absolute(8.0, top)
             .child(item("switch-vestra", "Vestra", "Notes, tasks and projects", false))
             .child(item("switch-bot", "Vestra Bot", "Ask, search and automate", true)),
     );

@@ -112,6 +112,8 @@ pub struct Chat {
     /// or returns token counts plus a known context window.
     pub context_used: Option<u64>,
     pub context_size: Option<u64>,
+    /// The flow that is open over the whole window.
+    pub(super) flow: super::assistant_flow::Viewer,
     /// The request in flight, and whether its answer is a screen to draw.
     pub(super) waiting: Option<(Receiver<Result<Answer, String>>, Want)>,
     /// The provider the pending answer is counted for in this month's usage.
@@ -158,6 +160,7 @@ impl Default for Chat {
             attachments: Vec::new(),
             context_used: None,
             context_size: None,
+            flow: Default::default(),
             waiting: None,
             counted: None,
         }
@@ -552,6 +555,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
 /// user called or a change to a workbook. "Bikin task: susun laporan" is none of these.
 fn shaped(s: &App, prompt: &str) -> bool {
     let called = super::skills::called(&s.set.pack.skills, prompt).is_some();
+    // A flow stands in the answer itself, so the bot answers as it always does.
+    if !called && super::assistant_flow::asked(prompt) {
+        return false;
+    }
     if called || prompt.starts_with('/') && super::assistant_make::wanted(prompt).0 != Want::Chat {
         return true;
     }

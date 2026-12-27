@@ -8,7 +8,7 @@ use super::task_bulk::{self, Snapshot};
 use crate::bots::{Builtin, Extra, Reminder, Run, Wish, wish};
 use crate::i18n::t;
 use crate::{App, Page, ui};
-use rune::{El, TextEdit, col, el, row, spacer, text};
+use rune::{El, TextEdit, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextInput};
 
 #[derive(Default)]
@@ -467,22 +467,63 @@ pub fn open_newest(s: &mut App) {
     }
 }
 
-/// Unread reports of the open bot, listed above its conversations.
-pub(super) fn unread(s: &App, k: &Kit) -> Option<El> {
-    let mut list = col().w_full().pb(12.).gap(2.).child(ui::eyebrow(t("New reports"), k));
-    let mut any = false;
-    for run in s
-        .bot_ui
-        .fleet
-        .runs
-        .iter()
-        .filter(|run| run.bot == s.bot_ui.active && run.unread())
-        .take(5)
-    {
-        any = true;
-        list = list.child(report_row(run, "chat-report", k));
+/// How many new reports a bot has, on its line in the list. It is not the mark of a chat.
+pub(super) fn badge(s: &App, bot: i64, k: &Kit) -> Option<El> {
+    let new = s.bot_ui.fleet.unread(bot);
+    (new > 0).then(|| {
+        row()
+            .key(format!("bot-reports-{bot}"))
+            .h(20.)
+            .px(7.)
+            .gap(4.)
+            .center_y()
+            .radius(10.)
+            .fill(k.c.layer_02)
+            .border(1., k.c.border_muted)
+            .role("img")
+            .label(format!("{}: {new}", t("New reports")))
+            .child(icon(&ui::NOTES, 11.).color(k.c.text_base))
+            .child(text(new.to_string()).font(face(11., 650.)).color(k.c.text_base))
+    })
+}
+
+/// Unread reports of the open bot, newest first, with one press that marks them all as read.
+/// `place` keeps the rows of two lists apart.
+pub(super) fn unread(s: &App, place: &str, k: &Kit) -> Option<El> {
+    const SHOWN: usize = 3;
+    let bot = s.bot_ui.active;
+    let new: Vec<&Run> = s.bot_ui.fleet.runs.iter().filter(|run| run.bot == bot && run.unread()).collect();
+    if new.is_empty() {
+        return None;
     }
-    any.then_some(list)
+    let head = row()
+        .w_full()
+        .gap(8.)
+        .center_y()
+        .child(ui::eyebrow(t("New reports"), k))
+        .child(spacer())
+        .child(
+            btn(None, t("Mark all as read"), Look::Ghost, true, k)
+                .key(format!("{place}-read-all"))
+                .on_press(move |s: &mut App| {
+                    change(s, |f, db| f.seen_all(db, bot));
+                }),
+        );
+    let rest = new.len().saturating_sub(SHOWN);
+    Some(
+        col()
+            .key(format!("{place}-list"))
+            .w_full()
+            .pb(12.)
+            .gap(2.)
+            .child(head)
+            .children(new.iter().take(SHOWN).map(|run| report_row(run, place, k)))
+            .children((rest > 0).then(|| {
+                btn(None, &t("{0} more in My work").replace("{0}", &rest.to_string()), Look::Ghost, true, k)
+                    .key(format!("{place}-more"))
+                    .on_press(|s: &mut App| bot_view::show_work(s, None))
+            })),
+    )
 }
 
 pub(super) fn report_row(run: &Run, key: &str, k: &Kit) -> El {

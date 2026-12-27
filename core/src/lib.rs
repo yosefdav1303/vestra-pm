@@ -192,6 +192,10 @@ pub fn now_unix() -> i64 {
 
 pub fn open_database(path: &Path) -> Result<Connection, String> {
     let mut connection = Connection::open(path).map_err(|error| error.to_string())?;
+    // Two windows and the bots write from connections of their own. A transaction that reads
+    // before it writes takes its turn first: started as a reader, it fails at once when another
+    // write lands in between, whatever the busy timeout says.
+    connection.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     connection
         .execute_batch(
             "PRAGMA foreign_keys = ON;
@@ -1038,6 +1042,37 @@ pub fn archive_project(connection: &Connection, project_id: i64) -> Result<Proje
             },
         )
         .map_err(|error| error.to_string())
+}
+
+/// Brings an archived project back to the Projects page with everything in it.
+pub fn restore_project(connection: &Connection, project_id: i64) -> Result<(), String> {
+    let changed = connection
+        .execute(
+            "UPDATE projects SET status = 'active', updated_at = ?1 WHERE id = ?2 AND status = 'archived'",
+            params![now_unix(), project_id],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed == 0 {
+        return Err("Project not found".to_string());
+    }
+    Ok(())
+}
+
+/// Archived projects that still got open tasks after they were archived, with how many. Nobody
+/// puts work there on purpose, because no page offers an archived project.
+pub fn stranded_projects(connection: &Connection) -> Result<Vec<(i64, i64)>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT p.id, COUNT(*) FROM projects p JOIN tasks t ON t.project_id = p.id
+             WHERE p.status = 'archived' AND t.deleted_at IS NULL AND t.parent_id IS NULL
+               AND t.status NOT IN ('done', 'cancelled') AND t.created_at >= p.updated_at
+             GROUP BY p.id ORDER BY p.updated_at DESC",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
 }
 
 pub fn list_tasks(connection: &Connection) -> Result<Vec<Task>, String> {

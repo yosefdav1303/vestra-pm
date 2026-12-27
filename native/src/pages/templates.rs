@@ -235,7 +235,9 @@ fn start(s: &mut App, id: &str) {
     s.lib.preview = None;
     match item.kind {
         Kind::Work(index) => apply(s, index),
-        Kind::Page { page, .. } => new_note(s, &item.name, &page.folder, &page.tags, &page.body),
+        Kind::Page { page, .. } => {
+            new_note(s, &item.name, &page.folder, &page.tags, &page.body);
+        }
     }
 }
 

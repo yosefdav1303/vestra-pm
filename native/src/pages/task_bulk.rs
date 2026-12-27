@@ -154,7 +154,7 @@ pub fn preview(s: &App, k: &Kit) -> Option<El> {
                             format!(
                                 "{} {} → {}",
                                 tasks.len(),
-                                if tasks.len() == 1 { "task" } else { "tasks" },
+                                if tasks.len() == 1 { t("task") } else { t("tasks") },
                                 t(ui::status_label(status))
                             ),
                             c.text_muted,
@@ -188,7 +188,12 @@ pub fn actions(s: &App, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
                     .collect(),
                 pick: |s, at| {
                     let status = ui::STATUSES[at];
-                    if !eligible(&s.store.tasks, &s.tasks.picked, status).is_empty() {
+                    if eligible(&s.store.tasks, &s.tasks.picked, status).is_empty() {
+                        s.store.error = Some(
+                            t("None of the selected tasks can move to {status} from where they are.")
+                                .replace("{status}", ui::status_label(status)),
+                        );
+                    } else {
                         s.tasks.bulk = Some(status);
                     }
                 },

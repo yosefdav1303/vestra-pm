@@ -906,6 +906,7 @@ fn found(s: &App, mut filter: Filter, strange: &[String], grouped: bool, today: 
         }
     }
     sort(&mut found);
+    let both = filter.also(today);
     let kind = match filter.statuses {
         ["done"] => count(found.len(), "{0} finished task", "{0} finished tasks"),
         ["in_progress"] => count(found.len(), "{0} task in progress", "{0} tasks in progress"),
@@ -913,7 +914,7 @@ fn found(s: &App, mut filter: Filter, strange: &[String], grouped: bool, today: 
         ["backlog"] => count(found.len(), "{0} task in the backlog", "{0} tasks in the backlog"),
         ["cancelled"] => count(found.len(), "{0} cancelled task", "{0} cancelled tasks"),
         ["backlog", "todo"] => count(found.len(), "{0} task not started", "{0} tasks not started"),
-        _ if filter.late => count(found.len(), "{0} overdue task", "{0} overdue tasks"),
+        _ if filter.late && !both => count(found.len(), "{0} overdue task", "{0} overdue tasks"),
         _ => count(found.len(), "{0} open task", "{0} open tasks"),
     };
     let limits = filter.limits(s, today);
@@ -922,7 +923,7 @@ fn found(s: &App, mut filter: Filter, strange: &[String], grouped: bool, today: 
             let kind = match filter.statuses {
                 [status] => filters::status_words(status),
                 ["backlog", "todo"] => t("not started"),
-                _ if filter.late => t("overdue"),
+                _ if filter.late && !both => t("overdue"),
                 _ => t("not finished"),
             };
             [vec![kind.to_owned()], limits.clone()].concat().join(", ")
@@ -933,7 +934,7 @@ fn found(s: &App, mut filter: Filter, strange: &[String], grouped: bool, today: 
         format!("{kind}: {}", limits.join(", "))
     };
     let late = late(&found, today);
-    if late > 0 && !filter.late {
+    if late > 0 && (!filter.late || both) {
         say.push_str(&format!(" ({})", t("{0} overdue").replace("{0}", &late.to_string())));
     }
     for note in &notes {

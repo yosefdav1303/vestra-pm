@@ -123,6 +123,18 @@ fn fail(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Records a directly saved reminder under a chat turn so the user gets the same Undo button.
+pub(super) fn record_reminder(s: &mut App, turn: usize, title: String, id: i64) {
+    s.chat.deeds.push(Deed {
+        turn,
+        title,
+        kind: Kind::Reminder(id),
+        state: State::Done,
+        note: None,
+    });
+    super::assistant::save_chats(s);
+}
+
 /// Does everything the model listed for this answer.
 pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
     // A project comes first, because tasks of the same reply may belong to it.
@@ -130,10 +142,14 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
         orders.into_iter().partition(|order| matches!(order, Order::Project { .. } | Order::Bot { .. }));
     first.extend(rest);
     let mut names = Names {
-        projects: s.store.projects.iter().map(|p| (p.id, p.name.clone())).collect(),
+        // No page shows an archived project, so nothing new goes into one and its name is free.
+        projects: s.store.projects.iter().filter(|p| p.status != "archived").map(|p| (p.id, p.name.clone())).collect(),
         picked: memory::project(s),
         scope: scope(s),
     };
+    let closed = |id: &i64| s.store.projects.iter().any(|p| p.id == *id && p.status == "archived");
+    names.picked = names.picked.filter(|id| !closed(id));
+    let shut = names.scope.is_some_and(|id| closed(&id));
     let request = asked(s, turn);
     // One new routine waits on a card. Several of them at once keep the list with its Undo.
     let fresh = |order: &Order| matches!(order, Order::Routine(ask) if ask.id.is_none() || ask.on.is_none() && !ask.run);
@@ -174,6 +190,8 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
             order => {
                 if !allows(s, Builtin::Workspace) {
                     Err(asks::off_words(Builtin::Workspace))
+                } else if shut {
+                    Err(t("The project of this bot is archived. Restore it in Archive & Trash first.").to_owned())
                 } else {
                     let names = &mut names;
                     s.store
@@ -565,6 +583,11 @@ fn reversible(deed: &Deed) -> bool {
         }
 }
 
+fn holds_work(s: &App, project: i64) -> bool {
+    s.store.tasks.iter().any(|task| task.project_id == Some(project))
+        || s.store.notes.iter().any(|note| note.deleted_at.is_none() && note.project_id == Some(project))
+}
+
 /// Takes back everything this answer did, the last thing first.
 fn undo(s: &mut App, turn: usize) {
     for at in (0..s.chat.deeds.len()).rev() {
@@ -574,6 +597,11 @@ fn undo(s: &mut App, turn: usize) {
         let kind = s.chat.deeds[at].kind.clone();
         let done = match &kind {
             Kind::Bot(id) => bot_view::remove(s, *id),
+            // Work the user put in it afterwards would go out of sight with it.
+            Kind::Project(id) if holds_work(s, *id) => {
+                s.chat.deeds[at].note = Some(t("Kept, because other work is in it now.").to_owned());
+                false
+            }
             Kind::Project(id) => s.store.write(|db| vestra_core::archive_project(db, *id)).is_some(),
             Kind::Task(ids) => s
                 .store
@@ -793,6 +821,14 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
     let all = s.bot_ui.unfolded == Some(turn);
     let most = if all || deeds.len() <= SHOWN + 1 { deeds.len() } else { SHOWN };
     let mut body = col().w_full().key(format!("bot-did-{turn}"));
+    // The answer above was written before the work was done, so it may say that all of it is.
+    let missed = deeds.iter().filter(|deed| matches!(deed.state, State::Failed(_))).count();
+    if missed > 0 && deeds.len() > 1 {
+        let words = t("{0} of {1} was not done, whatever the answer above says.")
+            .replace("{0}", &missed.to_string())
+            .replace("{1}", &deeds.len().to_string());
+        body = body.child(faint(words).key(format!("bot-did-missed-{turn}")).color(c.danger.fg).wrap().w_full());
+    }
     for (at, deed) in deeds.iter().take(most).enumerate() {
         let (name, glyph) = look(deed);
         let (state, bad) = match &deed.state {

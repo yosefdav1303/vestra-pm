@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::ai::{self, MAKERS, Route};
 use super::assistant::Answer;
 use crate::App;
-use crate::acp::{self, AiImageInput, StreamHandler};
+use crate::acp::{self, AiImageInput, StreamHandler, errors};
 use crate::bots::ModelRef;
 use crate::i18n::t;
 
@@ -95,8 +95,24 @@ impl Line {
             .map(|maker| maker.id)
     }
 
-    /// Waits for the answer, so call it from a worker thread.
+    /// Waits for the answer, so call it from a worker thread. An error that an agent sends as
+    /// its answer comes back as an error.
     pub fn ask(
+        &self,
+        system: &str,
+        prompt: &str,
+        images: &[AiImageInput],
+        reasoning: &str,
+        steps: Option<Box<StreamHandler>>,
+    ) -> Result<Answer, String> {
+        let answer = self.send(system, prompt, images, reasoning, steps).and_then(|answer| match errors::posing(&answer.text) {
+            true => Err(answer.text),
+            false => Ok(answer),
+        });
+        answer.map_err(|error| if errors::full(&error) { t(errors::FULL).to_owned() } else { error })
+    }
+
+    fn send(
         &self,
         system: &str,
         prompt: &str,

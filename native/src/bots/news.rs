@@ -229,4 +229,16 @@ impl Fleet {
             .map_err(err)?;
         self.refresh(db)
     }
+
+    /// Marks every report of one bot as read. Those of other bots stay new.
+    pub fn seen_all(&mut self, db: &mut Connection, bot: i64) -> Result<(), String> {
+        db.execute("UPDATE bot_runs SET mark=?, card=? WHERE bot=? AND mark<>?", [SEEN, CLOSED, bot, SEEN])
+            .map_err(err)?;
+        self.refresh(db)
+    }
+
+    /// How many reports of this bot the user has not opened.
+    pub fn unread(&self, bot: i64) -> usize {
+        self.runs.iter().filter(|run| run.bot == bot && run.unread()).count()
+    }
 }
