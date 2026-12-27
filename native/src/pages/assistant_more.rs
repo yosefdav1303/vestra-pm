@@ -407,3 +407,63 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
     let list = (grounded && open).then(|| super::assistant_side::details(s, index, said, k));
     std::iter::once(line).chain(list).collect()
 }
+
+/// What a right click on a chat message offers.
+pub(super) fn message_menu_items() -> [&'static str; 1] {
+    ["Copy"]
+}
+
+/// The plain text of the chat message at `index`, sent by the user or answered by the bot.
+pub(super) fn message_copy_text(thread: &[(bool, String)], index: usize) -> Option<String> {
+    thread.get(index).map(|(_, words)| words.clone())
+}
+
+/// The right-click menu of one chat message: Copy, anchored where the press landed.
+/// A full-window catcher behind it closes it on any press.
+pub(super) fn message_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some((index, x, y)) = s.bot_ui.msg_menu else {
+        return;
+    };
+    let Some(copy) = message_copy_text(&s.chat.thread, index) else {
+        return;
+    };
+    layer.push(
+        el().absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .key("chat-msg-menu-dismiss")
+            .on_press(|s: &mut App| s.bot_ui.msg_menu = None)
+            .on_secondary_press(|s: &mut App, _, _| s.bot_ui.msg_menu = None),
+    );
+    let [label] = message_menu_items();
+    let menu = col()
+        .key("chat-msg-menu")
+        .role("menu")
+        .w(140.)
+        .padding(4.)
+        .gap(1.)
+        .radius(10.)
+        .absolute(x, y)
+        .child(
+            row()
+                .key("chat-msg-copy")
+                .w_full()
+                .h(30.)
+                .px(9.)
+                .gap(8.)
+                .center_y()
+                .radius(6.)
+                .hover_fill(k.c.hover)
+                .role("menuitem")
+                .label(t(label))
+                .focusable(true)
+                .press_on_return()
+                .child(icon(&ui::COPY, 14.).color(k.c.text_muted))
+                .child(text(t(label)).font(face(13., 500.)).color(k.c.text_base))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    s.bot_ui.msg_menu = None;
+                    tx.copy(copy.clone());
+                }),
+        );
+    layer.push(ui::Finish::floating(menu, k));
+}
