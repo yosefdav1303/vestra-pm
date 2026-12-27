@@ -4,7 +4,7 @@ use super::*;
 use crate::bots::Extra;
 use crate::bots::routine::{Ask, When};
 use crate::pages::assistant_side::listed;
-use crate::pages::migration_gate_tests::{ENV, fixture_workspace};
+use crate::pages::migration_gate_tests::{ENV, fixture_workspace, start};
 use crate::pages::test_model::{Web, next, nothing, open_with, receiver};
 
 const REQUEST: &str = "ingetin gue tiap kamis jam 8 info kurs dolar, harga cabai, harga beras dll ya";
@@ -108,4 +108,35 @@ fn a_search_that_names_the_workspace_by_now_stays_here_and_the_rest_goes_on() {
     run_now(&mut app, alone);
     assert_eq!(report(&mut app, alone).extra, Extra::Failed(Fix::Wait));
     nothing(&inbox);
+}
+
+#[test]
+fn a_routine_run_from_the_tray_uses_the_ai_chosen_after_vestra_started() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    // Vestra starts with Claude chosen but not connected, and the Notch reads that.
+    let db = rusqlite::Connection::open(vestra_core::database_path(dir.path())).unwrap();
+    vestra_core::write_setting(&db, crate::pages::ai::CHOICE, "claude").unwrap();
+    let mut app = start();
+    app.notch = true;
+    assert_eq!(app.set.ai.choice, "claude");
+    let id = saved(&mut app, &["Kurs dolar"], &["kurs dolar rupiah"]);
+    // The main window then connects another AI, makes it the default and is closed.
+    let (base, inbox) = receiver();
+    for (key, value) in [
+        ("provider.kind", "ollama"),
+        ("provider.name", "QA"),
+        ("provider.url", base.as_str()),
+        ("provider.model", "one"),
+        (crate::pages::ai::CHOICE, ""),
+    ] {
+        vestra_core::write_setting(&db, key, value).unwrap();
+    }
+    std::mem::drop(db);
+    let _web = pages();
+    run_now(&mut app, id);
+    let call = next(&inbox);
+    assert_eq!(call.model(), "one");
+    call.reply.send("## Kurs dolar\nRp16.250 [1]".into()).unwrap();
+    assert_eq!(report(&mut app, id).extra, Extra::Answer);
 }
