@@ -201,6 +201,9 @@ fn shut(s: &mut App, claim: Claim, words: &str, fix: Fix) {
 
 fn start(s: &mut App, claim: Claim) {
     let bot = claim.job.bot;
+    if s.notch {
+        super::settings_ai::reread(s);
+    }
     let line = match bot_model::line(s, bot) {
         Ok(line) => line,
         Err(why) => {
