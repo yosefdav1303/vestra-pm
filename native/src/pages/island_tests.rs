@@ -698,3 +698,45 @@ fn the_card_of_a_reminder_comes_before_everything_else_and_fits_the_window() {
         }
     }
 }
+
+#[test]
+fn notch_today_panel_rows_leave_out_tomorrow_reminders() {
+    use super::super::migration_gate_tests::{ENV, fixture_workspace, start};
+    use chrono::{Duration, Local, TimeZone};
+    let _env = ENV.lock().unwrap_or_else(|error| error.into_inner());
+    let _dir = fixture_workspace();
+    let today = crate::ui::today();
+    let at = |day: chrono::NaiveDate, hour: u32| {
+        Local
+            .from_local_datetime(&day.and_hms_opt(hour, 0, 0).unwrap())
+            .earliest()
+            .unwrap()
+            .timestamp()
+    };
+    let app_with = |items: serde_json::Value| {
+        let mut app = start();
+        app.store
+            .write(|db: &mut rusqlite::Connection| {
+                vestra_core::write_setting(db, "notch.reminders", &items.to_string())
+            })
+            .unwrap();
+        app.island.tab = 0;
+        app.island.detail = None;
+        app
+    };
+    let rows = |app: &crate::App| match fill_of(app, false) {
+        Fill::Rows(count) => count,
+        other => panic!("Notch Today sizes by rows, got {other:?}"),
+    };
+    let none = rows(&app_with(serde_json::json!([])));
+    let tomorrow = rows(&app_with(serde_json::json!([
+        { "id": 3, "text": "Tomorrow", "at": at(today + Duration::days(1), 9) },
+    ])));
+    let mixed = rows(&app_with(serde_json::json!([
+        { "id": 1, "text": "Today", "at": at(today, 12) },
+        { "id": 3, "text": "Tomorrow", "at": at(today + Duration::days(1), 9) },
+        { "id": 4, "text": "Undated", "at": null },
+    ])));
+    assert_eq!(tomorrow, none, "a reminder for tomorrow adds no row to the Notch Today panel");
+    assert_eq!(mixed, none + 2, "today and undated reminders each add a row, tomorrow does not");
+}
