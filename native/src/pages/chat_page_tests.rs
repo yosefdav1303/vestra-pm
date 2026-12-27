@@ -130,6 +130,24 @@ fn flows_are_drawn_in_the_answer_and_open_full_screen() {
     assert!(rect(&rt, "chat-flow-view").is_none());
 }
 
+/// The first and the last step of a long flow show in a small window and beside the open panel
+/// of routines, where the chat is at its narrowest.
+#[test]
+fn a_long_flow_stands_whole_in_a_narrow_chat() {
+    let flow = "```mermaid\nflowchart LR\n  a[\"Pesanan masuk\"] --> b{\"Stok ada?\"}\n  b -->|Ya| c[\"Siapkan barang\"]\n  b -->|Tidak| d[\"Pesan ke pemasok\"]\n  d --> b\n  c --> e[\"Kirim ke pembeli\"]\n```";
+    let (_dir, mut rt) = page(&[(true, "gambarkan flow pesanan"), (false, flow)]);
+    for (width, panel) in [(1280.0, false), (1000.0, false), (560.0, false), (1130.0, true)] {
+        rt.set_viewport((width, 700.0), 1.0);
+        frames(&mut rt);
+        if panel {
+            press(&mut rt, "bot-panel-toggle");
+        }
+        let [x, _, w, _] = rect(&rt, "chat-flow-picture-1-0").unwrap();
+        let [left, _, wide, high] = rect(&rt, "fit").unwrap();
+        assert!(left >= x && left + wide <= x + w && high > 20.0, "{width} {panel}: {left} {wide} in {x} {w}");
+    }
+}
+
 /// What cannot be drawn stays readable, and the picture that is saved holds every word.
 #[test]
 fn a_flow_that_cannot_be_drawn_stays_as_it_was_written() {
@@ -176,6 +194,12 @@ fn the_switcher_stands_in_the_same_place_on_both_sides() {
     assert!(rect(&rt, "app-switch-tip").is_none() && rect(&rt, "app-switch-menu").is_some());
     press(&mut rt, "switch-bot");
     assert!(rt.state.page == Page::Assistant && rect(&rt, "app-switch-news").is_none());
+    // The number of new reports leaves room for the tick of the side that is open.
+    press(&mut rt, "app-switch");
+    let [left, _, wide, _] = rect(&rt, "app-switch-menu").unwrap();
+    let [x, _, w, _] = rect(&rt, "switch-here").unwrap();
+    assert!(x > left && x + w <= left + wide - 8.0, "{x} {w} in {left} {wide}");
+    press(&mut rt, "switch-bot");
 
     rt.set_viewport((760.0, 700.0), 1.0);
     frames(&mut rt);

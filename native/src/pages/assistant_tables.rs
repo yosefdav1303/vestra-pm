@@ -200,8 +200,9 @@ fn to_tsv(table: &str) -> String {
 }
 
 /// A bot reply in the chat: as before when it has no table, otherwise each table on its own
-/// with a Copy button above it. Tables scroll sideways when wider than the chat.
-pub(super) fn reply(words: &str, index: usize, k: &Kit) -> El {
+/// with a Copy button above it. Tables scroll sideways when wider than the chat, whose answers
+/// have `room` points.
+pub(super) fn reply(words: &str, index: usize, room: f32, k: &Kit) -> El {
     let pieces = reply_pieces(words);
     if pieces.iter().all(|piece| matches!(piece, Piece::Text(_))) {
         return markdown(words, k);
@@ -213,7 +214,7 @@ pub(super) fn reply(words: &str, index: usize, k: &Kit) -> El {
             Piece::Text(text) => markdown(&text, k),
             Piece::Flow(source) => {
                 flow += 1;
-                super::assistant_flow::card(&source, index, flow - 1, k)
+                super::assistant_flow::card(&source, index, flow - 1, room, k)
                     .unwrap_or_else(|| markdown(&format!("```\n{source}\n```"), k))
             }
             Piece::Table { source, tsv } => {

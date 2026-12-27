@@ -194,7 +194,13 @@ fn connect(key: &'static str, k: &Kit) -> El {
         .on_press(super::settings_ai::open)
 }
 
-fn thread(s: &App, k: &Kit) -> El {
+/// The space at the sides of the conversation, and the face with its gap beside an answer.
+const SIDE: f32 = 20.0;
+const FACE: f32 = 26.0;
+const FACE_GAP: f32 = 12.0;
+
+fn thread(s: &App, k: &Kit, space: f32) -> El {
+    let room = space - 2.0 * SIDE - FACE - FACE_GAP;
     let c = &k.c;
     let mut list = col().w_full().py(26.0).gap(18.0);
     for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
@@ -236,8 +242,8 @@ fn thread(s: &App, k: &Kit) -> El {
             row()
                 .key(format!("chat-turn-{index}"))
                 .w_full()
-                .gap(12.0)
-                .child(super::bot_view::still_face(s, 26.0, k))
+                .gap(FACE_GAP)
+                .child(super::bot_view::still_face(s, FACE, k))
                 .child(
                     col()
                         .on_secondary_press(move |s: &mut App, at, _| {
@@ -247,7 +253,7 @@ fn thread(s: &App, k: &Kit) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
-                        .child(super::assistant_tables::reply(said.shown(), index, k))
+                        .child(super::assistant_tables::reply(said.shown(), index, room, k))
                         .children(super::bot_do::card(s, index, k))
                         .children(super::bot_turn::card(s, index, k))
                         .children(super::assistant_act::card(s, index, k))
@@ -801,7 +807,8 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
     ]
 }
 
-pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The conversation in `space` points of width.
+pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, space: f32) -> El {
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
     let page = col().key("assistant").w_full().grow(1.).min_h(0.);
     if empty {
@@ -829,11 +836,11 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .w_full()
             .grow(1.)
             .min_h(0.)
-            .px(20.)
+            .px(SIDE)
             .items_center()
             .scroll(rune::ScrollSpec::stick_bottom())
             .key("chat-thread-scroll")
-            .child(thread(s, k)),
+            .child(thread(s, k, space)),
     )
     .child(
         col()
