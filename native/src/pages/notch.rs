@@ -1455,6 +1455,14 @@ fn all_clear(s: &App) -> El {
     )
 }
 
+/// Test-only record of the reminder rows the agenda really built, so a test can see
+/// which reminders reached the list (Rune's El keeps its children private).
+#[cfg(test)]
+thread_local! {
+    static AGENDA_ROWS_BUILT: std::cell::RefCell<Option<Vec<(i64, String)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn agenda(s: &App) -> El {
     let mut found = buckets(&s.store.tasks);
     let mut items = today_reminders(s);
@@ -1510,6 +1518,12 @@ fn agenda(s: &App) -> El {
                         moment.format("%-d %b %H:%M").to_string()
                     }
                 });
+            #[cfg(test)]
+            AGENDA_ROWS_BUILT.with(|rows| {
+                if let Some(rows) = rows.borrow_mut().as_mut() {
+                    rows.push((id, words.clone()));
+                }
+            });
             body = body.child(reminder_row(id, &words, at, when));
         }
     }
@@ -3154,57 +3168,41 @@ mod tests {
         assert_eq!(ids, [1], "23:59 today stays, 00:00 tomorrow and later do not");
     }
 
-    /// Body of a function in this file, braces included.
-    fn function_body(src: &str, signature: &str) -> String {
-        let start = src.find(signature).unwrap_or_else(|| panic!("missing {signature}"));
-        let open = start + src[start..].find('{').unwrap();
-        let mut depth = 0;
-        for (i, c) in src[open..].char_indices() {
-            match c {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return src[open..=open + i].to_owned();
-                    }
-                }
-                _ => {}
-            }
-        }
-        panic!("unclosed {signature}");
+    /// Reminder rows the Notch Today tab built, as (id, text), in display order.
+    fn today_rows_built(s: &App) -> Vec<(i64, String)> {
+        AGENDA_ROWS_BUILT.with(|rows| *rows.borrow_mut() = Some(Vec::new()));
+        let _today = today_tab(s);
+        AGENDA_ROWS_BUILT.with(|rows| rows.borrow_mut().take().unwrap_or_default())
     }
 
-    /// Calls to the unfiltered reminder list, not to today_reminders or saved_reminders.
-    fn unfiltered_reminder_calls(body: &str) -> usize {
-        let bytes = body.as_bytes();
-        let mut count = 0;
-        let mut from = 0;
-        while let Some(pos) = body[from..].find("reminders(") {
-            let at = from + pos;
-            let before = if at == 0 { b' ' } else { bytes[at - 1] };
-            if !(before.is_ascii_alphanumeric() || before == b'_') {
-                count += 1;
-            }
-            from = at + "reminders(".len();
-        }
-        count
-    }
-
-    /// The Notch Today tab and its agenda must build from the filtered list, not every open reminder.
+    /// The Notch Today tab and its agenda must list today's reminders only, built through the real wiring.
     #[test]
-    fn notch_today_wiring_uses_the_filtered_reminders() {
-        let src = include_str!("notch.rs");
-        for signature in ["fn today_tab(", "fn agenda("] {
-            let body = function_body(src, signature);
-            assert!(
-                body.contains("today_reminders("),
-                "{signature} must use today_reminders so tomorrow's reminders stay out"
-            );
-            assert_eq!(
-                unfiltered_reminder_calls(&body),
-                0,
-                "{signature} must not take every unclosed reminder: {body}"
-            );
-        }
+    fn notch_today_rows_leave_out_tomorrow_and_next_week_reminders() {
+        use super::super::migration_gate_tests::{ENV, fixture_workspace};
+        let _env = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let _dir = fixture_workspace();
+        let today = ui::today();
+        let app = with_reminders(serde_json::json!([
+            { "id": 1, "text": "Today morning", "at": local_at(today, 9, 0) },
+            { "id": 2, "text": "Today evening", "at": local_at(today, 18, 0) },
+            { "id": 3, "text": "Tomorrow morning", "at": local_at(today + Duration::days(1), 9, 0) },
+            { "id": 4, "text": "Next week", "at": local_at(today + Duration::days(7), 9, 0) },
+        ]));
+        let rows = today_rows_built(&app);
+        let ids: Vec<i64> = rows.iter().map(|row| row.0).collect();
+        let texts: Vec<&str> = rows.iter().map(|row| row.1.as_str()).collect();
+        assert!(ids.contains(&1) && ids.contains(&2), "today's reminders are listed: {rows:?}");
+        assert!(!ids.contains(&3), "tomorrow's reminder is not a Notch Today row: {rows:?}");
+        assert!(!ids.contains(&4), "next week's reminder is not a Notch Today row: {rows:?}");
+        assert_eq!(ids.len(), 2, "exactly today's two reminder rows: {rows:?}");
+        assert_eq!(texts, ["Today morning", "Today evening"]);
+
+        let later_only = with_reminders(serde_json::json!([
+            { "id": 3, "text": "Tomorrow morning", "at": local_at(today + Duration::days(1), 9, 0) },
+            { "id": 4, "text": "Next week", "at": local_at(today + Duration::days(7), 9, 0) },
+        ]));
+        let rows = today_rows_built(&later_only);
+        assert!(rows.is_empty(), "only tomorrow and next week: no reminder rows, {rows:?}");
     }
+
 }
