@@ -82,16 +82,16 @@ fn window_of(value: &str, light: bool) -> &str {
         "#0c0e11" => ("#141416", "#fbfbf9"),
         "#111112" | "#10141d" => ("#19191c", "#ffffff"),
         "#171b23" | "#171d2a" | "#1c1f26" => ("#26262a", "#eceae6"),
-        "#6bbfe8" | "#60a5fa" => ("#4aa8f0", "#2f6fe4"),
-        "#f2716b" | "#e5484d" => ("#f2607a", "#d43d4b"),
-        "#edbe5a" | "#fbbf24" | "#f5a524" => ("#e3ab2e", "#b26f0a"),
+        "#6bbfe8" | "#60a5fa" => ("#4aa8f0", "#2c68d6"),
+        "#f2716b" | "#e5484d" => ("#f2607a", "#c33845"),
+        "#edbe5a" | "#fbbf24" | "#f5a524" => ("#e3ab2e", "#995f09"),
         "#a78bfa" => ("#a892f6", "#7455dc"),
-        "#4fcf8c" | "#4ade80" | "#34d399" => ("#3fc777", "#1e8a52"),
-        "#ff9f5a" => ("#ff9f5a", "#c95f14"),
+        "#4fcf8c" | "#4ade80" | "#34d399" => ("#3fc777", "#1b7c4a"),
+        "#ff9f5a" => ("#ff9f5a", "#af5311"),
         // The same orange for marks and lines, where no small text sits on it.
         "#e8722a" => ("#ff9f5a", "#e8722a"),
-        "#35b9cf" => ("#35b9cf", "#10889f"),
-        "#8b95a5" => ("#83838c", "#7f7c74"),
+        "#35b9cf" => ("#35b9cf", "#0e788c"),
+        "#8b95a5" => ("#95959e", "#706d66"),
         other => return other,
     };
     if light { pale } else { dark }
@@ -115,6 +115,30 @@ pub fn rgb(value: &str) -> Color {
         (false, _) => window_of(value, light),
     };
     rune::color::hex(value).unwrap_or(Color::WHITE)
+}
+
+/// How far two colours are apart in lightness, from 1 to 21, as WCAG counts it.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let light = |color: Color| {
+        let part = color.premul_srgb(1.0).map(|part| {
+            if part <= 0.040_45 {
+                part / 12.92
+            } else {
+                ((part + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * part[0] + 0.7152 * part[1] + 0.0722 * part[2]
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `ink` taken just far enough toward `strong` to be read as small text on every surface.
+pub fn legible(ink: Color, strong: Color, on: &[Color]) -> Color {
+    (0..=20)
+        .map(|step| blend(ink, strong, step as f32 / 20.0))
+        .find(|ink| on.iter().all(|surface| contrast(*ink, *surface) >= 4.5))
+        .unwrap_or(strong)
 }
 
 /// `share` of the way from `from` to `to`, as the eye and CSS mix them.
@@ -481,7 +505,8 @@ pub fn tick(done: bool, k: &Kit) -> El {
     let ink = if done {
         k.c.success.fg
     } else {
-        k.c.text_base.alpha(0.3)
+        // The outline is all there is to see of an empty box.
+        k.c.text_base.alpha(if theme().light { 0.5 } else { 0.38 })
     };
     let mut item = el()
         .size(16.0, 16.0)

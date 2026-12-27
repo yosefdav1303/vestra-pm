@@ -566,6 +566,7 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
     let label = format!("{} – {}", month(start), month(last));
     let mut line = row()
         .w_full()
+        .flex_wrap()
         .px(20.0)
         .py(14.0)
         .gap(8.0)

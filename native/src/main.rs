@@ -445,6 +445,9 @@ fn kit(light: bool, palette: Option<&str>) -> Kit {
         k.c.layer_01 = ui::blend(page, ink, 0.05);
         k.c.layer_02 = ui::blend(page, ink, 0.11);
     }
+    let on = [k.c.page, side, sunk, k.c.layer_01, k.c.layer_02];
+    k.c.text_muted = ui::legible(k.c.text_muted, k.c.text_base, &on);
+    k.c.text_faint = ui::legible(k.c.text_faint, k.c.text_base, &on);
     let tint = |alpha: f32| {
         if light { hex("#201e18") } else { Color::WHITE }.alpha(alpha)
     };
@@ -989,8 +992,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         text(words.to_owned())
             .font(TextStyle::new(13.0, 500.0).lh(16.0))
             .color(ink)
+            .truncate()
+            .min_w(0.0)
     };
-    let mut crumbs = row().gap(6.0).center_y();
+    // Long names give way before the window's buttons do.
+    let mut crumbs = row().gap(6.0).center_y().shrink().min_w(0.0);
     if !group.is_empty() && group != "System" {
         crumbs = crumbs
             .child(crumb(t(group), k.c.text_muted))
@@ -1043,7 +1049,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .child(spacer())
         .child(pages::notes_actions(s, &k, &mut layer, available))
-        .child(if compact_notes || narrow {
+        .child(if compact_notes || narrow || room < 780.0 {
             el().key("top-search")
                 .size(28., 28.)
                 .center()

@@ -699,7 +699,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
             .color(c.text_faint)
     };
     let on = s.scrum.project.is_none();
-    let mut line = row().w_full().gap(8.0).center_y().child(
+    let mut line = row().w_full().flex_wrap().gap(8.0).center_y().child(
         pill(on)
             .key("all")
             .label(t("All projects"))
@@ -901,13 +901,14 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(16.0)
         .center_y()
         .child(
-            col().gap(3.0).child(pick).child(
-                text(format!("Goal: {goal}"))
+            col().grow(1.0).w(0.0).gap(3.0).child(pick).child(
+                text(format!("{} {goal}", t("Goal:")))
                     .font(face(13.0, 400.0))
-                    .color(c.text_muted),
+                    .color(c.text_muted)
+                    .truncate()
+                    .w_full(),
             ),
         )
-        .child(el().grow(1.0))
         .child(progress)
         .child(
             button(&ui::PLUS, t("New sprint").into(), false, k)
@@ -945,6 +946,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let owner = view.owner.clone().unwrap_or_else(|| t("All owners").into());
     let tabs = row()
         .w_full()
+        .flex_wrap()
         .gap(2.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
         .child(tab(0, &ui::SCRUM, "Board", None))
