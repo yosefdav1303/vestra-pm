@@ -16,7 +16,7 @@ pub(super) fn open(task: &Task) -> bool {
 /// The items this bot may read.
 pub(super) fn projects(s: &App) -> Vec<&Project> {
     let scope = super::scope(s);
-    s.store.projects.iter().filter(|p| scope.is_none_or(|id| id == p.id)).collect()
+    s.store.projects.iter().filter(|p| p.status != "archived" && scope.is_none_or(|id| id == p.id)).collect()
 }
 
 pub(super) fn tasks(s: &App) -> impl Iterator<Item = &Task> {

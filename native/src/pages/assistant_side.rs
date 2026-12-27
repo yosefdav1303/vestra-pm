@@ -67,7 +67,7 @@ pub(super) fn load(s: &mut App) {
     let key = super::assistant::bot_key(PROJECT, s.bot_ui.active);
     let picked = s.store.setting(&key).and_then(|id| id.parse().ok());
     s.chat.memory.project = super::bot_view::scope(s)
-        .or(picked.filter(|id| s.store.projects.iter().any(|project| project.id == *id)));
+        .or(picked.filter(|id| s.store.projects.iter().any(|project| project.id == *id && project.status != "archived")));
     refresh(s);
     settle(s);
 }
