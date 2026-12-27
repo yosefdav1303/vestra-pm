@@ -95,7 +95,7 @@ function Tour([string]$tag, [bool]$flows) {
   Rest 70 22; Shot "$tag-switcher"
   Stop-Vestra; Open "assistant"; Rest 600 660; Shot "$tag-bot"
   if ($flows) {
-    Press 939 171; Rest 900 500; Shot "$tag-flow-full"
+    Press 939 297; Rest 900 500; Shot "$tag-flow-full"
     Press 505 639; Press 505 639; Rest 900 500; Shot "$tag-flow-zoomed"
     Press 967 33; Rest 600 660; Shot "$tag-flow-closed"
     Press 73 22; Shot "$tag-menu"
