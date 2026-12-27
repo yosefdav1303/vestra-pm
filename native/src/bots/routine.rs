@@ -1,6 +1,7 @@
 //! AI routines: an instruction in the user's own words, asked of the bot's model on a
 //! schedule. This file decides when a run may start and what becomes of it; the page asks.
 
+use super::history::{self, Begin, Came, Cost, End};
 use super::jobs::{Output, Trigger, clock_text, day_names};
 use super::news::{Extra, Fix};
 use super::{Builtin, Fleet, Job, err, scheduled};
@@ -55,6 +56,10 @@ pub struct Claim {
     period: Option<String>,
     lease: i64,
     tries: i64,
+    /// Its row in the history.
+    log: i64,
+    /// What it took from the user's AI, set by the page before the run is settled.
+    pub cost: Cost,
 }
 
 pub enum Ended {
@@ -254,6 +259,7 @@ impl Job {
     /// A short name for lists and notifications.
     pub fn short(&self) -> String {
         let what = self.ask().map_or(self.request.as_str(), |ask| &ask.what);
+        let what = self.name.as_deref().unwrap_or(what);
         let line = what.lines().next().unwrap_or_default();
         if line.chars().count() <= 60 {
             return line.to_owned();
@@ -364,11 +370,14 @@ fn start(
         [now.date_naive().to_string()],
     )
     .map_err(err)?;
+    let log = history::begin(db, &Begin { job: &job, period: period.as_deref(), hand: period.is_none(), tries, now })?;
     Ok(Claim {
         job,
         period,
         lease,
         tries,
+        log,
+        cost: Cost::NONE,
     })
 }
 
@@ -413,6 +422,9 @@ impl Fleet {
         let bots = Self::bots(&tx)?;
         let mut told = false;
         let mut claim = None;
+        fn begin_at<'a>(job: &'a Job, period: &'a str, now: DateTime<Local>) -> Begin<'a> {
+            Begin { job, period: Some(period), hand: false, tries: 1, now }
+        }
         for job in Job::read(&tx)? {
             if !job.enabled || job.ask().is_none() || !scheduled(&bots, &job) {
                 continue;
@@ -432,9 +444,13 @@ impl Fleet {
             {
                 continue;
             }
+            if !again {
+                history::missed(&tx, &job, &period)?;
+            }
             if job.validate(&tx).is_err() {
                 let words = t("The project of this routine is gone, so it was paused. Edit it to choose another one.");
-                job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Wait))?;
+                let run = job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Wait))?;
+                history::note(&tx, &begin_at(&job, &period, now), Came::Failed, words, Some(run))?;
                 close(&tx, &job, Some(&period), at)?;
                 tx.execute("UPDATE bot_jobs SET enabled=0 WHERE id=?", [job.id])
                     .map_err(err)?;
@@ -443,7 +459,8 @@ impl Fleet {
             }
             if again && state.tries >= TRIES {
                 let words = t("Vestra closed before this routine finished. Try again when you are ready.");
-                job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Again))?;
+                let run = job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Again))?;
+                history::note(&tx, &begin_at(&job, &period, now), Came::Failed, words, Some(run))?;
                 close(&tx, &job, Some(&period), at)?;
                 told = true;
                 continue;
@@ -454,9 +471,10 @@ impl Fleet {
                 let first = tx
                     .execute("UPDATE bot_ask_days SET told=1 WHERE day=? AND told=0", [&today])
                     .map_err(err)?;
-                if first > 0 {
-                    job.tell(&tx, now, &limit(), &[], &Extra::Failed(Fix::Wait))?;
-                }
+                let run = (first > 0)
+                    .then(|| job.tell(&tx, now, &limit(), &[], &Extra::Failed(Fix::Wait)))
+                    .transpose()?;
+                history::note(&tx, &begin_at(&job, &period, now), Came::Failed, &limit(), run)?;
                 told = true;
                 continue;
             }
@@ -544,11 +562,15 @@ impl Fleet {
         let at = now.timestamp_millis();
         let tx = write(db)?;
         let (id, period) = (claim.job.id, claim.period.as_deref());
+        let over = |came, words, run, next| {
+            history::end(&tx, claim.log, &End { came, words, run, cost: claim.cost, next, now })
+        };
         let own = held(&tx, id)?.lease == claim.lease;
         if !own || !wanted(&tx, &claim)? {
             if own {
                 tx.execute("UPDATE bot_asks SET lease=0,tries=0,period=NULL WHERE job=?", [id])
                     .map_err(err)?;
+                over(Came::Stopped, "", None, None)?;
             }
             tx.commit().map_err(err)?;
             self.refresh(db)?;
@@ -566,6 +588,7 @@ impl Fleet {
                 params![at + RETRY, words, id],
             )
             .map_err(err)?;
+            over(Came::Failed, words, None, Some(at + RETRY))?;
             tx.commit().map_err(err)?;
             self.refresh(db)?;
             return Ok(Settled::Later);
@@ -583,6 +606,10 @@ impl Fleet {
         };
         if period.is_none() {
             super::news::by_hand(&tx, run)?;
+        }
+        match &ended {
+            Ended::Answer { .. } => over(Came::Sent, "", Some(run), None)?,
+            Ended::Shut { words, .. } | Ended::Failed { words, .. } => over(Came::Failed, words, Some(run), None)?,
         }
         close(&tx, &claim.job, period, at)?;
         if !matches!(ended, Ended::Answer { .. }) {
