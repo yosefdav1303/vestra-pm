@@ -201,3 +201,116 @@ fn tomorrow_chat_reminder_in_today_upcoming_not_notch_today() {
         "expected tomorrow reminder {key} to render in Today -> Upcoming"
     );
 }
+
+#[test]
+fn extra_reminder_triggers_require_parsed_time_or_date() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+
+    // Extra triggers without a parsed time/date must NOT create a reminder or trap the user
+    // in the reminder time-clarification prompt.
+    for prompt in ["jangan lupa bikin laporan", "don't forget the report", "buat pengingat beli susu"] {
+        let mut app = start();
+        let tasks_before = app.store.tasks.len();
+        submit(&mut app, prompt);
+        assert_eq!(app.store.tasks.len(), tasks_before, "{prompt:?} must not create a task");
+        assert!(
+            notch::reminders(&app).is_empty(),
+            "{prompt:?} without a time/date must not create a reminder: {:?}",
+            notch::reminders(&app)
+        );
+        let (_, reply) = app.chat.thread.last().expect("bot reply");
+        assert!(
+            !reply.contains("When should I remind you")
+                && !reply.contains("Kapan aku harus mengingatkan"),
+            "{prompt:?} without a time/date must not enter reminder time-prompt: {reply:?}"
+        );
+        assert!(
+            app.chat.outcomes.last().and_then(|o| o.wants.as_ref()).is_none(),
+            "{prompt:?} without a time/date must not set reminder follow-up wants"
+        );
+        assert!(
+            app.chat.connect,
+            "{prompt:?} without a time/date should fall through to normal no-model chat path"
+        );
+    }
+
+    // Extra trigger WITH a parsed date/time still creates a reminder.
+    {
+        let mut app = start();
+        let tomorrow = ui::today() + Duration::days(1);
+        submit(&mut app, "jangan lupa besok jam 9 standup");
+        let reminders = notch::reminders(&app);
+        let found = reminders
+            .iter()
+            .find(|(_, text, _)| text.eq_ignore_ascii_case("standup"))
+            .unwrap_or_else(|| panic!("expected standup reminder, got: {reminders:?}"));
+        let dt = local_dt(found.2.expect("timestamp"));
+        assert_eq!(dt.date_naive(), tomorrow);
+        assert_eq!((dt.hour(), dt.minute()), (9, 0));
+    }
+
+    // Core trigger ("ingetin") without a time keeps asking when to remind.
+    {
+        let mut app = start();
+        submit(&mut app, "ingetin gue ganti oli");
+        assert!(notch::reminders(&app).is_empty());
+        assert!(
+            app.chat.outcomes.last().and_then(|o| o.wants.as_ref()).is_some(),
+            "core ingetin without time should still ask when to remind"
+        );
+    }
+}
+
+#[test]
+fn no_model_reminder_undo_button_removes_reminder_and_marks_undone() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    app.page = Page::Assistant;
+
+    submit(&mut app, "remind me tomorrow 9am standup");
+    let turn = app.chat.thread.len() - 1;
+    let reminders = notch::reminders(&app);
+    assert_eq!(reminders.len(), 1, "expected 1 saved reminder: {reminders:?}");
+
+    let mut rt = rune::Runtime::new(app, crate::view, (1280.0, 820.0), rune::Env::new(true, 1.0));
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    let undo_key = format!("bot-did-undo-{turn}");
+    let rect = rt
+        .elements()
+        .iter()
+        .find(|el| el.key.as_deref() == Some(undo_key.as_str()))
+        .unwrap_or_else(|| panic!("missing Undo button {undo_key} under reminder confirmation"))
+        .rect;
+
+    let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    assert!(
+        notch::reminders(&rt.state).is_empty(),
+        "clicking Undo must remove the reminder: {:?}",
+        notch::reminders(&rt.state)
+    );
+    assert!(
+        rt.state
+            .chat
+            .deeds
+            .iter()
+            .any(|d| d.turn == turn && d.state == crate::pages::bot_do::State::Undone),
+        "deed must be marked Undone after clicking Undo: {:?}",
+        rt.state.chat.deeds
+    );
+    assert!(
+        !rt.elements().iter().any(|el| el.key.as_deref() == Some(undo_key.as_str())),
+        "Undo button must disappear after undoing"
+    );
+}
