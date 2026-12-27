@@ -48,6 +48,9 @@ pub struct BotUi {
     pub(super) unfolded: Option<usize>,
     /// The bot under the right-click menu and where it was pressed, and the one about to be deleted.
     row_menu: Option<(i64, f32, f32)>,
+    /// The text of the chat message under the right-click Copy menu, taken when it opened,
+    /// and where it was pressed.
+    pub(super) msg_menu: Option<(String, f32, f32)>,
     deleting: Option<i64>,
     expanded: Option<i64>,
     /// My work lists every report instead of the latest ones.
@@ -91,6 +94,7 @@ impl Default for BotUi {
             details: None,
             unfolded: None,
             row_menu: None,
+            msg_menu: None,
             deleting: None,
             expanded: None,
             all_reports: false,
@@ -303,6 +307,8 @@ pub(super) fn keep_buttons(r: &crate::bots::Run, k: &Kit) -> Vec<El> {
 pub fn escape(s: &mut App) -> bool {
     if s.bot_ui.deleting.is_some() {
         s.bot_ui.deleting = None;
+    } else if s.bot_ui.msg_menu.is_some() {
+        s.bot_ui.msg_menu = None;
     } else if s.bot_ui.row_menu.is_some() {
         s.bot_ui.row_menu = None;
     } else if s.bot_ui.projects_open {
@@ -1367,6 +1373,7 @@ pub fn assistant(
     page = page.child(content);
     row_menu(s, k, layer);
     deletion(s, k, layer);
+    super::assistant_more::message_menu(s, k, layer);
     if profile {
         let panel = drawer("bot-profile-panel", t("Bot profile"), width.min(480.), show_chat, k);
         page = page

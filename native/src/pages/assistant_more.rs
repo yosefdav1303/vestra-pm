@@ -75,6 +75,7 @@ pub(super) fn open(s: &mut App, id: i64) {
         s.chat.close();
     }
     if reopen(s, id) {
+        s.bot_ui.msg_menu = None;
         super::bot_view::show_chat(s);
     }
 }
@@ -413,4 +414,84 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
     }
     let list = (grounded && open).then(|| super::assistant_side::details(s, index, said, k));
     std::iter::once(line).chain(list).collect()
+}
+
+/// What a right click on a chat message offers.
+pub(super) fn message_menu_items() -> [&'static str; 1] {
+    ["Copy"]
+}
+
+/// The plain text of the chat message at `index`, sent by the user or answered by the bot.
+pub(super) fn message_copy_text(thread: &[(bool, String)], index: usize) -> Option<String> {
+    thread.get(index).map(|(_, words)| words.clone())
+}
+
+/// What copying the answer at `index` gives, the same as its Copy answer button: the words and
+/// rows shown, without the addresses kept behind Sources.
+pub(super) fn answer_copy_text(s: &App, index: usize) -> Option<String> {
+    let (_, words) = s.chat.thread.get(index)?;
+    let said = super::assistant_side::listed(words);
+    Some(super::bot_requests::full_text(s, index, &said.text))
+}
+
+/// The button beside a message the user sent. It copies that message.
+pub(super) fn copy_mine(index: usize, words: &str, k: &Kit) -> El {
+    let words = words.to_owned();
+    tool(&ui::COPY, t("Copy message"), k)
+        .size(26.0, 26.0)
+        .key(format!("chat-mine-copy-{index}"))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            tx.copy(words.clone());
+            s.chat.said = Some(t("Message copied").to_owned());
+        })
+}
+
+/// The right-click menu of one chat message: Copy, anchored where the press landed.
+/// A full-window catcher behind it closes it on any press.
+pub(super) fn message_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some((copy, x, y)) = s.bot_ui.msg_menu.clone() else {
+        return;
+    };
+    layer.push(
+        el().absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .key("chat-msg-menu-dismiss")
+            .on_press(|s: &mut App| s.bot_ui.msg_menu = None)
+            .on_secondary_press(|s: &mut App, _, _| s.bot_ui.msg_menu = None),
+    );
+    let [label] = message_menu_items();
+    let menu = col()
+        .key("chat-msg-menu")
+        .role("menu")
+        .w(140.)
+        .padding(4.)
+        .gap(1.)
+        .radius(10.)
+        .absolute(x, y)
+        .child(
+            row()
+                .key("chat-msg-copy")
+                .w_full()
+                .h(30.)
+                .px(9.)
+                .gap(8.)
+                .center_y()
+                .radius(6.)
+                .hover_fill(k.c.hover)
+                .role("menuitem")
+                .label(t(label))
+                .focusable(true)
+                .press_on_return()
+                .child(icon(&ui::COPY, 14.).color(k.c.text_muted))
+                .child(text(t(label)).font(face(13., 500.)).color(k.c.text_base))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    // The chat may have changed since this menu was drawn; then it copies nothing.
+                    if s.bot_ui.msg_menu.take().is_some() {
+                        tx.copy(copy.clone());
+                        s.chat.said = Some(t("Message copied").to_owned());
+                    }
+                }),
+        );
+    layer.push(ui::Finish::floating(menu, k));
 }

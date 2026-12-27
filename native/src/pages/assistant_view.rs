@@ -29,6 +29,7 @@ pub(super) fn new_chat(s: &mut App) {
     }
     s.chat.switch_draft(None);
     s.chat.close();
+    s.bot_ui.msg_menu = None;
     super::bot_view::show_chat(s);
 }
 
@@ -198,22 +199,35 @@ fn thread(s: &App, k: &Kit) -> El {
     let mut list = col().w_full().py(26.0).gap(18.0);
     for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
         if *mine {
+            let bubble = el()
+                .key(format!("chat-mine-{index}"))
+                .on_secondary_press(move |s: &mut App, at, _| {
+                    s.bot_ui.msg_menu = super::assistant_more::message_copy_text(&s.chat.thread, index)
+                        .map(|words| (words, at.x, at.y));
+                })
+                .max_w(578.0)
+                .shrink()
+                .min_w(0.0)
+                .px(14.0)
+                .py(10.0)
+                .fill(c.layer_02)
+                .corners([14.0, 14.0, 4.0, 14.0])
+                .child(
+                    text(words.clone())
+                        .font(face(14.0, 400.0).lh(20.0))
+                        .color(c.text_base)
+                        .wrap()
+                        .max_w(550.0)
+                        .min_w(0.0),
+                );
             list = list.child(
-                row().w_full().child(spacer()).child(
-                    el().max_w(578.0)
-                        .min_w(0.0)
-                        .px(14.0)
-                        .py(10.0)
-                        .fill(c.layer_02)
-                        .corners([14.0, 14.0, 4.0, 14.0])
-                        .child(
-                            text(words.clone())
-                                .font(face(14.0, 400.0).lh(20.0))
-                                .color(c.text_base)
-                                .wrap()
-                                .max_w(550.0),
-                        ),
-                ),
+                row()
+                    .w_full()
+                    .gap(4.0)
+                    .center_y()
+                    .child(spacer())
+                    .child(super::assistant_more::copy_mine(index, words, k))
+                    .child(bubble),
             );
             continue;
         }
@@ -226,6 +240,10 @@ fn thread(s: &App, k: &Kit) -> El {
                 .child(super::bot_view::still_face(s, 26.0, k))
                 .child(
                     col()
+                        .on_secondary_press(move |s: &mut App, at, _| {
+                            s.bot_ui.msg_menu = super::assistant_more::answer_copy_text(s, index)
+                                .map(|words| (words, at.x, at.y));
+                        })
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
