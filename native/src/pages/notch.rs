@@ -1232,7 +1232,10 @@ pub(super) fn boxed(
 }
 
 pub(super) fn hint(words: impl Into<String>) -> El {
-    text(words.into()).font(face(12.0, 500.0)).color(ink(0.78))
+    let words = words.into();
+    #[cfg(test)]
+    note_today_words(&words);
+    text(words).font(face(12.0, 500.0)).color(ink(0.78))
 }
 
 pub(super) fn scroll(body: El) -> El {
@@ -1245,6 +1248,8 @@ pub(super) fn scroll(body: El) -> El {
 }
 
 pub(super) fn heading(words: &str) -> El {
+    #[cfg(test)]
+    note_today_words(words);
     text(words.to_owned())
         .font(face(14.0, 650.0))
         .color(ink(0.96))
@@ -1273,6 +1278,8 @@ pub(super) fn button(glyph: Option<&'static Icon>, name: &str, primary: bool) ->
     if let Some(glyph) = glyph {
         item = item.child(icon(glyph, 13.0).color(tone));
     }
+    #[cfg(test)]
+    note_today_words(name);
     item.child(text(name.to_owned()).font(face(12.0, 650.0)).color(tone))
 }
 
@@ -1463,7 +1470,27 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Test-only record of the words the Today tab put on screen and whether it built the
+/// agenda view, so a test can tell the all-clear screen from the agenda.
+#[cfg(test)]
+thread_local! {
+    static TODAY_WORDS_BUILT: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+    static AGENDA_VIEW_BUILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn note_today_words(words: &str) {
+    TODAY_WORDS_BUILT.with(|built| {
+        if let Some(built) = built.borrow_mut().as_mut() {
+            built.push(words.to_owned());
+        }
+    });
+}
+
 fn agenda(s: &App) -> El {
+    #[cfg(test)]
+    AGENDA_VIEW_BUILT.with(|built| built.set(true));
     let mut found = buckets(&s.store.tasks);
     let mut items = today_reminders(s);
     let count = found.overdue.len() + found.today.len();
@@ -3203,6 +3230,46 @@ mod tests {
         ]));
         let rows = today_rows_built(&later_only);
         assert!(rows.is_empty(), "only tomorrow and next week: no reminder rows, {rows:?}");
+    }
+
+    /// What the Notch Today tab built: reminder rows, the words on screen, and whether the agenda view was built.
+    fn today_tab_built(s: &App) -> (Vec<(i64, String)>, Vec<String>, bool) {
+        AGENDA_ROWS_BUILT.with(|rows| *rows.borrow_mut() = Some(Vec::new()));
+        TODAY_WORDS_BUILT.with(|words| *words.borrow_mut() = Some(Vec::new()));
+        AGENDA_VIEW_BUILT.with(|built| built.set(false));
+        let _today = today_tab(s);
+        (
+            AGENDA_ROWS_BUILT.with(|rows| rows.borrow_mut().take().unwrap_or_default()),
+            TODAY_WORDS_BUILT.with(|words| words.borrow_mut().take().unwrap_or_default()),
+            AGENDA_VIEW_BUILT.with(|built| built.get()),
+        )
+    }
+
+    /// With reminders only for tomorrow and next week, the real today_tab picks the all-clear screen.
+    #[test]
+    fn notch_today_shows_all_clear_when_reminders_are_only_later() {
+        use super::super::migration_gate_tests::{ENV, fixture_workspace};
+        let _env = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let _dir = fixture_workspace();
+        let today = ui::today();
+        let mut later_only = with_reminders(serde_json::json!([
+            { "id": 3, "text": "Tomorrow morning", "at": local_at(today + Duration::days(1), 9, 0) },
+            { "id": 4, "text": "Next week", "at": local_at(today + Duration::days(7), 9, 0) },
+        ]));
+        // The fixture has an overdue task; clear tasks so only the later reminders remain.
+        later_only.store.tasks.clear();
+        assert_eq!(due_counts(&later_only), (0, 0), "no tasks due today or overdue");
+        assert!(!reminders(&later_only).is_empty(), "the later reminders are saved");
+        assert!(today_reminders(&later_only).is_empty(), "none of them is due today");
+        let (rows, words, agenda_built) = today_tab_built(&later_only);
+        let has = |label: &str| words.iter().any(|word| word == t(label));
+        assert!(has("All caught up for today"), "all-clear heading is shown: {words:?}");
+        for action in ["Add task", "View tomorrow", "Start a free focus"] {
+            assert!(has(action), "all-clear action {action:?} is shown: {words:?}");
+        }
+        assert!(!agenda_built, "the agenda view is not built: {words:?}");
+        assert!(!has("Open Today"), "no agenda header: {words:?}");
+        assert!(rows.is_empty(), "no agenda reminder rows: {rows:?}");
     }
 
 }
