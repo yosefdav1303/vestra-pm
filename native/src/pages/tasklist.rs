@@ -163,8 +163,18 @@ fn head(s: &App, k: &Kit) -> El {
             .focusable(true)
             .press_on_return()
             .child(icon(&ui::PLUS, 12.0).color(k.c.text_faint))
-            .on_press(|s: &mut App| {
-                s.tasks.adding = groups(s).first().map(|group| group.key.clone());
+            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                // Only a list by project has a line of its own to type in; the box over the
+                // table takes a task in every other case.
+                let first = groups(s).first().map(|group| group.key.clone());
+                match first.filter(|_| s.tasks.group != 1) {
+                    Some(key) => {
+                        s.tasks.closed.remove(&key);
+                        s.tasks.adding = Some(key);
+                        tx.focus("tasks-new", false);
+                    }
+                    None => tx.focus("tasks-quick", false),
+                }
             }),
     )
 }
@@ -678,7 +688,8 @@ fn table(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         .autofocus()
                         .on_edit(|s: &mut App| &mut s.tasks.title)
                         .on_submit(move |s: &mut App, _: &mut Tx| add_in(s, project))
-                        .build(k),
+                        .build(k)
+                        .key("tasks-new"),
                 ),
             )
         } else {
@@ -767,7 +778,8 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .width(None)
                     .on_edit(|s: &mut App| &mut s.tasks.quick)
                     .on_submit(quick_add)
-                    .build(k),
+                    .build(k)
+                    .key("tasks-quick"),
             ),
         );
     // What the line will become, read while it is typed.

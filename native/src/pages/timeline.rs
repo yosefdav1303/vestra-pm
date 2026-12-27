@@ -633,7 +633,15 @@ fn head(s: &App, start: NaiveDate, days: i64, k: &Kit) -> El {
     .child(
         btn(Some(&ui::PLUS), t("Add"), Look::Primary, true, k)
             .key("tl-add-open")
-            .on_press(|s: &mut App| s.timeline.adding = !s.timeline.adding),
+            .on_press(|s: &mut App| {
+                s.timeline.adding = !s.timeline.adding;
+                if s.timeline.adding {
+                    let today = ui::today();
+                    s.timeline.from = DateFieldState::new(Some(date_picker::value(today)));
+                    s.timeline.to =
+                        DateFieldState::new(Some(date_picker::value(today + Duration::days(13))));
+                }
+            }),
     )
 }
 
