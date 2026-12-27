@@ -6,7 +6,7 @@ use rune_kit::{Dialog, Kit, SelectOption, TextInput};
 use vestra_core::Note;
 
 use super::notes::{
-    ARCHIVE_FOLDER, close_note, discard_untouched_note, edited, flush_note, open_note,
+    ARCHIVE_FOLDER, close_note, discard_untouched_note, edited, flush_note, leave_note, open_note,
 };
 use super::notes_code::{looks_like_sql, sql_block};
 use super::notes_live as live;
@@ -95,6 +95,7 @@ pub struct NotesView {
     pub(super) meeting: Option<super::meeting_data::Draft>,
     pub(super) source: Option<Box<super::notes_source::Search>>,
     pub(super) extract: Option<super::checklist::Extract>,
+    pub(super) read: super::notes::Read,
     pub query: TextEdit,
     pub folder: Option<&'static str>,
     pub live: super::notes_live::Live,
@@ -1282,10 +1283,11 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
     let new_page = top_button(&ui::PLUS, t("New page"), true, k)
         .key("notes-new")
         .on_press(|s: &mut App| {
-            super::new_note(s, "Untitled", "", "", "");
-            s.nv.block = None;
-            s.nv.titling = true;
-            s.note_title.focused = true;
+            if super::new_note(s, "Untitled", "", "", "") {
+                s.nv.block = None;
+                s.nv.titling = true;
+                s.note_title.focused = true;
+            }
         });
     let Some(id) = s.note.filter(|id| s.store.note(*id).is_some()) else {
         return row()
@@ -1314,21 +1316,23 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
         .gap(6.0)
         .center_y()
         .children((available >= 845. || s.note_dirty.is_some()).then(|| {
-            text(if s.note_dirty.is_some() {
+            let failed = s.note_dirty.is_some() && s.store.error.is_some();
+            text(if failed {
+                t("Not saved. Trying again")
+            } else if s.note_dirty.is_some() {
                 t("Saving…")
             } else {
                 t("Saved automatically")
             })
-            .font(face(12.0, 400.0))
-            .color(k.c.text_faint)
+            .font(face(12.0, if failed { 500.0 } else { 400.0 }))
+            .color(if failed { k.c.danger.fg } else { k.c.text_faint })
             .key("note-autosave")
         }))
         .child(
             tool(&ui::LIST, t("All notes"), k)
                 .key("note-back")
                 .on_press(|s: &mut App| {
-                    flush_note(s);
-                    if s.note_dirty.is_none() {
+                    if leave_note(s) {
                         discard_untouched_note(s);
                         close_note(s);
                     }
@@ -1422,8 +1426,8 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
             tool(&ui::ARCHIVE, t("Archive"), k)
                 .key("archive-note")
                 .on_press(move |s: &mut App| {
-                    flush_note(s);
-                    if s.store
+                    if leave_note(s)
+                        && s.store
                         .write(|connection| vestra_core::archive_note(connection, id))
                         .is_some()
                     {
@@ -1435,8 +1439,8 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
             tool(&ui::TRASH, t("Move to trash"), k)
                 .key("trash-note")
                 .on_press(move |s: &mut App| {
-                    flush_note(s);
-                    if s.store
+                    if leave_note(s)
+                        && s.store
                         .write(|connection| vestra_core::delete_note(connection, id))
                         .is_some()
                     {

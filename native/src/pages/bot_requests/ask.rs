@@ -19,6 +19,7 @@ mod words;
 struct Reply {
     say: String,
     act: Option<(String, Kind)>,
+    reminder: Option<(String, i64, Option<i64>)>,
     tasks: Vec<i64>,
     sources: Vec<Source>,
     /// The text of each source, when it says more than its title.
@@ -124,6 +125,22 @@ fn show(s: &mut App, prompt: &str, reply: Reply) {
     if let Some(wanted) = reply.search {
         return local::search_for(s, prompt, wanted);
     }
+    if let Some((title, at, project)) = reply.reminder {
+        let project = scope(s).or(project);
+        let before = crate::pages::notch::reminders(s).len();
+        let saved = crate::pages::notch::remind_about(s, title.clone(), at, project);
+        let created = saved.filter(|_| crate::pages::notch::reminders(s).len() > before);
+        let words = match saved {
+            Some(_) => reply.say,
+            None => crate::i18n::t("Not saved").to_owned(),
+        };
+        say(s, prompt, words, Outcome::default());
+        if let Some(id) = created {
+            let turn = s.chat.thread.len() - 1;
+            crate::pages::bot_do::record_reminder(s, turn, title, id);
+        }
+        return;
+    }
     if let Some((title, kind)) = reply.act {
         return assistant_act::propose(s, prompt, reply.say, Some((title, kind)));
     }
@@ -157,7 +174,7 @@ fn read_change(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply> {
     // A short reply completes the question that was asked.
     let wanted = wanted.filter(|_| prompt.split_whitespace().count() <= 8)?;
     change::read(s, &wanted.replace("{}", prompt.trim()), now)
-        .filter(|reply| reply.act.is_some())
+        .filter(|reply| reply.act.is_some() || reply.reminder.is_some())
         .or_else(|| answer::read(s, &wanted.replace("{}", prompt.trim()), now).filter(|r| r.options.is_empty()))
 }
 
@@ -210,7 +227,7 @@ pub(super) fn sure(s: &mut App, prompt: &str, now: DateTime<Local>) -> bool {
         return false;
     }
     let certain = |reply: &Reply| {
-        let asks = reply.act.is_some() || reply.search.is_some() || reply.wants.is_some() || !reply.options.is_empty();
+        let asks = reply.act.is_some() || reply.reminder.is_some() || reply.search.is_some() || reply.wants.is_some() || !reply.options.is_empty();
         !asks && !reply.unsure && reply.needs.is_none_or(|needs| crate::pages::bot_view::allows(s, needs))
     };
     let Some(reply) = read_question(s, prompt, now, answer::plain).filter(certain) else {

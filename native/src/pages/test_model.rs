@@ -87,7 +87,9 @@ pub(super) fn open_with(dir: &tempfile::TempDir, base: &str, model: &str) -> App
         vestra_core::write_setting(&db, key, value).unwrap();
     }
     std::mem::drop(db);
-    start()
+    let mut app = start();
+    app.chat.close();
+    app
 }
 
 pub(super) fn give(app: &mut App, bot: i64, base: &str, model: &str) {

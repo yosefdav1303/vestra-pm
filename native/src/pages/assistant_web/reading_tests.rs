@@ -84,7 +84,7 @@ fn a_search_page_that_refuses_hands_over_to_the_next_one() {
         Ok((url, "<title>Harga emas</title><p>Harga emas Rp 2.650.000 per gram.</p>".to_owned()))
     });
     let steps = Mutex::new(Vec::new());
-    let papers = collect("harga emas", &read, &|| false, &|step| steps.lock().unwrap().push(step)).unwrap();
+    let papers = collect("harga emas", "", &read, &|| false, &|step| steps.lock().unwrap().push(step)).unwrap().papers;
     assert_eq!(papers.len(), 1);
     assert_eq!(*asked.lock().unwrap(), ["html.duckduckgo.com", "search.brave.com"]);
     assert_eq!(
@@ -95,7 +95,7 @@ fn a_search_page_that_refuses_hands_over_to_the_next_one() {
 
 #[test]
 fn every_way_a_search_can_fail_has_its_own_name() {
-    let run = |read: Reader| collect("harga emas", &read, &|| false, &|_| {}).err();
+    let run = |read: Reader| collect("harga emas", "", &read, &|| false, &|_| {}).err();
     assert_eq!(run(reader(|_| Err(Issue::Locked))), Some(Issue::Refused));
     assert_eq!(run(reader(|_| Err(Issue::Offline))), Some(Issue::Offline));
     assert_eq!(run(reader(|url| Ok((url, "<p>Tidak ada hasil.</p>".into())))), Some(Issue::Empty));
@@ -115,7 +115,7 @@ fn links_in_a_request_are_opened_without_a_search() {
         opened.fetch_add(1, Ordering::Relaxed);
         Ok((url, "<title>Berita</title><p>Isi halaman yang ditautkan.</p>".into()))
     });
-    let papers = collect("ringkas https://a.example/1 https://b.example/2", &read, &|| false, &|_| {}).unwrap();
+    let papers = collect("ringkas https://a.example/1 https://b.example/2", "", &read, &|| false, &|_| {}).unwrap().papers;
     assert_eq!((papers.len(), count.load(Ordering::Relaxed)), (2, 2));
 }
 
@@ -131,7 +131,7 @@ fn a_slow_page_does_not_hold_the_answer_and_stop_ends_at_once() {
         Ok((url, "<title>Harga emas</title><p>Harga emas Rp 2.650.000 per gram.</p>".into()))
     });
     let started = Instant::now();
-    assert_eq!(collect("harga emas", &read, &|| false, &|_| {}).unwrap().len(), 3);
+    assert_eq!(collect("harga emas", "", &read, &|| false, &|_| {}).unwrap().papers.len(), 3);
     assert!(started.elapsed() < Duration::from_secs(12));
 
     let started = Instant::now();
@@ -140,6 +140,52 @@ fn a_slow_page_does_not_hold_the_answer_and_stop_ends_at_once() {
         std::thread::sleep(Duration::from_secs(20));
         Err(Issue::Offline)
     });
-    assert_eq!(collect("harga emas", &slow, &stopped, &|_| {}).err(), Some(Issue::Cancelled));
+    assert_eq!(collect("harga emas", "", &slow, &stopped, &|_| {}).err(), Some(Issue::Cancelled));
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// Serves a search with one result and one page, and turns `shut` away.
+fn town(shut: &'static str, asked: Arc<Mutex<Vec<String>>>) -> Reader {
+    reader(move |url| {
+        asked.lock().unwrap().push(url.to_string());
+        if searched(&url) {
+            return Ok((url, r#"<div class="result"><a class="result__a" href="https://ulasan.example/acme">Harga paket Acme acme.co.id</a></div>"#.into()));
+        }
+        if url.domain() == Some(shut) {
+            return Err(Issue::Locked);
+        }
+        Ok((url, "<title>Acme</title><p>Harga paket Acme di acme.co.id mulai Rp99.000 per bulan.</p>".into()))
+    })
+}
+
+#[test]
+fn an_address_typed_without_https_is_opened_and_the_search_adds_to_it() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let words = "berapa harga paket acme.co.id";
+    let haul = collect(words, words, &town("", asked.clone()), &|| false, &|_| {}).unwrap();
+    let hosts: Vec<_> = haul.papers.iter().filter_map(|paper| paper.url.domain()).collect();
+    assert_eq!(hosts, ["acme.co.id", "ulasan.example"]);
+    assert!(haul.closed.is_empty());
+    assert_eq!(asked.lock().unwrap()[0], "https://acme.co.id/");
+}
+
+#[test]
+fn a_typed_address_that_stays_shut_is_named_and_other_pages_are_read() {
+    for words in ["berapa harga paket acme.co.id", "berapa harga paket di https://acme.co.id/harga"] {
+        let haul = collect(words, words, &town("acme.co.id", Default::default()), &|| false, &|_| {}).unwrap();
+        assert_eq!(haul.papers[0].url.domain(), Some("ulasan.example"), "{words}");
+        assert_eq!(haul.closed, [("acme.co.id".to_owned(), Issue::Locked)], "{words}");
+    }
+}
+
+#[test]
+fn an_address_only_the_model_wrote_is_not_searched_for() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let read = town("acme.co.id", asked.clone());
+    let link = "https://acme.co.id/catatan-rahasia";
+    assert_eq!(collect(link, "berapa harganya", &read, &|| false, &|_| {}).err(), Some(Issue::Locked));
+    assert_eq!(*asked.lock().unwrap(), [link]);
+    asked.lock().unwrap().clear();
+    collect("harga paket acme.co.id", "berapa harganya", &read, &|| false, &|_| {}).unwrap();
+    assert!(!asked.lock().unwrap().iter().any(|url| url.starts_with("https://acme.co.id")));
 }

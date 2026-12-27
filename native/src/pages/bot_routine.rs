@@ -11,6 +11,7 @@ use super::bot_model::{self, Shut};
 use super::bot_requests::{self, Outcome};
 use super::bot_view::{self, change};
 use super::parts::{Look, btn};
+use crate::bots::history::Cost;
 use crate::bots::routine::{self, Claim, Ended, Settled};
 use crate::bots::{self, Builtin, Fix, Job, Run};
 use crate::i18n::t;
@@ -21,6 +22,7 @@ use rune_kit::Kit;
 struct Reply {
     text: Result<String, Trouble>,
     tokens: Option<Option<u64>>,
+    cost: Cost,
 }
 
 struct Trouble {
@@ -68,6 +70,8 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                     kind: Kind::Other,
                 }),
                 tokens: None,
+                // It may have been asked before the thread ended.
+                cost: Cost::call(None),
             },
             Err(TryRecvError::Empty) => {
                 tx.wake_after(Duration::from_millis(400));
@@ -131,7 +135,8 @@ fn settle(s: &mut App, claim: Claim, ended: Ended) -> Option<Settled> {
     }
 }
 
-fn finish(s: &mut App, run: Running, reply: Reply) {
+fn finish(s: &mut App, mut run: Running, reply: Reply) {
+    run.claim.cost = reply.cost;
     if let (Some(maker), Some(tokens)) = (run.maker, reply.tokens) {
         super::settings_usage::count(s, maker, tokens);
     }
@@ -161,6 +166,12 @@ fn names_host(error: &str, sentence: &str) -> bool {
 
 /// Sorts a raw error into something the user can act on.
 fn trouble(error: &str) -> Trouble {
+    if crate::acp::errors::says_full(error) {
+        return Trouble {
+            words: t("The AI was full, so this routine did not finish. Try again later.").to_owned(),
+            kind: Kind::Connection,
+        };
+    }
     let lower = error.to_lowercase();
     let has = |list: &[&str]| list.iter().any(|part| lower.contains(part));
     let host = t("Could not find {host}. Check your internet connection or the provider address in Settings, then try again.");
@@ -201,6 +212,9 @@ fn shut(s: &mut App, claim: Claim, words: &str, fix: Fix) {
 
 fn start(s: &mut App, claim: Claim) {
     let bot = claim.job.bot;
+    if s.notch {
+        super::settings_ai::reread(s);
+    }
     let line = match bot_model::line(s, bot) {
         Ok(line) => line,
         Err(why) => {
@@ -303,13 +317,13 @@ impl Errand {
         let mut shelf = Shelf::default();
         let missed = match self.searches.is_empty() {
             true => Vec::new(),
-            false => shelf.fill(&self.searches, stopped, &channel().0),
+            false => shelf.fill(&self.searches, &self.searches.join("\n"), stopped, &channel().0),
         };
         if stopped.load(Ordering::Relaxed) {
             return None;
         }
         if let Some(trouble) = self.stuck(&missed) {
-            return Some(Reply { text: Err(trouble), tokens: None });
+            return Some(Reply { text: Err(trouble), tokens: None, cost: Cost::NONE });
         }
         if !shelf.is_empty() {
             self.prompt = format!("{}\n\n{}", self.prompt, shelf.prompt());
@@ -328,6 +342,7 @@ impl Errand {
         }
         let answer = self.line.ask(&self.system, &self.prompt, &[], &self.reasoning, None);
         let tokens = answer.as_ref().ok().map(|answer| answer.tokens);
+        let cost = Cost::call(tokens.flatten());
         let text = answer.map_err(|error| trouble(&error)).and_then(|answer| {
             // A page the model read could have asked for a link that carries workspace data.
             let text = assistant_web::without_links(&answer.text).trim().to_owned();
@@ -337,7 +352,7 @@ impl Errand {
                 false => Ok(shelf.finish(&answer.text, &self.prompt)),
             }
         });
-        Some(Reply { text, tokens })
+        Some(Reply { text, tokens, cost })
     }
 
     /// Why there is nothing to write about. One topic without a result does not stop the rest.

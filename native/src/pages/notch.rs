@@ -809,7 +809,8 @@ pub fn add_reminder_at(s: &mut App, words: String, at: Option<i64>) -> bool {
     insert_reminder(s, words, at, None).is_some()
 }
 
-/// Saves a reminder and gives its id.
+/// Saves a reminder and gives its id. If an open reminder with the same text, time and
+/// project already exists, returns its id without adding a duplicate.
 fn insert_reminder(
     s: &mut App,
     text: String,
@@ -817,7 +818,20 @@ fn insert_reminder(
     project_id: Option<i64>,
 ) -> Option<i64> {
     let mut id = 0;
+    let needle = text.trim().to_owned();
     edit_reminders(s, |items| {
+        if let Some(existing) = items.iter().find(|item| {
+            item["closed"].as_bool() != Some(true)
+                && item["at"].as_i64() == at
+                && item["project_id"].as_i64() == project_id
+                && item["text"]
+                    .as_str()
+                    .is_some_and(|saved| saved.trim().eq_ignore_ascii_case(&needle))
+        }) && let Some(found_id) = existing["id"].as_i64()
+        {
+            id = found_id;
+            return;
+        }
         id = next_id(items);
         let made = Reminder { id, text, at, project_id, once: true, ..Default::default() };
         items.push(serde_json::json!(made));

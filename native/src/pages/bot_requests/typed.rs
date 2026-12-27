@@ -66,6 +66,7 @@ struct Seen {
     text: String,
     outcome: Value,
     act: Value,
+    reminder: Value,
     drafts: usize,
 }
 
@@ -106,16 +107,22 @@ impl Seen {
 
 /// The same order as `assistant::send`.
 fn send(app: &mut App, prompt: &str) -> Seen {
+    let saved_reminders = app.store.setting("notch.reminders").unwrap_or_default();
     app.chat = Default::default();
     let mut seen = Seen::default();
     for part in prompt.split(" >> ") {
         seen = message(app, part);
+    }
+    if app.store.setting("notch.reminders").unwrap_or_default() != saved_reminders {
+        let raw = saved_reminders.clone();
+        app.store.write(move |db| vestra_core::write_setting(db, "notch.reminders", &raw));
     }
     seen
 }
 
 fn message(app: &mut App, prompt: &str) -> Seen {
     let mut seen = Seen::default();
+    let before: Vec<Value> = serde_json::from_str(&app.store.setting("notch.reminders").unwrap_or_default()).unwrap_or_default();
     if handle_at(app, prompt, now()) {
         if app.chat.local_search.is_some() {
             local::finish_search(app);
@@ -133,6 +140,10 @@ fn message(app: &mut App, prompt: &str) -> Seen {
     }
     if let Some(act) = app.chat.acts.last() {
         seen.act = json!({"title": act.title, "kind": act.kind});
+    }
+    let after: Vec<Value> = serde_json::from_str(&app.store.setting("notch.reminders").unwrap_or_default()).unwrap_or_default();
+    if after.len() > before.len() {
+        seen.reminder = after.last().cloned().unwrap_or(Value::Null);
     }
     if let Some((false, text)) = app.chat.thread.last() {
         seen.text = text.clone();
@@ -201,6 +212,12 @@ fn right(db: &Connection, want: &Want, seen: &Seen) -> bool {
                     Some(day) => moved(*day, *minute, &new["due"]),
                     None => new["due"].is_null(),
                 }
+        }
+        Want::Remind(title, day, minute, project) => {
+            seen.act.is_null()
+                && seen.reminder["text"] == *title
+                && seen.reminder["project_id"].as_i64() == *project
+                && moved(*day, *minute, &seen.reminder["at"])
         }
         Want::Note(title) => seen.act["title"] == *title && !kind["Note"].is_null(),
         Want::Status(id, to) => kind["Edit"] == json!({"task": id, "set": {"Status": to}}),

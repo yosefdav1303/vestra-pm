@@ -389,7 +389,9 @@ fn run(s: &mut App, action: Run, tx: &mut Tx) {
             }
         }
         Run::CreateTask => super::open_sheet(s, super::SheetTab::Task, &needle),
-        Run::NewPage => super::new_note(s, "Untitled", "Inbox", "", ""),
+        Run::NewPage => {
+            super::new_note(s, "Untitled", "Inbox", "", "");
+        }
         Run::Ask => {
             s.chat.prompt = rune::TextEdit::new(&needle);
             super::bot_view::enter(s, true);
