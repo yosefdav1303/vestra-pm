@@ -212,3 +212,6 @@ pub use island::{notch_restored, prefs_saved};
 pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String> {
     assistant_docs::text(name, bytes)
 }
+
+#[cfg(test)]
+mod assistant_tables_tests;
