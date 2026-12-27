@@ -512,10 +512,7 @@ pub fn tick(done: bool, k: &Kit) -> El {
         .size(16.0, 16.0)
         .center()
         .radius(4.0)
-        .border(1.5, ink)
-        .role("checkbox")
-        .focusable(true)
-        .press_on_return();
+        .border(1.5, ink);
     if done {
         let glyph = if theme().light {
             Color::WHITE
@@ -526,7 +523,22 @@ pub fn tick(done: bool, k: &Kit) -> El {
             .fill(k.c.success.fg)
             .child(icon(&CHECK, 11.0).color(glyph));
     }
-    item
+    press_box(item, done, 16.0)
+}
+
+/// The press around a tick box of `size`: 24 wide, and no more room in the row than the box.
+pub fn press_box(item: El, on: bool, size: f32) -> El {
+    let over = (size - 24.0) / 2.0;
+    el().size(24.0, 24.0)
+        .mx(over)
+        .my(over)
+        .center()
+        .radius(6.0)
+        .role("checkbox")
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .child(item)
 }
 
 /// A key cap.

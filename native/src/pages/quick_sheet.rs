@@ -340,7 +340,7 @@ fn note(s: &App, k: &Kit, menus: &mut Vec<El>) -> El {
                     "Tags",
                     TextInput::new(&s.sheet.tags)
                         .width(None)
-                        .placeholder("Product, decision")
+                        .placeholder(t("Product, decision"))
                         .on_edit(|s: &mut App| &mut s.sheet.tags)
                         .build(k)
                         .key("sheet-note-tags"),

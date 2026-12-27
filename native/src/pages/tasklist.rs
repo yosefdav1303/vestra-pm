@@ -194,12 +194,15 @@ fn status_choices(current: &str) -> Vec<&'static str> {
 fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) -> El {
     let key = format!("task-status-{}", task.id);
     let trigger_key = key.clone();
-    let trigger = trigger.on_press(move |s: &mut App| {
-        s.open = if s.open.as_deref() == Some(&trigger_key) {
-            None
+    let choices = status_choices(&task.status);
+    let first = choices.iter().position(|status| *status == task.status).unwrap_or(0);
+    let trigger = trigger.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        if s.open.as_deref() == Some(&trigger_key) {
+            s.open = None;
         } else {
-            Some(trigger_key.clone())
-        };
+            s.open = Some(trigger_key.clone());
+            tx.focus(format!("{trigger_key}-{first}"), false);
+        }
     });
     let mut menu = Popover::new(key.clone())
         .trigger(trigger)
@@ -209,7 +212,8 @@ fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) 
         .on_close(|s: &mut App| s.open = None)
         .label(t("Status"))
         .width(170.0);
-    for (at, status) in status_choices(&task.status).into_iter().enumerate() {
+    let mut list = col().w_full().role("menu").label(t("Status")).focus_group();
+    for (at, status) in choices.into_iter().enumerate() {
         let current = status == task.status;
         let id = task.id;
         let mut line = row()
@@ -244,8 +248,9 @@ fn status_menu(s: &App, k: &Kit, layer: &mut Vec<El>, task: &Task, trigger: El) 
         if current {
             line = line.child(icon(&ui::CHECK, 14.0).color(k.c.text_muted));
         }
-        menu = menu.child(line);
+        list = list.child(line);
     }
+    menu = menu.child(list);
     menu.build(k, layer)
 }
 
@@ -261,20 +266,12 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         task.requirement.clone()
     };
+    // The box keeps the ink of the table's other marks; the press around it is 24 wide.
     let mut tick = el()
         .size(16.0, 16.0)
         .radius(4.0)
         .center()
-        .border(1.5, c.text_base.alpha(0.3))
-        .role("checkbox")
-        .label(format!("{} {}", t("Select"), task.title))
-        .focusable(true)
-        .press_on_return()
-        .on_press(move |s: &mut App| {
-            if !s.tasks.picked.remove(&id) {
-                s.tasks.picked.insert(id);
-            }
-        });
+        .border(1.5, c.text_base.alpha(if ui::theme().light { 0.5 } else { 0.38 }));
     if on {
         tick = tick
             .fill(c.bg_contrast)
@@ -332,10 +329,10 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
             };
             plain(format!("{date}, {}", super::calendar::clock(at)), color)
         }
-        None => plain("—".into(), c.text_faint),
+        None => plain("–".into(), c.text_faint),
     };
     let owner = if task.owner.is_empty() {
-        plain("—".into(), c.text_faint)
+        plain("–".into(), c.text_faint)
     } else {
         row()
             .w_full()
@@ -345,19 +342,19 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(plain(task.owner.clone(), c.text_base).grow(1.0).w(0.0))
     };
     let estimate =
-        super::estimate::points(&task.estimate).map_or_else(|| "—".into(), |v| v.to_string());
+        super::estimate::points(&task.estimate).map_or_else(|| "–".into(), |v| v.to_string());
     let duration = super::estimate::duration(task)
         .map(super::estimate::format_minutes)
-        .unwrap_or_else(|| "—".into());
+        .unwrap_or_else(|| "–".into());
     let sprint = match task.sprint_id {
         Some(sprint) => s
             .store
             .sprints
             .iter()
             .find(|entry| entry.id == sprint)
-            .map_or("—".to_owned(), |entry| entry.name.clone()),
+            .map_or("–".to_owned(), |entry| entry.name.clone()),
         None if task.project_id.is_some() => "Backlog".to_owned(),
-        None => "—".to_owned(),
+        None => "–".to_owned(),
     };
     let mut last = row().w(40.0).h_full().px(10.0).center_y();
     if s.tasks.compact
@@ -377,7 +374,17 @@ fn task_row(s: &App, task: &Task, k: &Kit, layer: &mut Vec<El>) -> El {
         .h(ROW)
         .hover_fill(c.hover)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
-        .child(cell(34.0, k).child(tick));
+        .child(
+            cell(34.0, k).child(
+                ui::press_box(tick, on, 16.0)
+                    .label(format!("{} {}", t("Select"), task.title))
+                    .on_press(move |s: &mut App| {
+                        if !s.tasks.picked.remove(&id) {
+                            s.tasks.picked.insert(id);
+                        }
+                    }),
+            ),
+        );
     if !s.tasks.hidden.contains("id") {
         line = line.child(cell(ID_WIDTH, k).child(plain(code, c.text_faint)));
     }

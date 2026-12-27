@@ -370,6 +370,10 @@ fn main_column(s: &App, wide: bool, k: &Kit) -> El {
                                 .strike(0, task.title.len(), None)
                                 .truncate(),
                         )
+                        .role("button")
+                        .label(task.title.clone())
+                        .focusable(true)
+                        .press_on_return()
                         .on_press(move |s: &mut App| s.edit_task(id)),
                 )
                 .child(note(at, k))
@@ -403,6 +407,10 @@ fn waiting(s: &App, task: &Task, wide: bool, k: &Kit) -> El {
                 .truncate()
                 .grow(1.0)
                 .w(0.0)
+                .role("button")
+                .label(task.title.clone())
+                .focusable(true)
+                .press_on_return()
                 .on_press(move |s: &mut App| s.edit_task(id)),
         )
         .child(priority(task, k))

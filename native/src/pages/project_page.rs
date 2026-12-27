@@ -236,24 +236,21 @@ pub(super) fn tick(task: &Task, k: &Kit) -> El {
         .size(15.0, 15.0)
         .radius(4.0)
         .center()
-        .border(1.5, k.c.text_base.alpha(0.28))
-        .role("checkbox")
-        .label(format!("{} {}", t("Done"), task.title))
-        .focusable(true)
-        .press_on_return()
-        .on_press(move |s: &mut App| s.toggle_done(id));
+        .border(1.5, k.c.text_base.alpha(if ui::theme().light { 0.5 } else { 0.38 }));
     if task.status == "done" {
         tick = tick
             .fill(k.c.text_base)
             .border(1.5, k.c.text_base)
             .child(icon(&ui::CHECK, 11.0).color(k.c.page));
     }
-    tick
+    ui::press_box(tick, task.status == "done", 15.0)
+        .label(format!("{} {}", t("Done"), task.title))
+        .on_press(move |s: &mut App| s.toggle_done(id))
 }
 
 pub(super) fn due_chip(task: &Task, k: &Kit) -> El {
     let Some(day) = due(task) else {
-        return text("—").font(face(12.0, 400.0)).color(k.c.text_faint);
+        return text("–").font(face(12.0, 400.0)).color(k.c.text_faint);
     };
     let today = ui::today();
     let (words, ink) = if task.status == "done" {
@@ -519,7 +516,7 @@ fn overview(s: &App, project: &Project, sum: &Sums, k: &Kit, layer: &mut Vec<El>
             } else {
                 t("Days left")
             },
-            left.map_or_else(|| "—".to_owned(), |days| days.abs().to_string()),
+            left.map_or_else(|| "–".to_owned(), |days| days.abs().to_string()),
             c.text_base,
             dim(sum.target.map_or_else(
                 || t("No due dates yet").to_owned(),
@@ -673,7 +670,12 @@ fn head(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) -> El {
                     s.scrum.project = None;
                 }
             })
-            .key("pw-archive-yes")
+            .on_focus_change(|s: &mut App, focused, _| {
+                if !focused {
+                    s.projects.page.confirm = false;
+                }
+            })
+            .key("pw-archive")
     } else {
         square(&ui::ARCHIVE, t("Archive project"))
             .key("pw-archive")

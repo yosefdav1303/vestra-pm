@@ -109,7 +109,7 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
         let sprint = task
             .sprint_id
             .and_then(|id| s.store.sprints.iter().find(|sprint| sprint.id == id))
-            .map_or_else(|| "—".to_owned(), |sprint| sprint.name.clone());
+            .map_or_else(|| "–".to_owned(), |sprint| sprint.name.clone());
         let priority = match task.priority.as_str() {
             "urgent" => ui::rgb(RED),
             "high" => ui::rgb(AMBER),

@@ -423,3 +423,186 @@ fn text_stands_out_enough_from_what_it_is_on() {
     assert!((known - 21.0).abs() < 0.01);
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
+
+/// Everything that can be pressed can be reached and named without a mouse, is big enough to
+/// press, and no label holds an em dash.
+#[test]
+fn every_control_can_be_reached_named_and_pressed() {
+    let mut out = Vec::new();
+    for (page, name, _, _) in crate::PAGES {
+        // The chat page is checked by its own tests.
+        if matches!(page, Page::Assistant | Page::Search) {
+            continue;
+        }
+        for section in 0..if page == Page::Settings { 8 } else { 1 } {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = seeded(dir.path());
+            s.page = page;
+            super::load_settings(&mut s);
+            s.set.section = section;
+            let rt = window(s, (1180.0, 760.0));
+            for node in nodes(&rt) {
+                let has = |action: &str| {
+                    node["actions"]
+                        .as_array()
+                        .is_some_and(|all| all.iter().any(|item| item == action))
+                };
+                let role = node["role"].as_str().unwrap_or("");
+                let label = node["name"].as_str().unwrap_or("");
+                let at = format!("{name} {section}: {role} {} {label}", node["key"]);
+                if label.contains('\u{2014}') {
+                    out.push(format!("em dash {at}"));
+                }
+                if !has("click") {
+                    continue;
+                }
+                if !has("focus") {
+                    out.push(format!("no keyboard {at}"));
+                }
+                if label.is_empty() {
+                    out.push(format!("no name {at}"));
+                }
+                let tall = node["bounds"][3].as_f64().unwrap_or(0.0);
+                if matches!(role, "check-box" | "switch") && tall < 24.0 {
+                    out.push(format!("small {at}"));
+                }
+            }
+        }
+    }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+#[test]
+fn a_menu_is_walked_with_the_arrow_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Tasks;
+    let mut rt = window(s, ROOM);
+    let chip = nodes(&rt)
+        .into_iter()
+        .find(|node| node["key"] == "task-status-trigger-1")
+        .expect("the status chip");
+    click(&mut rt, &chip);
+    // From To do, one step down is In progress.
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.store.task(1).unwrap().status, "in_progress");
+    assert!(rt.state.open.is_none());
+}
+
+#[test]
+fn canvas_items_are_moved_sized_and_edited_from_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Canvas;
+    super::show_canvas(&mut s, 1);
+    let mut rt = window(s, ROOM);
+    let item = |rt: &Runtime<App>| {
+        let item = rt.state.store.canvas_items.iter().find(|item| item.id == 1).unwrap();
+        (item.x, item.y, item.w, item.h, item.text.clone())
+    };
+    rt.click("item-1");
+    settle(&mut rt);
+    let before = item(&rt);
+    press(&mut rt, Key::Right);
+    press(&mut rt, Key::Down);
+    let moved = item(&rt);
+    assert_eq!((moved.0, moved.1), (before.0 + 8.0, before.1 + 8.0));
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    settle(&mut rt);
+    assert_eq!(item(&rt).2, before.2 + 8.0);
+    press(&mut rt, Key::Enter);
+    type_in(&mut rt, " now");
+    press(&mut rt, Key::Escape);
+    assert_eq!(item(&rt).4, "before now");
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.board.pick, None);
+}
+
+/// Leaving a delete button takes its question back: the next press asks again.
+#[test]
+fn a_permanent_delete_asks_again_after_the_button_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Archive;
+    s.trash_tab = true;
+    let mut rt = window(s, ROOM);
+    let find = |rt: &Runtime<App>, name: &str| named(&nodes(rt), name).cloned();
+    let delete = find(&rt, "Delete permanently").expect("the delete button");
+    click(&mut rt, &delete);
+    assert!(find(&rt, "Really delete permanently?").is_some());
+    let search = nodes(&rt)
+        .into_iter()
+        .find(|node| node["role"] == "text-input")
+        .expect("the search field");
+    click(&mut rt, &search);
+    assert!(find(&rt, "Really delete permanently?").is_none());
+    assert_eq!(rt.state.store.trash.len(), 1);
+    click(&mut rt, &delete);
+    let sure = find(&rt, "Really delete permanently?").expect("the question");
+    click(&mut rt, &sure);
+    assert!(rt.state.store.trash.is_empty());
+}
+
+/// The words the interface shows hold no em dash, and every fixed one has an Indonesian text
+/// or is a name that stays as it is.
+#[test]
+fn fixed_words_are_translated_and_hold_no_em_dash() {
+    // Pages, sections and product names keep their English name in both languages.
+    const NAMES: [&str; 17] = [
+        "Tasks", "Settings", "Canvas", "Milestone", "Files", "Folder", "Board", "Appearance",
+        "Island", "Glass", "Shortcuts", "Interface", "Creator", "Storage", "Widgets", "Format", "m",
+    ];
+    fn walk(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, files);
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let table = std::fs::read_to_string(root.join("i18n.rs")).unwrap();
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    let mut out = Vec::new();
+    for path in files {
+        let name = path.strip_prefix(&root).unwrap().display().to_string();
+        // Vestra Bot has its own words and its own tests.
+        if name.ends_with("tests.rs") || name.contains("bot_") || name.contains("assistant") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let source = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+        for (number, line) in source.lines().enumerate() {
+            let prompt = line.contains("You are a translator");
+            if line.contains('\u{2014}') && !line.trim_start().starts_with("//") && !prompt {
+                out.push(format!("em dash {name}:{}", number + 1));
+            }
+        }
+        for (start, _) in source.match_indices("t(") {
+            let before = source[..start].chars().next_back().unwrap_or(' ');
+            if before.is_alphanumeric() || before == '_' || before == '.' {
+                continue;
+            }
+            let Some(rest) = source[start + 2..].trim_start().strip_prefix('"') else {
+                continue;
+            };
+            let Some(words) = rest.split('"').next().filter(|words| !words.ends_with('\\')) else {
+                continue;
+            };
+            if !NAMES.contains(&words) && !table.contains(&format!("\"{words}\"")) {
+                out.push(format!("no Indonesian {name}: {words}"));
+            }
+        }
+    }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}

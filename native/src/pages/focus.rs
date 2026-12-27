@@ -353,11 +353,11 @@ pub fn tick_focus(s: &mut App, tx: &mut Tx) -> bool {
         turn(s, whole, false);
         chime();
         if was_break {
-            crate::tray::notify("Vestra Focus", t("Break finished — ready to focus."));
+            crate::tray::notify("Vestra Focus", t("Break finished. Ready to focus."));
         } else {
             // The tray shows one notification at a time, so what the session held back joins it.
             let held = super::notch::claim_held_alerts(s, Local::now().timestamp());
-            let mut words = vec![t("Focus session finished — time for a break.").to_owned()];
+            let mut words = vec![t("Focus session finished. Time for a break.").to_owned()];
             words.extend(held);
             crate::tray::notify("Vestra Focus", &words.join("\n"));
         }
@@ -594,6 +594,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         Some(picked.as_deref().unwrap_or("")),
                         |s, value| s.timer.task = value.parse().ok(),
                     )
+                    .label(t("Task"))
                     .build(k, layer)
                     .w_full(),
                 )
@@ -617,7 +618,7 @@ fn main_card(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(8.0)
         .center_y()
         .child(
-            button(&ui::RESET, "Reset", false, k)
+            button(&ui::RESET, t("Reset"), false, k)
                 .key("reset")
                 .on_press(|s: &mut App| {
                     s.timer.on_break = false;
