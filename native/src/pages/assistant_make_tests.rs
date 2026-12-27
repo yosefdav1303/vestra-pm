@@ -47,6 +47,31 @@ fn a_spoken_flow_request_goes_to_the_canvas() {
     assert_eq!(wanted("/flowchart login"), (Want::Diagram, "login"));
 }
 
+/// The words of a real request, which used to open the design mode or only got an explanation.
+#[test]
+fn asking_to_see_a_flow_draws_it_in_the_answer() {
+    use super::assistant_flow::asked;
+    for words in [
+        "kasih mockup yang menggambarkan flownya",
+        "coba kasih flow pendaftaran pasien",
+        "tunjukkan diagram arsitekturnya",
+        "show me the flow of a refund",
+        "bikinin flow kerja gudang",
+        "/flow login",
+    ] {
+        assert!(asked(words), "{words}");
+    }
+    for words in [
+        "buatkan flowchart retur di canvas",
+        "buatkan mockup halaman login",
+        "show me the cash flow report",
+        "kasih saran buat jualan",
+        "apa itu flowchart?",
+    ] {
+        assert!(!asked(words), "{words}");
+    }
+}
+
 #[test]
 fn talk_about_a_flow_stays_a_conversation() {
     for words in [

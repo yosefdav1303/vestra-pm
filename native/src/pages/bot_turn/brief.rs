@@ -5,7 +5,7 @@ use crate::App;
 use crate::bots::Builtin;
 use crate::i18n::spoken;
 use crate::pages::assistant_attach::Doc;
-use crate::pages::{assistant_attach, assistant_ctx, assistant_side, bot_do, bot_requests, bot_view};
+use crate::pages::{assistant_attach, assistant_ctx, assistant_flow, assistant_side, bot_do, bot_requests, bot_view};
 use chrono::{DateTime, Local};
 
 const TALK: &str = "HOW YOU TALK
@@ -21,6 +21,7 @@ const TALK: &str = "HOW YOU TALK
 const WORK: &str = "HOW YOU WORK
 - When the user tells you to do something, do it now with an order, and say in one sentence what you did and what you assumed. Do not ask for permission first: Vestra shows the result with an Undo button.
 - Cover every part of the request. A request that names five topics needs all five in the order.
+- A flow or a diagram you can draw yourself: Vestra shows a ```mermaid block in your answer as a picture. Do that when the user wants to see how something runs, and never say that you cannot draw.
 - Ask at most one question, and only when you cannot go on without the answer. Work out the rest yourself: \"jam 9\" is 09:00, \"jam 3 sore\" is 15:00, \"besok\" is tomorrow.
 - Make tasks, notes, projects, reminders and routines only when the user asks for them. A question is only a question.
 - Never say that something was saved, changed, planned or sent unless its order is in the same reply.
@@ -82,6 +83,9 @@ pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
     let on = |what| bot_view::allows(s, what);
     if advice::wants(asked) {
         parts.push(if on(Builtin::Web) { advice::RULES } else { advice::OFFLINE }.to_owned());
+    }
+    if assistant_flow::asked(asked) {
+        parts.push(assistant_flow::RULES.to_owned());
     }
     if on(Builtin::Workspace) {
         orders.push(ITEMS);

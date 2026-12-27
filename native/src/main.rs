@@ -390,6 +390,19 @@ fn classic_kit(light: bool, palette: Option<&str>) -> Kit {
     k
 }
 
+/// The colours the user chose, as the window draws with them.
+pub(crate) fn kit_of(s: &App) -> Kit {
+    let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
+    let palette = (!s.notch)
+        .then(|| s.store.setting("native.palette"))
+        .flatten();
+    if s.notch || s.widget.is_some() {
+        classic_kit(light, palette.as_deref())
+    } else {
+        kit(light, palette.as_deref())
+    }
+}
+
 /// The main window: warm paper by day, soft black by night, or the saved palette.
 fn kit(light: bool, palette: Option<&str>) -> Kit {
     let mut k = classic_kit(light, palette);
@@ -669,7 +682,7 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
             .w_full()
             .pr(6.0)
             .py(1.0)
-            .mb(6.0)
+            .mb(10.0)
             .gap(8.0)
             .center_y()
             .window_drag()
@@ -815,7 +828,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
         .h_full()
         .px(8.0)
         .pb(10.0)
-        .pt(if lights { 38.0 } else { 10.0 })
+        // The switcher stands at the same height here and in Vestra Bot.
+        .pt(if lights { 38.0 } else if slim { 10.0 } else { 6.0 })
         .fill(ui::side())
         .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
         .child(brand)
@@ -829,14 +843,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.reduced_motion(!s.notch || cx.system_reduced_motion());
     // The Notch always stays dark.
     let light = !s.notch && s.store.setting("native.theme").as_deref() == Some("light");
-    let palette = (!s.notch)
-        .then(|| s.store.setting("native.palette"))
-        .flatten();
-    let k = if s.notch || s.widget.is_some() {
-        classic_kit(light, palette.as_deref())
-    } else {
-        kit(light, palette.as_deref())
-    };
+    let k = kit_of(s);
     s.island.reduced_motion.set(cx.system_reduced_motion());
     if let Some(widget) = s.widget {
         return pages::widget_view(s, widget, &k);
@@ -950,6 +957,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     pages::scrum_reopen_dialog(s, &k, &mut layer);
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
+    pages::flow_viewer(s, &k, &mut layer, cx.window_size());
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
     pages::switcher::menu(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.

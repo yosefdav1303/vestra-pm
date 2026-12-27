@@ -41,6 +41,7 @@ mod assistant_docs_tests;
 mod assistant_excel;
 #[cfg(test)]
 mod assistant_excel_tests;
+mod assistant_flow;
 mod assistant_make;
 #[cfg(test)]
 mod assistant_make_tests;
@@ -169,6 +170,7 @@ mod timeline_tests;
 mod today;
 mod update_notice;
 
+pub use assistant_flow::viewer as flow_viewer;
 pub use archive::{LibraryView, archive};
 pub use assistant::{Chat, load_chats, poll_chat};
 pub use bot_view::assistant;

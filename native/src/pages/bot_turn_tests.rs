@@ -896,3 +896,37 @@ fn without_the_web_a_pick_comes_without_prices() {
     answer(&mut app, &call, "**Kasir Pintar**, karena paling ringan buat satu kasir. Harga terbarunya belum kucek karena web dimatikan.");
     nothing(&inbox);
 }
+
+/// A flow is drawn between the words of the answer, on the chat page and not on Canvas. A model
+/// that only tells it in words is asked for the drawing once.
+#[test]
+fn a_flow_is_drawn_in_the_answer_itself() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let canvases = app.store.canvases.len();
+    let web = Web::serve(COFFEE);
+    submit(&mut app, "jelasin proses kopi gayo dan kasih mockup yang menggambarkan flownya");
+    let call = next(&inbox);
+    assert!(call.system().contains(flow::RULES));
+    call.reply.send(block(r#"{"do":"search","words":["proses kopi gayo"]}"#)).unwrap();
+    let call = next(&inbox);
+    call.reply.send("Kopi dipetik, dijemur, disortir, lalu disangrai sebelum dijual ke pembeli.".into()).unwrap();
+    let call = next(&inbox);
+    assert!(call.prompt().ends_with(flow::AGAIN), "{}", call.prompt());
+    let drawing = "```mermaid\nflowchart LR\n  a[\"Dipetik\"] --> b{\"Kering?\"}\n  b -->|Ya| c[\"Disangrai (roasting) [1]\"]\n  b -->|Tidak| a\n```";
+    answer(&mut app, &call, &format!("Kopi gayo dijemur sampai kering [1].\n\n{drawing}"));
+    let said = listed(last(&app));
+    assert_eq!(flow::sources(said.shown()).len(), 1, "{}", last(&app));
+    assert!(!flow::sources(&said.text)[0].contains("[1]"));
+    assert!(flow::drawn(&said.text) && said.pages.len() == 1);
+    assert_eq!((app.page == crate::Page::Canvas, app.store.canvases.len()), (false, canvases));
+    assert_eq!(web.asked().len(), 1);
+
+    // A drawing that is right at once is not asked for again.
+    submit(&mut app, "gambarkan flow login");
+    let call = next(&inbox);
+    answer(&mut app, &call, "Masuk dulu.\n\n```mermaid\nflowchart TD\n  a[\"Isi email\"] --> b[\"Masuk\"]\n```");
+    nothing(&inbox);
+}

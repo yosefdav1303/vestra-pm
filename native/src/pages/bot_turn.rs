@@ -3,6 +3,7 @@
 //! the user's permission stops the request until they decide.
 
 use super::assistant::{self, Answer, bot_key};
+use super::assistant_flow as flow;
 use super::assistant_make::Want;
 use super::assistant_web::{self as web, Shelf};
 use super::bot_model::Line;
@@ -85,6 +86,8 @@ pub(super) struct Trip {
     nudged: bool,
     /// What an answer about a choice still has to look up: the options, then their prices.
     advice: Vec<&'static str>,
+    /// The user wants a flow and the answer still has to show one that can be drawn.
+    flow: bool,
     tokens: u64,
     /// The context use the provider reported last, and its limit.
     used: (Option<u64>, Option<u64>),
@@ -158,6 +161,7 @@ impl Trip {
             round: 0,
             nudged: false,
             advice: if web && advice::wants(asked) { vec![advice::PRICES, advice::LOOK] } else { Vec::new() },
+            flow: flow::asked(asked),
             tokens: 0,
             used: (None, None),
         }
@@ -208,6 +212,18 @@ impl Trip {
                     continue;
                 }
                 return Ok(self.finished(text));
+            }
+            // A flow the user asked for is drawn, and not told in words or left as code.
+            if !last && std::mem::take(&mut self.flow) && text.chars().count() > 40 && !flow::drawn(&text) {
+                let ask = format!("{}\n\nYou answered:\n{text}\n\n{}", self.words(), flow::AGAIN);
+                let reply = self.ask(&ask, false, steps).unwrap_or_default();
+                self.round += 1;
+                let (again, more) = self.sort(&reply);
+                if more {
+                    said = String::new();
+                    continue;
+                }
+                return Ok(self.finished(if flow::drawn(&again) { again } else { text }));
             }
             let shut = !self.looked && denies(&text, &self.asked);
             // The words themselves say what to look at, so Vestra does not depend on the model here.
