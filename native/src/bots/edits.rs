@@ -2,6 +2,7 @@
 //! saved: other times, other search words, and whether more leaves this device than was approved.
 
 use super::Job;
+use super::hunt::Hunt;
 use super::language::normalize;
 use super::routine::{Ask, When};
 use super::routine_words::retimed;
@@ -109,7 +110,7 @@ fn clauses(words: &str) -> Vec<String> {
 }
 
 /// "Summit, Front Arena dan Guava" as three names.
-pub fn listed(words: &str) -> Vec<String> {
+pub(super) fn listed(words: &str) -> Vec<String> {
     let mut words = words;
     while let Some(rest) = after(words, LEAD) {
         words = rest;
@@ -156,6 +157,23 @@ fn has(list: &str, name: &str) -> bool {
 }
 
 fn add(ask: &mut Ask, name: &str) {
+    if let Some(hunt) = &mut ask.hunt {
+        hunt.without.retain(|word| normalize(word) != normalize(name));
+        if hunt.first.iter().chain(&hunt.about).any(|word| normalize(word) == normalize(name)) {
+            return;
+        }
+        // A bare name finds everything, so its search says that it is about jobs too.
+        let one = Hunt { first: vec![name.to_owned()], ..hunt.clone() };
+        let line = super::hunt_words::searches(&one, crate::i18n::spoken(&ask.what) != Some(false)).pop();
+        hunt.first.push(name.to_owned());
+        if !has(&ask.what, name) {
+            ask.what = format!("{} {}", closed(&ask.what), t("Also include: {0}.").replace("{0}", name));
+        }
+        let web = ask.web.get_or_insert_default();
+        web.push_str(if web.trim().is_empty() { "" } else { "\n" });
+        web.push_str(&line.unwrap_or_default());
+        return;
+    }
     let bullets = ask.what.lines().any(|line| line.trim_start().starts_with("- "));
     if !has(&ask.what, name) {
         ask.what = match bullets {
@@ -179,6 +197,19 @@ fn closed(text: &str) -> String {
 
 fn drop(ask: &mut Ask, name: &str) {
     let wanted = normalize(name);
+    if let Some(hunt) = &mut ask.hunt {
+        hunt.first.retain(|word| normalize(word) != wanted);
+        if !hunt.without.iter().chain(&hunt.about).any(|word| normalize(word) == wanted) {
+            hunt.without.push(name.to_owned());
+        }
+        // The search for it goes with it.
+        if let Some(web) = &ask.web {
+            let left: Vec<&str> = web.lines().filter(|line| !has(line, name)).collect();
+            if !left.is_empty() {
+                ask.web = Some(left.join("\n"));
+            }
+        }
+    }
     if let Some(web) = &ask.web {
         let left: Vec<String> = web
             .lines()
@@ -287,6 +318,14 @@ impl Job {
                 ask.what = format!("{} {}", closed(&ask.what), closed(&format!("{first}{}", letters.as_str())));
             }
         }
+        if let Some(hunt) = &mut ask.hunt
+            && let Some(before) = self.hunt()
+        {
+            // Typed changes were taken over one by one. Only a rewritten sentence is read again.
+            if hunt == before && ask.what != self.ask().map_or("", |ask| ask.what.as_str()) {
+                *hunt = super::hunt_words::reread(before, &ask.what);
+            }
+        }
         if ask.what.chars().count() > 1000 {
             return Err(t("Use up to 1,000 characters for the instruction.").into());
         }
@@ -375,6 +414,20 @@ mod tests {
         let (_, impact) = after_words(&long, "tambah Summit");
         let words = impact.changes.iter().find(|change| change.name == "Instructions").unwrap();
         assert!(words.before.is_empty(), "nothing is taken out: {words:?}");
+    }
+
+    #[test]
+    fn a_job_research_keeps_what_it_looks_for_with_its_words() {
+        let words = "tiap hari jam 8 cari lowongan IT Treasury di Indonesia. Utamakan OPICS dan Murex. Kabari kalau ada yang baru.";
+        let ask = crate::bots::wanted(words, &[]).unwrap().unwrap().ask;
+        let old = Job::asking(0, ask, When::Days(127, 480), Local::now()).unwrap();
+        let (new, impact) = after_words(&old, "tambah Summit, buang Murex, jam 9");
+        let hunt = new.hunt().unwrap();
+        assert_eq!((hunt.first.clone(), hunt.without.clone()), (vec!["OPICS".into(), "Summit".into()], vec!["Murex".into()]));
+        assert_eq!(new.ask().unwrap().terms().last(), Some("lowongan Summit Treasury Indonesia"));
+        assert!(!new.ask().unwrap().web.as_ref().unwrap().contains("Murex"));
+        assert_eq!(impact.shared.len(), 1);
+        assert_eq!(new.when(), Some(When::Days(127, 540)));
     }
 
     fn after_words(job: &Job, words: &str) -> (Job, Impact) {

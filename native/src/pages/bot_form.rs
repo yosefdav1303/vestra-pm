@@ -243,9 +243,18 @@ fn read(s: &App) -> Result<Job, String> {
             let web = form.web.then(|| {
                 if typed.is_empty() { bots::terms(what) } else { typed.to_owned() }
             });
+            let held = s.bot_ui.fleet.jobs.iter().find(|job| job.id == form.id && form.id != 0);
+            let hunt = match held.and_then(Job::hunt) {
+                _ if !form.web => None,
+                Some(hunt) if held.and_then(Job::ask).is_some_and(|ask| ask.what == what) => Some(hunt.clone()),
+                Some(hunt) => Some(bots::hunt_words::reread(hunt, what)),
+                None if held.is_some() => None,
+                None => bots::hunt_words::sought(what).and_then(|ask| ask.hunt),
+            };
             let ask = Ask {
                 what: what.to_owned(),
                 web,
+                hunt,
                 reads: guess.reads || project.is_some(),
                 // The card says so before the user approves it.
                 all: true,
@@ -257,6 +266,14 @@ fn read(s: &App) -> Result<Job, String> {
         job.restrict(project);
     }
     (job.id, job.enabled) = (form.id, form.enabled);
+    if let Some(held) = s.bot_ui.fleet.jobs.iter().find(|held| held.id == form.id && form.id != 0) {
+        job.name.clone_from(&held.name);
+        if held.zone.is_some() {
+            job.zone = held.zone;
+            job.retime(when, now)?;
+        }
+        job.catch_up(held);
+    }
     match super::bot_routine::refused(s, &job) {
         Some(_) if form.web && bot_view::allows(s, bots::Builtin::Web) => Err(
             t("Use only public search words without names from your workspace.").into(),

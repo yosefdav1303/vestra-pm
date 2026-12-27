@@ -23,6 +23,8 @@ mod bot_profile;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
+mod bot_hunt;
+mod bot_hunt_view;
 mod bot_routine_card;
 mod bot_routine_view;
 pub mod bot_view;

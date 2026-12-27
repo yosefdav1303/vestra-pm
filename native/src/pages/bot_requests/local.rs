@@ -13,7 +13,7 @@ pub(in crate::pages) use documents::{Search, poll_search};
 use query::{Query, Rank};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) enum Source {
+pub(in crate::pages) enum Source {
     Note(i64),
     NoteAt(i64, usize, i64),
     Task(i64),
@@ -158,7 +158,7 @@ impl Source {
         Some((label, item.body.chars().take(240).collect()))
     }
 
-    pub(super) fn open(self, s: &mut App) {
+    pub(in crate::pages) fn open(self, s: &mut App) {
         if self.describe(s).is_none() {
             return;
         }

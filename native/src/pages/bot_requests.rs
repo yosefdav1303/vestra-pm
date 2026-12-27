@@ -22,7 +22,7 @@ mod public;
 mod reminder_tests;
 #[cfg(test)]
 mod typed;
-use local::Source;
+pub(super) use local::Source;
 pub(super) use ask::{status_words, tasks_asked};
 pub(super) use local::{Search, poll_search, search};
 pub(super) use public::{offer_web, private, workspace_names};
@@ -73,6 +73,11 @@ impl Outcome {
             written,
             ..Default::default()
         }
+    }
+
+    /// The same, further down in a conversation.
+    pub(super) fn report_at(turn: usize, id: i64) -> Self {
+        Self { turn, ..Self::report(id, false) }
     }
 
     /// A question about `words`; a short reply completes them.
@@ -426,6 +431,14 @@ fn waits_words(fresh: bool) -> &'static str {
     })
 }
 
+/// Turns the summary of the first list on or off, on the card of a job research.
+pub(super) fn greet(s: &mut App, greet: bool) {
+    if let Some(job) = s.chat.outcomes.last_mut().filter(|out| out.pending && out.drawn).and_then(|out| out.job.as_mut()) {
+        job.greet(greet);
+        save_chats(s);
+    }
+}
+
 /// Puts a routine the bot's model wrote under its answer, to be activated, edited or dropped.
 pub(super) fn offer(s: &mut App, turn: usize, job: Job, note: Option<String>) {
     s.chat.outcomes.retain(|out| out.turn != turn);
@@ -777,6 +790,7 @@ pub(super) fn confirm(s: &mut App, turn: usize) {
             return;
         }
         let fresh = job.id == 0;
+        job.answers_in(s.chat.current);
         if !fresh {
             let Some(saved) = s.bot_ui.fleet.jobs.iter().find(|held| held.id == job.id) else {
                 s.chat.error = Some(t("This routine was deleted meanwhile.").into());
@@ -967,6 +981,7 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         body = body.children(super::bot_remind::live(s, run, k));
         if !super::bot_remind::is_reminder(run) {
             actions = actions.children(bot_view::keep_buttons(run, k));
+            actions = actions.children(super::bot_hunt_view::buttons(s, run, k));
         }
     }
     if let Some(job) = out.job.as_ref().filter(|_| out.drawn) {

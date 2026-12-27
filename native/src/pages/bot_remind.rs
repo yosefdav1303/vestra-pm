@@ -425,6 +425,8 @@ pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return bot_view::show_work(s, Some(id));
     }
+    // A job research answers in the conversation it was made in.
+    super::bot_hunt_view::deliver(s);
     let held = s
         .chat
         .chats

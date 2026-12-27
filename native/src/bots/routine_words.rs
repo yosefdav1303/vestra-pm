@@ -280,6 +280,7 @@ pub fn needs(what: &str) -> Ask {
         web: web.then(|| terms(what)),
         reads: own,
         all: true,
+        hunt: None,
     }
 }
 
@@ -336,6 +337,12 @@ pub fn points_back(words: &str) -> bool {
 pub fn wanted(words: &str, names: &[&str]) -> Option<Result<Wanted, String>> {
     let text = normalize(words);
     let has = |list: &[&str]| contains(&text, list);
+    if recurs(&text)
+        && !has(&["stop", "pause", "jeda", "hentikan", "berhenti", "hapus", "delete", "remove"])
+        && let Some(ask) = super::hunt_words::sought(words)
+    {
+        return Some(when(&text).map(|when| Wanted { ask, when, sure: true }));
+    }
     let reminds = has(&["ingatkan", "ingetin", "ingatin", "ingetkan", "remind"]);
     if !recurs(&text)
         || has(&["setiap kali", "tiap kali", "every time", "each time"])

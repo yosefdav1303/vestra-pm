@@ -7,7 +7,7 @@ use super::bot_view::{self, allows, scope};
 use super::parts::{Look, btn, face};
 use crate::bots::orders::{Change, Item, Order, Pick, Routine, Task};
 use crate::bots::routine::{Ask, When};
-use crate::bots::{Builtin, Job, day_words};
+use crate::bots::{Builtin, Job, day_words, hunt_words};
 use crate::i18n::{speaking, spoken, t};
 use crate::ui;
 use crate::{App, Page};
@@ -463,7 +463,11 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str, alone: bool)
         None => {
             let when = ask.when.ok_or_else(|| t("Choose when to run this job.").to_owned())?;
             let made = Ask { what: what.clone(), all: true, ..Ask::default() };
-            let mut job = Job::asking(bot, made, when, now)?;
+            // A job research is read from the user's own words, so what it keeps apart does not
+            // hang on how the model put it.
+            let hunt = Some(request).filter(|_| allows(s, Builtin::Web)).and_then(hunt_words::sought);
+            let mut job = Job::asking(bot, hunt.unwrap_or(made), when, now)?;
+            job.name = job.hunt().and_then(|hunt| hunt_words::title(hunt, request));
             job.keep_zone(request, when, now)?;
             job
         }
@@ -471,13 +475,14 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str, alone: bool)
     if let Some(when) = ask.when.filter(|_| held.is_some()) {
         job.retime(when, now)?;
     }
-    if let Some(old) = job.ask().cloned() {
+    if let Some(old) = job.ask().cloned().filter(|_| held.is_some() || job.hunt().is_none()) {
         let rewritten = held.is_none() || !ask.topics.is_empty();
         job.rewrite(Ask {
             what: if rewritten && !what.is_empty() { what } else { old.what },
             web: if search.is_empty() { old.web.filter(|_| ask.search.is_empty()) } else { Some(search.join("\n")) },
             reads: ask.reads.unwrap_or(old.reads || held.is_none() && search.is_empty()),
             all: old.all,
+            hunt: old.hunt,
         });
     }
     if held.is_none() {

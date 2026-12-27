@@ -40,6 +40,18 @@ pub enum Extra {
     },
     Answer,
     Failed(Fix),
+    /// The jobs a research wrote about, the best first.
+    Jobs(Vec<Pick>),
+}
+
+/// One job in a report, with what a task about it needs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pick {
+    pub title: String,
+    pub org: String,
+    pub url: String,
+    #[serde(default)]
+    pub closes: Option<String>,
 }
 
 pub(super) fn migrate(db: &Connection) -> Result<(), String> {

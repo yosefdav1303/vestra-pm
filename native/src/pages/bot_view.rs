@@ -205,6 +205,7 @@ pub fn load(s: &mut App) {
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
     let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx);
+    let changed = super::bot_hunt_view::deliver(s) | changed;
     super::bot_remind::announce(s);
     changed || moved
 }
@@ -276,6 +277,11 @@ pub(super) fn show_chat(s: &mut App) {
     s.chat.prompt.focused = true;
 }
 
+/// Whether a conversation is on screen, and not a list, a form or a profile over it.
+pub(super) fn chatting(s: &App) -> bool {
+    s.bot_ui.mode == Mode::Chat && s.bot_ui.form.is_none() && !s.bot_ui.history
+}
+
 /// Opens My work, with one report unfolded when it is given.
 pub(super) fn show_work(s: &mut App, run: Option<i64>) {
     show_chat(s);
@@ -288,7 +294,7 @@ pub(super) fn show_work(s: &mut App, run: Option<i64>) {
 pub(super) fn keep_buttons(r: &crate::bots::Run, k: &Kit) -> Vec<El> {
     let id = r.id;
     let mut buttons = Vec::new();
-    let kept = matches!(r.extra, crate::bots::Extra::Plain | crate::bots::Extra::Answer);
+    let kept = matches!(r.extra, crate::bots::Extra::Plain | crate::bots::Extra::Answer | crate::bots::Extra::Jobs(_));
     if r.status == "pending" && kept {
         buttons.push(
             btn(Some(&ui::NOTES), t("Save to Notes"), Look::Primary, false, k)
