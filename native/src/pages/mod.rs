@@ -47,6 +47,8 @@ mod assistant_make_tests;
 mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;
+#[cfg(test)]
+mod chat_page_tests;
 mod assistant_old;
 mod assistant_side;
 #[cfg(test)]
