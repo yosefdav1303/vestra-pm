@@ -16,6 +16,15 @@ const NINE: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
 /// Most buttons under one question.
 const CHOICES: usize = 6;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Remind {
+    No,
+    /// Core words ("ingetin", "ingatkan", "remind"): ask when if no time was given.
+    Core,
+    /// Extra triggers ("buat pengingat", "jangan lupa", "don't forget"): require a parsed time/date.
+    Timed,
+}
+
 pub(super) fn read(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply> {
     if prompt.len() > 600 || prompt.starts_with('/') {
         return None;
@@ -44,23 +53,23 @@ pub(super) fn read(s: &App, prompt: &str, now: DateTime<Local>) -> Option<Reply>
     {
         let mut list = list;
         list[at].iter_mut().for_each(|word| word.used = true);
-        return create(s, prompt, list, first + 1, now, false);
+        return create(s, prompt, list, first + 1, now, Remind::No);
     }
     match verb.is {
-        "buat" if noun == "tugas" => return create(s, prompt, list, next? + 1, now, false),
+        "buat" if noun == "tugas" => return create(s, prompt, list, next? + 1, now, Remind::No),
         "buat" if noun == "catatan" => return note(s, prompt, list, next? + 1),
-        "buat" if noun == "pengingat" => return create(s, prompt, list, next? + 1, now, true),
+        "buat" if noun == "pengingat" => return create(s, prompt, list, next? + 1, now, Remind::Timed),
         "buat" if !remember => return None,
         "catat" => return note(s, prompt, list, first + 1),
-        "ingatkan" => return remind(s, prompt, list, first + 1, now),
-        _ if remember => return remind(s, prompt, list, first, now),
+        "ingatkan" => return remind(s, prompt, list, first + 1, now, true),
+        _ if remember => return remind(s, prompt, list, first, now, false),
         "tugas" if next.is_some_and(|at| at > first + 1) && list[first + 1].typed == "baru" => {
-            return create(s, prompt, list, first + 2, now, false);
+            return create(s, prompt, list, first + 2, now, Remind::No);
         }
         _ => {}
     }
     if verb.typed == "new" && noun == "tugas" {
-        return create(s, prompt, list, next? + 1, now, false);
+        return create(s, prompt, list, next? + 1, now, Remind::No);
     }
     if Job::repeats(prompt) {
         return None;
@@ -97,7 +106,7 @@ fn opening(word: &Word) -> bool {
     filler(&word.typed) || ["aku", "kamu", "bisa", "halo", "bantu"].contains(&word.is) && word.typed != "help"
 }
 
-fn remind(s: &App, prompt: &str, list: Vec<Word>, from: usize, now: DateTime<Local>) -> Option<Reply> {
+fn remind(s: &App, prompt: &str, list: Vec<Word>, from: usize, now: DateTime<Local>, core: bool) -> Option<Reply> {
     let from = (from..list.len()).find(|at| {
         !(list[*at].is == "aku" || filler(&list[*at].typed) || ["untuk", "to", "for"].contains(&list[*at].typed.as_str()))
     })?;
@@ -107,9 +116,9 @@ fn remind(s: &App, prompt: &str, list: Vec<Word>, from: usize, now: DateTime<Loc
         return None;
     }
     if list[from].is == "ingatkan" {
-        return remind(s, prompt, list, from + 1, now);
+        return remind(s, prompt, list, from + 1, now, true);
     }
-    create(s, prompt, list, from, now, true)
+    create(s, prompt, list, from, now, if core { Remind::Core } else { Remind::Timed })
 }
 
 /// The words from `from` on that were not read as something else, as the user typed them.
@@ -212,8 +221,9 @@ fn create(
     mut list: Vec<Word>,
     from: usize,
     now: DateTime<Local>,
-    remind: bool,
+    mode: Remind,
 ) -> Option<Reply> {
+    let remind = mode != Remind::No;
     let from = from.min(list.len());
     let part = &mut list[from..];
     let project = home(s, part);
@@ -233,6 +243,9 @@ fn create(
     if title.is_empty() {
         let say = if remind { t("What should I remind you about?") } else { t("What should the task be called?") };
         return Some(Reply { say: say.to_owned(), wants: Some(format!("{prompt} {{}}")), ..Reply::default() });
+    }
+    if mode == Remind::Timed && due.is_none() {
+        return None;
     }
     if remind && due.is_none() {
         let days = [t("Today"), t("Tomorrow"), t("Next Monday")];

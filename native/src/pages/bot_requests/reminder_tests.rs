@@ -253,8 +253,9 @@ fn extra_reminder_triggers_require_parsed_time_or_date() {
     // Core trigger ("ingetin") without a time keeps asking when to remind.
     {
         let mut app = start();
+        let before = notch::reminders(&app).len();
         submit(&mut app, "ingetin gue ganti oli");
-        assert!(notch::reminders(&app).is_empty());
+        assert_eq!(notch::reminders(&app).len(), before);
         assert!(
             app.chat.outcomes.last().and_then(|o| o.wants.as_ref()).is_some(),
             "core ingetin without time should still ask when to remind"

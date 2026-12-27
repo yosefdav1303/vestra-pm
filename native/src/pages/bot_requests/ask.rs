@@ -127,11 +127,19 @@ fn show(s: &mut App, prompt: &str, reply: Reply) {
     }
     if let Some((title, at, project)) = reply.reminder {
         let project = scope(s).or(project);
-        let words = match crate::pages::notch::remind_about(s, title, at, project) {
+        let before = crate::pages::notch::reminders(s).len();
+        let saved = crate::pages::notch::remind_about(s, title.clone(), at, project);
+        let created = saved.filter(|_| crate::pages::notch::reminders(s).len() > before);
+        let words = match saved {
             Some(_) => reply.say,
             None => crate::i18n::t("Not saved").to_owned(),
         };
-        return say(s, prompt, words, Outcome::default());
+        say(s, prompt, words, Outcome::default());
+        if let Some(id) = created {
+            let turn = s.chat.thread.len() - 1;
+            crate::pages::bot_do::record_reminder(s, turn, title, id);
+        }
+        return;
     }
     if let Some((title, kind)) = reply.act {
         return assistant_act::propose(s, prompt, reply.say, Some((title, kind)));
