@@ -1052,4 +1052,41 @@ mod tests {
             assert_eq!(read_chats(&saved)[0].turns, [(true, "Hello".to_owned())]);
         }
     }
+
+    #[test]
+    fn load_chats_reopens_latest_chat_after_update_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        app.page = Page::Home;
+
+        // Pre-0.9.2 format: no "current" or "documents" key, just saved conversations.
+        let legacy_090 = r#"{"folders":[],"chats":[{"id":2,"title":"Newest","folder":"","turns":[[true,"Bikin flow"],[false,"Siap."]]},{"id":1,"title":"Older","folder":"","turns":[[true,"Halo"],[false,"Hai."]]}],"archived":[]}"#;
+        app.store
+            .write(|db| vestra_core::write_setting(db, CHATS, legacy_090))
+            .unwrap();
+
+        load_chats(&mut app);
+        assert_eq!(app.chat.current, Some(2));
+        assert_eq!(
+            app.chat.thread,
+            vec![(true, "Bikin flow".to_owned()), (false, "Siap.".to_owned())]
+        );
+        assert!(!app.chat.prompt.focused);
+
+        // Saving while on an older chat restores that exact chat after the next restart.
+        super::super::assistant_more::open(&mut app, 1);
+        app.chat.thread.push((true, "Lanjut".to_owned()));
+        save_chats(&mut app);
+        app.page = Page::Home;
+        load_chats(&mut app);
+        assert_eq!(app.chat.current, Some(1));
+        assert_eq!(
+            app.chat.thread,
+            vec![
+                (true, "Halo".to_owned()),
+                (false, "Hai.".to_owned()),
+                (true, "Lanjut".to_owned()),
+            ]
+        );
+    }
 }
