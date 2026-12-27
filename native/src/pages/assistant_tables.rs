@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use rune::{El, Tx, col, row, spacer};
 use rune_kit::{Kit, Markdown};
 
@@ -16,6 +16,8 @@ use crate::ui;
 pub(super) enum Piece {
     Text(String),
     Table { source: String, tsv: String },
+    /// A mermaid block that can be drawn.
+    Flow(String),
 }
 
 fn options() -> Options {
@@ -56,16 +58,35 @@ fn has_visible_markdown(slice: &str) -> bool {
 /// and do not get a standalone Copy button.
 pub(super) fn reply_pieces(words: &str) -> Vec<Piece> {
     let mut tables = Vec::new();
+    let mut flow: Option<(Range<usize>, String)> = None;
     let mut depth = 0usize;
     for (event, range) in Parser::new_ext(words, options()).into_offset_iter() {
         match event {
             Event::Start(tag) => {
-                if depth == 0 && matches!(tag, Tag::Table(_)) {
-                    tables.push(range);
+                if depth == 0 {
+                    match &tag {
+                        Tag::Table(_) => tables.push((range, None)),
+                        Tag::CodeBlock(CodeBlockKind::Fenced(kind)) if kind.trim().eq_ignore_ascii_case("mermaid") => {
+                            flow = Some((range, String::new()));
+                        }
+                        _ => {}
+                    }
                 }
                 depth += 1;
             }
-            Event::End(_) => depth = depth.saturating_sub(1),
+            Event::Text(text) => {
+                if let Some((_, source)) = &mut flow {
+                    source.push_str(&text);
+                }
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if let Some((range, source)) = flow.take_if(|_| depth == 0)
+                    && super::assistant_flow::draws(&source)
+                {
+                    tables.push((range, Some(source)));
+                }
+            }
             _ => {}
         }
     }
@@ -75,13 +96,18 @@ pub(super) fn reply_pieces(words: &str) -> Vec<Piece> {
     let defs = reference_definitions(words);
     let mut pieces = Vec::new();
     let mut at = 0;
-    for range in tables {
+    for (range, flow) in tables {
         let before = &words[at..range.start];
         if has_visible_markdown(before) {
             pieces.push(Piece::Text(with_defs(before, &defs)));
         }
-        let source = with_defs(words[range.clone()].trim_end(), &defs);
-        pieces.push(Piece::Table { tsv: to_tsv(&source), source });
+        pieces.push(match flow {
+            Some(source) => Piece::Flow(source),
+            None => {
+                let source = with_defs(words[range.clone()].trim_end(), &defs);
+                Piece::Table { tsv: to_tsv(&source), source }
+            }
+        });
         at = range.end;
     }
     let after = &words[at..];
@@ -97,7 +123,7 @@ pub(super) fn tables_tsv(words: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|piece| match piece {
             Piece::Table { tsv, .. } => Some(tsv),
-            Piece::Text(_) => None,
+            Piece::Text(_) | Piece::Flow(_) => None,
         })
         .collect()
 }
@@ -121,8 +147,17 @@ fn needs_formula_guard(cell: &str) -> bool {
     }
 }
 
+/// A cell without the numbers of its pages, which mean nothing in a spreadsheet.
+fn unnumbered(cell: &str) -> String {
+    let numbered = |word: &&str| {
+        let inner = word.strip_prefix('[').and_then(|rest| rest.strip_suffix(']'));
+        !inner.is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    };
+    cell.split(' ').filter(numbered).collect::<Vec<_>>().join(" ")
+}
+
 fn clean_cell(raw: &str) -> String {
-    let clean = raw.trim().replace(['\t', '\n', '\r'], " ");
+    let clean = unnumbered(raw.trim().replace(['\t', '\n', '\r'], " ").trim());
     if needs_formula_guard(&clean) {
         format!("'{clean}")
     } else {
@@ -172,10 +207,15 @@ pub(super) fn reply(words: &str, index: usize, k: &Kit) -> El {
         return markdown(words, k);
     }
     let mut body = col().w_full().gap(8.0);
-    let mut table = 0;
+    let (mut table, mut flow) = (0, 0);
     for piece in pieces {
         body = body.child(match piece {
             Piece::Text(text) => markdown(&text, k),
+            Piece::Flow(source) => {
+                flow += 1;
+                super::assistant_flow::card(&source, index, flow - 1, k)
+                    .unwrap_or_else(|| markdown(&format!("```\n{source}\n```"), k))
+            }
             Piece::Table { source, tsv } => {
                 let n = table;
                 table += 1;

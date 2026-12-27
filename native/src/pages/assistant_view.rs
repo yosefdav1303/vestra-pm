@@ -247,7 +247,7 @@ fn thread(s: &App, k: &Kit) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
-                        .child(super::assistant_tables::reply(&said.text, index, k))
+                        .child(super::assistant_tables::reply(said.shown(), index, k))
                         .children(super::bot_do::card(s, index, k))
                         .children(super::bot_turn::card(s, index, k))
                         .children(super::assistant_act::card(s, index, k))

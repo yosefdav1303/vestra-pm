@@ -430,7 +430,7 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| s.bot_ui.details = (!open).then_some(index))
-                .child(text(t("Sources")).font(face(12.0, 500.0)).color(k.c.text_faint))
+                .child(text(super::assistant_side::sources_named(said)).font(face(12.0, 500.0)).color(k.c.text_faint))
                 .child(icon(mark, 11.0).color(k.c.text_faint)),
         );
     }

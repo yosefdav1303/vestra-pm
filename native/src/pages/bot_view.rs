@@ -45,6 +45,8 @@ pub struct BotUi {
     pub(super) process: bool,
     /// The answer whose sources are open, and the one that lists everything it did.
     pub(super) details: Option<usize>,
+    /// The pointer rests on the switcher at the top left, which then says what its number counts.
+    pub(super) tip: bool,
     pub(super) unfolded: Option<usize>,
     /// The bot under the right-click menu and where it was pressed, and the one about to be deleted.
     row_menu: Option<(i64, f32, f32)>,
@@ -94,6 +96,7 @@ impl Default for BotUi {
             beat: None,
             process: false,
             details: None,
+            tip: false,
             unfolded: None,
             row_menu: None,
             msg_menu: None,
@@ -341,12 +344,6 @@ pub fn escape(s: &mut App) -> bool {
     }
     true
 }
-fn back(k: &Kit) -> El {
-    tool(&ui::ARROW_LEFT, t("Back"), false, k)
-        .key("bot-back")
-        .on_press(leave)
-}
-
 /// Goes back to the page and project the user came from.
 pub fn leave(s: &mut App) {
     s.page = s.bot_ui.previous.take().unwrap_or(Page::Home);
@@ -585,12 +582,11 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
     let head = row()
         .w_full()
         .h(HEAD)
-        .pl(if docked { lead.max(10.) } else { 14. })
+        .pl(if docked { lead.max(8.) } else { 14. })
         .pr(10.)
         .gap(6.)
         .center_y()
         .window_drag()
-        .children(docked.then(|| back(k)))
         .child(super::switcher::button(s, false, k))
         .child(spacer())
         .child(
@@ -643,13 +639,13 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
         .key("assistant-toolbar")
         .w_full()
         .h(HEAD)
-        .pl(if docked { 16. } else { lead.max(10.) })
+        .pl(if docked { 16. } else { lead.max(8.) })
         .pr(12.)
         .gap(4.)
         .center_y()
         .window_drag();
     if !docked {
-        bar = bar.child(back(k)).child(
+        bar = bar.child(super::switcher::button(s, true, k)).child(
             tool(&ui::PANEL, t("My bots"), s.bot_ui.menu, k)
                 .key("bot-menu")
                 .on_press(|s: &mut App| s.bot_ui.menu = true),

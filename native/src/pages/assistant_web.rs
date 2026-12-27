@@ -238,7 +238,9 @@ impl Shelf {
 
     /// The model's reply with checked page numbers, then the pages it used.
     pub fn finish(&self, reply: &str, known: &str) -> String {
-        format!("{}{}", unread(&self.closed), answer::finish(reply, known, &self.papers, &self.found))
+        let (words, flows) = super::assistant_flow::aside(reply);
+        let text = answer::finish(&words, known, &self.papers, &self.found);
+        format!("{}{}", unread(&self.closed), super::assistant_flow::back(text, &flows))
     }
 }
 
