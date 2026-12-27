@@ -205,4 +205,32 @@ mod right_click_copy_ui {
         assert_eq!(clip(&board), None, "Copy after switching chat must not copy a message");
         assert!(!menu_drawn(&rt), "switching chat closes the Copy menu");
     }
+
+
+
+
+    #[test]
+    fn copy_keeps_the_text_of_the_message_the_menu_was_opened_on() {
+        let (_dir, mut rt, board) = setup(chat_a());
+        right_click_turn(&mut rt, 3);
+        assert!(menu_drawn(&rt));
+        // The turns under the open menu change without New chat or opening another chat.
+        rt.state.chat.thread = vec![
+            (true, "lain a".to_owned()),
+            (false, "lain b".to_owned()),
+            (true, "lain c".to_owned()),
+            (false, "PESAN CHAT LAIN".to_owned()),
+        ];
+        // A redraw (here a window resize) rebuilds the menu.
+        rt.set_viewport((1200.0, 820.0), 1.0);
+        frames(&mut rt, 3);
+        assert!(menu_drawn(&rt));
+        let c = rect(&rt, "chat-msg-copy").unwrap();
+        click(&mut rt, c[0] + c[2] / 2.0, c[1] + c[3] / 2.0);
+        assert_eq!(
+            clip(&board).as_deref(),
+            Some("Jawaban bot kedua"),
+            "Copy copies the message the menu was opened on, not whatever sits at that turn now"
+        );
+    }
 }
