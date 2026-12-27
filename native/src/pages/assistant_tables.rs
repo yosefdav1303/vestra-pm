@@ -1,5 +1,7 @@
 //! Tables in a Vestra Bot chat reply: each one scrolls sideways when wide and has its own Copy button.
 
+use std::ops::Range;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rune::{El, Tx, col, row, spacer};
 use rune_kit::{Kit, Markdown};
@@ -20,7 +22,38 @@ fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
+/// Collects all CommonMark link reference definitions (including `[^1]: ...` footnote-style
+/// definitions) in source order so each split piece can still resolve them.
+fn reference_definitions(words: &str) -> String {
+    let parser = Parser::new_ext(words, options());
+    let mut spans: Vec<Range<usize>> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(_, def)| def.span.clone())
+        .collect();
+    spans.sort_by_key(|range| range.start);
+    spans
+        .into_iter()
+        .map(|range| words[range].trim())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn with_defs(piece: &str, defs: &str) -> String {
+    if defs.is_empty() {
+        piece.to_owned()
+    } else {
+        format!("{piece}\n\n{defs}")
+    }
+}
+
+fn has_visible_markdown(slice: &str) -> bool {
+    !slice.trim().is_empty() && Parser::new_ext(slice, options()).next().is_some()
+}
+
 /// Splits a reply into its top-level tables and the text between them, in order.
+/// Nested tables (inside blockquotes or lists) stay inside their surrounding `Piece::Text`
+/// and do not get a standalone Copy button.
 pub(super) fn reply_pieces(words: &str) -> Vec<Piece> {
     let mut tables = Vec::new();
     let mut depth = 0usize;
@@ -36,18 +69,24 @@ pub(super) fn reply_pieces(words: &str) -> Vec<Piece> {
             _ => {}
         }
     }
+    if tables.is_empty() {
+        return vec![Piece::Text(words.to_owned())];
+    }
+    let defs = reference_definitions(words);
     let mut pieces = Vec::new();
     let mut at = 0;
     for range in tables {
-        if !words[at..range.start].trim().is_empty() {
-            pieces.push(Piece::Text(words[at..range.start].to_owned()));
+        let before = &words[at..range.start];
+        if has_visible_markdown(before) {
+            pieces.push(Piece::Text(with_defs(before, &defs)));
         }
-        let source = words[range.clone()].trim_end().to_owned();
+        let source = with_defs(words[range.clone()].trim_end(), &defs);
         pieces.push(Piece::Table { tsv: to_tsv(&source), source });
         at = range.end;
     }
-    if pieces.is_empty() || !words[at..].trim().is_empty() {
-        pieces.push(Piece::Text(words[at..].to_owned()));
+    let after = &words[at..];
+    if has_visible_markdown(after) {
+        pieces.push(Piece::Text(with_defs(after, &defs)));
     }
     pieces
 }
@@ -63,6 +102,34 @@ pub(super) fn tables_tsv(words: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_br_tag(html: &str) -> bool {
+    let s = html.trim();
+    let Some(inner) = s.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    let inner = inner.trim();
+    let inner = inner.strip_suffix('/').unwrap_or(inner).trim();
+    inner.eq_ignore_ascii_case("br")
+}
+
+fn needs_formula_guard(cell: &str) -> bool {
+    let mut chars = cell.chars();
+    match chars.next() {
+        Some('=' | '@') => true,
+        Some('+' | '-') => !matches!(chars.next(), Some(c) if c.is_ascii_digit()),
+        _ => false,
+    }
+}
+
+fn clean_cell(raw: &str) -> String {
+    let clean = raw.trim().replace(['\t', '\n', '\r'], " ");
+    if needs_formula_guard(&clean) {
+        format!("'{clean}")
+    } else {
+        clean
+    }
+}
+
 /// One table's cells as plain text, rows joined by newlines and cells by tabs.
 fn to_tsv(table: &str) -> String {
     let mut rows: Vec<Vec<String>> = Vec::new();
@@ -73,12 +140,17 @@ fn to_tsv(table: &str) -> String {
             Event::Start(Tag::TableCell) => cell = Some(String::new()),
             Event::End(TagEnd::TableCell) => {
                 if let (Some(done), Some(row)) = (cell.take(), rows.last_mut()) {
-                    row.push(done.trim().replace(['\t', '\n', '\r'], " "));
+                    row.push(clean_cell(&done));
                 }
             }
             Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => {
                 if let Some(cell) = cell.as_mut() {
                     cell.push_str(&text);
+                }
+            }
+            Event::InlineHtml(html) | Event::Html(html) if is_br_tag(&html) => {
+                if let Some(cell) = cell.as_mut() {
+                    cell.push(' ');
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
