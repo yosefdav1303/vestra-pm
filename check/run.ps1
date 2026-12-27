@@ -118,3 +118,4 @@ Theme "dark"; Open "archive"; Rest 600 660; Shot "archive"; Stop-Vestra
 python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('RESTORED', c.execute('SELECT p.status, count(t.id) FROM projects p JOIN tasks t ON t.project_id=p.id WHERE p.name=?',('Buka Toko Bangunan',)).fetchone())" $db
 if ($same) { throw "the update changed the data" }
 "UPDATE KEEPS DATA"
+. check\bot.ps1
