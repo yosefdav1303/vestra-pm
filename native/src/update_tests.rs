@@ -161,3 +161,67 @@ fn the_app_asks_again_after_hours_and_sooner_after_a_failure() {
     );
     assert_eq!(next_check(&State::Limited(700), 100), 700);
 }
+
+fn release(bytes: &[u8]) -> Info {
+    Info {
+        available: true,
+        installable: true,
+        size: bytes.len() as u64,
+        digest: Some(format!("sha256:{}", sha256_hex(bytes))),
+        ..Info::default()
+    }
+}
+
+#[test]
+fn an_installer_changed_after_its_download_is_not_run() {
+    let folder = tempfile::tempdir().unwrap();
+    let installer = keep(folder.path(), b"installer").unwrap();
+    assert!(hold(&installer, &release(b"installer")).is_ok());
+    std::fs::write(&installer, b"something").unwrap();
+    assert!(hold(&installer, &release(b"installer")).is_err());
+}
+
+#[test]
+fn each_download_gets_a_file_of_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let old = folder.path().join("vestra-update");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("Vestra-setup.exe"), b"planted").unwrap();
+    let mine = folder.path().join("vestra-update-notes");
+    std::fs::create_dir(&mine).unwrap();
+    let first = keep(folder.path(), b"installer").unwrap();
+    assert_ne!(first, old.join("Vestra-setup.exe"));
+    assert!(!old.exists());
+    let second = keep(folder.path(), b"installer").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read(&second).unwrap(), b"installer");
+    assert!(mine.is_dir());
+}
+
+#[test]
+fn only_the_first_press_starts_a_download() {
+    let mut state = State::Known(release(b"installer"));
+    assert!(claim(&mut state).is_some());
+    assert!(matches!(state, State::Downloading(_)));
+    assert!(claim(&mut state).is_none());
+}
+
+/// While the checked file is held it can be run, but not changed, replaced or deleted.
+#[cfg(windows)]
+#[test]
+fn a_held_installer_runs_and_cannot_be_swapped() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = std::fs::read(std::env::var("ComSpec").unwrap()).unwrap();
+    let installer = keep(folder.path(), &program).unwrap();
+    let held = hold(&installer, &release(&program)).unwrap();
+    assert!(std::fs::write(&installer, b"swapped").is_err());
+    assert!(std::fs::remove_file(&installer).is_err());
+    assert!(std::fs::rename(&installer, installer.with_extension("old")).is_err());
+    let ran = std::process::Command::new(&installer)
+        .args(["/C", "exit 0"])
+        .status()
+        .unwrap();
+    assert!(ran.success());
+    drop(held);
+    std::fs::remove_file(&installer).unwrap();
+}
