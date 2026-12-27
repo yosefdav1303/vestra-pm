@@ -80,6 +80,11 @@ pub fn tool(glyph: &'static Icon, label: &str, on: bool, k: &Kit) -> El {
     item
 }
 
+/// The cross that puts a message away.
+pub fn dismiss_button(k: &Kit) -> El {
+    tool(&ui::CLOSE, t("Dismiss"), false, k)
+}
+
 /// One underlined tab with its count.
 /// The track a set of `segment`s sits in.
 pub fn segments(k: &Kit) -> El {

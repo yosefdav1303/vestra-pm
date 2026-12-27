@@ -22,8 +22,7 @@ fn relocate(s: &mut App, target: Option<std::path::PathBuf>) {
         s.store.error = Some(t("Stop the focus timer before changing the location").to_owned());
         return;
     }
-    super::flush_note(s);
-    if s.note_dirty.is_some() {
+    if !super::leave_note(s) || !super::commit_editing(s) {
         return;
     }
     match s.store.move_to(target.as_deref()) {

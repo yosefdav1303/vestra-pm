@@ -282,7 +282,7 @@ pub fn edits(s: &App, task: &Task) -> Edits {
 }
 
 /// Writes the dialog's fields. An empty title keeps the task's own.
-pub(super) fn save(s: &mut App) -> bool {
+pub fn save(s: &mut App) -> bool {
     let Some(detail) = &s.detail else {
         return true;
     };

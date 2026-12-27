@@ -1611,6 +1611,7 @@ pub fn t(source: &str) -> &str {
         "Open the notch panel" => "Buka panel notch",
         "New page" => "Halaman baru",
         "Not saved" => "Belum tersimpan",
+        "Not saved. Trying again" => "Belum tersimpan. Dicoba lagi",
         "Due" => "Tenggat",
         "Owner" => "Pemilik",
         "Estimate" => "Estimasi",

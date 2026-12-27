@@ -2,6 +2,8 @@
 
 mod ai;
 mod archive;
+#[cfg(test)]
+mod audit_tests;
 mod assistant;
 #[cfg(test)]
 mod migration_gate_tests;
@@ -170,7 +172,7 @@ pub use archive::{LibraryView, archive};
 pub use assistant::{Chat, load_chats, poll_chat};
 pub use bot_view::assistant;
 pub use calendar::{CalendarView, calendar};
-pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
+pub use canvas::{Board, PRESET_SETTING, canvas, commit_editing, show_canvas};
 pub use desk_widget_cards::view as widget_view;
 pub use desk_widgets::{Widget, WidgetView};
 pub use files::{FilesView, files};
@@ -178,7 +180,7 @@ pub use focus::{Timer, focus, share_wakes, tick_focus, wake_windows};
 pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, tick_alerts, wanted_size as notch_size};
-pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, discard_untouched_note, flush_note, open_note};
+pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, discard_untouched_note, flush_note, follow_saved, leave_note, open_note};
 pub use notes_source::open as find_in_note;
 pub use notes_page::{NotesView, Spots as NoteSpots, notes, notes_actions, paste_note};
 pub use onboarding::{due as welcome_due, onboarding};
@@ -187,7 +189,7 @@ pub use project_page::close_project;
 pub use projects::{ProjectsView, projects};
 pub use quick_sheet::{Sheet, Tab as SheetTab, open as open_sheet, sheet};
 pub use scrum::{ScrumView, reopen_dialog as scrum_reopen_dialog, scrum, scrum_crumbs};
-pub use settings::{SettingsView, load_settings, section_name, select_settings, settings};
+pub use settings::{SettingsView, load_settings, save_name, section_name, select_settings, settings};
 pub use settings_ai::load_ai;
 pub use settings_backup::tick_backup;
 pub use settings_models::tick_models;
@@ -197,7 +199,8 @@ pub use update_notice::update_card;
 pub use notes_images::tick_zoom;
 pub use settings_usage::tick_usage;
 pub use skills::{auto_install, load_skills, tick_skills};
-pub use task_detail::{Edits as TaskEdits, detail_dialog, edits as task_edits};
+pub use parts::dismiss_button;
+pub use task_detail::{Edits as TaskEdits, detail_dialog, save as save_detail, edits as task_edits};
 pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::project_options;
 pub use templates::templates;
