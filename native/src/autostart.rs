@@ -75,20 +75,34 @@ pub fn enable_once() {
     let Some(folder) = crate::store::app_data_dir() else {
         return;
     };
-    enable_once_in(&folder, || {
-        let _ = set(true);
-    });
+    enable_once_in(&folder, || set(true));
 }
 
-fn enable_once_in(folder: &std::path::Path, enable: impl FnOnce()) {
+fn enable_once_in(folder: &std::path::Path, enable: impl FnOnce() -> Result<(), String>) {
     let marker = folder.join("autostart-initialized");
     if marker.exists() {
         return;
     }
-    enable();
-    if std::fs::create_dir_all(folder).is_ok() {
+    // Without a marker that can be saved, registering again on every launch would undo
+    // the user turning Start with Windows off. Leave it to Settings instead.
+    if !can_write_marker(folder) {
+        return;
+    }
+    // A failed registration is tried again on the next launch, once per launch.
+    if enable().is_ok() {
         let _ = std::fs::write(&marker, b"1");
     }
+}
+
+/// Whether the marker could be written: the folder can be made and a file created in it.
+fn can_write_marker(folder: &std::path::Path) -> bool {
+    if std::fs::create_dir_all(folder).is_err() {
+        return false;
+    }
+    let probe = folder.join("autostart-initialized.probe");
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 #[cfg(test)]
