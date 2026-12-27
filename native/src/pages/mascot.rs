@@ -115,16 +115,18 @@ const POSES: [(u64, Pose); 10] = {
     ]
 };
 
-fn at(elapsed: u64) -> (Pose, u64) {
+/// The pose at `elapsed`, and how long until the next one.
+pub(super) fn at(elapsed: u64) -> (Pose, u64) {
     let now = elapsed % CYCLE;
     let index = POSES.iter().rposition(|(from, _)| *from <= now).unwrap_or(0);
     let next = POSES.get(index + 1).map_or(CYCLE, |(from, _)| *from);
     (POSES[index].1, next - now)
 }
 
-fn clock() -> u64 {
+/// Milliseconds since shortly before Vestra first asked, the same in every window.
+pub(super) fn clock() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    2 * CYCLE + START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 impl Pose {
@@ -156,12 +158,17 @@ pub(super) fn moving(s: &App) -> Option<(Motion, bool)> {
 /// How long each of the three dots beside a working face stays lit, in milliseconds.
 const BEAT: u64 = 300;
 
+/// The dot that is lit at `elapsed`, and how long until the next one.
+pub(super) fn lit(elapsed: u64) -> (usize, u64) {
+    ((elapsed / BEAT % 3) as usize, BEAT - elapsed % BEAT)
+}
+
 /// The dot that is lit now. None while nothing works, and under reduced motion.
 fn beat(s: &App) -> Option<usize> {
     let works = s.page == Page::Assistant
         && (s.chat.busy() || super::bot_routine::busy())
         && !s.island.reduced_motion.get();
-    works.then(|| (clock() / BEAT % 3) as usize)
+    works.then(|| lit(clock()).0)
 }
 
 /// Whether the pose on screen changed or the next dot is lit.
@@ -171,11 +178,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(wait));
         pose.seen(motion, working)
     });
-    let lit = beat(s);
-    if lit.is_some() {
-        tx.wake_after(Duration::from_millis(BEAT - clock() % BEAT));
+    let dot = beat(s);
+    if dot.is_some() {
+        tx.wake_after(Duration::from_millis(lit(clock()).1));
     }
-    let stepped = std::mem::replace(&mut s.bot_ui.beat, lit) != lit;
+    let stepped = std::mem::replace(&mut s.bot_ui.beat, dot) != dot;
     let posed = std::mem::replace(&mut s.bot_ui.pose, pose) != pose;
     stepped || posed
 }

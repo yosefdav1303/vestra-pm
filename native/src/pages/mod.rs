@@ -105,6 +105,7 @@ mod notch;
 mod notch_alert;
 #[cfg(test)]
 mod notch_alert_tests;
+pub(crate) mod notch_bot;
 pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
 mod notch_ask_chat;

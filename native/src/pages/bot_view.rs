@@ -261,6 +261,12 @@ pub fn enter(s: &mut App, chat: bool) {
     show_chat(s);
     s.page = Page::Assistant;
 }
+/// Opens the chat of one bot, from wherever the user is.
+pub fn open_chat(s: &mut App, bot: i64) {
+    enter(s, true);
+    super::assistant::switch_bot(s, bot);
+    show_chat(s);
+}
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.menu = false;
