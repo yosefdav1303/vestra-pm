@@ -56,8 +56,8 @@ fn badge(status: &str, late: usize) -> (String, Option<Color>) {
     }
     match status {
         "active" => (t("On track").into(), Some(ui::rgb("#4fcf8c"))),
-        "planned" => (t("planned").into(), None),
-        "paused" => (t("on hold").into(), None),
+        "planned" => (t("Planned").into(), None),
+        "paused" => (t("On hold").into(), None),
         "done" => (t("Done").into(), Some(ui::rgb("#6bbfe8"))),
         other => (other.to_owned(), None),
     }
@@ -435,7 +435,7 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
                 .child(
                     el().px(12.0).w(WIDTHS[3]).child(muted(
                         item.target
-                            .map_or_else(|| "—".to_owned(), |day| super::date_picker::short_day(day)),
+                            .map_or_else(|| "–".to_owned(), |day| super::date_picker::short_day(day)),
                     )),
                 ),
         );

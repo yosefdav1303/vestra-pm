@@ -494,4 +494,23 @@ mod tests {
         purge_note_row(&connection, note.id).unwrap();
         assert!(list_notes(&connection, true).unwrap().is_empty());
     }
+
+    /// Two windows write from connections of their own: a transaction that reads first must
+    /// already hold its turn, or the other write in between makes it fail.
+    #[test]
+    fn a_transaction_takes_its_turn_before_it_reads() {
+        let dir = std::env::temp_dir().join(format!("vestra-turn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("workspace.db");
+        let mut first = crate::open_database(&path).unwrap();
+        let second = crate::open_database(&path).unwrap();
+        second.execute_batch("PRAGMA busy_timeout = 0").unwrap();
+        let turn = first.transaction().unwrap();
+        assert!(second.execute_batch("BEGIN IMMEDIATE").is_err());
+        turn.commit().unwrap();
+        second.execute_batch("BEGIN IMMEDIATE; COMMIT").unwrap();
+        drop((first, second));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

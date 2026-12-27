@@ -192,6 +192,10 @@ pub fn now_unix() -> i64 {
 
 pub fn open_database(path: &Path) -> Result<Connection, String> {
     let mut connection = Connection::open(path).map_err(|error| error.to_string())?;
+    // Two windows and the bots write from connections of their own. A transaction that reads
+    // before it writes takes its turn first: started as a reader, it fails at once when another
+    // write lands in between, whatever the busy timeout says.
+    connection.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     connection
         .execute_batch(
             "PRAGMA foreign_keys = ON;

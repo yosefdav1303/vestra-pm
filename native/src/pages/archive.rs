@@ -178,7 +178,12 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             false,
             k,
         )
-        .key("empty-confirm")
+        .key("empty")
+        .on_focus_change(|s: &mut App, focused, _| {
+            if !focused {
+                s.confirm = None;
+            }
+        })
         .on_press(|s: &mut App| {
             s.confirm = None;
             for entry in entries(s, true) {
@@ -333,12 +338,16 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             let (look, words) = (Look::Ghost, t("Delete"));
             btn(None, words, look, true, k).on_press(move |s: &mut App| remove(s, what, id))
         } else if s.confirm.as_deref() == Some(&key) {
-            btn(None, t("Really delete permanently?"), Look::Danger, true, k).on_press(
-                move |s: &mut App| {
+            btn(None, t("Really delete permanently?"), Look::Danger, true, k)
+                .on_focus_change(|s: &mut App, focused, _| {
+                    if !focused {
+                        s.confirm = None;
+                    }
+                })
+                .on_press(move |s: &mut App| {
                     s.confirm = None;
                     purge(s, note, id);
-                },
-            )
+                })
         } else {
             let asked = key.clone();
             btn(None, t("Delete permanently"), Look::Ghost, true, k)

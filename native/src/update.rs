@@ -1,8 +1,8 @@
 //! App updates from GitHub Releases: the installer is downloaded over HTTPS and its SHA-256
 //! is matched with the digest GitHub records for the asset before it is run.
 
-use std::io::Read;
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -346,37 +346,93 @@ fn fetch(info: &Info) -> Result<PathBuf, String> {
         .read_to_end(&mut bytes)
         .map_err(|_| failed())?;
     verify_download(&bytes, info.size, info.digest.as_deref())?;
-    let folder = std::env::temp_dir().join("vestra-update");
-    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    keep(&std::env::temp_dir(), &bytes)
+}
+
+const FOLDER: &str = "vestra-update";
+
+/// Writes the installer as a new file in a new folder, so nothing already waiting in the shared
+/// temporary folder is written over or run. Folders left by earlier updates are removed.
+fn keep(temporary: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    for entry in std::fs::read_dir(temporary).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let ours = name.to_str().and_then(|name| name.strip_prefix(FOLDER));
+        let ours = ours.is_some_and(|rest| rest.chars().all(|c| c == '-' || c.is_ascii_digit()));
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    let moment = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let folder = temporary.join(format!("{FOLDER}-{}-{}", std::process::id(), moment.as_nanos()));
+    std::fs::create_dir(&folder).map_err(|error| error.to_string())?;
     let installer = folder.join("Vestra-setup.exe");
-    std::fs::write(&installer, &bytes).map_err(|error| error.to_string())?;
+    std::fs::File::create_new(&installer)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|error| error.to_string())?;
     Ok(installer)
 }
 
+/// Opens the installer so that on Windows nothing can change, move or delete it while the file
+/// is held, and checks through that same file that it is still the release's.
+fn hold(installer: &Path, info: &Info) -> Result<std::fs::File, String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    let mut file = options.open(installer).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::with_capacity(info.size as usize);
+    (&mut file)
+        .take(LARGEST)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    verify_download(&bytes, info.size, info.digest.as_deref())?;
+    Ok(file)
+}
+
 /// Runs the installer without its pages and has it open Vestra again when it is done.
-fn launch(installer: &std::path::Path) -> Result<(), String> {
+fn launch(installer: &Path, info: &Info) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("In-app updates are only available on Windows.".to_owned());
     }
+    let held = hold(installer, info)?;
     std::process::Command::new(installer)
         .args(["/P", "/R"])
         .spawn()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    // Held until the app closes, which it does now that the installer runs.
+    std::mem::forget(held);
+    Ok(())
+}
+
+/// Takes the update that is ready and marks it as on its way, in one step: of two presses, or
+/// two windows, only one downloads.
+fn claim(state: &mut State) -> Option<Info> {
+    let (State::Known(info) | State::Failed(_, Some(info))) = &*state else {
+        return None;
+    };
+    if !info.available || !info.installable {
+        return None;
+    }
+    let info = info.clone();
+    *state = State::Downloading(info.clone());
+    Some(info)
 }
 
 /// Downloads the newer release and starts its installer. The state turns `Installing`
 /// once the installer runs, and the app closes then.
 pub fn install(changed: impl Fn() + Send + 'static) {
-    let (State::Known(info) | State::Failed(_, Some(info))) = read() else {
+    let Some(info) = STATE.lock().ok().and_then(|mut state| claim(&mut state)) else {
         return;
     };
-    if !info.available || !info.installable {
-        return;
-    }
-    set(State::Downloading(info.clone()), &changed);
+    changed();
     std::thread::spawn(move || {
-        let state = match fetch(&info).and_then(|installer| launch(&installer)) {
+        let state = match fetch(&info).and_then(|installer| launch(&installer, &info)) {
             Ok(()) => State::Installing,
             Err(error) => State::Failed(error, Some(info)),
         };

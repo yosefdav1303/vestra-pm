@@ -109,7 +109,7 @@ pub(super) fn tasks_tab(s: &App, sum: &Sums, k: &Kit, layer: &mut Vec<El>) -> El
         let sprint = task
             .sprint_id
             .and_then(|id| s.store.sprints.iter().find(|sprint| sprint.id == id))
-            .map_or_else(|| "—".to_owned(), |sprint| sprint.name.clone());
+            .map_or_else(|| "–".to_owned(), |sprint| sprint.name.clone());
         let priority = match task.priority.as_str() {
             "urgent" => ui::rgb(RED),
             "high" => ui::rgb(AMBER),
@@ -312,8 +312,9 @@ pub(super) fn notes_tab(s: &App, id: i64, k: &Kit) -> El {
                 .child(
                     super::parts::btn(None, t("New note"), super::parts::Look::Outline, false, k)
                         .on_press(move |s: &mut App| {
-                            super::new_note(s, t("Untitled"), "Notes", "", "");
-                            if let Some(note) = s.note {
+                            if super::new_note(s, t("Untitled"), "Notes", "", "")
+                                && let Some(note) = s.note
+                            {
                                 s.store.write(|connection| {
                                     vestra_core::set_note_project(connection, note, Some(id))
                                 });

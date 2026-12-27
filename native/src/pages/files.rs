@@ -257,13 +257,14 @@ fn nav(s: &App, k: &Kit) -> El {
                         .on_press(move |s: &mut App| s.fv.folder = Some(pick.clone())),
                 )
                 .child(
-                    el().size(20.0, 20.0)
+                    el().size(24.0, 24.0)
                         .center()
                         .radius(5.0)
                         .hover_fill(k.c.hover)
                         .role("button")
                         .label(format!("{} {}", t("Rename"), name))
                         .focusable(true)
+                        .press_on_return()
                         .group_opacity(0.0, 1.0)
                         .key(format!("files-folder-edit-{name}"))
                         .child(icon(&ui::PENCIL, 11.0).color(k.c.text_muted))
@@ -437,7 +438,7 @@ fn list(s: &App, files: &[&FileAsset], current: Option<i64>, k: &Kit) -> El {
             )
             .child(cell(64.0, 40.0, false, k).child(dim(
                 if ext.is_empty() {
-                    "—".to_owned()
+                    "–".to_owned()
                 } else {
                     ext
                 },
@@ -1001,6 +1002,8 @@ pub fn files(s: &App, k: &Kit) -> El {
         );
     let drop = row()
         .key("files-drop")
+        .focusable(true)
+        .press_on_return()
         .w_full()
         .h(50.0)
         .gap(8.0)

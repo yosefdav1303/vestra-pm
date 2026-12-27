@@ -1,0 +1,221 @@
+//! The panel, the switch and the dialog as they run: clicks and keys through the window, with
+//! the routines in a real workspace.
+
+use super::*;
+use crate::Page;
+use crate::bots::history;
+use crate::bots::routine::{Ask, When};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+struct Window {
+    rt: Runtime<App>,
+    root: tempfile::TempDir,
+}
+
+const LONG: &str = "Look for IT Treasury jobs in Indonesia for Business Analyst and QA.\n\nCompare them with the last list. Check each one on the company's own site, join the same advertisement and name the source. Mark pages that did not open, so they are checked again.\n\nWrite here only when there is a new job, a confirmed closing or an important change. Leave out transport and cash handling. Put OPICS, Murex and Calypso first, then everything else that fits.";
+
+fn job(bot: i64, what: &str, name: Option<&str>) -> Job {
+    let now = chrono::Local::now();
+    let ask = Ask { what: what.into(), web: Some("IT Treasury".into()), ..Ask::default() };
+    let mut job = Job::asking(bot, ask, When::Days(0b0011111, 8 * 60 + 45), now).unwrap();
+    job.name = name.map(str::to_owned);
+    job.approve(now);
+    job
+}
+
+impl Window {
+    fn open(size: (f32, f32)) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        bot_view::load(&mut app);
+        change(&mut app, |f, db| {
+            vestra_core::write_setting(db, "native.onboarded", "1")?;
+            let bot = f.add(db, "Research Analyst".into(), "Watches jobs in banking.".into())?;
+            f.save_job(db, &job(bot, LONG, Some("Morning scan")))?;
+            f.save_job(db, &job(0, "Tell me about birds", None))
+        })
+        .unwrap();
+        app.page = Page::Assistant;
+        Self::show(app, root, size)
+    }
+
+    fn show(app: App, root: tempfile::TempDir, size: (f32, f32)) -> Self {
+        let mut window = Self { rt: Runtime::new(app, crate::view, size, Env::new(true, 1.0)), root };
+        window.settle();
+        window
+    }
+
+    /// The same workspace after Vestra was closed and opened again.
+    fn again(self, size: (f32, f32)) -> Self {
+        let Self { rt, root } = self;
+        drop(rt);
+        let mut app = crate::test_app(root.path());
+        bot_view::load(&mut app);
+        app.page = Page::Assistant;
+        Self::show(app, root, size)
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..30 {
+            self.rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn click(&mut self, key: &str) {
+        assert!(self.has(key), "no {key}");
+        self.rt.click(key);
+        self.settle();
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.rt.find(key).is_some()
+    }
+
+    fn press(&mut self, key: Key) {
+        self.rt.key(KeyEvent { key, mods: Mods::default() });
+        self.settle();
+    }
+
+    fn escape(&mut self) {
+        self.press(Key::Escape);
+    }
+
+    /// Goes through the page with Tab, as someone without a mouse does.
+    fn walk_to(&mut self, key: &str) {
+        for _ in 0..80 {
+            if self.rt.presented_focus_key() == Some(key) {
+                return;
+            }
+            self.rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+            self.rt.frame(1.0 / 60.0);
+        }
+        panic!("Tab never reached {key}");
+    }
+
+    fn app(&mut self) -> &mut App {
+        &mut self.rt.state
+    }
+
+    fn job(&self, name: &str) -> &Job {
+        self.rt.state.bot_ui.fleet.jobs.iter().find(|job| job.short() == name).unwrap()
+    }
+}
+
+const WIDE_WINDOW: (f32, f32) = (1440., 900.);
+
+#[test]
+fn the_list_follows_the_open_bot() {
+    let mut window = Window::open(WIDE_WINDOW);
+    let (scan, birds) = (window.job("Morning scan").id, window.job("Tell me about birds").id);
+    assert!(window.has(&format!("panel-routine-{birds}")) && !window.has(&format!("panel-routine-{scan}")));
+    window.click("bot-1");
+    assert!(window.has(&format!("panel-routine-{scan}")) && !window.has(&format!("panel-routine-{birds}")));
+}
+
+#[test]
+fn closing_the_panel_gives_the_chat_its_width_and_keeps_the_draft() {
+    let mut window = Window::open(WIDE_WINDOW);
+    window.app().chat.prompt = rune::TextEdit::new("Half a sent");
+    window.settle();
+    let narrow = window.rt.presented("chat-input").unwrap().0[2];
+    window.click("bot-panel-toggle");
+    assert!(!window.has("bot-panel"));
+    let wide = window.rt.presented("chat-input").unwrap().0[2];
+    assert!(wide >= narrow, "{wide} {narrow}");
+    assert_eq!(window.rt.state.chat.prompt.text, "Half a sent");
+    // The choice is there after a restart, and the panel comes back when asked for.
+    let mut window = window.again(WIDE_WINDOW);
+    assert!(!window.has("bot-panel"));
+    window.click("bot-panel-toggle");
+    assert!(window.has("bot-panel"));
+    let window = window.again(WIDE_WINDOW);
+    assert!(window.has("bot-panel"));
+}
+
+#[test]
+fn over_a_narrow_chat_it_opens_on_demand_and_escape_closes_it() {
+    let mut window = Window::open((900., 760.));
+    assert!(!window.has("bot-panel"));
+    window.click("bot-panel-toggle");
+    assert!(window.has("bot-panel"));
+    window.escape();
+    assert!(!window.has("bot-panel"));
+    let window = window.again(WIDE_WINDOW);
+    assert!(window.has("bot-panel"), "a narrow window decides nothing for a wide one");
+}
+
+#[test]
+fn the_switch_pauses_for_good_and_opens_nothing() {
+    let mut window = Window::open(WIDE_WINDOW);
+    window.click("bot-1");
+    let id = window.job("Morning scan").id;
+    window.click(&format!("panel-switch-{id}"));
+    assert!(!window.job("Morning scan").enabled);
+    assert!(!window.has("routine-switch"), "the switch must not open the dialog");
+    let mut window = window.again(WIDE_WINDOW);
+    assert!(!window.job("Morning scan").enabled);
+    window.click("bot-1");
+    window.click(&format!("panel-switch-{id}"));
+    assert!(window.job("Morning scan").enabled);
+    assert_eq!(window.rt.state.bot_ui.fleet.jobs.len(), 2);
+}
+
+#[test]
+fn a_press_on_the_name_opens_the_routine_and_escape_goes_back_to_it() {
+    let mut window = Window::open(WIDE_WINDOW);
+    window.click("bot-1");
+    let row = format!("panel-routine-{}", window.job("Morning scan").id);
+    window.walk_to(&row);
+    window.press(Key::Enter);
+    for key in ["routine-switch", "routine-words", "routine-more", "routine-history", "routine-delete", "routine-run", "routine-edit"] {
+        assert!(window.has(key), "{key}");
+    }
+    let folded = window.rt.presented("routine-words").unwrap().0[3];
+    window.click("routine-more");
+    assert!(window.rt.presented("routine-words").unwrap().0[3] > folded);
+    window.escape();
+    assert!(!window.has("routine-words"));
+    assert_eq!(window.rt.presented_focus_key(), Some(&*row));
+}
+
+#[test]
+fn deleting_asks_first() {
+    let mut window = Window::open(WIDE_WINDOW);
+    window.click("bot-1");
+    let row = format!("panel-routine-{}", window.job("Morning scan").id);
+    window.click(&row);
+    window.click("routine-delete");
+    assert_eq!(window.rt.state.bot_ui.fleet.jobs.len(), 2);
+    window.click("routine-delete-cancel");
+    assert_eq!(window.rt.state.bot_ui.fleet.jobs.len(), 2);
+    window.click("routine-delete");
+    window.click("routine-delete-confirm");
+    assert_eq!(window.rt.state.bot_ui.fleet.jobs.len(), 1);
+    assert!(!window.has(&row) && !window.has("routine-delete-confirm"));
+}
+
+#[test]
+fn a_run_without_a_report_is_in_the_history_and_one_with_a_report_opens_it() {
+    let mut window = Window::open(WIDE_WINDOW);
+    let bot = 1;
+    let id = window.job("Morning scan").id;
+    change(window.app(), |_, db| {
+        db.execute_batch(&format!(
+            "INSERT INTO bot_runs(id,bot,title,body,at,job,sources,status,mark,extra) VALUES(9,{bot},'Morning scan · today','Two new jobs',5000,{id},'[]','pending',1,'\"Answer\"');
+             INSERT INTO bot_executions(id,job,bot,at,came,run,calls,tokens) VALUES(1,{id},{bot},5000,'sent',9,1,NULL),(2,{id},{bot},9000,'quiet',NULL,0,0);"
+        ))
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    change(window.app(), |f, db| f.enable_job(db, id, true)).unwrap();
+    window.click("bot-1");
+    window.click("panel-run-2");
+    assert!(window.has("run-1") && window.has("routine-back"), "a quiet run leads to the history");
+    window.click("run-1");
+    assert!(!window.has("routine-back"));
+    assert_eq!(window.rt.state.chat.thread.last().unwrap().1, "Two new jobs");
+    assert!(!window.rt.state.bot_ui.fleet.runs[0].unread());
+    let db = window.rt.state.store.reader().unwrap();
+    let costs: Vec<_> = history::of(db, id, 9).iter().map(detail::cost).collect();
+    assert_eq!(costs, ["0 AI calls", "1 AI call · Tokens unknown"]);
+}

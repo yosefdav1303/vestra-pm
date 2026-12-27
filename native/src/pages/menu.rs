@@ -1,6 +1,6 @@
 //! A menu of named choices under a trigger, one of them current.
 
-use rune::{El, icon, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Kit, Placement, Popover};
 
 use super::parts::face;
@@ -24,11 +24,14 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El, menu: Menu) -> E
         choices,
         pick,
     } = menu;
-    let trigger = trigger.on_press(move |s: &mut App| {
-        s.open = if s.open.as_deref() == Some(key) {
-            None
+    // The current choice takes the keyboard, and the arrow keys walk through the others.
+    let first = choices.iter().position(|(_, on)| *on).unwrap_or(0);
+    let trigger = trigger.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        if s.open.as_deref() == Some(key) {
+            s.open = None;
         } else {
-            Some(key.to_owned())
+            s.open = Some(key.to_owned());
+            tx.focus(format!("{key}-{first}"), false);
         }
     });
     let mut menu = Popover::new(key)
@@ -39,6 +42,7 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El, menu: Menu) -> E
         .on_close(|s: &mut App| s.open = None)
         .label(label)
         .width(200.0);
+    let mut list = col().w_full().role("menu").label(label).focus_group();
     for (at, (name, current)) in choices.into_iter().enumerate() {
         let mut line = row()
             .key(format!("{key}-{at}"))
@@ -68,7 +72,8 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El, menu: Menu) -> E
         if current {
             line = line.child(icon(&ui::CHECK, 14.0).color(k.c.text_muted));
         }
-        menu = menu.child(line);
+        list = list.child(line);
     }
+    menu = menu.child(list);
     menu.build(k, layer)
 }

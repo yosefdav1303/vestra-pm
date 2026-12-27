@@ -64,6 +64,8 @@ pub struct BotUi {
     pub(super) checked: Option<Instant>,
     pub(super) remind: super::bot_remind::State,
     pub(super) form: Option<super::bot_form::Form>,
+    /// The panel beside the chat, with the routine that is open over it.
+    pub(super) panel: super::bot_panel::State,
     /// When the routines were last looked at.
     pub(super) asked: Option<Instant>,
     /// Another app has the keyboard, so the user may not see the bot page.
@@ -107,6 +109,7 @@ impl Default for BotUi {
             checked: None,
             remind: Default::default(),
             form: None,
+            panel: Default::default(),
             asked: None,
             away: false,
         }
@@ -180,6 +183,7 @@ fn the_list_shows_words_and_no_marks() {
 pub fn load(s: &mut App) {
     s.bot_ui = BotUi {
         away: s.bot_ui.away,
+        panel: super::bot_panel::State::read(&s.store),
         ..Default::default()
     };
     if let Some(db) = s.store.reader() {
@@ -314,6 +318,7 @@ pub fn escape(s: &mut App) -> bool {
         s.bot_ui.msg_menu = None;
     } else if s.bot_ui.row_menu.is_some() {
         s.bot_ui.row_menu = None;
+    } else if s.bot_ui.panel.escape() {
     } else if s.bot_ui.projects_open {
         s.bot_ui.projects_open = false;
     } else if s.bot_ui.menu {
@@ -694,7 +699,8 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
                 tool(&ui::PENCIL, t("New chat"), false, k)
                     .key("chat-new")
                     .on_press(super::assistant_view::new_chat),
-            );
+            )
+            .child(super::bot_panel::button(s, width - if docked { RAIL } else { 0. }, k));
     }
     bar.child(controls)
 }
@@ -1331,6 +1337,7 @@ pub fn assistant(
     let preview = s.bot_ui.mode == Mode::Chat && s.chat.preview.is_some();
     let space = width - if docked { RAIL } else { 0. };
     let split = preview && space >= 920.;
+    let chatting = matches!(s.bot_ui.mode, Mode::Chat | Mode::Profile);
     if split {
         let panel = col().key("document-panel").w((space * 0.4).min(600.)).h_full()
             .fill(k.c.layer_01).border_sides([0.,0.,0.,1.], k.c.border_muted)
@@ -1341,6 +1348,10 @@ pub fn assistant(
         content = content.child(row().w_full().grow(1.).min_h(0.)
             .child(col().w(0.).grow(1.).h_full().min_w(0.).child(inner))
             .child(bot_documents::panel(s, k, panel)));
+    } else if chatting && super::bot_panel::beside(s, space) {
+        content = content.child(row().w_full().grow(1.).min_h(0.)
+            .child(col().w(0.).grow(1.).h_full().min_w(0.).child(inner))
+            .child(super::bot_panel::aside(s, k)));
     } else {
         content = content.child(inner);
     }
@@ -1348,6 +1359,7 @@ pub fn assistant(
     row_menu(s, k, layer);
     deletion(s, k, layer);
     super::assistant_more::message_menu(s, k, layer);
+    super::bot_routine_view::view(s, k, layer);
     if profile {
         let panel = drawer("bot-profile-panel", t("Bot profile"), width.min(480.), show_chat, k);
         page = page
@@ -1357,6 +1369,12 @@ pub fn assistant(
         page = page
             .child(scrim("chat-history-scrim", |s| s.bot_ui.history = false))
             .child(conversations(s, width, k));
+    }
+    let over = s.bot_ui.mode == Mode::Chat && super::bot_panel::over(s, space);
+    if over && !preview && !s.bot_ui.history && !s.bot_ui.menu {
+        let panel = drawer("bot-panel", t("Routines and activity"), width.min(super::bot_panel::WIDE + 20.), super::bot_panel::close, k);
+        page = page.child(scrim("bot-panel-scrim", super::bot_panel::close))
+            .child(panel.child(super::bot_panel::body(s, k)));
     }
     if preview && !split && !s.bot_ui.history && !s.bot_ui.menu {
         let panel = drawer("document-panel", t("Documents"), width.min(500.), bot_documents::close, k);

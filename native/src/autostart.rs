@@ -22,8 +22,22 @@ mod platform {
             .map_err(|error| error.to_string())
     }
 
+    /// Whether the entry is there and starts this copy of Vestra, not one that was moved.
     pub fn enabled() -> bool {
-        reg(&["query", RUN_KEY, "/v", VALUE]).unwrap_or(false)
+        let Ok(output) = Command::new("reg")
+            .args(["query", RUN_KEY, "/v", VALUE])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return false;
+        };
+        output.status.success()
+            && std::env::current_exe().is_ok_and(|exe| {
+                super::starts(
+                    &String::from_utf8_lossy(&output.stdout),
+                    &exe.display().to_string(),
+                )
+            })
     }
 
     pub fn set(enabled: bool) -> Result<(), String> {
@@ -78,6 +92,16 @@ pub fn enable_once() {
     enable_once_in(&folder, || set(true));
 }
 
+/// Whether the entry that `reg query` printed starts `exe`. `reg` prints in the console's own
+/// code page, so a path with other letters than ASCII cannot be compared and counts as ours.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn starts(printed: &str, exe: &str) -> bool {
+    !exe.is_ascii()
+        || printed
+            .to_ascii_lowercase()
+            .contains(&format!("\"{}\"", exe.to_ascii_lowercase()))
+}
+
 fn enable_once_in(folder: &std::path::Path, enable: impl FnOnce() -> Result<(), String>) {
     let marker = folder.join("autostart-initialized");
     if marker.exists() {
@@ -117,6 +141,15 @@ mod tests {
 
     /// A fresh Rune install never had the Run entry written, so Windows never
     /// starts Vestra (and its Notch) at sign-in. The first launch must register it.
+    #[test]
+    fn an_entry_for_another_copy_does_not_count_as_on() {
+        let printed = "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n    \
+             Vestra    REG_SZ    \"C:\\Users\\me\\AppData\\Local\\Vestra\\vestra.exe\" --autostart\r\n";
+        assert!(super::starts(printed, r"c:\Users\me\AppData\Local\Vestra\Vestra.exe"));
+        assert!(!super::starts(printed, r"D:\Apps\Vestra\vestra.exe"));
+        assert!(super::starts(printed, r"C:\Users\Zoë\Vestra\vestra.exe"));
+    }
+
     #[test]
     fn a_fresh_install_registers_start_with_windows_once() {
         let folder = folder("fresh");

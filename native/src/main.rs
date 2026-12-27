@@ -9,6 +9,7 @@ mod corners;
 mod hotkey;
 mod desk;
 mod i18n;
+mod i18n_routines;
 mod illus;
 mod look;
 mod pages;
@@ -144,6 +145,8 @@ pub struct App {
     pub widget: Option<pages::Widget>,
     pub wv: pages::WidgetView,
     pub(crate) refreshed: Instant,
+    /// Closing was held once because an edit could not be saved.
+    warned: bool,
 }
 
 impl App {
@@ -291,6 +294,7 @@ fn app_on(store: Store, notch: bool) -> App {
         widget: None,
         wv: pages::WidgetView::default(),
         refreshed: Instant::now(),
+        warned: false,
     }
 }
 
@@ -446,6 +450,9 @@ fn kit(light: bool, palette: Option<&str>) -> Kit {
         k.c.layer_01 = ui::blend(page, ink, 0.05);
         k.c.layer_02 = ui::blend(page, ink, 0.11);
     }
+    let on = [k.c.page, side, sunk, k.c.layer_01, k.c.layer_02];
+    k.c.text_muted = ui::legible(k.c.text_muted, k.c.text_base, &on);
+    k.c.text_faint = ui::legible(k.c.text_faint, k.c.text_base, &on);
     let tint = |alpha: f32| {
         if light { hex("#201e18") } else { Color::WHITE }.alpha(alpha)
     };
@@ -536,12 +543,20 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
             .child(
                 row()
                     .key("pages-new")
+                    .size(24.0, 24.0)
+                    .my(-4.0)
+                    .mr(-6.0)
+                    .center()
+                    .radius(6.0)
+                    .hover_fill(k.c.hover)
                     .role("button")
                     .press_on_return()
                     .label(t("New page"))
                     .focusable(true)
                     .child(icon(&ui::PLUS, 12.0).color(k.c.text_faint))
-                    .on_press(|s: &mut App| pages::new_note(s, "Untitled", "", "", "")),
+                    .on_press(|s: &mut App| {
+                        pages::new_note(s, "Untitled", "", "", "");
+                    }),
             ),
     );
     let roots = s.store.notes.iter().filter(|note| {
@@ -582,8 +597,10 @@ fn pages_tree(s: &App, k: &Kit, mut nav: El) -> El {
                 (s.open, s.confirm) = (None, None);
                 pages::open_note(s, id);
             })
-            .on_secondary_press(move |s: &mut App, point, _tx| {
+            // The Menu key and Shift+F10 open it as well, so the keyboard goes into it.
+            .on_secondary_press(move |s: &mut App, point, tx| {
                 s.ctx_menu = Some((id, point.x, point.y));
+                tx.focus("ctx-open", false);
             });
         if on {
             item = item.fill(k.c.layer_02);
@@ -631,8 +648,8 @@ fn sidebar(s: &App, k: &Kit, lights: bool, narrow: bool) -> El {
                 return pages::open_palette(s, tx);
             }
             s.palette.open = false;
-            pages::flush_note(s);
-            if page == Page::Notes {
+            // Notes stays on a page whose edit could not be saved, and says so.
+            if pages::leave_note(s) && page == Page::Notes {
                 pages::discard_untouched_note(s);
                 (s.note, s.nv.block) = (None, None);
             }
@@ -965,8 +982,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         text(words.to_owned())
             .font(TextStyle::new(13.0, 500.0).lh(16.0))
             .color(ink)
+            .truncate()
+            .min_w(0.0)
     };
-    let mut crumbs = row().gap(6.0).center_y();
+    // Long names give way before the window's buttons do.
+    let mut crumbs = row().gap(6.0).center_y().shrink().min_w(0.0);
     if !group.is_empty() && group != "System" {
         crumbs = crumbs
             .child(crumb(t(group), k.c.text_muted))
@@ -1019,7 +1039,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .child(spacer())
         .child(pages::notes_actions(s, &k, &mut layer, available))
-        .child(if compact_notes || narrow {
+        .child(if compact_notes || narrow || room < 780.0 {
             el().key("top-search")
                 .size(28., 28.)
                 .center()
@@ -1149,6 +1169,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     } else {
         body.scroll(rune::ScrollSpec::default())
     };
+    let trouble = matches!(
+        s.page,
+        Page::Today
+            | Page::Tasks
+            | Page::Scrum
+            | Page::Timeline
+            | Page::Projects
+            | Page::Focus
+            | Page::Notes
+            | Page::Canvas
+    )
+    .then(|| trouble(s, &k))
+    .flatten();
     let main = col()
         .key("workspace-main")
         .grow(1.0)
@@ -1156,6 +1189,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         // The bot page has a header of its own.
         .children((s.page != Page::Assistant).then_some(top))
+        .children(trouble)
         .child(body.grow(1.0).min_h(0.0));
     // Pages and sections change in place: nothing the window gains or loses fades.
     let shell = row()
@@ -1169,8 +1203,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 return true;
             }
             if matches!(key.key, rune::Key::Escape) && s.page==Page::Assistant && s.ctx_menu.is_none() && !s.palette.open && s.open.is_none() && !s.sheet.open && s.detail.is_none() && pages::bot_view::escape(s) {return true;}
-            if matches!(key.key, rune::Key::Escape) && s.ctx_menu.is_some() {
-                s.ctx_menu = None;
+            if matches!(key.key, rune::Key::Escape)
+                && let Some((page, ..)) = s.ctx_menu.take()
+            {
+                tx.focus(format!("page-{page}"), false);
                 return true;
             }
             if key.is_command('s') {
@@ -1213,6 +1249,38 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
 }
 
+/// Why the last change was not saved, under the top bar of the pages with no place of their own
+/// for it.
+fn trouble(s: &App, k: &Kit) -> Option<El> {
+    let error = s.store.error.as_ref()?;
+    Some(
+        row()
+            .key("trouble")
+            .w_full()
+            .pl(28.0)
+            .pr(16.0)
+            .py(6.0)
+            .gap(12.0)
+            .center_y()
+            .fill(k.c.danger.bg)
+            .role("alert")
+            .label(t(error).to_owned())
+            .child(
+                text(t(error).to_owned())
+                    .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                    .color(k.c.danger.fg)
+                    .wrap()
+                    .grow(1.0)
+                    .w(0.0),
+            )
+            .child(
+                pages::dismiss_button(k)
+                    .key("trouble-close")
+                    .on_press(|s: &mut App| s.store.error = None),
+            ),
+    )
+}
+
 fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     if let Some(widget) = s.widget {
         return pages::desk_widgets::poll(s, widget, tx);
@@ -1248,6 +1316,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     }
     if !s.notch {
         changed |= pages::bot_view::poll(s, tx);
+        changed |= pages::follow_saved(s);
         if s.page != Page::Notes {
             changed |= pages::discard_untouched_note(s);
         }
@@ -1319,8 +1388,19 @@ fn tick_bots_in_tray(s: &mut App, tx: &mut Tx) -> bool {
     pages::bot_view::poll(s, tx)
 }
 
+/// Saves what is still being typed on any page. False when something could not be saved.
+fn keep_edits(s: &mut App) -> bool {
+    if s.notch {
+        return true;
+    }
+    pages::save_name(s);
+    let note = pages::leave_note(s);
+    let canvas = pages::commit_editing(s);
+    pages::save_detail(s) && note && canvas
+}
+
 fn save_on_exit(s: &mut App, _: &mut Tx) {
-    pages::flush_note(s);
+    keep_edits(s);
     pages::discard_untouched_note(s);
     // A sign-in window must not outlive the app that reads it.
     let closed = look::close();
@@ -1500,6 +1580,8 @@ fn window_controls(k: &Kit, maximized: bool) -> El {
             .hover_fill(k.c.hover)
             .role("button")
             .label(t(name))
+            .focusable(true)
+            .press_on_return()
             .child(icon(glyph, 13.0).color(k.c.text_faint))
     };
     let (name, glyph) = if maximized {
@@ -1606,7 +1688,17 @@ fn quit_on_close(s: &mut App, tx: &mut Tx) {
 }
 
 /// An Assistant reply still on its way is saved only by this window, so it minimizes instead.
+/// Words that could not be saved keep the window open once, with the reason; closing it again
+/// closes it.
 fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
+    if keep_edits(s) {
+        s.warned = false;
+    } else if !std::mem::replace(&mut s.warned, true) {
+        if s.note_dirty.is_some() && s.detail.is_none() {
+            s.page = Page::Notes;
+        }
+        return rune::CloseResponse::Defer;
+    }
     if s.chat.busy() || s.bot_ui.parked.values().any(|chat|chat.busy()) {
         tx.minimize();
         rune::CloseResponse::Defer
@@ -1619,7 +1711,7 @@ fn ask_close(s: &mut App, tx: &mut Tx) -> rune::CloseResponse {
 /// the tray's Quit ends it. Without a tray (Linux) closing quits.
 fn close_main(s: &mut App, tx: &mut Tx) {
     MAIN_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
-    pages::flush_note(s);
+    keep_edits(s);
     if !cfg!(windows) || cfg!(feature = "dev-install") {
         quit_on_close(s, tx);
     }
