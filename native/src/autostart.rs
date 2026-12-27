@@ -186,4 +186,65 @@ mod tests {
         let _ = std::fs::remove_file(&folder);
     }
 
+    /// Restores write permission on drop, so a failed assertion still lets the temp folder be removed.
+    #[cfg(unix)]
+    struct WritableOnDrop(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for WritableOnDrop {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The app data folder exists but is read-only (chmod 555): the folder can be opened, but no
+    /// file can be created in it, so the marker can never be saved. Registering anyway would turn
+    /// Start with Windows back on every launch after the user turns it off. Skip instead.
+    #[cfg(unix)]
+    #[test]
+    fn existing_read_only_appdata_folder_never_registers_start_with_windows() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("readonly-existing");
+        std::fs::create_dir_all(&folder).unwrap();
+        let _restore = WritableOnDrop(folder.clone());
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Only meaningful when the permission really blocks writes (not running as root).
+        if std::fs::write(folder.join("writability-check"), b"").is_ok() {
+            panic!(
+                "chmod 555 did not make the folder read-only, so this test cannot check the probe"
+            );
+        }
+        let calls = Cell::new(0);
+        for _ in 0..3 {
+            super::enable_once_in(&folder, || {
+                calls.set(calls.get() + 1);
+                Ok(())
+            });
+        }
+        assert_eq!(
+            calls.get(),
+            0,
+            "Start with Windows was turned on although the existing app data folder is read-only"
+        );
+        assert!(!folder.join("autostart-initialized").exists());
+        assert!(
+            !folder.join("autostart-initialized.probe").exists(),
+            "the probe file was left behind"
+        );
+    }
+
+    /// The probe must leave no file behind in a writable folder.
+    #[test]
+    fn the_writability_probe_leaves_no_file_behind() {
+        let folder = folder("probe-clean");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(super::can_write_marker(&folder));
+        assert!(
+            !folder.join("autostart-initialized.probe").exists(),
+            "the probe file was left behind"
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }
