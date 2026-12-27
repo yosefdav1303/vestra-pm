@@ -1600,8 +1600,6 @@ pub fn t(source: &str) -> &str {
         "tasks" => "tugas",
         "Work" => "Kerja",
         "Library" => "Pustaka",
-        "Local" => "Lokal",
-        "Local · saved" => "Lokal · tersimpan",
         "Search or run a command" => "Cari atau jalankan perintah",
         "Show notch" => "Tampilkan notch",
         "Hide notch" => "Sembunyikan notch",
