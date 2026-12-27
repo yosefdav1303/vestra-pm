@@ -107,7 +107,7 @@ mod tests {
     fn a_fresh_install_registers_start_with_windows_once() {
         let folder = folder("fresh");
         let registered = Cell::new(false);
-        super::enable_once_in(&folder, || registered.set(true));
+        super::enable_once_in(&folder, || { registered.set(true); Ok::<(), String>(()) });
         assert!(
             registered.get(),
             "a fresh install never writes the Run entry, so the Notch does not start at login"
@@ -123,7 +123,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("autostart-initialized"), b"1").unwrap();
         let registered = Cell::new(false);
-        super::enable_once_in(&folder, || registered.set(true));
+        super::enable_once_in(&folder, || { registered.set(true); Ok::<(), String>(()) });
         assert!(!registered.get(), "Start with Windows was turned back on after it was initialized");
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -137,4 +137,39 @@ mod tests {
             "startup never turns on Start with Windows, so the Notch does not start at login"
         );
     }
+
+    /// A failed registration must not count as initialized: no marker, so the next launch tries again.
+    #[test]
+    fn a_failed_registration_leaves_no_marker_and_is_tried_again_next_launch() {
+        let folder = folder("failed");
+        let calls = Cell::new(0);
+        for _ in 0..3 {
+            super::enable_once_in(&folder, || {
+                calls.set(calls.get() + 1);
+                Err("Windows did not accept the startup entry.".to_owned())
+            });
+        }
+        assert!(!folder.join("autostart-initialized").exists(), "the marker was written although Start with Windows failed");
+        assert_eq!(calls.get(), 3, "each launch tries the registration once, and only once");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Read-only app data: the marker can never be written, so registering on every launch
+    /// would turn Start with Windows back on every time the user turns it off. Skip instead.
+    #[test]
+    fn read_only_appdata_never_registers_start_with_windows() {
+        let folder = folder("readonly");
+        // A file where the folder should be: nothing can be written inside it.
+        std::fs::write(&folder, b"not a folder").unwrap();
+        let calls = Cell::new(0);
+        for _ in 0..3 {
+            super::enable_once_in(&folder, || {
+                calls.set(calls.get() + 1);
+                Ok(())
+            });
+        }
+        assert_eq!(calls.get(), 0, "Start with Windows was turned on although the marker cannot be written");
+        let _ = std::fs::remove_file(&folder);
+    }
+
 }
