@@ -23,9 +23,10 @@ fn a_routine_from_one_sentence_is_shaped_in_words_and_starts_on_a_yes() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
     let mut app = start();
-    typed(&mut app, "setiap hari jam 08.30 WITA cari lowongan supply chain Bali");
+    typed(&mut app, "setiap hari jam 08.30 WITA cari lowongan supply chain Bali dan kabari aku");
     let first = held(&app).job.clone().unwrap();
     assert!(held(&app).pending && app.bot_ui.fleet.jobs.is_empty());
+    assert_eq!(first.ask().unwrap().web.as_deref(), Some("lowongan supply chain Bali"));
     assert_eq!((first.when(), first.zone), (Some(When::Days(127, 510)), Some(480)));
 
     // The words change the one that waits instead of making a second one.

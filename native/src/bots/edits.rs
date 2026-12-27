@@ -234,6 +234,34 @@ fn swap(ask: &mut Ask, words: &str) -> bool {
     true
 }
 
+/// The sentences of a text, each line of a list on its own.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let mut from = 0;
+        for (at, _) in line.match_indices(['.', '!', '?']) {
+            if line[at + 1..].starts_with(' ') {
+                found.push(line[from..=at].trim());
+                from = at + 1;
+            }
+        }
+        found.push(line[from..].trim());
+    }
+    found.retain(|part| !part.is_empty());
+    found
+}
+
+/// Only the sentences that differ, so a long instruction does not hide a small change.
+fn apart(old: &str, new: &str) -> (String, String) {
+    let (before, after) = (sentences(old), sentences(new));
+    let only = |these: &[&str], those: &[&str]| {
+        these.iter().filter(|part| !those.contains(part)).copied().collect::<Vec<_>>().join("\n")
+    };
+    let (gone, come) = (only(&before, &after), only(&after, &before));
+    // Moved sentences or other blank lines alone are shown whole.
+    if gone.is_empty() && come.is_empty() { (old.to_owned(), new.to_owned()) } else { (gone, come) }
+}
+
 impl Job {
     /// The routine after a change in the user's own words. What is no known kind of change
     /// becomes one more sentence of the instruction, so nothing the user typed gets lost.
@@ -287,7 +315,8 @@ impl Job {
         change("State", state(self), state(new));
         change("Runs", self.plan(now), new.plan(now));
         change("Search words", terms(old_ask), terms(new_ask));
-        change("Instructions", old_ask.what.clone(), new_ask.what.clone());
+        let (before, after) = apart(&old_ask.what, &new_ask.what);
+        change("Instructions", before, after);
         change("Reads", self.reading(), new.reading());
         let known: Vec<String> = old_ask.terms().map(normalize).collect();
         let fresh: Vec<&str> = new_ask.terms().filter(|term| !known.contains(&normalize(term))).collect();
@@ -334,6 +363,18 @@ mod tests {
 
     fn scan() -> Job {
         job("Cari lowongan treasury. Prioritaskan OPICS, Murex, atau Calypso.", Some("IT Treasury\nOPICS\nMurex\nCalypso"))
+    }
+
+    #[test]
+    fn a_small_change_of_a_long_instruction_shows_only_that_sentence() {
+        let long = job("Cari lowongan. Utamakan OPICS, Murex, atau Calypso.\n\nKirim ringkasan.", Some("treasury"));
+        let (_, impact) = after_words(&long, "buang Calypso");
+        assert_eq!(impact.changes[0].before, "Utamakan OPICS, Murex, atau Calypso.");
+        assert!(impact.changes[0].after.starts_with("Utamakan OPICS, Murex."), "{:?}", impact.changes);
+        assert!(!impact.changes[0].after.contains("Cari lowongan"));
+        let (_, impact) = after_words(&long, "tambah Summit");
+        let words = impact.changes.iter().find(|change| change.name == "Instructions").unwrap();
+        assert!(words.before.is_empty(), "nothing is taken out: {words:?}");
     }
 
     fn after_words(job: &Job, words: &str) -> (Job, Impact) {

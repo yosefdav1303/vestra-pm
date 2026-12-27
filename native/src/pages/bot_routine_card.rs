@@ -98,20 +98,6 @@ pub(super) fn offer(s: &App, job: &Job, k: &Kit) -> El {
 pub(super) fn change(job: &Job, impact: &Impact, k: &Kit) -> El {
     let mut body = frame(&job.short(), k);
     let faint = |words: &str| text(words.to_owned()).font(face(13., 400.).lh(19.)).color(k.c.text_muted).wrap().w_full();
-    for (at, each) in impact.changes.iter().enumerate() {
-        let none = |words: &str| if words.is_empty() { t("Not used").to_owned() } else { words.to_owned() };
-        let mut part = col()
-            .w_full()
-            .py(9.)
-            .gap(3.)
-            .child(text(t(each.name)).font(face(13., 600.).lh(18.)).color(k.c.text_base))
-            .child(faint(&t("Before: {0}").replace("{0}", &none(&each.before))))
-            .child(faint(&t("After: {0}").replace("{0}", &none(&each.after))).color(k.c.text_base));
-        if at + 1 < impact.changes.len() || !impact.shared.is_empty() {
-            part = part.border_sides([0., 0., 1., 0.], k.c.border_muted);
-        }
-        body = body.child(part);
-    }
     if !impact.shared.is_empty() {
         let shared = impact.shared.iter().map(|words| {
             text(words.clone()).font(face(13., 400.).lh(19.)).color(k.c.text_base).wrap().w_full()
@@ -120,7 +106,8 @@ pub(super) fn change(job: &Job, impact: &Impact, k: &Kit) -> El {
             col()
                 .key("routine-shares-more")
                 .w_full()
-                .pt(9.)
+                .pb(10.)
+                .border_sides([0., 0., 1., 0.], k.c.border_muted)
                 .gap(3.)
                 .child(
                     row()
@@ -131,6 +118,24 @@ pub(super) fn change(job: &Job, impact: &Impact, k: &Kit) -> El {
                 )
                 .children(shared),
         );
+    }
+    for (at, each) in impact.changes.iter().enumerate() {
+        let none = |words: &str| if words.is_empty() { t("Not used").to_owned() } else { words.to_owned() };
+        // Of an instruction only the differing sentences come, so one side can have none.
+        let side = |words: &str, value: &String| {
+            (each.name != "Instructions" || !value.is_empty()).then(|| faint(&t(words).replace("{0}", &none(value))))
+        };
+        let mut part = col()
+            .w_full()
+            .py(9.)
+            .gap(3.)
+            .child(text(t(each.name)).font(face(13., 600.).lh(18.)).color(k.c.text_base))
+            .children(side("Before: {0}", &each.before))
+            .children(side("After: {0}", &each.after).map(|line| line.color(k.c.text_base)));
+        if at + 1 < impact.changes.len() {
+            part = part.border_sides([0., 0., 1., 0.], k.c.border_muted);
+        }
+        body = body.child(part);
     }
     body
 }

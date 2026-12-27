@@ -581,11 +581,17 @@ fn manage(s: &mut App, prompt: &str) -> bool {
         .iter()
         .filter(|job| job.bot == bot)
         .filter(|job| {
-            let text = format!("{} {}", job.request, job.summary()).to_lowercase();
+            let text = format!("{} {} {}", job.short(), job.request, job.summary()).to_lowercase();
             topic.iter().all(|word| text.contains(word))
         })
         .map(|job| (job.id, job.short()))
         .collect();
+    // A name says more than a word somewhere in the instruction.
+    let by_name = |name: &str| topic.iter().all(|word| name.to_lowercase().contains(word));
+    let found = match found.iter().filter(|(_, name)| by_name(name)).count() {
+        1 if !topic.is_empty() => found.into_iter().filter(|(_, name)| by_name(name)).collect(),
+        _ => found,
+    };
     let [(id, name)] = found.as_slice() else {
         let words = if found.is_empty() {
             t("No routine matches this. Open My work to see them all.").to_owned()
