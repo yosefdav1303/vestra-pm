@@ -200,7 +200,11 @@ fn thread(s: &App, k: &Kit) -> El {
         if *mine {
             list = list.child(
                 row().w_full().child(spacer()).child(
-                    el().max_w(578.0)
+                    el().key(format!("chat-mine-{index}"))
+                        .on_secondary_press(move |s: &mut App, at, _| {
+                            s.bot_ui.msg_menu = Some((index, at.x, at.y));
+                        })
+                        .max_w(578.0)
                         .min_w(0.0)
                         .px(14.0)
                         .py(10.0)
@@ -226,6 +230,9 @@ fn thread(s: &App, k: &Kit) -> El {
                 .child(super::bot_view::still_face(s, 26.0, k))
                 .child(
                     col()
+                        .on_secondary_press(move |s: &mut App, at, _| {
+                            s.bot_ui.msg_menu = Some((index, at.x, at.y));
+                        })
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
