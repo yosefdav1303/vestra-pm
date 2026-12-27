@@ -1680,6 +1680,8 @@ fn reread(s: &mut App, focused: bool, _: &mut Tx) {
     if focused {
         refresh_main(s, take_notch_jump());
     }
+    // A window that is minimized next may not poll again before the bot has answered.
+    pages::notch_bot::share(s);
 }
 
 static MAIN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

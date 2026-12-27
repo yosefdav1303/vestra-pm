@@ -73,6 +73,9 @@ fn the_main_window_tells_the_notch_and_a_press_opens_that_chat() {
 
     s.island.bots.shown = vec![mark(0, Stage::Done, 0)];
     assert_eq!(waiting(&s), Some(0));
+    assert!(!fresh(&s), "this mark is old");
+    s.island.bots.shown[0].since = mascot::clock();
+    assert!(fresh(&s) && waiting(&s).is_none(), "the pill holds still, and a press at once was not for it");
     assert!(label(&s).starts_with("Bot"));
 
     // Opening the chat is all it takes to clear the mark.
@@ -98,4 +101,35 @@ fn every_state_fits_its_pill() {
     assert!(three > one && wide(&[Stage::Thinks; 4]) > three);
     assert_eq!(wide(&[Stage::Thinks; 4]), wide(&[Stage::Thinks; 9]), "more bots are a number");
     assert!(wide(&[Stage::Done; 9]) < 262, "never wider than a task");
+}
+
+#[test]
+fn what_the_pill_says_stays_inside_it() {
+    use Stage::{Asks, Done, Failed, Thinks};
+    for (clock, still, timer) in [(true, false, false), (false, false, false), (true, true, false), (true, false, true)] {
+        for stages in [&[Thinks][..], &[Done], &[Failed], &[Asks, Thinks], &[Done, Thinks, Thinks], &[Thinks; 5]] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = crate::test_app(dir.path());
+            s.notch = true;
+            s.island.shell.prefs.idle_text = clock;
+            s.island.bots.shown = stages.iter().zip(0..).map(|(stage, bot)| mark(bot, *stage, 0)).collect();
+            if timer {
+                s.timer.start();
+            }
+            let mut rt = rune::Runtime::new(s, crate::view, (780.0, 330.0), rune::Env::new(true, 1.0));
+            rt.set_system_reduced_motion(still);
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+            let said = label(&rt.state);
+            let wide = f32::from(width(&rt.state).unwrap());
+            let all = rt.elements();
+            let pill = all.iter().find(|el| el.role == "button" && el.label.as_deref() == Some(said.as_str())).unwrap();
+            assert_eq!(pill.target[2], wide, "{stages:?} {clock} {still} {timer}");
+            let line = all.iter().find(|el| el.key.as_deref() == Some("notch-bots")).unwrap();
+            let (left, right) = (line.target[0] - pill.target[0], pill.target[0] + wide - line.target[0] - line.target[2]);
+            let room = left.min(right);
+            assert!((8.0..=40.0).contains(&room), "{room} beside {stages:?} {clock} {still} {timer}");
+        }
+    }
 }

@@ -379,7 +379,8 @@ pub struct Shell {
     panel_height: f32,
     /// The Ask chat waits for an outside click instead of following the pointer closed.
     pinned: bool,
-    /// The card of a reminder shows. It keeps its place until the user closes it.
+    /// The card of a reminder shows, until the user closes it, or a bot just stopped thinking.
+    /// The pill keeps its place.
     ringing: bool,
     /// The taller height a just-shrunk panel came from, while the pointer is still below the
     /// smaller panel because it clicked a tab in the bottom rail.
@@ -940,7 +941,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let before = s.island.shell.mode;
     let from = s.island.shell.expansion();
     s.island.shell.pinned = ask_chat_open(s) || lyrics_locked(s);
-    s.island.shell.ringing = s.island.card.alert().is_some();
+    s.island.shell.ringing = s.island.card.alert().is_some() || super::notch_bot::fresh(s);
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         let shell = &mut s.island.shell;

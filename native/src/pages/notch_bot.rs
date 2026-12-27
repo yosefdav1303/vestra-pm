@@ -82,7 +82,7 @@ pub fn share(s: &App) {
     let Ok(mut marks) = MARKS.lock() else { return };
     let now = mascot::clock();
     let open = s.bot_ui.active;
-    let looking = s.page == Page::Assistant && !s.bot_ui.away;
+    let looking = s.page == Page::Assistant && !s.bot_ui.away && !crate::corners::main_minimized();
     let mark = |(bot, chat): (i64, &Chat)| {
         let old = marks.iter().find(|mark| mark.bot == bot).map(|mark| (mark.stage, mark.since));
         let told = Told {
@@ -253,6 +253,13 @@ pub(super) fn waiting(s: &App) -> Option<i64> {
     (mascot::clock().saturating_sub(mark.since) >= SETTLE).then_some(mark.bot)
 }
 
+/// Whether a mark came just now, so the pill holds still for a press on it. Later the pill
+/// steps aside or opens as it always does.
+pub(super) fn fresh(s: &App) -> bool {
+    let came = |mark: &Mark| mark.stage != Stage::Thinks && mascot::clock().saturating_sub(mark.since) < DONE;
+    s.island.bots.shown.first().is_some_and(came)
+}
+
 /// Opens that chat in the main window.
 pub(super) fn open(bot: i64, tx: &mut Tx) {
     crate::open_in_main(NotchJump::Chat(bot), tx);
@@ -350,7 +357,7 @@ pub(super) fn line(s: &App, k: &Kit) -> El {
     let small = |words: String| text(words).font(face(12.0, 600.0)).color(ink(0.9));
     let faces = shown.iter().take(FACES).map(|mark| bot(s, mark, FACE, k));
     let rest = shown.len().saturating_sub(FACES);
-    let mut line = row().gap(8.0).center();
+    let mut line = row().key("notch-bots").gap(8.0).center();
     if s.island.shell.prefs.idle_text {
         let time = chrono::Local::now().format("%H:%M").to_string();
         line = line.child(text(time).font(face(14.0, 650.0)).color(rune::Color::WHITE));
@@ -367,7 +374,7 @@ pub(super) fn line(s: &App, k: &Kit) -> El {
 
 /// One bot at the end of the focus clock, which keeps the pill while a session runs.
 pub(super) fn beside_timer(s: &App, k: &Kit) -> Option<El> {
-    s.island.bots.shown.first().filter(|_| timing(s)).map(|mark| bot(s, mark, 20.0, k))
+    s.island.bots.shown.first().filter(|_| timing(s)).map(|mark| bot(s, mark, 20.0, k).key("notch-bots"))
 }
 
 /// `notch botthinks`, `botdone`, `botfailed`, `botasks` and `botsmany` draw those states.
