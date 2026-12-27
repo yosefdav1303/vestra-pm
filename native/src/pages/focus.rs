@@ -826,6 +826,7 @@ fn side(s: &App, k: &Kit) -> El {
     let days_of = |count: i32| if count == 1 { t("day") } else { t("days") };
     let stats = row()
         .w_full()
+        .flex_wrap()
         .gap(12.0)
         .child(ui::stat(
             &ui::TIMER,
@@ -834,7 +835,7 @@ fn side(s: &App, k: &Kit) -> El {
             format!("{today_count} {} {TARGET} {}", t("of"), t("sessions")),
             (today_count > 0).then(|| ui::rgb(OK)),
             k,
-        ))
+        ).min_w(132.0))
         .child(ui::stat(
             &ui::CALENDAR,
             t("This week"),
@@ -842,7 +843,7 @@ fn side(s: &App, k: &Kit) -> El {
             format!("{week_count} {}", many(week_count)),
             None,
             k,
-        ))
+        ).min_w(132.0))
         .child(ui::stat(
             &ui::ZAP,
             t("In a row"),
@@ -850,7 +851,7 @@ fn side(s: &App, k: &Kit) -> El {
             format!("{} {best} {}", t("Best was"), days_of(best)),
             None,
             k,
-        ));
+        ).min_w(132.0));
     // One block per session, so a day reads as a count and not as a height.
     let most = week
         .iter()

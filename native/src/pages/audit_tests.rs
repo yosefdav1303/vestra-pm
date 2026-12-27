@@ -321,3 +321,105 @@ fn the_timeline_form_opens_on_today_even_after_midnight() {
     let from = super::date_picker::selected(&rt.state.timeline.from);
     assert_eq!(from, Some(crate::ui::today()));
 }
+
+/// In the smallest window the layout is made for, no page pushes a control off the right edge.
+/// The boards, the task table and the canvas scroll sideways below their headers.
+#[test]
+fn every_control_stays_inside_a_small_window() {
+    let mut out = Vec::new();
+    for (page, name, _, _) in crate::PAGES {
+        for section in 0..if page == Page::Settings { 8 } else { 1 } {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = seeded(dir.path());
+            s.store
+                .write(|db| {
+                    db.execute_batch(
+                        "UPDATE projects SET name = 'A project with a rather long name that goes on' WHERE id = 1;
+                         UPDATE sprints SET name = 'A sprint with a rather long name that goes on' WHERE id = 1;",
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .unwrap();
+            s.page = page;
+            super::load_settings(&mut s);
+            s.set.section = section;
+            s.scrum.project = Some(Some(1));
+            let width = 960.0;
+            let rt = window(s, (width, 600.0));
+            for node in nodes(&rt) {
+                let at = |index: usize| node["bounds"][index].as_f64().unwrap_or(0.0) as f32;
+                let scrolls = matches!(page, Page::Tasks | Page::Scrum | Page::Canvas) && at(1) > 240.0;
+                if at(2) > 0.0 && at(0) + at(2) > width + 1.0 && !scrolls && node["key"] != "board" {
+                    out.push(format!("{name} {section}: {} {} {}", node["key"], node["name"], node["bounds"]));
+                }
+            }
+        }
+    }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// The chat keeps a readable width beside the menus in a small window.
+#[test]
+fn the_chat_keeps_its_room_in_a_small_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = seeded(dir.path());
+    s.page = Page::Assistant;
+    let rt = window(s, (960.0, 600.0));
+    let widest = nodes(&rt)
+        .iter()
+        .filter(|node| node["role"].as_str().is_some_and(|role| role.contains("input")))
+        .filter_map(|node| node["bounds"][2].as_f64())
+        .fold(0.0, f64::max);
+    assert!(widest >= 400.0, "{widest}");
+}
+
+/// Small text reads on every surface of every theme, and the shared colours do in Vestra's own.
+#[test]
+fn text_stands_out_enough_from_what_it_is_on() {
+    let hex = |value: &str| rune::color::hex(value).unwrap();
+    let mut out = Vec::new();
+    for light in [false, true] {
+        for palette in [
+            "vestra", "pink", "cursor", "catppuccin", "dracula", "nord", "gruvbox", "tokyonight", "ayu", "one-dark",
+            "github",
+        ] {
+            let k = crate::kit(light, Some(palette));
+            let theme = crate::ui::theme();
+            let on = [
+                ("page", k.c.page),
+                ("side", theme.side),
+                ("sunk", theme.sunk),
+                ("card", k.c.layer_01),
+                ("raised", k.c.layer_02),
+            ];
+            for (what, ink) in [("base", k.c.text_base), ("muted", k.c.text_muted), ("faint", k.c.text_faint)] {
+                for (where_, surface) in on {
+                    let found = crate::ui::contrast(ink, surface);
+                    if found < 4.5 {
+                        out.push(format!("{palette} light={light} {what} on {where_}: {found:.2}"));
+                    }
+                }
+            }
+            if palette != "vestra" {
+                continue;
+            }
+            for name in ["#6bbfe8", "#f2716b", "#edbe5a", "#a78bfa", "#4fcf8c", "#ff9f5a", "#35b9cf", "#8b95a5"] {
+                let tone = crate::ui::rgb(name);
+                let share = if light { 0.10 } else { 0.16 };
+                let pill = crate::ui::blend(k.c.layer_01, tone, share);
+                for (where_, surface) in on.into_iter().take(4).chain([("pill", pill)]) {
+                    let found = crate::ui::contrast(tone, surface);
+                    if found < 4.5 {
+                        out.push(format!("light={light} {name} on {where_}: {found:.2}"));
+                    }
+                }
+            }
+            // The box's outline is a mark, not text.
+            let box_line = crate::ui::blend(k.c.layer_01, k.c.text_base, if light { 0.5 } else { 0.38 });
+            assert!(crate::ui::contrast(box_line, k.c.layer_01) >= 3.0);
+        }
+    }
+    let known = crate::ui::contrast(hex("#ffffff"), hex("#000000"));
+    assert!((known - 21.0).abs() < 0.01);
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}

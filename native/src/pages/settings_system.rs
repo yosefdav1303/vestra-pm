@@ -93,6 +93,8 @@ pub(super) fn workspace(s: &App, k: &Kit) -> El {
         chip(t("not yet"), false, k)
     };
     let mut actions = row()
+        .w_full()
+        .flex_wrap()
         .gap(8.0)
         .pt(14.0)
         .child(

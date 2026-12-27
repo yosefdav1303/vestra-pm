@@ -974,7 +974,7 @@ pub fn quick_add(s: &App, k: &Kit) -> El {
         .radius(10.0)
         .surface(k)
         .child(icon(&ui::PLUS, 15.0).color(k.c.text_faint))
-        .child(
+        .child(el().grow(1.0).w(0.0).child(
             TextInput::new(&s.nv.tools.quick)
                 .plain()
                 .placeholder(t("Write a quick note, then Enter"))
@@ -1003,7 +1003,7 @@ pub fn quick_add(s: &App, k: &Kit) -> El {
                 })
                 .build(k)
                 .key("notes-quick"),
-        )
+        ))
         .child(ui::cap("Enter", k))
 }
 
