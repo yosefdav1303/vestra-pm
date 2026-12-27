@@ -1319,8 +1319,15 @@ pub fn assistant(
                 .child(text(err.clone()).color(k.c.danger.fg).font(k.ty.ui).wrap()),
         );
     }
+    let preview = s.bot_ui.mode == Mode::Chat && s.chat.preview.is_some();
+    let space = width - if docked { RAIL } else { 0. };
+    let split = preview && space >= 920.;
+    let chatting = matches!(s.bot_ui.mode, Mode::Chat | Mode::Profile);
+    let beside = !split && chatting && super::bot_panel::beside(s, space);
+    let documents = (space * 0.4).min(600.);
+    let chat = space - if split { documents } else if beside { super::bot_panel::WIDE } else { 0. };
     let inner = match s.bot_ui.mode {
-        Mode::Chat | Mode::Profile => super::assistant_view::assistant(s, k, layer),
+        Mode::Chat | Mode::Profile => super::assistant_view::assistant(s, k, layer, chat),
         mode => col()
             .w_full()
             .grow(1.)
@@ -1334,12 +1341,8 @@ pub fn assistant(
                 _ => setup(s, k),
             }),
     };
-    let preview = s.bot_ui.mode == Mode::Chat && s.chat.preview.is_some();
-    let space = width - if docked { RAIL } else { 0. };
-    let split = preview && space >= 920.;
-    let chatting = matches!(s.bot_ui.mode, Mode::Chat | Mode::Profile);
     if split {
-        let panel = col().key("document-panel").w((space * 0.4).min(600.)).h_full()
+        let panel = col().key("document-panel").w(documents).h_full()
             .fill(k.c.layer_01).border_sides([0.,0.,0.,1.], k.c.border_muted)
             .child(row().w_full().h(46.).px(16.).center_y()
                 .child(label(t("Documents"), k)).child(spacer())
@@ -1348,7 +1351,7 @@ pub fn assistant(
         content = content.child(row().w_full().grow(1.).min_h(0.)
             .child(col().w(0.).grow(1.).h_full().min_w(0.).child(inner))
             .child(bot_documents::panel(s, k, panel)));
-    } else if chatting && super::bot_panel::beside(s, space) {
+    } else if beside {
         content = content.child(row().w_full().grow(1.).min_h(0.)
             .child(col().w(0.).grow(1.).h_full().min_w(0.).child(inner))
             .child(super::bot_panel::aside(s, k)));

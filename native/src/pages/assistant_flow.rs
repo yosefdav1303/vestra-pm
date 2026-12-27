@@ -139,9 +139,10 @@ fn style(k: &Kit, width: f32, least: f32) -> DiagramStyle {
     style
 }
 
-/// One drawing in an answer. A press opens it over the whole window.
-pub(super) fn card(source: &str, index: usize, n: usize, k: &Kit) -> Option<El> {
-    let picture = mermaid::try_render_with_hover(source, &style(k, 700.0, 0.6), mermaid::Hover::Off, k.c.text_base).ok()?;
+/// One drawing in an answer, made small enough to stand there whole. A press opens it over the
+/// whole window.
+pub(super) fn card(source: &str, index: usize, n: usize, room: f32, k: &Kit) -> Option<El> {
+    let picture = mermaid::try_render_with_hover(source, &style(k, room.min(700.0), 0.0), mermaid::Hover::Off, k.c.text_base).ok()?;
     let (open, press, save) = (source.to_owned(), source.to_owned(), source.to_owned());
     Some(
         col()
