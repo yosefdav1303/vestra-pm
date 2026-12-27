@@ -106,6 +106,7 @@ mod tests {
         assert_eq!(job.plan(now), "Monday to Friday, 08:45 WIB");
         assert_eq!(job.upcoming(now).unwrap(), "Monday 4 Jan, 08:45 WIB");
         let before = now - Duration::minutes(2);
+        let job = self::job(When::Days(0b0011111, 8 * 60 + 45), Some(420), before);
         assert_eq!(job.next_run(before).unwrap().to_string(), "2027-01-01 08:45:00");
         assert_eq!(job.told(now.timestamp_millis(), now), "Today, Friday 1 Jan, 08:46 WIB");
     }

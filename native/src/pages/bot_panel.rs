@@ -14,7 +14,7 @@ use rune_kit::Kit;
 pub(super) const WIDE: f32 = 316.;
 /// The chat keeps at least this much beside the panel. With less room the panel lies over it.
 const CHAT: f32 = 520.;
-/// With this much left for the chat the panel is there from the start.
+/// With this much left for the chat the panel of a bot with routines is there from the start.
 const ROOMY: f32 = 640.;
 const SETTING: &str = "bot.panel";
 /// Runs listed before the rest are asked for.
@@ -52,7 +52,8 @@ pub(super) fn fits(space: f32) -> bool {
 }
 
 pub(super) fn beside(s: &App, space: f32) -> bool {
-    fits(space) && s.bot_ui.panel.open.unwrap_or(space >= ROOMY + WIDE)
+    let used = || s.bot_ui.fleet.jobs.iter().any(|job| job.bot == s.bot_ui.active);
+    fits(space) && s.bot_ui.panel.open.unwrap_or_else(|| space >= ROOMY + WIDE && used())
 }
 
 pub(super) fn over(s: &App, space: f32) -> bool {
