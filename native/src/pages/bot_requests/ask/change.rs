@@ -103,7 +103,7 @@ fn remind(s: &App, prompt: &str, list: Vec<Word>, from: usize, now: DateTime<Loc
     })?;
     // "Ingatkan kalau tenggat mundur" watches a date, which is not a new task.
     let condition = ["kalau", "kalo", "jika", "if", "when", "bila"].contains(&list[from].typed.as_str());
-    if condition || super::later(s, prompt) {
+    if condition || Job::repeats(prompt) || super::later(s, prompt) {
         return None;
     }
     if list[from].is == "ingatkan" {
@@ -243,18 +243,32 @@ fn create(
             ..Reply::default()
         });
     }
+    if remind {
+        let at = due?;
+        if at <= now.timestamp() {
+            return Some(Reply {
+                say: t("That time has already passed.").to_owned(),
+                ..Reply::default()
+            });
+        }
+        let when = dates::when(at, now.date_naive());
+        let say = t("Reminder set: “{0}” ({1}).")
+            .replace("{0}", &title)
+            .replace("{1}", &when);
+        return Some(Reply {
+            say,
+            reminder: Some((title, at, project)),
+            ..Reply::default()
+        });
+    }
     let kind = Kind::Create {
         priority: priority.to_owned(),
         due,
         repeat: repeat.to_owned(),
         project,
-        remind,
+        remind: false,
     };
-    let say = if remind {
-        t("I can create this task and remind you on time. Nothing is saved until you accept.")
-    } else {
-        t("I can create this task. Nothing is saved until you accept.")
-    };
+    let say = t("I can create this task. Nothing is saved until you accept.");
     Some(Reply::act(say, &title, kind))
 }
 

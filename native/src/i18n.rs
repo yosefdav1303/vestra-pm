@@ -2248,6 +2248,7 @@ pub fn t(source: &str) -> &str {
         "When should I remind you about “{0}”?" => "Kapan perlu diingatkan soal “{0}”?",
         "I can create this task and remind you on time. Nothing is saved until you accept." => "Aku bisa membuat tugas ini dan mengingatkan tepat waktu. Belum ada yang disimpan sebelum disetujui.",
         "I can create this task. Nothing is saved until you accept." => "Aku bisa membuat tugas ini. Belum ada yang disimpan sebelum disetujui.",
+        "Reminder set: “{0}” ({1})." => "Pengingat disimpan: “{0}” ({1}).",
         "What should the note say?" => "Apa isi catatannya?",
         "I can create this note. Nothing is saved until you accept." => "Aku bisa membuat catatan ini. Belum ada yang disimpan sebelum disetujui.",
         "I can move this task to Trash. Nothing changes until you accept." => "Aku bisa memindahkan tugas ini ke Sampah. Belum ada yang berubah sebelum disetujui.",
