@@ -501,7 +501,8 @@ impl Screen {
     }
 
     fn settle(&mut self) {
-        for _ in 0..6 {
+        // Long enough for a menu or a dialog to finish leaving.
+        for _ in 0..45 {
             self.rt.frame(1.0 / 60.0);
         }
     }
@@ -567,8 +568,8 @@ fn the_menu_exports_and_the_preview_imports_and_undoes() {
             screen.click("excel-tick-9");
             screen.click("excel-tick-9");
             screen.click("excel-go");
-            assert!(!screen.has("excel-go"));
             assert_eq!(screen.app().store.tasks.len(), 3);
+            assert!(!screen.has("excel-go"));
             assert!(screen.app().store.tasks.iter().any(|task| task.owner == "Rina"));
 
             screen.click("excel-undo");
