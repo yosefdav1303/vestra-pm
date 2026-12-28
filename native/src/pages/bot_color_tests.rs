@@ -500,3 +500,83 @@ fn w13_light_and_dark_themes_keep_bot_colours_readable() {
         assert!(w.count(&format!("bot-face-{two}"), "ff9f5a") > 20, "{theme}: preset colour drawn");
     }
 }
+
+/// Pixels of `key` inside `rect` ([x, y, width, height] in window points).
+fn crop(w: &mut Window, key: &str, rect: [f32; 4]) -> Vec<u8> {
+    let px = w.rt.capture_subtree_pixels(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+    let (width, height, data) = px.to_rgba().unwrap();
+    let origin = w.element(key).unwrap().rect;
+    let x0 = (rect[0] - origin[0]).round().max(0.0) as usize;
+    let y0 = (rect[1] - origin[1]).round().max(0.0) as usize;
+    let x1 = ((rect[0] - origin[0] + rect[2]).round() as usize).min(width as usize);
+    let y1 = ((rect[1] - origin[1] + rect[3]).round() as usize).min(height as usize);
+    assert!(x0 < x1 && y0 < y1, "crop {rect:?} is inside {key}");
+    let mut out = Vec::new();
+    for y in y0..y1 {
+        let row = (y * width as usize + x0) * 4..(y * width as usize + x1) * 4;
+        out.extend_from_slice(&data[row]);
+    }
+    out
+}
+
+/// The big face at the top of the profile, which has no key of its own: the 52x52 box
+/// at the top left of the profile body.
+fn profile_preview(w: &mut Window) -> Vec<u8> {
+    let body = w.element("bot-profile-body").expect("profile body").rect;
+    let face = w
+        .rt
+        .elements()
+        .into_iter()
+        .find(|el| {
+            let [x, y, width, height] = el.rect;
+            (x - body[0] - 22.0).abs() < 1.0 && (y - body[1] - 6.0).abs() < 1.0 && width == 52.0 && height == 52.0
+        })
+        .expect("profile preview face");
+    crop(w, "bot-profile-body", face.rect)
+}
+
+fn animal_colour(animal: Animal) -> &'static str {
+    match animal {
+        Animal::Bear => "c08a74",
+        Animal::Cat => "7f9ab6",
+        Animal::Rabbit => "8ea68a",
+        Animal::Deer => "a68aa5",
+        Animal::Dog => "a19e97",
+        Animal::Fox => panic!("not a fox"),
+    }
+}
+
+#[test]
+fn q5_profile_preview_uses_the_saved_colour() {
+    let mut w = Window::open();
+    w.click("bot-add");
+    w.type_in("bot-name", "Hijau");
+    w.click("bot-color-3fc777");
+    w.click("bot-create");
+    let id = w.bot_id("Hijau");
+    assert_eq!(w.stored(id).as_deref(), Some("#3fc777"));
+    w.open_profile(id);
+    let green = count_in(&profile_preview(&mut w), "3fc777");
+    assert!(green > 100, "profile preview face uses the saved colour, got {green} px");
+}
+
+#[test]
+fn q6_default_then_save_clears_a_saved_colour() {
+    let mut w = Window::open();
+    w.click("bot-add");
+    w.type_in("bot-name", "Hijau");
+    w.click("bot-color-3fc777");
+    w.click("bot-create");
+    let id = w.bot_id("Hijau");
+    assert_eq!(w.stored(id).as_deref(), Some("#3fc777"));
+    let own = animal_colour(w.animal(id));
+    w.open_profile(id);
+    assert!(w.has("bot-color-check-3fc777"), "profile opens on the saved colour");
+    w.click("bot-color-default");
+    w.click("bot-create");
+    assert_eq!(w.stored(id), None, "Default + Save stores no colour");
+    let face = format!("bot-face-{id}");
+    let animal = w.count(&face, own);
+    assert!(animal > 20, "face back to the animal colour, got {animal} px");
+    assert_eq!(w.count(&face, "3fc777"), 0, "old colour gone from the face");
+}
