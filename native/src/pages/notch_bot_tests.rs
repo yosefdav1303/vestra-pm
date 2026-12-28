@@ -348,3 +348,95 @@ fn stop_while_unseen_after_patience_returns_directly_to_idle() {
         );
     }
 }
+
+/// QA gap 1: after thinking ends, the Notch window goes back to 36 px while the Bot pill
+/// still shows Done, Failed or Asks.
+#[test]
+fn window_returns_to_36px_after_done_failed_and_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.notch = true;
+    s.island.shell.prefs.bot = true;
+
+    let mut thinking = mark(0, Stage::Thinks, 0);
+    thinking.steps = vec!["Looking through your notes and tasks".to_owned()];
+    s.island.bots.shown = vec![thinking.clone()];
+    let during = s.island.shell.window(super::super::island::pill(&s));
+    assert!(during.1 > 36.0, "window must grow while the thinking caption shows, got {}", during.1);
+
+    for stage in [Stage::Done, Stage::Failed, Stage::Asks] {
+        // Steps stay on the mark, as they can after thinking; only Thinks shows a caption.
+        let mut after = thinking.clone();
+        after.stage = stage;
+        s.island.bots.shown = vec![after];
+        let pill = super::super::island::pill(&s);
+        assert!(matches!(pill, super::super::island::Pill::Bot(..)), "{stage:?} must still show the Bot pill, got {pill:?}");
+        let win = s.island.shell.window(pill);
+        assert_eq!(win.1, 36.0, "Notch window must return to 36px after {stage:?}, got {}", win.1);
+    }
+}
+
+/// QA gap 3: while the EXIT spring settles after thinking, bot() must pass the exit frame
+/// (with its EXIT progress) to face(). A non-Fox face is laid out `size * scale`, so the
+/// rendered width/height ratio shows the squash face() received.
+#[test]
+fn exit_frame_progress_reaches_face_after_thinking() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for stage in [Stage::Done, Stage::Failed, Stage::Asks] {
+        MARKS.lock().unwrap().clear();
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = crate::test_app(dir.path());
+        s.notch = true;
+        s.island.shell.prefs.bot = true;
+        let now = mascot::clock();
+        let mut m = mark(0, Stage::Thinks, 0);
+        m.animal = Animal::Bear;
+        MARKS.lock().unwrap().push(m.clone());
+        // Think until the squash wave is near its peak (~227 ms).
+        let start = now.saturating_sub(230);
+        s.island.bots.thinking.set_thinking(true, start, false);
+        s.island.bots.thinking.tick(start, 1, false);
+        s.island.bots.thinking.tick(now, 1, false);
+        MARKS.lock().unwrap().clear();
+        m.stage = stage;
+        m.since = now;
+        MARKS.lock().unwrap().push(m);
+
+        let mut rt = rune::Runtime::new(s, crate::view, (400.0, 120.0), rune::Env::new(true, 1.0));
+        rt.poll = Some(|s, _c, tx| super::super::island::tick(s, tx));
+        let mut checked = 0_u32;
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+            let thinking = &rt.state.island.bots.thinking;
+            if !thinking.springs_active() {
+                break;
+            }
+            let f = thinking.frame().clone();
+            let p = f.progress.clamp(0.0, 1.25);
+            let pop = 1.0 + (p - 1.0).max(0.0) * 0.5;
+            let sx = (1.0 + (f.scale_x - 1.0) * p.min(1.0)) * pop;
+            let sy = (1.0 + (f.scale_y - 1.0) * p.min(1.0)) * pop;
+            let expected = sx / sy;
+            if (expected - 1.0).abs() < 0.05 {
+                continue;
+            }
+            // The squash wrapper is the only face element whose width and height differ.
+            let rendered = rt
+                .elements()
+                .iter()
+                .map(|e| e.target)
+                .filter(|t| t[2] > 15.0 && t[3] > 15.0 && t[2] < 32.0 && t[3] < 32.0)
+                .map(|t| t[2] / t[3])
+                .max_by(|a, b| (a - 1.0).abs().total_cmp(&(b - 1.0).abs()))
+                .unwrap_or(1.0);
+            assert!(
+                (rendered - expected).abs() < 0.01,
+                "{stage:?}: face() must receive the EXIT frame (progress {}, ratio {expected}), rendered ratio {rendered}",
+                f.progress
+            );
+            checked += 1;
+        }
+        assert!(checked >= 2, "{stage:?}: expected exit frames with visible squash, checked {checked}");
+    }
+    MARKS.lock().unwrap().clear();
+}

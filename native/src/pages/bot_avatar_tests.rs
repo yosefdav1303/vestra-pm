@@ -411,3 +411,122 @@ fn t03_t05_t09_face_wiring_progress_reduced_motion_and_non_fox_animals() {
     let cat = capture_face_pixels(Animal::Cat, None, false);
     assert_ne!(bear, cat, "T09 (QA-MUT-5): Bear must not render as Cat");
 }
+
+/// QA gap 2: steady-state thinking wakes every literal 33 ms (~30 fps), not 16 ms.
+/// Compares against the literal, not `THINKING_FRAME_MS`, so changing the constant is caught.
+#[test]
+fn t01_steady_thinking_wakes_every_33ms_literal() {
+    let mut motion = ThinkingMotion::new();
+    motion.set_thinking(true, 0, false);
+    let mut steady = 0_u32;
+    for t in (0..=2000).step_by(16) {
+        let (_, wake) = motion.tick(t, 1, false);
+        if !motion.springs_active() {
+            steady += 1;
+            assert_eq!(
+                wake,
+                Some(33),
+                "T01: steady-state thinking must wake every 33 ms (~30 fps), got {wake:?} at t={t}"
+            );
+        }
+    }
+    assert!(steady > 10, "T01: POP spring must settle so steady-state frames are checked, got {steady}");
+}
+
+/// QA gap 4: the POP overshoot (progress > 1) must reach face() as a scale > 1.05.
+/// A non-Fox face wraps the mascot in an element sized `size * scale`, so its laid-out
+/// width/height over the rest size is the scale face() applied.
+#[test]
+fn t03_face_receives_pop_overshoot_scale_above_1_05() {
+    let size = 24.0_f32;
+    let render = |frame: Option<ThinkingFrame>| {
+        let env = rune::Env::new(true, 1.0);
+        let mut rt = rune::Runtime::new(
+            frame,
+            |state, _cx| {
+                let k = rune_kit::Kit::neutral(true);
+                rune::el().size(48.0, 48.0).center().child(face(Animal::Bear, state.as_ref(), 24.0, false, &k))
+            },
+            (48.0, 48.0),
+            env,
+        );
+        rt.frame(1.0 / 60.0);
+        rt.elements().iter().map(|e| (e.rect[2], e.rect[3])).filter(|r| r.0 < 40.0).fold((0.0_f32, 0.0_f32), |acc, r| (acc.0.max(r.0), acc.1.max(r.1)))
+    };
+    // Drive the real POP spring to its overshoot peak.
+    let mut motion = ThinkingMotion::new();
+    motion.set_thinking(true, 0, false);
+    let mut peak = ThinkingFrame::default();
+    for t in (0..=600).step_by(16) {
+        motion.tick(t, 1, false);
+        if motion.frame().progress > peak.progress {
+            peak = motion.frame().clone();
+        }
+    }
+    assert!(peak.progress > 1.1, "T03: POP spring must overshoot past 1.1, got {}", peak.progress);
+
+    let rest = render(None);
+    assert!((rest.0 - size).abs() < 0.01 && (rest.1 - size).abs() < 0.01, "rest face must be {size}px, got {rest:?}");
+
+    // Isolate the overshoot: no squash, only progress at the POP peak.
+    let overshoot = ThinkingFrame { scale_x: 1.0, scale_y: 1.0, ..peak.clone() };
+    let expected = 1.0 + (peak.progress.min(1.25) - 1.0) * 0.5;
+    let got = render(Some(overshoot));
+    let (sx, sy) = (got.0 / rest.0, got.1 / rest.1);
+    assert!(
+        sx > 1.05 && sy > 1.05,
+        "T03: POP overshoot scale (>1.05) must reach face(), got scale ({sx}, {sy}) at progress {}",
+        peak.progress
+    );
+    assert!(
+        (sx - expected).abs() < 0.005 && (sy - expected).abs() < 0.005,
+        "T03: face() overshoot scale must be {expected}, got ({sx}, {sy})"
+    );
+
+    // Reduced motion still ignores the frame entirely.
+    let env = rune::Env::new(true, 1.0);
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, _| {
+            let k = rune_kit::Kit::neutral(true);
+            let f = ThinkingFrame { progress: 1.2, scale_x: 1.0, scale_y: 1.0, dots: [0.55; 3], status_index: 0 };
+            rune::el().size(48.0, 48.0).center().child(face(Animal::Bear, Some(&f), 24.0, true, &k))
+        },
+        (48.0, 48.0),
+        env,
+    );
+    rt.frame(1.0 / 60.0);
+    let still = rt.elements().iter().map(|e| e.rect[2]).filter(|w| *w < 40.0).fold(0.0_f32, f32::max);
+    assert!((still - size).abs() < 0.01, "T05: reduced motion must ignore POP overshoot, got {still}");
+}
+
+/// QA gap 5: squash & stretch amplitude follows POP progress while entering thinking.
+#[test]
+fn t03_squash_amplitude_follows_pop_progress() {
+    let mut motion = ThinkingMotion::new();
+    motion.set_thinking(true, 0, false);
+    let mut checked = 0_u32;
+    for t in (16..=128).step_by(16) {
+        motion.tick(t, 1, false);
+        let f = motion.frame();
+        let wave = (TAU * SQUASH_HZ * t as f32 / 1000.0).sin();
+        if f.progress >= 0.95 || wave.abs() < 0.2 {
+            continue;
+        }
+        let amp_x = (f.scale_x - 1.0) / wave;
+        let amp_y = (1.0 - f.scale_y) / wave;
+        let expected = SQUASH_AMP * f.progress;
+        assert!(
+            (amp_x - expected).abs() < 0.002 && (amp_y - expected).abs() < 0.002,
+            "T03: squash must be scaled by POP progress {} at t={t}: expected amp {expected}, got ({amp_x}, {amp_y})",
+            f.progress
+        );
+        assert!(
+            amp_x < SQUASH_AMP * 0.95,
+            "T03: squash during POP entry (progress {}) must be smaller than full ±6%, got amp {amp_x}",
+            f.progress
+        );
+        checked += 1;
+    }
+    assert!(checked >= 4, "T03: expected several POP entry samples, got {checked}");
+}
