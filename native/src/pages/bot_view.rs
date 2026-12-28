@@ -40,7 +40,8 @@ pub struct BotUi {
     pub(super) look: (crate::bots::Animal, crate::bots::Motion),
     /// The colour picked in the open form, saved with Save or Create.
     pub(super) color: super::bot_color::Pick,
-    pub(super) hex: TextEdit,
+    /// The colour the open profile was saved with.
+    pub(super) saved_color: super::bot_color::Pick,
     pub(super) pose: super::mascot::Pose,
     /// The lit dot beside a working face.
     pub(super) beat: Option<usize>,
@@ -96,7 +97,7 @@ impl Default for BotUi {
             previews: HashMap::new(),
             look: (crate::bots::Animal::Fox, crate::bots::Motion::Blink),
             color: Default::default(),
-            hex: TextEdit::new(""),
+            saved_color: Default::default(),
             pose: Default::default(),
             beat: None,
             process: false,
@@ -426,7 +427,7 @@ pub(super) fn add(s: &mut App, name: &str, role: &str) {
     ui.project = None;
     ui.projects_open = false;
     ui.color = Default::default();
-    ui.hex = TextEdit::new("");
+    ui.saved_color = Default::default();
     ui.name.focused = true;
     let lower = role.to_lowercase();
     let mut matches = s
@@ -446,9 +447,8 @@ pub(super) fn profile(s: &mut App) {
     add(s, &b.name, &b.instructions);
     s.bot_ui.project = b.project;
     s.bot_ui.look = (b.animal, b.motion);
-    let (pick, hex) = super::bot_color::pick_of(b.color);
-    s.bot_ui.color = pick;
-    s.bot_ui.hex = TextEdit::new(&hex);
+    s.bot_ui.saved_color = super::bot_color::pick_of(b.color);
+    s.bot_ui.color = s.bot_ui.saved_color;
     s.bot_ui.history = false;
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;
@@ -468,13 +468,7 @@ pub(super) fn create(s: &mut App) {
         s.bot_ui.error = Some(t("Enter a bot name.").into());
         return;
     }
-    let color = match super::bot_color::chosen(s.bot_ui.color, &s.bot_ui.hex.text) {
-        Ok(color) => color,
-        Err(problem) => {
-            s.bot_ui.error = Some(problem);
-            return;
-        }
-    };
+    let color = super::bot_color::chosen(s.bot_ui.color);
     if s.bot_ui.mode == Mode::Profile {
         let id = s.bot_ui.active;
         let (animal, motion) = s.bot_ui.look;

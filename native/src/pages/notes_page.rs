@@ -1241,8 +1241,7 @@ fn zoom(s: &App, open: &super::notes_images::Zoom, k: &Kit, layer: &mut Vec<El>)
             .child(el().grow(1.0))
             .child(
                 action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
-                    super::notes_images::remove(s, id);
-                    s.nv.zoom = None;
+                    super::notes_tools::ask_delete(s, super::notes_tools::PendingDelete::Image(id));
                 }),
             );
     Dialog::new("note-zoom", t("Picture"))

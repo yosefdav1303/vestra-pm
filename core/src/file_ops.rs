@@ -216,10 +216,7 @@ pub fn add_file_paths(
         .iter()
         // Network paths are refused before they are touched: checking one makes Windows
         // try to sign in to that server.
-        .filter(|path| {
-            let text = path.to_string_lossy();
-            !text.starts_with("//") && !text.starts_with(r"\\")
-        })
+        .filter(|path| !crate::on_network(path))
         .filter(|path| path.is_absolute() && path.is_file())
         .collect();
     if sources.is_empty() {
