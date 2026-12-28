@@ -106,11 +106,18 @@ Install $Old
 Start-Process $app; Start-Sleep -Seconds 12; Stop-Vestra
 python check/seed.py $db check/answer.md; if ($LASTEXITCODE) { throw "seed" }
 if ($env:TOUR) { Theme "light"; Tour "old-light" $false; Theme "dark"; Tour "old-dark" $false }
+# A report opened in the old version covers the chat, as David saw it.
+Open "assistant"; Rest 600 660; Shot "old-chat"; Press 400 138; Rest 600 660; Shot "old-covered"; Stop-Vestra
+python check/chats.py $db "OLD"
 python check/dump.py $db before.json; if ($LASTEXITCODE) { throw "dump" }
 Install $New
 if ($env:TOUR) { Tour "new-dark" $true }
 python check/dump.py $db after.json; if ($LASTEXITCODE) { throw "dump" }
 python check/compare.py before.json after.json; $same = $LASTEXITCODE
+Open "assistant"; Rest 600 660; Shot "new-back"; Press 400 101; Rest 600 660; Shot "new-joined"
+Press 912 22; Rest 600 660; Shot "new-history"; Stop-Vestra
+python check/chats.py $db "NEW"
+Open "assistant"; Rest 600 660; Shot "new-restarted"; Stop-Vestra
 if ($env:TOUR) { Theme "light"; Tour "new-light" $true }
 Open "projects"; Press 904 162; Rest 600 660; Shot "restored-projects"; Stop-Vestra
 Theme "dark"; Open "archive"; Rest 600 660; Shot "archive"; Stop-Vestra
