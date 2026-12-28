@@ -218,7 +218,7 @@ pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
 pub use island::{tick as tick_notch, tick_preview};
-pub use notes_tools::ctx_menu;
+pub use notes_tools::{ctx_menu, note_delete_dialog};
 pub use island::{notch_restored, prefs_saved};
 
 /// The text of a document, for the helper process that opens files of the user's own.

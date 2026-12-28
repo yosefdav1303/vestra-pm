@@ -144,3 +144,17 @@ fn the_context_menu_trash_asks_before_the_note_goes() {
     press(&mut rt, "note-delete-confirm");
     assert!(trashed(&rt, id), "Hapus from the context menu moves the note to Trash");
 }
+
+/// The keyboard way into the sidebar menu: the Menu key (or Shift+F10) on the note row.
+#[test]
+fn the_keyboard_menu_trash_asks_before_the_note_goes() {
+    let (_dir, mut rt, id) = open_note();
+    // Clicking the row opens the note and leaves the focus on it.
+    press(&mut rt, &format!("page-{id}"));
+    rt.key(rune::KeyEvent { key: rune::Key::ContextMenu, mods: rune::Mods::default() });
+    frames(&mut rt);
+    assert!(rect(&rt, "ctx-trash").is_some(), "Menu key opens the note menu");
+    press(&mut rt, "ctx-trash");
+    assert!(kept(&rt, id), "the note stays until the delete is confirmed");
+    assert!(dialog_open(&rt), "the keyboard menu opens the confirm dialog");
+}
