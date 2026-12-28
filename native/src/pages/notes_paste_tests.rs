@@ -149,3 +149,16 @@ fn unbalanced_table_text_is_kept_not_dropped() {
         other => panic!("expected one table, got {other:?}"),
     }
 }
+
+/// Excel marks the start of the copied part inside its table, so the `<table>` tag itself never
+/// arrives, only the columns and rows.
+#[test]
+fn cells_copied_from_excel_become_a_table() {
+    let html = " <col width=64 span=2 style='width:48pt'>\r\n <tr height=20 style='height:15.0pt'>\r\n  \
+        <td height=20 class=xl65 width=64 style='height:15.0pt;width:48pt'>Item</td>\r\n  <td class=xl65 width=64>Qty</td>\r\n </tr>\r\n \
+        <tr height=20>\r\n  <td height=20 class=xl66>Alpha</td>\r\n  <td class=xl66 align=right>2</td>\r\n </tr>\r\n \
+        <tr height=20>\r\n  <td height=20 class=xl66>Beta</td>\r\n  <td class=xl66 align=right>3</td>\r\n </tr>\r\n";
+    let rows = [["Item", "Qty"], ["Alpha", "2"], ["Beta", "3"]];
+    let rows = rows.map(|row| row.map(str::to_owned).to_vec()).to_vec();
+    assert_eq!(html_pieces(html), vec![Piece::Table(rows)]);
+}
