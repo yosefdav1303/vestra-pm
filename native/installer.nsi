@@ -125,6 +125,11 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP}.lnk"
+  ; The sign-in task that Start with Windows registered, and the note that it exists.
+  ReadEnvStr $R5 USERNAME
+  nsExec::Exec 'schtasks /delete /tn "Vestra at sign-in ($R5)" /f'
+  Pop $R6
+  Delete "$APPDATA\com.vestra.productivity\autostart-task"
   Delete "$DESKTOP\${APP}.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

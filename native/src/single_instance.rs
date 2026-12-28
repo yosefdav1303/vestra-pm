@@ -55,7 +55,8 @@ mod platform {
 
     /// Claims the interactive session. The event is created rather than only opened in both
     /// processes so a signal sent during the first process's startup stays latched.
-    pub fn claim() -> Claim {
+    /// A `quiet` duplicate, started by Windows at sign-in, does not open the main window.
+    pub fn claim(quiet: bool) -> Claim {
         let mutex_name = wide(MUTEX_NAME);
         let mutex = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
         if mutex.is_null() {
@@ -65,7 +66,7 @@ mod platform {
             });
         }
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-            let event = create_event();
+            let event = if quiet { std::ptr::null_mut() } else { create_event() };
             if !event.is_null() {
                 unsafe {
                     SetEvent(event);
@@ -103,7 +104,7 @@ mod platform {
         Duplicate,
     }
 
-    pub fn claim() -> Claim {
+    pub fn claim(_quiet: bool) -> Claim {
         Claim::Primary(Guard)
     }
 }
