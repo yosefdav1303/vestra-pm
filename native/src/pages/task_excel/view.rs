@@ -492,7 +492,6 @@ fn item_row(view: &ExcelView, item: &Item, k: &Kit) -> El {
         words = words.child(note(facts(item), c.text_muted));
     }
     row()
-        .key(format!("excel-row-{line}"))
         .w_full()
         .px(12.0)
         .py(9.0)

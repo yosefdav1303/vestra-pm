@@ -558,7 +558,8 @@ fn the_menu_exports_and_the_preview_imports_and_undoes() {
             screen.click("excel-import");
             screen.rt.resolve_file_dialog_files(Some(vec![out.clone()])).unwrap();
             screen.settle();
-            assert!(screen.has("excel-row-9") && screen.has("excel-tab-error"));
+            assert!(screen.has("excel-item-9"), "{size:?}");
+            assert!(screen.has("excel-tab-error"));
             let go = screen.rect("excel-go");
             assert!(go[0] >= 0.0 && go[0] + go[2] <= size.0 && go[1] + go[3] <= size.1, "{go:?}");
             assert_eq!(screen.app().store.tasks, before, "the preview saved something");
@@ -581,6 +582,8 @@ fn the_menu_exports_and_the_preview_imports_and_undoes() {
 #[test]
 fn the_keyboard_opens_the_menu_and_leaves_the_preview() {
     let (root, mut app) = app();
+    // An empty workspace shows the welcome card instead of the pages.
+    add(&mut app, TaskRow { title: "Satu".into(), ..TaskRow::default() });
     app.page = crate::Page::Tasks;
     let file = root.path().join("salah.xlsx");
     std::fs::write(&file, b"bukan excel").unwrap();
