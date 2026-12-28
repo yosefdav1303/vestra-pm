@@ -282,6 +282,7 @@ fn main_column(s: &App, wide: bool, k: &Kit) -> El {
         }
         body = body.child(list);
     }
+    body = body.children(super::bot_remind::untouched(s, k));
     // What is due in the next days fits here too, once today is done.
     let mut later: Vec<&Task> = s
         .store

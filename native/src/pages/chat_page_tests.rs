@@ -53,6 +53,17 @@ fn a_word_file_is_offered_for_a_report_and_not_for_a_greeting() {
     }
 }
 
+#[test]
+fn a_short_report_of_tasks_offers_no_word_file() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    two_reports(&mut rt);
+    let run = rt.state.bot_ui.fleet.runs[0].id;
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "chat-copy-0").is_some() && rect(&rt, "chat-docx-0").is_none());
+}
+
 fn two_reports(rt: &mut Runtime<crate::App>) {
     let ui = &mut rt.state.bot_ui;
     rt.state
@@ -206,4 +217,205 @@ fn the_switcher_stands_in_the_same_place_on_both_sides() {
     press(&mut rt, "app-switch");
     press(&mut rt, "switch-vestra");
     assert!(rt.state.page != Page::Assistant);
+}
+
+/// A task reminder is about tasks: it leads to Today and leaves the bots and their chats alone.
+#[test]
+fn a_task_reminder_opens_today_and_never_becomes_a_chat() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let task = rt
+        .state
+        .store
+        .with_bots(|db| {
+            db.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES('Susun proposal','in_progress',1,1)", []).unwrap();
+            let task = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO bot_runs(bot,title,body,at,sources,status,extra) VALUES(0,'Task reminder · Mon','1 task needs your attention.',?1,?2,'pending','{\"Reminder\":{\"reasons\":[{\"Untouched\":4}],\"more\":0}}')",
+                rusqlite::params![chrono::Local::now().timestamp_millis(), format!("[{task}]")],
+            )
+            .unwrap();
+            task
+        })
+        .unwrap();
+    crate::pages::bot_view::load(&mut rt.state);
+    rt.state.store.reload();
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "bot-reports-0").is_none() && rect(&rt, "chat-news-list").is_none());
+    let (run, chats, thread) = (rt.state.bot_ui.fleet.runs[0].id, rt.state.chat.chats.len(), rt.state.chat.thread.len());
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    rt.set_viewport((1280.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rt.state.page == crate::Page::Today);
+    assert_eq!((rt.state.chat.chats.len(), rt.state.chat.thread.len()), (chats, thread));
+    assert!(rect(&rt, &format!("remind-later-{task}")).is_some(), "a task without a date shows in Today");
+    press(&mut rt, &format!("remind-done-{task}"));
+    assert_eq!(rt.state.store.task(task).unwrap().status, "done");
+}
+
+/// A sequence diagram wider than a narrow chat shrinks below 60% until it stands whole, rather
+/// than stopping at a floor and running past the chat.
+#[test]
+fn a_wide_flow_shrinks_below_sixty_percent_to_fit_a_narrow_chat() {
+    let mut words = String::from("Obrolan antar pihak.\n\n```mermaid\nsequenceDiagram\n");
+    for i in 0..8 {
+        words.push_str(&format!("  participant P{i} as Pihak nomor {i}\n"));
+    }
+    for i in 1..8 {
+        words.push_str(&format!("  P{}->>P{i}: Pesan {i}\n", i - 1));
+    }
+    words.push_str("```");
+    let (_dir, mut rt) = page(&[(true, "gambarkan urutannya"), (false, &words)]);
+    rt.set_viewport((1600.0, 700.0), 1.0);
+    frames(&mut rt);
+    let full = rect(&rt, "fit").unwrap()[2];
+    for width in [420.0, 380.0] {
+        rt.set_viewport((width, 700.0), 1.0);
+        frames(&mut rt);
+        let [x, _, w, _] = rect(&rt, "chat-flow-picture-1-0").unwrap();
+        let [left, _, wide, _] = rect(&rt, "fit").unwrap();
+        let scale = wide / full;
+        assert!(scale < 0.6, "{width}: drawn at {scale} of {full}");
+        assert!(left >= x && left + wide <= x + w + 0.5, "{width}: {left} {wide} in {x} {w}");
+    }
+}
+
+/// The switcher menu opened on Vestra Bot while two reports are new, so the bot's row shows
+/// the count badge and the tick side by side: menu, row, subtitle, badge, tick.
+fn switcher_with_count_and_tick() -> (tempfile::TempDir, [[f32; 4]; 5]) {
+    let (dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    two_reports(&mut rt);
+    rt.set_viewport((1282.0, 860.0), 1.0);
+    frames(&mut rt);
+    press(&mut rt, "app-switch");
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let menu = rect(&rt, "app-switch-menu").unwrap();
+    let row = rect(&rt, "switch-bot").unwrap();
+    let tick = rect(&rt, "switch-here").unwrap();
+    let all = rt.elements();
+    let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+    let text = |words: &str| {
+        all.iter().find(|el| el.text.as_deref() == Some(words) && !el.exiting && inside(el.rect)).unwrap_or_else(|| panic!("missing {words}")).rect
+    };
+    let count = text("2");
+    let badge = all
+        .iter()
+        .map(|el| el.rect)
+        .find(|r| inside(*r) && r[0] <= count[0] && r[0] + r[2] >= count[0] + count[2] && (r[3] - 18.0).abs() < 0.5)
+        .expect("the badge around the count");
+    let subtitle = text(crate::i18n::t("Ask, search and automate"));
+    (dir, [menu, row, subtitle, badge, tick])
+}
+
+/// The menu is wide enough that the count and the tick stand side by side, apart, and both
+/// inside the menu.
+#[test]
+fn the_switcher_menu_fits_the_count_and_the_tick_side_by_side() {
+    let (_dir, [menu, _, _, badge, tick]) = switcher_with_count_and_tick();
+    let [left, top, wide, high] = menu;
+    assert!(wide >= 284.0, "menu {wide} wide");
+    assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
+    assert!(badge[0] > left && tick[0] + tick[2] <= left + wide - 8.0, "badge {badge:?} tick {tick:?} in {left} {wide}");
+    assert!(tick[1] >= top && tick[1] + tick[3] <= top + high, "tick {tick:?} in {menu:?}");
+}
+
+/// The subtitle stays in its column before the badge, so the badge and the tick keep their
+/// place at the right edge of the row.
+#[test]
+fn the_switcher_subtitle_gives_way_to_the_count_and_the_tick() {
+    let (_dir, [menu, row, subtitle, badge, tick]) = switcher_with_count_and_tick();
+    let right = menu[0] + menu[2];
+    assert!(subtitle[0] >= row[0] && subtitle[0] + subtitle[2] <= badge[0], "subtitle {subtitle:?} badge {badge:?}");
+    assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
+    assert!(tick[0] + tick[2] >= right - 16.0 && tick[0] + tick[2] <= right - 8.0, "tick {tick:?} not at the right of {menu:?}");
+}
+
+/// Puts the long bot subtitle back to the usual one when the test ends.
+struct LongBotSubtitle;
+
+impl Drop for LongBotSubtitle {
+    fn drop(&mut self) {
+        crate::pages::switcher::TEST_BOT_SUBTITLE.with(|slot| slot.set(None));
+    }
+}
+
+/// A long subtitle is cut with an ellipsis inside its column, so it never runs over the
+/// count badge and the tick. The subtitle is found by its place: the lower text of the
+/// bot row's text column, whatever it says.
+#[test]
+fn a_long_switcher_subtitle_is_cut_before_the_count_and_the_tick() {
+    let long = "Ask anything, search the web, and automate your recurring work";
+    crate::pages::switcher::TEST_BOT_SUBTITLE.with(|slot| slot.set(Some(long)));
+    let _reset = LongBotSubtitle;
+    // The same setup as switcher_with_count_and_tick().
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    two_reports(&mut rt);
+    rt.set_viewport((1282.0, 860.0), 1.0);
+    frames(&mut rt);
+    press(&mut rt, "app-switch");
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let row = rect(&rt, "switch-bot").unwrap();
+    let tick = rect(&rt, "switch-here").unwrap();
+    let all = rt.elements();
+    let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+    let count = all.iter().find(|el| el.text.as_deref() == Some("2") && !el.exiting && inside(el.rect)).expect("the count").rect;
+    let badge = all
+        .iter()
+        .map(|el| el.rect)
+        .find(|r| inside(*r) && r[0] <= count[0] && r[0] + r[2] >= count[0] + count[2] && (r[3] - 18.0).abs() < 0.5)
+        .expect("the badge around the count");
+    // Only texts drawn inside the bot row itself, not what lies under the menu.
+    let bot = all.iter().position(|el| el.key.as_deref() == Some("switch-bot") && !el.exiting).unwrap();
+    let in_row = |mut i: usize| {
+        while let Some(parent) = all[i].parent {
+            if parent == bot {
+                return true;
+            }
+            i = parent;
+        }
+        false
+    };
+    let mut column: Vec<_> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, el)| in_row(*i) && el.role == "text" && !el.exiting && inside(el.rect) && el.rect[0] >= row[0] && el.rect[0] + el.rect[2] <= badge[0])
+        .map(|(_, el)| el)
+        .collect();
+    column.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    assert_eq!(column.len(), 2, "title and subtitle in the bot row: {:?}", column.iter().map(|el| &el.text).collect::<Vec<_>>());
+    let subtitle = column[1];
+    assert_eq!(subtitle.text.as_deref(), Some(long), "the long subtitle is drawn");
+    let drawn = subtitle.text_size.map(|size| size[0]).unwrap_or(0.0);
+    assert!(subtitle.truncate, "subtitle {:?} is not set to truncate", subtitle.text);
+    assert!(subtitle.text_cut, "subtitle {:?} is not cut: drawn {drawn} in {:?}", subtitle.text, subtitle.rect);
+    assert!(drawn <= subtitle.rect[2] + 0.5, "subtitle drawn {drawn} wide in {:?}", subtitle.rect);
+    assert!(subtitle.rect[0] + drawn <= badge[0], "subtitle drawn to {} over badge {badge:?}", subtitle.rect[0] + drawn);
+    assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
+}
+
+/// The user's bubble has the colour of the bot they talk to, with words that can be read on it.
+#[test]
+fn the_users_bubble_has_the_colour_of_the_bot() {
+    use crate::bots::{Animal, Motion};
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let mut seen = Vec::new();
+    for (step, animal) in [Animal::Fox, Animal::Bear, Animal::Cat, Animal::Rabbit, Animal::Deer, Animal::Dog].into_iter().enumerate() {
+        crate::pages::bot_view::change(&mut rt.state, |f, db| f.set_look(db, 0, animal, Motion::Blink)).unwrap();
+        rt.set_viewport((1281.0 + step as f32, 860.0), 1.0);
+        frames(&mut rt);
+        let all = rt.elements();
+        let bubble = all.iter().find(|el| el.key.as_deref() == Some("chat-mine-0")).unwrap();
+        let words = all
+            .iter()
+            .find(|el| el.text.as_deref() == Some("halo") && el.rect[0] >= bubble.rect[0] && el.rect[1] >= bubble.rect[1])
+            .unwrap();
+        let contrast = crate::ui::contrast(words.text_color.unwrap(), bubble.fill);
+        assert!(contrast >= 4.5, "{animal:?}: {contrast}");
+        assert!(!seen.contains(&bubble.fill), "{animal:?} looks like another bot");
+        seen.push(bubble.fill);
+    }
 }

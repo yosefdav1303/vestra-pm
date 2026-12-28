@@ -328,6 +328,15 @@ fn tell(
             params![reminder.bot, item.id, day, item.changed],
         )
         .map_err(err)?;
+        // Another bot that sees the same task must not bring it up again tomorrow.
+        db.execute(
+            "INSERT INTO bot_reminded(bot,task,day,changed)
+             SELECT bot,?2,?3,?4 FROM bot_reminders WHERE bot<>?1
+             ON CONFLICT(bot,task) DO UPDATE SET day=?3,changed=?4,
+               until=CASE WHEN until>?3 THEN until END",
+            params![reminder.bot, item.id, day, item.changed],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }
@@ -462,6 +471,8 @@ impl Fleet {
             .map_err(err)?;
         let bots = Self::bots(&tx)?;
         let mut told = false;
+        // Every task is named by one bot only, the first that may see it.
+        let mut covered = std::collections::HashSet::new();
         // Read again inside the transaction: another window may have been first.
         for held in read(&tx)?.into_iter().filter(|held| held.enabled) {
             let Some(bot) = bots.iter().find(|bot| bot.id == held.bot) else {
@@ -475,6 +486,7 @@ impl Fleet {
             if due == Due::Snoozed {
                 items.retain(|item| item.snoozed);
             }
+            items.retain(|item| covered.insert(item.id));
             if !items.is_empty() {
                 tell(&tx, &held, bot.project, now, items)?;
                 told = true;

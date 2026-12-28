@@ -1818,7 +1818,8 @@ fn main() {
             .on_quit(save_on_exit)
             .run();
     }
-    let claim = single_instance::claim();
+    let at_login = autostart::launched_at_login();
+    let claim = single_instance::claim(at_login);
     if matches!(claim, single_instance::Claim::Duplicate) {
         return;
     }
@@ -1832,12 +1833,18 @@ fn main() {
             windows
         });
     }
+    if at_login {
+        if !autostart::allowed() {
+            return;
+        }
+        autostart::wait_for_desktop();
+    }
     autostart::enable_once();
     tray::start();
     hotkey::start();
-    rune::run_windows(|displays| {
+    rune::run_windows(move |displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
-        let mut windows = if autostart::launched_at_login() {
+        let mut windows = if at_login {
             Vec::new()
         } else {
             vec![centered_main_window(displays)]
