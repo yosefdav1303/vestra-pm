@@ -1129,16 +1129,7 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
             &ui::TRASH,
             t("Move to trash").to_owned(),
             true,
-            |s, id| {
-                if leave_note(s)
-                    && s.store
-                    .write(|connection| vestra_core::delete_note(connection, id))
-                    .is_some()
-                    && s.note == Some(id)
-                {
-                    super::notes::close_note(s);
-                }
-            },
+            ask_delete_note,
             "ctx-trash",
         ));
     layer.push(
@@ -1148,4 +1139,64 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
             .key("ctx-menu-host")
             .child(menu),
     );
+}
+
+/// Asks before a note goes to Trash, from the toolbar or the sidebar's right-click menu.
+pub fn ask_delete_note(s: &mut App, id: i64) {
+    s.ctx_menu = None;
+    s.note_delete = Some(id);
+}
+
+fn cancel_delete(s: &mut App) {
+    s.note_delete = None;
+}
+
+/// Moves the note that waits in the confirm dialog to Trash.
+fn confirm_delete(s: &mut App) {
+    let Some(id) = s.note_delete.take() else { return };
+    if leave_note(s)
+        && s.store
+            .write(|connection| vestra_core::delete_note(connection, id))
+            .is_some()
+        && s.note == Some(id)
+    {
+        super::notes::close_note(s);
+    }
+}
+
+/// The confirm dialog for moving a note to Trash: Batal holds the focus and Esc, Hapus is red.
+pub fn note_delete_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(note) = s.note_delete.and_then(|id| s.store.note(id)) else {
+        return;
+    };
+    let title = if note.title.trim().is_empty() {
+        t("Untitled").to_owned()
+    } else {
+        note.title.clone()
+    };
+    use super::parts::{Look, btn};
+    rune_kit::Dialog::new("note-delete", t("Delete {0}?").replace("{0}", &title))
+        .description(t("Move to trash"))
+        .width(400.0)
+        .fit()
+        .open(true)
+        .click_outside(false)
+        .close_button(false)
+        .on_close(cancel_delete)
+        .footer(
+            row()
+                .gap(8.0)
+                .child(
+                    btn(None, t("Cancel"), Look::Outline, false, k)
+                        .key("note-delete-cancel")
+                        .autofocus()
+                        .on_press(cancel_delete),
+                )
+                .child(
+                    btn(None, t("Delete"), Look::Danger, false, k)
+                        .key("note-delete-confirm")
+                        .on_press(confirm_delete),
+                ),
+        )
+        .build(k, layer);
 }

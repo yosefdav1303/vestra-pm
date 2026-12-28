@@ -132,6 +132,8 @@ pub struct App {
     pub trash_tab: bool,
     /// The row whose permanent delete waits for a second press.
     pub confirm: Option<String>,
+    /// The note whose move to Trash waits for the confirm dialog.
+    pub note_delete: Option<i64>,
     pub board: pages::Board,
     /// Id of the design preset mockups are drawn with.
     pub preset: String,
@@ -283,6 +285,7 @@ fn app_on(store: Store, notch: bool) -> App {
         note_reading: wanted.iter().any(|arg| arg == "read"),
         trash_tab: wanted.iter().any(|arg| arg == "trash"),
         confirm: None,
+        note_delete: None,
         board: pages::Board::default(),
         preset,
         chat: pages::Chat::default(),
@@ -977,6 +980,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     pages::palette(s, &k, &mut layer);
     pages::flow_viewer(s, &k, &mut layer, cx.window_size());
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
+    pages::note_delete_dialog(s, &k, &mut layer);
     pages::switcher::menu(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {

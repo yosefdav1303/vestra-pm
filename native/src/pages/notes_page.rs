@@ -1438,15 +1438,7 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
         .child(
             tool(&ui::TRASH, t("Move to trash"), k)
                 .key("trash-note")
-                .on_press(move |s: &mut App| {
-                    if leave_note(s)
-                        && s.store
-                        .write(|connection| vestra_core::delete_note(connection, id))
-                        .is_some()
-                    {
-                        close_note(s);
-                    }
-                }),
+                .on_press(move |s: &mut App| tools::ask_delete_note(s, id)),
         )
 }
 
