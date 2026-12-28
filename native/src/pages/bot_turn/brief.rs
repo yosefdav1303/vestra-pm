@@ -5,14 +5,16 @@ use crate::App;
 use crate::bots::Builtin;
 use crate::i18n::spoken;
 use crate::pages::assistant_attach::Doc;
-use crate::pages::{assistant_attach, assistant_ctx, assistant_flow, assistant_side, bot_do, bot_requests, bot_view};
+use crate::pages::assistant_web as web;
+use crate::pages::{assistant_attach, assistant_ctx, assistant_flow, assistant_side, bot_do, bot_requests, bot_view, flow_canvas};
 use chrono::{DateTime, Local};
 
 const TALK: &str = "HOW YOU TALK
 - Use the language and the tone of the user's last message. A casual message gets a casual answer.
 - Answer first, in one to three sentences. Use a list or a table only when there are several items.
 - A question that needs more, such as how to do something, why something happens or what to choose, gets what the user needs to act on it: short steps, a few points or a small table after that first answer. Be concrete: names, numbers, dates.
-- Give only what was asked. No introduction, no announcement of what you will do, no offer of more help, and no remark that nothing is missing.
+- Give only what was asked. No introduction, no announcement of what you will do, no general offer of more help, and no remark that nothing is missing.
+- When one next step clearly follows from the answer, such as watching for new openings, you may ask for it in the last sentence, as one short plain question. Most answers end without one. Never offer several things or a list of choices.
 - When something that matters for the answer could not be confirmed, say what in one short sentence.
 - A greeting or thanks gets one short friendly sentence, without a list of what you can do.
 - No emojis unless the user uses them, and no long dashes.
@@ -84,7 +86,10 @@ pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
     if advice::wants(asked) {
         parts.push(if on(Builtin::Web) { advice::RULES } else { advice::OFFLINE }.to_owned());
     }
-    if assistant_flow::asked(asked) {
+    if on(Builtin::Web) && web::seeks_opening(asked) {
+        parts.extend([advice::SEEK, advice::OPENINGS].map(str::to_owned));
+    }
+    if assistant_flow::asked(asked) || flow_canvas::sends(asked) {
         parts.push(assistant_flow::RULES.to_owned());
     }
     if on(Builtin::Workspace) {

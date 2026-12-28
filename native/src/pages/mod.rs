@@ -49,6 +49,8 @@ mod assistant_excel;
 #[cfg(test)]
 mod assistant_excel_tests;
 mod assistant_flow;
+mod assistant_plus;
+mod flow_canvas;
 mod assistant_make;
 #[cfg(test)]
 mod assistant_make_tests;

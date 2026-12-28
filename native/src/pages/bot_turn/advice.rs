@@ -52,6 +52,20 @@ pub(super) const RULES: &str = "WHEN THE USER ASKS WHAT TO CHOOSE OR BUY
 - Close with one sentence that names what you could not confirm, such as a price from a review and not from the maker's own page.
 - Nothing after that. For a small choice without a price, such as a name or a colour, give the pick and the reason in two sentences, without a search or a table.";
 
+/// Where openings are looked for, for a bot that can still search.
+pub(super) const SEEK: &str = "WHERE TO LOOK FOR OPENINGS
+- Look in more than one place before you answer: job sites, and the career pages of the employers themselves. Two or three searches in one order, by role, field, place and year, in public words only.
+- When a page is only a list, read the opening's own page from it before you name that opening.";
+
+/// How a search for jobs or scholarships is answered. One opening from one page leaves the user
+/// to do the comparing, so several stand side by side with how well each fits.
+pub(in crate::pages) const OPENINGS: &str = "WHEN THE USER LOOKS FOR OPENINGS, SUCH AS JOBS OR SCHOLARSHIPS
+- Open with the one to start with, in bold, and why it fits this user, in one or two sentences.
+- Then one Markdown table with the best fit first, up to five rows and exactly four columns, headed in the user's language: Opening, Fit, Why, Posted (Lowongan, Cocok, Alasan, Terbit). The first cell is the role in bold, a comma, then the employer and the place. The second is only Best fit, Maybe or Weak fit (Paling cocok, Mungkin cocok, Kurang cocok). The third says in under 20 words what matches or is missing, from the page and from what you know of this user, with the page number. The fourth is the date on the page, or that the page gives none.
+- Only openings that stand on a page you were given. Leave out one that its page calls closed or expired. When there is only one, say so and do not fill the table with others.
+- After the table one sentence with what you could not confirm, such as the pay or a page that did not open.
+- When you know nothing of the user's experience, judge the fit by the words of the message and say so.";
+
 /// The same for a bot that may not use the web.
 pub(super) const OFFLINE: &str = "WHEN THE USER ASKS WHAT TO CHOOSE OR BUY
 - Open with your pick: one name in bold and why it fits this user, in one or two sentences. Never \"it depends\", and never two picks side by side.
@@ -60,6 +74,19 @@ pub(super) const OFFLINE: &str = "WHEN THE USER ASKS WHAT TO CHOOSE OR BUY
 
 /// Asks a model that answered from memory to look first.
 pub(super) const LOOK: &str = "That answer comes from memory, so its options and prices may be old. Reply with only the ```vestra block that searches for the options that fit this use and for the current prices of the best ones by name, two or three searches in one order.";
+
+/// The same for openings, which no model knows by heart.
+pub(super) const LOOK_FOR: &str = "That answer comes from memory, and openings change every day. Reply with only the ```vestra block that searches for them, two or three searches in one order, by role, field, place and year.";
+
+/// Asks for more openings when an answer rests on a single one.
+pub(super) const MORE: &str = "That answer names fewer than two openings, and the user wants to compare. Reply with only the ```vestra block that searches other job sites and the career pages of employers in this field, at most three searches in other words than before. If that was done already and nothing else is open, reply with only the word NONE.";
+
+/// Whether the text sets at least two openings side by side.
+pub(super) fn compared(text: &str) -> bool {
+    let rows = text.lines().filter(|line| line.trim_start().starts_with('|')).count();
+    // The head and the line under it are no openings.
+    rows >= 4
+}
 
 /// Asks for the prices that an answer leaves out.
 pub(super) const PRICES: &str = "That answer names no price, and the user has to pay for one of these. Reply with only the ```vestra block that searches for the price page of each option you named, at most three searches. If those pages were already read and give no price, reply with only the word NONE.";
@@ -89,6 +116,13 @@ mod tests {
         ] {
             assert!(!wants(words), "{words}");
         }
+    }
+
+    #[test]
+    fn one_opening_is_told_from_a_comparison() {
+        let head = "| Lowongan | Cocok |\n|---|---|\n| **Analis**, Bank A | Paling cocok |";
+        assert!(!compared(head) && !compared("Ada satu: Analis di Bank A."));
+        assert!(compared(&format!("{head}\n| **Dealer**, Bank B | Kurang cocok |")));
     }
 
     #[test]

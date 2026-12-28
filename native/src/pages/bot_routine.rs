@@ -256,6 +256,9 @@ fn start(s: &mut App, claim: Claim) {
     if !owner.instructions.trim().is_empty() {
         system = format!("{system} Bot instructions:\n{}", owner.instructions);
     }
+    if !searches.is_empty() && assistant_web::names_opening(&ask.what) {
+        system = format!("{system}\n\n{}", super::bot_turn::advice::OPENINGS);
+    }
     let reasoning = s
         .store
         .setting(super::assistant::REASONING)
