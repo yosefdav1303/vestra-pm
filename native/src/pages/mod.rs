@@ -218,7 +218,7 @@ pub use settings_usage::tick_usage;
 pub use skills::{auto_install, load_skills, tick_skills};
 pub use parts::dismiss_button;
 pub use task_detail::{Edits as TaskEdits, detail_dialog, save as save_detail, edits as task_edits};
-pub use task_excel::{ExcelView, excel_dialog};
+pub use task_excel::{ExcelView, excel_dialog, excel_shots};
 pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::project_options;
 pub use templates::templates;

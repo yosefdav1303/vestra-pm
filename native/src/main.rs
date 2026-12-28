@@ -333,6 +333,7 @@ fn workspace(notch: bool) -> App {
         // The page the window starts on reads as any opened page does, pictures included.
         pages::open_note(&mut app, id);
     }
+    pages::excel_shots(&mut app);
     app
 }
 

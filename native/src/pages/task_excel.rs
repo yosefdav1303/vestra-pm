@@ -5,6 +5,7 @@ mod book;
 mod cells;
 mod dates;
 mod plan;
+mod shots;
 mod view;
 
 use vestra_core::{Project, Sprint, Task};
@@ -12,6 +13,7 @@ use vestra_core::{Project, Sprint, Task};
 use crate::App;
 use crate::i18n::{self, t};
 
+pub use shots::prepare as excel_shots;
 pub use view::{ExcelView, dialog as excel_dialog};
 pub(super) use view::{Place, button, notice};
 
