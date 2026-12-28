@@ -824,10 +824,11 @@ mod tests {
     fn pending_connector_result_stays_with_its_original_bot_and_conversation() {
         let root = tempfile::tempdir().unwrap();
         let mut app = crate::test_app(root.path());
+        bot_view::load(&mut app);
         let other = bot_view::change(&mut app, |fleet, db| {
-            fleet.add(db, "Other".into(), "".into())
+            fleet.add(db, "Other".into(), "Test bot".into())
         })
-        .unwrap();
+        .expect("initialize a second bot in the temporary workspace");
         app.chat.thread.push((true, "/connector github".into()));
         assistant::save_chats(&mut app);
         let original = app.chat.current;
