@@ -12,14 +12,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [search, chat]
+        include:
+          - { scenario: search, build: 52164450912, name: before }
+          - { scenario: chat, build: 52164450912, name: before }
+          - { scenario: search, build: 52229068349, name: after }
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          gh run download (Get-Content check/run.txt).Trim() --name vestra-rune-windows-x64 --dir new
+          gh run download ${{ matrix.build }} --name vestra-rune-windows-x64 --dir new
           Get-ChildItem new -Recurse -Filter *.exe | Get-FileHash | Format-List
       - shell: pwsh
         run: check\mem.ps1 (Get-ChildItem new -Recurse -Filter *.exe)[0].FullName ${{ matrix.scenario }}

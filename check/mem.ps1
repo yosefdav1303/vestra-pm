@@ -118,8 +118,11 @@ function Measure-App([string]$label) {
   $kids = (Get-CimInstance Win32_Process | Where-Object ParentProcessId -eq $m.Id | ForEach-Object Name) -join ","
   "MEM {0,-22} private {1,7:N1} MB  working {2,7:N1} MB  handles {3,5}  threads {4,3}  gdi {5,4}  user {6,4}  windows {7,3}  processes {8}  children [{9}]" -f $label, ($m.PrivateMemorySize64/1MB), ($m.WorkingSet64/1MB), $m.HandleCount, $m.Threads.Count, [G]::GetGuiResources($m.Handle, 0), [G]::GetGuiResources($m.Handle, 1), [G]::Windows([uint32]$m.Id), $all.Count, $kids
 }
+$script:fresh = $false
+function Fresh { Press 820 22; $script:fresh = $true }
 function Say-It([string]$words) {
-  Press 600 632; [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+  # The box of an empty chat stands in the middle of the page.
+  Press 600 $(if ($script:fresh) { 430 } else { 632 }); $script:fresh = $false; [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
 }
 function Wait-Answer([string]$id, [int]$most) {
   foreach ($i in 1..($most * 4)) { if ((Test-Path asked.txt) -and ((Get-Content asked.txt -Raw -ErrorAction SilentlyContinue) -match "final $id ")) { break }; Start-Sleep -Milliseconds 250 }
@@ -144,11 +147,11 @@ if ($Scenario -eq "toggle") {
 } else {
   Open "assistant"; $n = 0
   1..3 | ForEach-Object { $n++; Say-It "cari di web harga semen terbaru nomor $n"; Wait-Answer "$n" 20 }
-  Shot "$Scenario-first"; Press 820 22; Start-Sleep 45; Measure-App "warm"
+  Shot "$Scenario-first"; Fresh; Start-Sleep 45; Measure-App "warm"
   foreach ($r in 1..$rounds) {
     foreach ($i in 1..8) { $n++; if ($Scenario -eq "search") { Say-It "cari di web harga semen terbaru nomor $n" } else { Say-It "tulis satu paragraf tentang kopi nomor $n" }; Wait-Answer "$n" 20 }
-    if ($r -eq 1) { Shot "$Scenario-round" }
-    Press 820 22; Start-Sleep 25; Measure-App "after $($r * 8) asks"
+    if ($r -in 1, $rounds) { Shot "$Scenario-round-$r" }
+    Fresh; Start-Sleep 25; Measure-App "after $($r * 8) asks"
   }
   Shot "$Scenario-end"
 }
