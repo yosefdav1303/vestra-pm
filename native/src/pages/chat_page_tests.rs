@@ -53,6 +53,17 @@ fn a_word_file_is_offered_for_a_report_and_not_for_a_greeting() {
     }
 }
 
+#[test]
+fn a_short_report_of_tasks_offers_no_word_file() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    two_reports(&mut rt);
+    let run = rt.state.bot_ui.fleet.runs[0].id;
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "chat-copy-0").is_some() && rect(&rt, "chat-docx-0").is_none());
+}
+
 fn two_reports(rt: &mut Runtime<crate::App>) {
     let ui = &mut rt.state.bot_ui;
     rt.state
@@ -206,6 +217,40 @@ fn the_switcher_stands_in_the_same_place_on_both_sides() {
     press(&mut rt, "app-switch");
     press(&mut rt, "switch-vestra");
     assert!(rt.state.page != Page::Assistant);
+}
+
+/// A task reminder is about tasks: it leads to Today and leaves the bots and their chats alone.
+#[test]
+fn a_task_reminder_opens_today_and_never_becomes_a_chat() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let task = rt
+        .state
+        .store
+        .with_bots(|db| {
+            db.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES('Susun proposal','in_progress',1,1)", []).unwrap();
+            let task = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO bot_runs(bot,title,body,at,sources,status,extra) VALUES(0,'Task reminder · Mon','1 task needs your attention.',?1,?2,'pending','{\"Reminder\":{\"reasons\":[{\"Untouched\":4}],\"more\":0}}')",
+                rusqlite::params![chrono::Local::now().timestamp_millis(), format!("[{task}]")],
+            )
+            .unwrap();
+            task
+        })
+        .unwrap();
+    crate::pages::bot_view::load(&mut rt.state);
+    rt.state.store.reload();
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "bot-reports-0").is_none() && rect(&rt, "chat-news-list").is_none());
+    let (run, chats, thread) = (rt.state.bot_ui.fleet.runs[0].id, rt.state.chat.chats.len(), rt.state.chat.thread.len());
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    rt.set_viewport((1280.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rt.state.page == crate::Page::Today);
+    assert_eq!((rt.state.chat.chats.len(), rt.state.chat.thread.len()), (chats, thread));
+    assert!(rect(&rt, &format!("remind-later-{task}")).is_some(), "a task without a date shows in Today");
+    press(&mut rt, &format!("remind-done-{task}"));
+    assert_eq!(rt.state.store.task(task).unwrap().status, "done");
 }
 
 /// A sequence diagram wider than a narrow chat shrinks below 60% until it stands whole, rather
