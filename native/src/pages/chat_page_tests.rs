@@ -469,3 +469,58 @@ fn the_users_bubble_takes_the_bots_own_colour() {
     let contrast = crate::ui::contrast(words, fill);
     assert!(contrast >= 4.5, "words on the bear colour: {contrast}");
 }
+
+/// A task of the user, and gives back its id.
+fn task(rt: &mut Runtime<crate::App>, title: &str, status: &str, due: Option<i64>) -> i64 {
+    rt.state
+        .store
+        .with_bots(|db| {
+            db.execute(
+                "INSERT INTO tasks(title,status,due_date,created_at,updated_at) VALUES(?1,?2,?3,1,1)",
+                rusqlite::params![title, status, due],
+            )
+            .unwrap();
+            db.last_insert_rowid()
+        })
+        .unwrap()
+}
+
+/// A pending task reminder of bot 0 made `days_ago` days ago, with its tasks and their reasons.
+fn reminder_run(rt: &mut Runtime<crate::App>, days_ago: i64, tasks: &[(i64, &str)]) {
+    let ids: Vec<i64> = tasks.iter().map(|(id, _)| *id).collect();
+    let reasons: Vec<&str> = tasks.iter().map(|(_, reason)| *reason).collect();
+    let extra = format!(r#"{{"Reminder":{{"reasons":[{}],"more":0}}}}"#, reasons.join(","));
+    let at = (chrono::Local::now() - chrono::Duration::days(days_ago)).timestamp_millis();
+    rt.state
+        .store
+        .with_bots(|db| {
+            db.execute(
+                "INSERT INTO bot_runs(bot,title,body,at,sources,status,extra) VALUES(0,'Task reminder · Mon','1 task needs your attention.',?1,?2,'pending',?3)",
+                rusqlite::params![at, serde_json::to_string(&ids).unwrap(), extra],
+            )
+        })
+        .unwrap();
+}
+
+fn today_page(rt: &mut Runtime<crate::App>) {
+    crate::pages::bot_view::load(&mut rt.state);
+    rt.state.store.reload();
+    rt.state.page = crate::Page::Today;
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(rt);
+}
+
+/// The Not moving group of Today holds only the tasks nobody touched, and only from today's reminder.
+#[test]
+fn not_moving_holds_only_untouched_tasks_of_todays_reminder() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let still = task(&mut rt, "Susun proposal", "in_progress", None);
+    let late = task(&mut rt, "Check invoice", "todo", None);
+    let older = task(&mut rt, "Rapikan catatan", "in_progress", None);
+    reminder_run(&mut rt, 0, &[(still, r#"{"Untouched":4}"#), (late, r#"{"Late":2}"#)]);
+    reminder_run(&mut rt, 1, &[(older, r#"{"Untouched":6}"#)]);
+    today_page(&mut rt);
+    assert!(rect(&rt, &format!("remind-task-{still}")).is_some(), "today's untouched task is in Not moving");
+    assert!(rect(&rt, &format!("remind-task-{late}")).is_none(), "an overdue task is not in Not moving");
+    assert!(rect(&rt, &format!("remind-task-{older}")).is_none(), "yesterday's reminder is not in Not moving");
+}
