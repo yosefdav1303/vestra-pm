@@ -202,6 +202,7 @@ const FACE_GAP: f32 = 12.0;
 fn thread(s: &App, k: &Kit, space: f32) -> El {
     let room = space - 2.0 * SIDE - FACE - FACE_GAP;
     let c = &k.c;
+    let (fill, ink) = super::bot_view::bubble(s, k);
     let mut list = col().w_full().py(26.0).gap(18.0);
     for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
         if *mine {
@@ -216,12 +217,12 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                 .min_w(0.0)
                 .px(14.0)
                 .py(10.0)
-                .fill(c.layer_02)
+                .fill(fill)
                 .corners([14.0, 14.0, 4.0, 14.0])
                 .child(
                     text(words.clone())
                         .font(face(14.0, 400.0).lh(20.0))
-                        .color(c.text_base)
+                        .color(ink)
                         .wrap()
                         .max_w(550.0)
                         .min_w(0.0),
@@ -243,7 +244,10 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                 .key(format!("chat-turn-{index}"))
                 .w_full()
                 .gap(FACE_GAP)
-                .child(super::bot_view::still_face(s, FACE, k))
+                .child(
+                    el().key(format!("bot-face-turn-{index}"))
+                        .child(super::bot_view::still_face(s, FACE, k)),
+                )
                 .child(
                     col()
                         .on_secondary_press(move |s: &mut App, at, _| {

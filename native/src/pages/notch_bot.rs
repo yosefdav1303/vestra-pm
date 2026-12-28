@@ -42,6 +42,8 @@ struct Mark {
     bot: i64,
     name: String,
     animal: Animal,
+    /// The bot's own colour; `None` keeps the animal's colour.
+    color: Option<[u8; 3]>,
     stage: Stage,
     /// When this stage began, on `mascot::clock`.
     since: u64,
@@ -97,6 +99,7 @@ pub fn share(s: &App) {
             bot,
             name: known.map_or("Vestra", |known| known.name.as_str()).to_owned(),
             animal: known.map(|known| known.animal).unwrap_or_default(),
+            color: known.and_then(|known| known.color),
             stage,
             since,
             seen: told.seen,
@@ -305,13 +308,25 @@ static MARKED: [rune::Beat; 4] = [
     rune::Beat::new(0.56),
 ];
 
+/// The bot's colour on this Notch's background.
+fn tint(s: &App, mark: &Mark) -> mascot::Tint {
+    let theme = s.island.shell.prefs.theme;
+    let ground = super::notch_style::THEMES.get(theme).map_or("#000000", |theme| theme.2);
+    mascot::Tint {
+        color: mark.color,
+        surface: rune::color::hex(ground).unwrap_or(rune::Color::BLACK),
+    }
+}
+
 /// A bot with what it has to say beside it: done, failed or waiting for the user.
 fn bot(s: &App, mark: &Mark, size: f32, k: &Kit) -> El {
     let still = s.island.reduced_motion.get();
     let key = |part: &str| format!("notch-bot-{part}-{}-{}", mark.bot, mark.since);
     if mark.stage == Stage::Thinks {
         let moving = Some((Motion::Blink, true, s.island.bots.pose));
-        return mascot::face(mark.animal, moving, size, k);
+        return el()
+            .key(format!("notch-bot-face-{}", mark.bot))
+            .child(mascot::face_in(mark.animal, moving, size, Some(tint(s, mark)), k));
     }
     let dot = |tone: &str| el().size(7.0, 7.0).radius(3.5).fill(ui::rgb(tone));
     let sign = match mark.stage {
@@ -324,7 +339,7 @@ fn bot(s: &App, mark: &Mark, size: f32, k: &Kit) -> El {
             .fill(ui::rgb(notch::GREEN))
             .child(icon(&ui::CHECK, 11.0).color(rune::Color::BLACK)),
     };
-    let look = el().child(mascot::face(mark.animal, None, size, k));
+    let look = el().child(mascot::face_in(mark.animal, None, size, Some(tint(s, mark)), k));
     let sign = el().size(14.0, 14.0).center().child(sign);
     let (look, sign) = match (still, mark.stage) {
         (true, _) => (look, sign),
@@ -334,7 +349,11 @@ fn bot(s: &App, mark: &Mark, size: f32, k: &Kit) -> El {
         ),
         _ => (look, sign.sequence(Sequence::new(&MARKED)).key(key("sign"))),
     };
-    row().gap(5.0).center_y().child(look).child(sign)
+    row()
+        .gap(5.0)
+        .center_y()
+        .child(el().key(format!("notch-bot-face-{}", mark.bot)).child(look))
+        .child(sign)
 }
 
 /// Three dots that light up one after the other, as beside the face in the chat.
@@ -384,6 +403,7 @@ pub(crate) fn seed_demo(words: &[String]) {
         name: name.to_owned(),
         animal,
         stage,
+        color: None,
         since: if stage == Stage::Done { mascot::clock() } else { 0 },
         seen: false,
     };
@@ -409,3 +429,22 @@ pub(crate) fn seed_demo(words: &[String]) {
 #[cfg(test)]
 #[path = "notch_bot_tests.rs"]
 mod tests;
+
+/// Shows `bot` in the pill as done, with the colour it has in this workspace.
+#[cfg(test)]
+pub(crate) fn show_for_test(s: &mut App, bot: i64) {
+    let known = s.bot_ui.fleet.bots.iter().find(|known| known.id == bot);
+    let mark = Mark {
+        bot,
+        name: known.map_or("Vestra", |known| known.name.as_str()).to_owned(),
+        animal: known.map(|known| known.animal).unwrap_or_default(),
+        color: known.and_then(|known| known.color),
+        stage: Stage::Done,
+        since: mascot::clock(),
+        seen: false,
+    };
+    s.island.bots.shown = vec![mark.clone()];
+    if let Ok(mut marks) = MARKS.lock() {
+        *marks = vec![mark];
+    }
+}

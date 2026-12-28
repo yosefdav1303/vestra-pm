@@ -38,7 +38,7 @@ fn a_failure_and_a_question_stay_until_the_chat_is_opened() {
 }
 
 fn mark(bot: i64, stage: Stage, since: u64) -> Mark {
-    Mark { bot, name: "Bot".into(), animal: Animal::Fox, stage, since, seen: false }
+    Mark { bot, name: "Bot".into(), animal: Animal::Fox, color: None, stage, since, seen: false }
 }
 
 #[test]
@@ -132,4 +132,85 @@ fn what_the_pill_says_stays_inside_it() {
             assert!((8.0..=40.0).contains(&room), "{room} beside {stages:?} {clock} {still} {timer}");
         }
     }
+}
+
+/// Q7: the Notch pill as the real app fills it, through `share()` (not `show_for_test`).
+#[test]
+fn q7_notch_pill_via_share_uses_the_saved_colour() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    crate::pages::bot_view::load(&mut s);
+    let db = s.store.reader().unwrap();
+    db.execute("INSERT INTO bots(id,name,instructions,animal,color) VALUES(1,'Hijau','x','bear','#3fc777')", [])
+        .unwrap();
+    drop(db);
+    crate::pages::bot_view::load(&mut s);
+    s.bot_ui.active = 1;
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    share(&s);
+    let marks = MARKS.lock().unwrap().clone();
+    assert_eq!(
+        marks.iter().map(|m| (m.bot, m.stage, m.color)).collect::<Vec<_>>(),
+        [(1, Stage::Thinks, Some([0x3f, 0xc7, 0x77]))],
+        "share() tells the Notch the saved colour"
+    );
+
+    let mut notch = crate::test_app(dir.path());
+    crate::pages::bot_view::load(&mut notch);
+    notch.notch = true;
+    notch.island.shell.prefs.bot = true;
+    notch.island.bots.shown = marks;
+    let mut rt = rune::Runtime::new(notch, crate::view, (780.0, 330.0), rune::Env::new(true, 1.0));
+    for _ in 0..150 {
+        rt.frame(1.0 / 60.0);
+    }
+    let px = rt.capture_subtree_pixels("notch-bot-face-1").expect("notch face").to_rgba().unwrap().2;
+    let green = px
+        .chunks(4)
+        .filter(|p| p[3] > 230 && p[0].abs_diff(0x3f) <= 10 && p[1].abs_diff(0xc7) <= 10 && p[2].abs_diff(0x77) <= 10)
+        .count();
+    assert!(green > 10, "notch pill face shows the saved colour via share(), got {green}");
+}
+
+/// Stop ends the request, so the pill stops thinking: after more than a second it shows done.
+#[test]
+fn stop_takes_the_pill_out_of_thinking() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    share(&s);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert_eq!(stages, [Stage::Thinks]);
+
+    MARKS.lock().unwrap()[0].since = 0;
+    super::super::assistant::stop(&mut s);
+    share(&s);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert!(!stages.contains(&Stage::Thinks), "still thinking after Stop: {stages:?}");
+    assert_eq!(stages, [Stage::Done]);
+}
+
+/// A request that fails while the user is elsewhere shows failed in the pill, told by the
+/// main window itself.
+#[test]
+fn a_failed_request_shows_failed_in_the_pill() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    share(&s);
+    let stage = MARKS.lock().unwrap()[0].stage;
+    assert_eq!(stage, Stage::Thinks);
+
+    MARKS.lock().unwrap()[0].since = 0;
+    s.chat.waiting = None;
+    s.chat.error = Some("The provider did not answer.".to_owned());
+    share(&s);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert_eq!(stages, [Stage::Failed]);
 }

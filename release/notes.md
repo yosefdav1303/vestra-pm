@@ -1,7 +1,25 @@
-Vestra 0.9.4 is a hotfix for Vestra Bot: every message sends 94% less text to your AI, and everyday Indonesian gets rules of its own.
+Vestra 0.10.0 asks before a note is deleted, starts the Notch at sign-in, keeps the canvas menu in view, pastes Excel cells as a table, and colours the chat bubble by bot. It also brings the Notch pill that shows a bot thinking and done, and everything written up for 0.9.3, which was never released.
 
-- **Lighter messages:** Vestra Bot, routines and questions in the Notch sent every installed writing skill with each message, about 126,000 characters. An ordinary message now sends about 7,300, which uses less of your AI's limit. A web search sent them twice, so it saves the most.
-- **Skills when they fit:** naskah-id goes along when you work on a thesis, a paper or spelling, antislop-copywriting with captions and other promotion, and antislop-ui with a design on Canvas. You can still call any skill with its slash name.
-- **Everyday Indonesian:** the answer keeps your gue, aku or saya, writes words out in full, and avoids phrases that sound translated. Vestra also recognizes Indonesian in more short messages.
-
-Your notes, tasks, projects, files, skills and settings stay as they are.
+- Notes asks for confirmation before a note is deleted. (#321)
+- The Notch starts at sign-in, and task reminders stay out of Vestra Bot. (#322)
+- The canvas menu stays above the tools, cells copied from Excel paste as a table, and the user's chat bubble takes the colour of the bot. (#324)
+- The Notch pill shows when a bot is thinking and when it is done. (#295)
+- A flow shows whole in a narrow chat, and the switcher menu has room for the count and the tick. (#297)
+- Custom bot colours. (#319)
+- Vestra Bot chat: wide tables scroll sideways, with a Copy button on each table. (#277)
+- Reminders can be created directly from chat without a model. (#280)
+- Tray routines run with the AI chosen after start. (#282)
+- Any message in Vestra Bot can be copied. (#283)
+- Five chat problems are fixed. (#284)
+- The sidebar speaks of saving only when saving fails. (#285)
+- Edits that were not saved yet are kept. (#286)
+- Buttons and timers that did nothing or stopped early work again. (#287)
+- Only the update that was checked is run. (#288)
+- Routines panel beside the chat, with the history of every run. (#289)
+- Readable light theme, and a window that fits at 960 px. (#290)
+- Flows in the chat, better answers, and projects that never go missing. (#291)
+- Every control can be reached from the keyboard, and the words are finished. (#292)
+- Start with Windows shows as on only for this copy of Vestra. (#293)
+- Notch Today wiring tests. (#271)
+- Single-row Vestra Bot composer. (#274)
+- Tests that close the gaps QA found in #295 and #297. (#318)

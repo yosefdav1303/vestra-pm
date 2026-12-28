@@ -132,6 +132,8 @@ pub struct App {
     pub trash_tab: bool,
     /// The row whose permanent delete waits for a second press.
     pub confirm: Option<String>,
+    /// The note whose move to Trash waits for the confirm dialog.
+    pub note_delete: Option<i64>,
     pub board: pages::Board,
     /// Id of the design preset mockups are drawn with.
     pub preset: String,
@@ -283,6 +285,7 @@ fn app_on(store: Store, notch: bool) -> App {
         note_reading: wanted.iter().any(|arg| arg == "read"),
         trash_tab: wanted.iter().any(|arg| arg == "trash"),
         confirm: None,
+        note_delete: None,
         board: pages::Board::default(),
         preset,
         chat: pages::Chat::default(),
@@ -977,6 +980,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     pages::palette(s, &k, &mut layer);
     pages::flow_viewer(s, &k, &mut layer, cx.window_size());
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
+    pages::note_delete_dialog(s, &k, &mut layer);
     pages::switcher::menu(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
@@ -1814,7 +1818,8 @@ fn main() {
             .on_quit(save_on_exit)
             .run();
     }
-    let claim = single_instance::claim();
+    let at_login = autostart::launched_at_login();
+    let claim = single_instance::claim(at_login);
     if matches!(claim, single_instance::Claim::Duplicate) {
         return;
     }
@@ -1828,12 +1833,18 @@ fn main() {
             windows
         });
     }
+    if at_login {
+        if !autostart::allowed() {
+            return;
+        }
+        autostart::wait_for_desktop();
+    }
     autostart::enable_once();
     tray::start();
     hotkey::start();
-    rune::run_windows(|displays| {
+    rune::run_windows(move |displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
-        let mut windows = if autostart::launched_at_login() {
+        let mut windows = if at_login {
             Vec::new()
         } else {
             vec![centered_main_window(displays)]
