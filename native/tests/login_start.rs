@@ -103,6 +103,14 @@ fn wait_for(app: &mut Running, done: impl Fn(&[String]) -> bool) -> Vec<String> 
 #[test]
 fn a_start_at_sign_in_opens_only_the_notch() {
     let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    // On Windows a start at sign-in only goes on while Start with Windows is on.
+    #[cfg(windows)]
+    let _saved = registry::Saved::take();
+    #[cfg(windows)]
+    {
+        registry::write(registry::RUN_KEY, &("REG_SZ".into(), "\"C:\\Vestra\\Vestra.exe\" --autostart".into()));
+        registry::reg(&["delete", registry::APPROVED_KEY, "/v", "Vestra", "/f"]);
+    }
     let dir = scratch("only-notch");
     let mut app = launch(&dir.0, &["--autostart"]);
     let titles = wait_for(&mut app, |titles| titles.iter().any(|t| t == "Vestra Notch"));
