@@ -109,13 +109,17 @@ async function reminders({ screen, told, one, run }) {
   assert.equal(told().length, 1);
   assert.equal(one("SELECT COUNT(*) n FROM bot_runs").n, 1);
 
-  const latest = `bot-latest-${reminder.id}`;
-  const opened = await screen("reminder", [latest, rest(0.5)]);
+  // A reminder is no report of the bot: it waits in My work and Today, not in the chat.
+  const report = ["bot-work", `report-${reminder.id}`];
+  const chat = await screen("reminder-chat", [rest(0.5)]);
+  assert(!chat.keys.has(`bot-latest-${reminder.id}`));
+  const shown = await screen("reminder-today", [rest(0.5)], { page: "today" });
+  assert(shown.keys.has(`remind-later-${still}`), "a task without a date that nobody touched shows in Today");
+  const opened = await screen("reminder", [...report, rest(0.5)]);
   for (const words of [/Telat 2 hari/, /Jatuh tempo hari ini/, /Belum disentuh 4 hari/]) assert.match(opened.text, words);
   assert.doesNotMatch(opened.text, /Baru disentuh|Nanti saja|Sudah beres/);
   assert.equal(one("SELECT mark FROM bot_runs").mark, 2, "opening it marks it as read");
   assert.doesNotMatch(opened.text, /Laporan baru/, "a reminder that was read is not new any more");
-  const report = ["bot-work", `report-${reminder.id}`];
   const later = await screen("snoozed", [...report, `remind-later-${late}`, rest(0.3)]);
   assert.match(later.text, /Diingatkan lagi besok/);
   assert(!later.keys.has(`remind-later-${late}`));
@@ -154,7 +158,7 @@ async function routines({ screen, told, model, base, calls, one, run, set, use }
   await screen("taken-back", ["chat-history", "chat-open-1", "bot-did-undo-1", rest(0.3)]);
   assert.equal(one("SELECT COUNT(*) n FROM bot_jobs").n, 0);
   assert.equal(calls.length, 1);
-  await screen("saved", ask("Setiap hari jam 7 pagi tulis tiga ide konten"));
+  await screen("saved", ["chat-new", ...ask("Setiap hari jam 7 pagi tulis tiga ide konten")]);
   const job = one("SELECT id,config FROM bot_jobs");
   assert(job, "one message saves it");
   assert.equal(one("SELECT COUNT(*) n FROM bot_runs").n, 0);
@@ -178,7 +182,7 @@ async function routines({ screen, told, model, base, calls, one, run, set, use }
   assert.equal(calls.length, 1);
   assert.equal(told().length, 1);
   const answer = one("SELECT id FROM bot_runs WHERE job=? ORDER BY id DESC", job.id);
-  await screen("result-chat", [`bot-latest-${answer.id}`, rest(0.5)]);
+  await screen("result-chat", ["chat-new", rest(0.3), `bot-latest-${answer.id}`, rest(0.5)]);
   const result = await screen("result", ["bot-work", `report-${answer.id}`, rest(0.3)]);
   assert.match(result.text, /Resep cepat/);
   await screen("result-note", ["bot-work", `report-${answer.id}`, "bot-save", rest(0.3)]);
@@ -245,7 +249,7 @@ async function form({ screen, model, one }) {
   // The model may ask for a deletion, but only the user's press carries it out.
   model.say = (prompt) => (/hapus rutinitas tugas selesai/.test(prompt) ? "Tekan Hapus kalau yakin." + orders({ do: "delete", routine: job.id }) : undefined);
   const deleting = ask("hapus rutinitas tugas selesai");
-  const asks = await screen("chat-delete-asks", deleting);
+  const asks = await screen("chat-delete-asks", ["chat-new", ...deleting]);
   assert(asks.keys.has("bot-did-delete-1") && asks.keys.has("bot-did-keep-1"));
   assert.equal(one("SELECT COUNT(*) n FROM bot_jobs WHERE id=?", job.id).n, 1);
   await screen("chat-delete", ["chat-new", ...deleting, "bot-did-delete-1", rest(0.3)]);

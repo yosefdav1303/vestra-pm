@@ -146,3 +146,61 @@ fn connectors_and_tasks_do_not_open_the_text_editor() {
     assert_eq!(editable_words(&canvas_item("connector", "")), None);
     assert_eq!(editable_words(&canvas_item("task", "12")), None);
 }
+
+/// The menu of canvases lies over the tools, keeps long names inside and fits a small window.
+#[test]
+fn the_canvas_menu_lies_over_the_tools_and_keeps_long_names_inside() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(dir.path());
+    let long = "Peta perjalanan pelanggan dari iklan sampai pembelian";
+    app.store
+        .write(|db| {
+            vestra_core::write_setting(db, "native.onboarded", "1")?;
+            for n in 0..20 {
+                vestra_core::create_canvas(db, &format!("{long} {n}"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    app.store.reload();
+    app.page = crate::Page::Canvas;
+    let last = app.store.canvases.last().unwrap().id;
+    crate::pages::canvas::show_canvas(&mut app, last);
+    let mut rt = rune::Runtime::new(app, crate::view, (1024.0, 576.0), rune::Env::new(true, 1.0));
+    for (width, height) in [(1024.0, 576.0), (1280.0, 800.0)] {
+        rt.state.board.menu = true;
+        rt.set_viewport((width, height), 1.0);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let all = rt.elements();
+        let rect = |key: &str| all.iter().find(|el| el.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("missing {key}")).rect;
+        let menu = rect("canvas-menu");
+        assert!(menu[1] + menu[3] <= height, "{menu:?} in {height}");
+        assert!(rect("canvas-switch")[2] <= 280.0, "{:?}", rect("canvas-switch"));
+        let names: Vec<_> = all.iter().filter(|el| el.text.as_deref().is_some_and(|words| words.starts_with(long))).collect();
+        assert!(names.len() > 2);
+        for name in names {
+            assert!(name.text_cut && name.rect[0] + name.rect[2] <= menu[0] + menu[2], "{:?} in {menu:?}", name.rect);
+        }
+        // A press where a row and a tool share the place reaches the row.
+        let tools = ["tool-select", "tool-sticky", "tool-frame", "tool-task", "tool-text"].map(rect);
+        let canvases: Vec<i64> = rt.state.store.canvases.iter().map(|canvas| canvas.id).collect();
+        let (id, x, y) = canvases
+            .iter()
+            .filter(|id| **id != rt.state.store.canvas)
+            .find_map(|id| {
+                let row = all.iter().find(|el| el.key.as_deref() == Some(&format!("canvas-{id}")))?.rect;
+                let y = row[1] + row[3] / 2.0;
+                let tool = tools.iter().find(|tool| y > tool[1] + 2.0 && y < tool[1] + tool[3] - 2.0)?;
+                Some((*id, tool[0] + tool[2] / 2.0, y))
+            })
+            .expect("a row over a tool");
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.store.canvas, id, "the tool under the menu took the press");
+    }
+}
