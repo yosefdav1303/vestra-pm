@@ -40,7 +40,8 @@ fn t01_thinking_squash_stretch_6pct_at_1_1hz_and_3_pulsing_dots() {
 
     for t in (0..=1200).step_by(16) {
         let (_, wake) = motion.tick(t, 1, false);
-        assert_eq!(wake, Some(ACTIVE_FRAME_MS), "T01: active thinking should tick smoothly");
+        let expected_wake = if motion.springs_active() { ACTIVE_FRAME_MS } else { THINKING_FRAME_MS };
+        assert_eq!(wake, Some(expected_wake), "T01: active thinking should run 60fps during spring and 30fps steady-state");
         let f = motion.frame();
         min_sx = min_sx.min(f.scale_x);
         max_sx = max_sx.max(f.scale_x);

@@ -835,7 +835,7 @@ pub(super) fn launch(s: &mut App, trip: Trip, known: Vec<Step>) {
         }
     };
     match std::thread::Builder::new().name("assistant".into()).spawn(run) {
-        Ok(_) => s.chat.waiting = Some((inbox, Want::Chat)),
+        Ok(_) => { s.chat.user_stopped = false; s.chat.waiting = Some((inbox, Want::Chat)); }
         Err(error) => {
             s.chat.work = None;
             s.chat.error = Some(error.to_string());

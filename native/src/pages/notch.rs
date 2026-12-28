@@ -1062,10 +1062,10 @@ fn pill(s: &App, k: &Kit) -> El {
                 line = level_line(level, !s.island.reduced_motion.get(), 114.0);
             }
         }
-        Pill::Bot(_) if super::notch_bot::beside_timer(s, k).is_none() => {
+        Pill::Bot(..) if super::notch_bot::beside_timer(s, k).is_none() => {
             line = super::notch_bot::line(s, k);
         }
-        Pill::Focus | Pill::Bot(_) => {
+        Pill::Focus | Pill::Bot(..) => {
             let title = s
                 .timer
                 .task
@@ -1157,7 +1157,7 @@ fn pill(s: &App, k: &Kit) -> El {
         .center()
         .role("button")
         .label(match state {
-            Pill::Bot(_) => super::notch_bot::label(s),
+            Pill::Bot(..) => super::notch_bot::label(s),
             _ => t("Open the notch panel").to_owned(),
         })
         .child(line)
@@ -2952,13 +2952,15 @@ pub fn notch(s: &App, k: &Kit) -> El {
                 .then(|| super::notch_bot::status_caption(s))
                 .flatten()
                 .map(|words| {
+                    let cap_max_w = (w + 2.0 * shell.prefs.ear(0.0) - 8.0).max(w);
                     row()
                         .key("notch-bot-status")
                         .w_full()
                         .justify_center()
                         .pt(4.0)
                         .child(
-                            el().px(8.0)
+                            el().max_w(cap_max_w)
+                                .px(8.0)
                                 .py(2.0)
                                 .radius(8.0)
                                 .fill(Color::BLACK.alpha(0.82))
@@ -2971,7 +2973,7 @@ pub fn notch(s: &App, k: &Kit) -> El {
                         )
                 });
             col()
-                .h(h + gap + if caption.is_some() { 22.0 } else { 0.0 })
+                .h(h + gap + if caption.is_some() { island::BOT_CAPTION_HEIGHT } else { 0.0 })
                 .pt(gap)
                 .child(hung)
                 .children(caption)

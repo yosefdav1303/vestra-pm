@@ -59,6 +59,7 @@ static MARKS: Mutex<Vec<Mark>> = Mutex::new(Vec::new());
 #[derive(Clone, Copy, Default)]
 struct Told {
     busy: bool,
+    stopped: bool,
     failed: bool,
     asks: bool,
     seen: bool,
@@ -72,6 +73,7 @@ fn next(old: Option<(Stage, u64)>, told: Told, now: u64) -> Option<(Stage, u64)>
     }
     let (stage, since) = old.filter(|_| !told.seen)?;
     match stage {
+        Stage::Thinks if told.stopped => None,
         Stage::Thinks if told.failed => Some((Stage::Failed, now)),
         Stage::Thinks if told.asks => Some((Stage::Asks, now)),
         Stage::Thinks => (now.saturating_sub(since) >= PATIENCE).then_some((Stage::Done, now)),
@@ -90,6 +92,7 @@ pub fn share(s: &App) {
         let old = marks.iter().find(|mark| mark.bot == bot).map(|mark| (mark.stage, mark.since));
         let told = Told {
             busy: chat.busy(),
+            stopped: chat.was_stopped(),
             failed: chat.error.is_some(),
             asks: chat.halt.is_some(),
             seen: looking && bot == open,
@@ -346,7 +349,8 @@ fn bot(s: &App, mark: &Mark, size: f32, k: &Kit) -> El {
             .fill(ui::rgb(notch::GREEN))
             .child(icon(&ui::CHECK, 11.0).color(rune::Color::BLACK)),
     };
-    let look = el().child(bot_avatar::face(mark.animal, None, size, still, k));
+    let exit_frame = s.island.bots.thinking.springs_active().then_some(s.island.bots.thinking.frame());
+    let look = el().child(bot_avatar::face(mark.animal, exit_frame, size, still, k));
     let sign = el().size(14.0, 14.0).center().child(sign);
     let (look, sign) = match (still, mark.stage) {
         (true, _) => (look, sign),

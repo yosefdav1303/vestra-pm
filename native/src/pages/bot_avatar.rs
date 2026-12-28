@@ -34,8 +34,10 @@ pub const SQUASH_HZ: f32 = 1.1;
 pub const STATUS_STEP_MS: u64 = 1600;
 /// 3-dot pulse cycle duration (ms).
 pub const DOT_CYCLE_MS: u64 = 900;
-/// Frame step while actively thinking or spring settling (~60 fps).
+/// Frame step while POP/EXIT springs are settling (~60 fps).
 pub const ACTIVE_FRAME_MS: u64 = 16;
+/// Frame step during steady-state thinking squash/dots (~30 fps) to cut software-render CPU.
+pub const THINKING_FRAME_MS: u64 = 33;
 
 const SETTLE_EPS: f32 = 0.001;
 const FOX_VIEW: f32 = 512.0;
@@ -172,6 +174,7 @@ pub struct ThinkingMotion {
     active: bool,
     enter_exit: SpringTrack,
     started_at_ms: Option<u64>,
+    exit_wave: f32,
     frame: ThinkingFrame,
 }
 
@@ -187,6 +190,7 @@ impl ThinkingMotion {
             active: false,
             enter_exit: SpringTrack::new(0.0),
             started_at_ms: None,
+            exit_wave: 0.0,
             frame: ThinkingFrame::default(),
         }
     }
@@ -274,19 +278,24 @@ impl ThinkingMotion {
         }
 
         let s_changed = self.enter_exit.sample(now_ms, false);
+        let progress = self.enter_exit.value();
         if self.active {
             let started = *self.started_at_ms.get_or_insert(now_ms);
             let elapsed_ms = now_ms.saturating_sub(started);
             let elapsed_s = elapsed_ms as f32 / 1000.0;
-            // ±6% opposite-axis squash & stretch at ~1.1 Hz (T01).
+            // ±6% opposite-axis squash & stretch at ~1.1 Hz, envelope-driven by POP spring (T01/T03).
             let wave = (TAU * SQUASH_HZ * elapsed_s).sin();
-            let scale_x = 1.0 + SQUASH_AMP * wave;
-            let scale_y = 1.0 - SQUASH_AMP * wave;
-            // 3 dots pulsing in turn (120° phase offset each).
+            self.exit_wave = wave;
+            let amp = SQUASH_AMP * progress.clamp(0.0, 1.0);
+            let scale_x = 1.0 + amp * wave;
+            let scale_y = 1.0 - amp * wave;
+            // 3 dots pulsing in turn (120° phase offset each), blended by spring progress.
+            let dot_blend = progress.clamp(0.0, 1.0);
             let dot_phase = TAU * (elapsed_ms % DOT_CYCLE_MS) as f32 / DOT_CYCLE_MS as f32;
             let dots = [0, 1, 2].map(|i| {
                 let s = (dot_phase - (i as f32) * (TAU / 3.0)).sin();
-                0.28 + 0.67 * (0.5 + 0.5 * s)
+                let pulse = 0.28 + 0.67 * (0.5 + 0.5 * s);
+                0.55 + dot_blend * (pulse - 0.55)
             });
             let status_index = if step_count > 1 {
                 (elapsed_ms / STATUS_STEP_MS) as usize
@@ -294,7 +303,7 @@ impl ThinkingMotion {
                 0
             };
             let next = ThinkingFrame {
-                progress: self.enter_exit.value(),
+                progress,
                 scale_x,
                 scale_y,
                 dots,
@@ -302,15 +311,21 @@ impl ThinkingMotion {
             };
             let changed = s_changed || self.frame != next;
             self.frame = next;
-            return (changed, Some(ACTIVE_FRAME_MS));
+            let step_ms = if self.enter_exit.is_settled() {
+                THINKING_FRAME_MS
+            } else {
+                ACTIVE_FRAME_MS
+            };
+            return (changed, Some(step_ms));
         }
 
-        // Exiting thinking: run EXIT spring until settled, then stop all wakes (T04/T06).
+        // Exiting thinking: ease scale smoothly via EXIT spring until settled, then stop all wakes (T03/T04/T06).
         let settled = self.enter_exit.is_settled();
+        let exit_amp = if settled { 0.0 } else { SQUASH_AMP * progress.clamp(0.0, 1.0) };
         let next = ThinkingFrame {
-            progress: self.enter_exit.value(),
-            scale_x: 1.0,
-            scale_y: 1.0,
+            progress,
+            scale_x: 1.0 + exit_amp * self.exit_wave,
+            scale_y: 1.0 - exit_amp * self.exit_wave,
             dots: [0.55; 3],
             status_index: 0,
         };
@@ -323,6 +338,7 @@ impl ThinkingMotion {
     pub fn reset(&mut self) {
         self.active = false;
         self.started_at_ms = None;
+        self.exit_wave = 0.0;
         self.enter_exit.snap(0.0);
         self.frame = ThinkingFrame::default();
     }
@@ -423,7 +439,14 @@ pub fn face(
     k: &Kit,
 ) -> El {
     let (sx, sy) = match frame {
-        Some(f) if !reduced_motion => (f.scale_x, f.scale_y),
+        Some(f) if !reduced_motion => {
+            let p = f.progress.clamp(0.0, 1.25);
+            let pop = 1.0 + (p - 1.0).max(0.0) * 0.5;
+            (
+                (1.0 + (f.scale_x - 1.0) * p.min(1.0)) * pop,
+                (1.0 + (f.scale_y - 1.0) * p.min(1.0)) * pop,
+            )
+        }
         _ => (1.0, 1.0),
     };
     if animal == Animal::Fox {

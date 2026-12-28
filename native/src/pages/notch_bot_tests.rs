@@ -1,7 +1,7 @@
 use super::*;
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-const BUSY: Told = Told { busy: true, failed: false, asks: false, seen: false };
+const BUSY: Told = Told { busy: true, stopped: false, failed: false, asks: false, seen: false };
 const IDLE: Told = Told { busy: false, ..BUSY };
 
 #[test]
