@@ -63,12 +63,34 @@ pub(super) struct Learning {
     /// The way of working that went along with the latest request: its chat, its answer, its
     /// number and its name.
     used: Option<(Option<i64>, usize, i64, String)>,
+    /// What was pasted into the message box since Vestra started. It is somebody's text, and
+    /// not what the user typed.
+    pasted: Vec<String>,
 }
 
 impl Learning {
     pub(super) fn busy(&self) -> bool {
         self.wording.is_some()
     }
+}
+
+/// Most pastes kept in mind.
+const PASTES: usize = 30;
+/// Words in a row that make a message the same as something pasted, or as an answer. An answer
+/// often repeats a few words of the user, a paste does not.
+const PASTED: usize = 3;
+const ANSWERED: usize = 5;
+
+/// Text came into the message box without being typed there.
+pub(super) fn pasted(s: &mut App, words: &str) {
+    let held = &mut s.chat.learning.pasted;
+    if words.trim().is_empty() {
+        return;
+    }
+    if held.len() >= PASTES {
+        held.remove(0);
+    }
+    held.push(words.to_owned());
 }
 
 /// The saved ways of working of the open bot, also the ones that are paused.
@@ -115,6 +137,15 @@ pub(super) fn rule(s: &App, asked: &str) -> Option<String> {
     Some(learn::instructions(&skill.in_force()?.body))
 }
 
+/// The words of the way of working that goes along with this message. They are the user's own,
+/// so a search must not carry them away.
+pub(super) fn words(s: &App, asked: &str) -> Option<String> {
+    let skill = way(s, asked, s.chat.thread.len())?;
+    let body = &skill.in_force()?.body;
+    let lines = [&body.steps, &body.limits, &body.stops].into_iter().flatten();
+    Some(lines.fold(body.name.clone(), |all, line| format!("{all}\n{line}")))
+}
+
 /// The way of working behind an answer, for the line under it.
 pub(super) fn used(s: &App, turn: usize) -> Option<(i64, &str)> {
     let (chat, at, id, name) = s.chat.learning.used.as_ref()?;
@@ -122,7 +153,7 @@ pub(super) fn used(s: &App, turn: usize) -> Option<(i64, &str)> {
 }
 
 /// The user's message as something to learn from. `None` when it is anything else, or when its
-/// words stand in an answer already and were only copied.
+/// words were pasted or stand in an answer already.
 fn correction(s: &App, typed: &str, turn: usize) -> Option<Said> {
     // The corrected answer stands right under a message of the user. A report of a routine does
     // not, so what is said about it belongs to no request.
@@ -130,11 +161,11 @@ fn correction(s: &App, typed: &str, turn: usize) -> Option<Said> {
     if !answered || !learn::corrects(typed) || bot_turn::for_vestra(typed) {
         return None;
     }
-    let flat = |words: &str| words.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let own = flat(typed);
-    let copied = s.chat.thread[..turn].iter().any(|(mine, words)| !mine && flat(words).contains(&own));
     let request = learn::about(request(s, turn - 1)?)?;
-    (!copied).then(|| Said { request, words: typed.trim().to_owned() })
+    let pasted = |words: &str| s.chat.learning.pasted.iter().any(|held| learn::copied(words, held, PASTED));
+    let answers = s.chat.thread[..turn].iter().filter(|(mine, _)| !mine);
+    let copied = answers.into_iter().any(|(_, words)| learn::copied(typed, words, ANSWERED));
+    (!copied && !pasted(typed) && !pasted(&request)).then(|| Said { request, words: typed.trim().to_owned() })
 }
 
 /// An answer has landed. `typed` is what the user wrote for it, and `None` when a file came
