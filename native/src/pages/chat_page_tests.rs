@@ -524,3 +524,35 @@ fn not_moving_holds_only_untouched_tasks_of_todays_reminder() {
     assert!(rect(&rt, &format!("remind-task-{late}")).is_none(), "an overdue task is not in Not moving");
     assert!(rect(&rt, &format!("remind-task-{older}")).is_none(), "yesterday's reminder is not in Not moving");
 }
+
+/// A reminder stays in My work, but without "Open in chat": it is about tasks, not a chat.
+#[test]
+fn a_reminder_in_my_work_has_no_open_in_chat() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let still = task(&mut rt, "Susun proposal", "in_progress", None);
+    reminder_run(&mut rt, 0, &[(still, r#"{"Untouched":4}"#)]);
+    let report = rt
+        .state
+        .store
+        .with_bots(|db| {
+            db.execute(
+                "INSERT INTO bot_runs(bot,title,body,at,sources,status) VALUES(0,'Weekly report · Mon','All good.',?1,'[]','pending')",
+                [chrono::Local::now().timestamp_millis()],
+            )
+            .unwrap();
+            db.last_insert_rowid()
+        })
+        .unwrap();
+    crate::pages::bot_view::load(&mut rt.state);
+    let reminder = rt.state.bot_ui.fleet.runs.iter().find(|run| run.id != report).unwrap().id;
+    crate::pages::bot_view::enter(&mut rt.state, true);
+    crate::pages::bot_view::show_work(&mut rt.state, Some(reminder));
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, &format!("remind-task-{still}")).is_some(), "the reminder is unfolded in My work");
+    assert!(rect(&rt, "bot-open-chat").is_none(), "a reminder offers Open in chat");
+    crate::pages::bot_view::show_work(&mut rt.state, Some(report));
+    rt.set_viewport((1280.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "bot-open-chat").is_some(), "a report still offers Open in chat");
+}
