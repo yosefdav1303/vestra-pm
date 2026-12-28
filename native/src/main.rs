@@ -132,8 +132,8 @@ pub struct App {
     pub trash_tab: bool,
     /// The row whose permanent delete waits for a second press.
     pub confirm: Option<String>,
-    /// The note whose move to Trash waits for the confirm dialog.
-    pub note_delete: Option<i64>,
+    /// What waits for the delete confirm dialog.
+    pub delete_ask: Option<pages::PendingDelete>,
     pub board: pages::Board,
     /// Id of the design preset mockups are drawn with.
     pub preset: String,
@@ -285,7 +285,7 @@ fn app_on(store: Store, notch: bool) -> App {
         note_reading: wanted.iter().any(|arg| arg == "read"),
         trash_tab: wanted.iter().any(|arg| arg == "trash"),
         confirm: None,
-        note_delete: None,
+        delete_ask: None,
         board: pages::Board::default(),
         preset,
         chat: pages::Chat::default(),

@@ -618,10 +618,10 @@ pub(super) fn timeline(s: &App, day: NaiveDate, k: &Kit) -> El {
                 super::parts::tool(&ui::TRASH, t("Remove session"), false, k)
                     .key(format!("remove-block-{id}"))
                     .on_press(move |s: &mut App| {
-                        s.store.write(|db| {
-                            db.execute("DELETE FROM work_blocks WHERE id=?1", [id])
-                                .map_err(|e| e.to_string())
-                        });
+                        super::notes_tools::ask_delete(
+                            s,
+                            super::notes_tools::PendingDelete::Session(id),
+                        );
                     }),
             ),
         ));

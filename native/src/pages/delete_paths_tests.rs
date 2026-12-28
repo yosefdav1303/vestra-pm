@@ -181,7 +181,7 @@ fn the_archive_dialog_cancels_or_moves_to_trash() {
     let (_dir, mut rt, note, _task) = archive();
     // The note is the newest archived item? Either row: pick the row by its entry.
     let row_delete = |rt: &Runtime<crate::App>, key: &str| {
-        let [x, y, _, h] = rect(rt, key).unwrap_or_else(|| panic!("missing {key}"));
+        let [_, y, _, h] = rect(rt, key).unwrap_or_else(|| panic!("missing {key}"));
         rt.elements()
             .iter()
             .find(|el| el.key.as_deref() == Some("remove") && !el.exiting && el.rect[1] >= y - 1.0 && el.rect[1] <= y + h)
