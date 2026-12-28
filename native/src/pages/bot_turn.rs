@@ -65,6 +65,9 @@ pub(super) struct Trip {
     reach: Reach,
     /// Files came with the message or were read since.
     read: bool,
+    /// Notes, tasks or an earlier answer from the web go along. Any of them can hold text that
+    /// someone else wrote.
+    mixed: bool,
     /// The model asked to read something, whatever came of it.
     looked: bool,
     shelf: Shelf,
@@ -147,6 +150,7 @@ impl Trip {
             web,
             reach: reach(s, bot),
             read: false,
+            mixed: !s.chat.used.is_empty() || from_pages(s),
             looked: false,
             shelf: Shelf::default(),
             found: Vec::new(),
@@ -265,7 +269,7 @@ impl Trip {
     /// first, before the rest is touched.
     fn fetch(&mut self, stopped: &AtomicBool, steps: &Sender<Step>) -> Option<Wait> {
         let linked = |words: &str| addresses(words).next().is_some();
-        let links = self.searches.iter().filter(|words| self.outside() && linked(words)).count();
+        let links = self.searches.iter().filter(|words| self.steered() && linked(words)).count();
         let many = self.links + links > LINKS;
         let waits = |words: &&String| !self.cleared.contains(words) && (many && linked(words) || self.telling(words));
         let private: Vec<_> = self.searches.iter().filter(waits).cloned().collect();
@@ -338,15 +342,23 @@ impl Trip {
         !self.shelf.is_empty() || self.read
     }
 
+    /// Whether an address the model writes may have been put into its mouth by someone else.
+    fn steered(&self) -> bool {
+        self.outside() || self.mixed
+    }
+
     /// Whether an address was there before the model wrote it: the user typed it, or it stands on
-    /// a page that was read. Any other could be made of the user's own words.
+    /// a page that was read or in a note that went along. Any other could be made of the user's
+    /// own words.
     fn given(&self, address: &str) -> bool {
-        web::stands(address, &self.typed) || web::stands(address, &self.shelf.prompt())
+        web::stands(address, &self.typed)
+            || web::stands(address, &self.shelf.prompt())
+            || self.mixed && web::stands(address, &self.prompt)
     }
 
     /// Whether these words may tell a site something the user did not type.
     fn telling(&self, words: &str) -> bool {
-        if self.outside() && addresses(words).next().is_some() {
+        if self.steered() && addresses(words).next().is_some() {
             return !addresses(words).all(|address| self.given(address));
         }
         let (lower, typed) = (web::spelled(words), web::spelled(&self.typed));
@@ -432,7 +444,9 @@ impl Trip {
                     }
                 }
                 Order::Look(look) => {
-                    more |= match look::public(&look) {
+                    // An address that waits for the user is not even looked up before that.
+                    let waits = look::named(&look).filter(|address| self.telling(address));
+                    more |= match waits.or_else(|| look::public(&look)) {
                         Some(address) => self.search(address),
                         None => self.look(look),
                     }
@@ -533,6 +547,9 @@ impl Trip {
             "" => t("Done.").to_owned(),
             _ if !self.shelf.is_empty() => self.shelf.finish(&text, &known),
             _ if self.read => web::vetted(&text, &known),
+            // Notes and earlier answers can ask for a link that carries something away. A site
+            // alone, as in "https://www.bi.go.id", carries nothing.
+            _ if self.mixed => web::vetted(&text, &format!("{known}\n{}", sites(&text))),
             text => text.to_owned(),
         };
         let text = match self.typed.contains(DOING) {
@@ -636,6 +653,19 @@ impl Trip {
 pub(super) fn typed(s: &App, asked: &str) -> String {
     let mine = s.chat.thread.iter().filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
     mine.chain([asked]).collect::<Vec<_>>().join("\n")
+}
+
+/// The addresses in a text that name a site and nothing on it.
+fn sites(text: &str) -> String {
+    let parts = text.split(|c: char| c.is_whitespace() || "()<>[]\"'|".contains(c));
+    let sites = parts.filter_map(|part| url::Url::parse(part.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_'])).ok());
+    let bare = sites.filter(|url| matches!(url.scheme(), "https" | "http") && url.path() == "/" && url.query().is_none() && url.fragment().is_none());
+    bare.map(|url| url.to_string()).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether an answer in this chat was written from web pages.
+fn from_pages(s: &App) -> bool {
+    s.chat.thread.iter().any(|(mine, words)| !mine && !super::assistant_side::listed(words).pages.is_empty())
 }
 
 /// The web addresses in the words of a search. They are opened instead of searched for.
