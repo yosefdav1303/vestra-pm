@@ -133,3 +133,41 @@ fn what_the_pill_says_stays_inside_it() {
         }
     }
 }
+
+/// Stop ends the request, so the pill stops thinking: after more than a second it shows done.
+#[test]
+fn stop_takes_the_pill_out_of_thinking() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    share(&s);
+    assert_eq!(MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect::<Vec<_>>(), [Stage::Thinks]);
+
+    MARKS.lock().unwrap()[0].since = 0;
+    super::super::assistant::stop(&mut s);
+    share(&s);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert!(!stages.contains(&Stage::Thinks), "still thinking after Stop: {stages:?}");
+    assert_eq!(stages, [Stage::Done]);
+}
+
+/// A request that fails while the user is elsewhere shows failed in the pill, told by the
+/// main window itself.
+#[test]
+fn a_failed_request_shows_failed_in_the_pill() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    share(&s);
+    assert_eq!(MARKS.lock().unwrap()[0].stage, Stage::Thinks);
+
+    MARKS.lock().unwrap()[0].since = 0;
+    s.chat.waiting = None;
+    s.chat.error = Some("The provider did not answer.".to_owned());
+    share(&s);
+    assert_eq!(MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect::<Vec<_>>(), [Stage::Failed]);
+}

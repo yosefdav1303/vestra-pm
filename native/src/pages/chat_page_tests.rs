@@ -207,3 +207,82 @@ fn the_switcher_stands_in_the_same_place_on_both_sides() {
     press(&mut rt, "switch-vestra");
     assert!(rt.state.page != Page::Assistant);
 }
+
+/// A sequence diagram wider than a narrow chat shrinks below 60% until it stands whole, rather
+/// than stopping at a floor and running past the chat.
+#[test]
+fn a_wide_flow_shrinks_below_sixty_percent_to_fit_a_narrow_chat() {
+    let mut words = String::from("Obrolan antar pihak.\n\n```mermaid\nsequenceDiagram\n");
+    for i in 0..8 {
+        words.push_str(&format!("  participant P{i} as Pihak nomor {i}\n"));
+    }
+    for i in 1..8 {
+        words.push_str(&format!("  P{}->>P{i}: Pesan {i}\n", i - 1));
+    }
+    words.push_str("```");
+    let (_dir, mut rt) = page(&[(true, "gambarkan urutannya"), (false, &words)]);
+    rt.set_viewport((1600.0, 700.0), 1.0);
+    frames(&mut rt);
+    let full = rect(&rt, "fit").unwrap()[2];
+    for (width, panel) in [(420.0, false), (380.0, false)] {
+        rt.set_viewport((width, 700.0), 1.0);
+        frames(&mut rt);
+        let [x, _, w, _] = rect(&rt, "chat-flow-picture-1-0").unwrap();
+        let [left, _, wide, _] = rect(&rt, "fit").unwrap();
+        let scale = wide / full;
+        assert!(scale < 0.6, "{width} {panel}: drawn at {scale} of {full}");
+        assert!(left >= x && left + wide <= x + w + 0.5, "{width} {panel}: {left} {wide} in {x} {w}");
+    }
+}
+
+/// The switcher menu opened on Vestra Bot while two reports are new, so the bot's row shows
+/// the count badge and the tick side by side: menu, row, subtitle, badge, tick.
+fn switcher_with_count_and_tick() -> (tempfile::TempDir, [[f32; 4]; 5]) {
+    let (dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    two_reports(&mut rt);
+    rt.set_viewport((1282.0, 860.0), 1.0);
+    frames(&mut rt);
+    press(&mut rt, "app-switch");
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let menu = rect(&rt, "app-switch-menu").unwrap();
+    let row = rect(&rt, "switch-bot").unwrap();
+    let tick = rect(&rt, "switch-here").unwrap();
+    let all = rt.elements();
+    let inside = |r: [f32; 4]| !r.is_empty() && r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+    let text = |words: &str| {
+        all.iter().find(|el| el.text.as_deref() == Some(words) && !el.exiting && inside(el.rect)).unwrap_or_else(|| panic!("missing {words}")).rect
+    };
+    let count = text("2");
+    let badge = all
+        .iter()
+        .map(|el| el.rect)
+        .find(|r| inside(*r) && r[0] <= count[0] && r[0] + r[2] >= count[0] + count[2] && (r[3] - 18.0).abs() < 0.5)
+        .expect("the badge around the count");
+    let subtitle = text(crate::i18n::t("Ask, search and automate"));
+    (dir, [menu, row, subtitle, badge, tick])
+}
+
+/// The menu is wide enough that the count and the tick stand side by side, apart, and both
+/// inside the menu.
+#[test]
+fn the_switcher_menu_fits_the_count_and_the_tick_side_by_side() {
+    let (_dir, [menu, _, _, badge, tick]) = switcher_with_count_and_tick();
+    let [left, top, wide, high] = menu;
+    assert!(wide >= 284.0, "menu {wide} wide");
+    assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
+    assert!(badge[0] > left && tick[0] + tick[2] <= left + wide - 8.0, "badge {badge:?} tick {tick:?} in {left} {wide}");
+    assert!(tick[1] >= top && tick[1] + tick[3] <= top + high, "tick {tick:?} in {menu:?}");
+}
+
+/// The subtitle stays in its column before the badge, so the badge and the tick keep their
+/// place at the right edge of the row.
+#[test]
+fn the_switcher_subtitle_gives_way_to_the_count_and_the_tick() {
+    let (_dir, [menu, row, subtitle, badge, tick]) = switcher_with_count_and_tick();
+    let right = menu[0] + menu[2];
+    assert!(subtitle[0] >= row[0] && subtitle[0] + subtitle[2] <= badge[0], "subtitle {subtitle:?} badge {badge:?}");
+    assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
+    assert!(tick[0] + tick[2] >= right - 16.0 && tick[0] + tick[2] <= right - 8.0, "tick {tick:?} not at the right of {menu:?}");
+}
