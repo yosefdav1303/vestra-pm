@@ -46,6 +46,7 @@ fn files(s: &App, dir: &Path, tongue: &str) {
 fn seed(s: &mut App) {
     s.store.write(|db| {
         for key in ["native.onboarded", "native.bot_intro"] { vestra_core::write_setting(db, key, "1")?; }
+        vestra_core::write_setting(db, "native.language", "id")?;
         vestra_core::write_setting(db, "excel.workspace", "00c0ffee00c0ffee00c0ffee00c0ffee")
     }).unwrap();
     if !s.store.tasks.is_empty() { return; }
