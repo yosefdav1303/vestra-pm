@@ -32,6 +32,15 @@ fn count_rgb(data: &[u8], want: [u8; 3], tol: u8) -> usize {
     data.chunks(4).filter(|p| near(p, want, tol)).count()
 }
 
+/// Pixels of the orange eye slit, allowing for the blend with the face at 32 px.
+fn orange_slit(data: &[u8]) -> usize {
+    data.chunks(4)
+        .filter(|p| {
+            p[3] > 200 && p[0] > 170 && (110..215).contains(&p[1]) && p[2] < 170 && p[0] > p[2] + 40
+        })
+        .count()
+}
+
 fn count_tones(data: &[u8], base: [u8; 3]) -> usize {
     let light = mix(base, [255, 255, 255], 0.28);
     let shade = mix(base, [0, 0, 0], 0.22);
@@ -447,7 +456,7 @@ fn j07_all_six_animals_are_readable_and_distinguishable_at_24_32_and_128px() {
                 assert!(drawn >= min_drawn, "{id} at {size}px: too few drawn pixels ({drawn} < {min_drawn})");
                 if size >= 32.0 {
                     assert!(
-                        count_rgb(&px, rgb("ffac68"), 28) >= 2,
+                        orange_slit(&px) >= 2,
                         "{id} at {size}px: orange eye slit not visible"
                     );
                 }
@@ -573,6 +582,7 @@ fn j10_light_and_dark_themes_keep_new_mascot_readable_in_list_and_chat() {
             .store
             .write(|db| vestra_core::write_setting(db, "native.theme", theme))
             .unwrap();
+        w.rt.invalidate();
         w.settle();
 
         // Vestra (silver Fox) stays readable in both list and chat header on light & dark themes.

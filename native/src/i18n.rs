@@ -2622,6 +2622,7 @@ pub fn t(source: &str) -> &str {
         "Routine" => "Rutinitas",
         "Routines: {0}" => "Rutinitas: {0}",
         "Face" => "Wajah",
+        "Bot type" => "Jenis bot",
         "Orange" => "Oranye",
         "Silver" => "Perak",
         "Custom colour, as #RRGGBB" => "Warna custom, format #RRGGBB",

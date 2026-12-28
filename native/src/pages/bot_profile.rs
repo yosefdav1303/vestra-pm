@@ -38,27 +38,55 @@ fn section(title: &str, k: &Kit) -> El {
     col().w_full().gap(7.0).child(label(title, k))
 }
 
-/// The faces to choose from.
-fn faces(s: &App, k: &Kit) -> El {
+/// The 6 bot types to choose from (2x3 grid, #316). Used in both Add bot and Bot profile.
+pub(super) fn faces(s: &App, k: &Kit) -> El {
     let animal = s.bot_ui.look.0;
-    row().w_full().gap(6.0).children(Animal::ALL.map(|(each, id)| {
+    let chosen_color = super::bot_color::chosen(s.bot_ui.color, &s.bot_ui.hex.text).ok().flatten();
+    let card = |(each, id): (Animal, &'static str)| {
         let on = each == animal;
-        el().key(format!("bot-animal-{id}"))
+        let preview = if on { chosen_color } else { None };
+        let tint = super::mascot::Tint { color: preview, surface: k.c.layer_02 };
+        let mut box_el = col()
+            .key(format!("bot-animal-{id}"))
             .grow(1.0)
             .w(0.0)
-            .h(48.0)
-            .center()
+            .py(10.0)
+            .gap(6.0)
+            .items_center()
             .radius(10.0)
             .fill(k.c.layer_02)
-            .border(1.5, if on { k.c.text_base } else { k.c.layer_02 })
+            .border(1.5, if on { ui::rgb("#ff9f5a") } else { k.c.layer_02 })
             .hover_fill(k.c.hover)
             .role("radio")
             .label(t(animal_name(each)))
             .focusable(true)
             .press_on_return()
-            .child(super::mascot::face(each, None, 30.0, k))
-            .on_press(move |s: &mut App| s.bot_ui.look.0 = each)
-    }))
+            .child(super::mascot::face_in(each, None, 36.0, Some(tint), k))
+            .child(
+                text(t(animal_name(each)))
+                    .font(face(11.5, if on { 650.0 } else { 500.0 }))
+                    .color(if on { k.c.text_base } else { k.c.text_muted })
+                    .truncate(),
+            )
+            .on_press(move |s: &mut App| s.bot_ui.look.0 = each);
+        if on {
+            box_el = box_el.child(
+                el().key(format!("bot-animal-check-{id}"))
+                    .pin(Some(6.0), None, Some(6.0), None)
+                    .size(16.0, 16.0)
+                    .radius(8.0)
+                    .fill(ui::rgb("#ff9f5a"))
+                    .center()
+                    .child(rune::icon(&ui::CHECK, 10.0).color(rune::Color::BLACK)),
+            );
+        }
+        box_el
+    };
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(row().w_full().gap(8.0).children(Animal::ALL[..3].iter().copied().map(card)))
+        .child(row().w_full().gap(8.0).children(Animal::ALL[3..].iter().copied().map(card)))
 }
 
 /// Everything the bot keeps about the user, one line each.
@@ -226,7 +254,7 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
         )
         .children(name)
         .child(job)
-        .child(section(t("Face"), k).child(faces(s, k)))
+        .child(section(t("Bot type"), k).child(faces(s, k)))
         .child(super::bot_color::section(s, k))
         .child(remembered(s, k))
         .child(readable(s, k))
