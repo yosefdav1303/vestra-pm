@@ -1243,11 +1243,11 @@ fn activity(s: &App, k: &Kit) -> El {
             .gap(6.)
             .flex_wrap()
             .children(keep_buttons(r, k))
-            .child(
+            .children((!reminder).then(|| {
                 btn(None, t("Open in chat"), Look::Outline, false, k)
                     .key("bot-open-chat")
-                    .on_press(move |s: &mut App| super::bot_remind::open(s, id)),
-            );
+                    .on_press(move |s: &mut App| super::bot_remind::open(s, id))
+            }));
         if r.status == "pending" {
             actions = actions.child(
                 btn(None, t("Dismiss"), Look::Ghost, false, k)

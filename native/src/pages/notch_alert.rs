@@ -31,7 +31,7 @@ pub(super) enum What {
 pub(super) struct Alert {
     pub what: What,
     pub words: String,
-    /// The bot a report comes from.
+    /// The bot a report comes from; a task reminder names none.
     from: Option<String>,
     /// The time it was set for, in seconds since 1970.
     pub at: i64,
@@ -74,7 +74,7 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
         .chain(reports.into_iter().map(|report| Alert {
             what: What::Report(report.id),
             words: report.title,
-            from: Some(report.bot),
+            from: (!report.reminder).then_some(report.bot),
             at: report.at,
             more: 0,
         }))
@@ -184,6 +184,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
     ];
     let (glyph, tone, id) = match alert.what {
         What::Reminder(id) => (&ui::BELL, BELL, id),
+        What::Report(id) if alert.from.is_none() => (&ui::BELL, BELL, id),
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
