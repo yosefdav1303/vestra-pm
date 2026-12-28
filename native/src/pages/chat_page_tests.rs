@@ -286,3 +286,68 @@ fn the_switcher_subtitle_gives_way_to_the_count_and_the_tick() {
     assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
     assert!(tick[0] + tick[2] >= right - 16.0 && tick[0] + tick[2] <= right - 8.0, "tick {tick:?} not at the right of {menu:?}");
 }
+
+/// Puts the long bot subtitle back to the usual one when the test ends.
+struct LongBotSubtitle;
+
+impl Drop for LongBotSubtitle {
+    fn drop(&mut self) {
+        crate::pages::switcher::TEST_BOT_SUBTITLE.with(|slot| slot.set(None));
+    }
+}
+
+/// A long subtitle is cut with an ellipsis inside its column, so it never runs over the
+/// count badge and the tick. The subtitle is found by its place: the lower text of the
+/// bot row's text column, whatever it says.
+#[test]
+fn a_long_switcher_subtitle_is_cut_before_the_count_and_the_tick() {
+    let long = "Ask anything, search the web, and automate your recurring work";
+    crate::pages::switcher::TEST_BOT_SUBTITLE.with(|slot| slot.set(Some(long)));
+    let _reset = LongBotSubtitle;
+    // The same setup as switcher_with_count_and_tick().
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    two_reports(&mut rt);
+    rt.set_viewport((1282.0, 860.0), 1.0);
+    frames(&mut rt);
+    press(&mut rt, "app-switch");
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let row = rect(&rt, "switch-bot").unwrap();
+    let tick = rect(&rt, "switch-here").unwrap();
+    let all = rt.elements();
+    let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+    let count = all.iter().find(|el| el.text.as_deref() == Some("2") && !el.exiting && inside(el.rect)).expect("the count").rect;
+    let badge = all
+        .iter()
+        .map(|el| el.rect)
+        .find(|r| inside(*r) && r[0] <= count[0] && r[0] + r[2] >= count[0] + count[2] && (r[3] - 18.0).abs() < 0.5)
+        .expect("the badge around the count");
+    // Only texts drawn inside the bot row itself, not what lies under the menu.
+    let bot = all.iter().position(|el| el.key.as_deref() == Some("switch-bot") && !el.exiting).unwrap();
+    let in_row = |mut i: usize| {
+        while let Some(parent) = all[i].parent {
+            if parent == bot {
+                return true;
+            }
+            i = parent;
+        }
+        false
+    };
+    let mut column: Vec<_> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, el)| in_row(*i) && el.role == "text" && !el.exiting && inside(el.rect) && el.rect[0] >= row[0] && el.rect[0] + el.rect[2] <= badge[0])
+        .map(|(_, el)| el)
+        .collect();
+    column.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    assert_eq!(column.len(), 2, "title and subtitle in the bot row: {:?}", column.iter().map(|el| &el.text).collect::<Vec<_>>());
+    let subtitle = column[1];
+    assert_eq!(subtitle.text.as_deref(), Some(long), "the long subtitle is drawn");
+    let drawn = subtitle.text_size.map(|size| size[0]).unwrap_or(0.0);
+    assert!(subtitle.truncate, "subtitle {:?} is not set to truncate", subtitle.text);
+    assert!(subtitle.text_cut, "subtitle {:?} is not cut: drawn {drawn} in {:?}", subtitle.text, subtitle.rect);
+    assert!(drawn <= subtitle.rect[2] + 0.5, "subtitle drawn {drawn} wide in {:?}", subtitle.rect);
+    assert!(subtitle.rect[0] + drawn <= badge[0], "subtitle drawn to {} over badge {badge:?}", subtitle.rect[0] + drawn);
+    assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
+}
