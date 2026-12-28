@@ -204,10 +204,7 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
                     ui.look.0,
                     Some((ui.look.1, false, ui.pose)),
                     52.0,
-                    Some(super::bot_view::tint(
-                        super::bot_color::chosen(ui.color, &ui.hex.text).ok().flatten(),
-                        k,
-                    )),
+                    Some(super::bot_view::tint(super::bot_color::chosen(ui.color), k)),
                     k,
                 ))
                 .child(

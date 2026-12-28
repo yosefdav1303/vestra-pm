@@ -1,4 +1,4 @@
-//! Custom bot colours (#315, W01–W13): the colour section in "Add bot" and "Bot profile",
+//! Bot colours (#315): the colour section in "Add bot" and "Bot profile",
 //! what gets stored per bot, and the colour the faces are drawn in.
 
 use crate::bots::Animal;
@@ -84,14 +84,6 @@ impl Window {
         }
     }
 
-    fn clear(&mut self, key: &str) {
-        self.click(key);
-        self.press(Key::End, Mods::default());
-        for _ in 0..16 {
-            self.press(Key::Backspace, Mods::default());
-        }
-    }
-
     fn element(&self, key: &str) -> Option<ElementInfo> {
         self.rt.elements().into_iter().find(|el| el.key.as_deref() == Some(key))
     }
@@ -115,6 +107,19 @@ impl Window {
         let db = self.rt.state.store.reader().unwrap();
         db.query_row("SELECT color FROM bots WHERE id=?", [id], |r| r.get::<_, Option<String>>(0))
             .unwrap()
+    }
+
+    /// Gives a bot a colour outside the presets, as the field of 0.10.0 saved it.
+    fn give_own(&mut self, id: i64, hex: &str) {
+        bot_view::change(&mut self.rt.state, |fleet, db| fleet.set_color(db, id, Some(rgb(hex)))).unwrap();
+        self.rt.invalidate();
+        self.settle();
+    }
+
+    fn no_field(&self) {
+        for key in ["bot-color-custom", "bot-color-hex", "bot-color-own"] {
+            assert!(!self.has(key), "{key} is gone");
+        }
     }
 
     fn bot_id(&self, name: &str) -> i64 {
@@ -166,8 +171,7 @@ fn w01_add_bot_offers_colours_and_a_preset_shows_everywhere() {
     for hex in PRESETS {
         assert!(w.has(&format!("bot-color-{hex}")), "preset {hex}");
     }
-    assert!(w.has("bot-color-custom"), "custom choice");
-    assert!(w.has("bot-color-hex"), "hex field");
+    w.no_field();
     w.type_in("bot-name", "Biru");
     w.click("bot-color-3fc777");
     w.click("bot-create");
@@ -191,9 +195,8 @@ fn w02_profile_changes_only_that_bots_colour_on_save() {
     let one = w.add_bot("One");
     let two = w.add_bot("Two");
     w.open_profile(one);
-    for key in ["bot-color-default", "bot-color-custom", "bot-color-hex"] {
-        assert!(w.has(key), "{key}");
-    }
+    assert!(w.has("bot-color-default"));
+    w.no_field();
     for hex in PRESETS {
         assert!(w.has(&format!("bot-color-{hex}")), "preset {hex}");
     }
@@ -207,24 +210,44 @@ fn w02_profile_changes_only_that_bots_colour_on_save() {
 }
 
 #[test]
-fn w03_custom_hex_with_or_without_hash_is_used() {
+fn a_colour_from_the_old_field_stays_until_another_is_picked() {
     let mut w = Window::open();
     let one = w.add_bot("One");
+    w.give_own(one, "#4f8cff");
+    let mut w = w.again();
+    let face = format!("bot-face-{one}");
+    assert!(w.count(&face, "4f8cff") > 20, "the face keeps its colour after a restart");
+
     w.open_profile(one);
-    w.click("bot-color-custom");
-    w.type_in("bot-color-hex", "#4f8cff");
+    assert!(w.has("bot-color-check-own"), "its colour is the active choice");
+    assert!(!w.has("bot-color-hex") && !w.has("bot-color-custom"));
+    let own = w.element("bot-color-own").unwrap();
+    assert!(own.focusable && own.label.as_deref().is_some_and(|label| !label.is_empty()));
+    // Saving something else leaves the colour alone.
+    w.click("bot-animal-deer");
     w.click("bot-create");
     assert_eq!(w.stored(one).as_deref(), Some("#4f8cff"));
-    assert!(w.count(&format!("bot-face-{one}"), "4f8cff") > 20);
 
-    w.click("bot-add");
-    w.type_in("bot-name", "Three");
-    w.click("bot-color-custom");
-    w.type_in("bot-color-hex", "4F8C22");
+    // Until Save the way back stays open.
+    w.open_profile(one);
+    w.click("bot-color-ff9f5a");
+    assert!(w.has("bot-color-check-ff9f5a") && !w.has("bot-color-check-own"));
+    w.click("bot-color-own");
     w.click("bot-create");
-    let three = w.bot_id("Three");
-    assert_eq!(w.stored(three).as_deref(), Some("#4f8c22"));
-    assert!(w.count(&format!("bot-face-{three}"), "4f8c22") > 20);
+    assert_eq!(w.stored(one).as_deref(), Some("#4f8cff"));
+
+    w.open_profile(one);
+    w.click("bot-color-ff9f5a");
+    w.click("bot-create");
+    assert_eq!(w.stored(one).as_deref(), Some("#ff9f5a"));
+    w.open_profile(one);
+    w.no_field();
+    w.click("bot-cancel");
+
+    // A new bot is never offered the colour of the open one.
+    w.give_own(one, "#4f8cff");
+    w.click("bot-add");
+    w.no_field();
 }
 
 #[test]
@@ -336,35 +359,6 @@ fn w08_cancel_drops_unsaved_colour_changes() {
     assert!(!w.has("bot-color-check-3fc777"));
 }
 
-#[test]
-fn w09_invalid_hex_is_refused_with_a_message() {
-    let mut w = Window::open();
-    let one = w.add_bot("One");
-    w.open_profile(one);
-    w.click("bot-color-ff9f5a");
-    w.click("bot-create");
-    for bad in ["#12", "biru", "#GGHHII", "", "#4f8cff00", "4f 8cf"] {
-        w.open_profile(one);
-        w.click("bot-color-custom");
-        w.clear("bot-color-hex");
-        if !bad.is_empty() {
-            w.type_in("bot-color-hex", bad);
-        }
-        w.click("bot-create");
-        assert_eq!(w.stored(one).as_deref(), Some("#ff9f5a"), "{bad:?} must not change the colour");
-        assert!(w.has("bot-profile-body"), "{bad:?}: profile stays open");
-        assert!(w.texts().iter().any(|t| t.contains("#RRGGBB")), "{bad:?}: a clear message naming the format");
-        w.click("bot-cancel");
-    }
-    w.click("bot-add");
-    w.type_in("bot-name", "Broken");
-    w.click("bot-color-custom");
-    w.type_in("bot-color-hex", "#12");
-    w.click("bot-create");
-    assert!(!w.rt.state.bot_ui.fleet.bots.iter().any(|b| b.name == "Broken"));
-    assert!(w.texts().iter().any(|t| t.contains("#RRGGBB")));
-}
-
 fn lum(c: [u8; 3]) -> f32 {
     let p = |v: u8| {
         let v = f32::from(v) / 255.0;
@@ -374,27 +368,18 @@ fn lum(c: [u8; 3]) -> f32 {
 }
 
 #[test]
-fn w10_presets_contrast_on_black_and_dark_custom_colours_stay_visible() {
+fn w10_presets_contrast_on_black_and_a_dark_colour_from_before_stays_visible() {
     for hex in PRESETS {
         let ratio = (lum(rgb(hex)) + 0.05) / 0.05;
         assert!(ratio >= 3.0, "{hex} on black: {ratio}");
     }
     let mut w = Window::open();
     let one = w.add_bot("One");
-    w.open_profile(one);
-    w.click("bot-color-custom");
-    w.type_in("bot-color-hex", "#111111");
-    w.settle();
-    assert!(w.has("bot-color-warning"), "warning for a colour under 3:1 on black");
-    w.click("bot-create");
+    w.give_own(one, "#111111");
     assert_eq!(w.stored(one).as_deref(), Some("#111111"));
     let data = w.notch_face(one);
     let light = data.chunks(4).filter(|p| p[3] > 200 && p[0] > 170 && p[1] > 170 && p[2] > 170).count();
     assert!(light > 10, "light edge and light eyes on a dark face, got {light}");
-    // A preset shows no warning.
-    w.open_profile(one);
-    w.click("bot-color-ff9f5a");
-    assert!(!w.has("bot-color-warning"));
 }
 
 #[test]
@@ -441,14 +426,12 @@ fn w11_old_workspaces_load_with_every_bot_in_its_old_colour() {
 fn w12_colour_choices_work_from_the_keyboard_and_show_the_active_one() {
     let mut w = Window::open();
     w.click("bot-add");
-    for key in ["bot-color-default", "bot-color-c08a74", "bot-color-custom"] {
+    for key in ["bot-color-default", "bot-color-c08a74"] {
         let el = w.element(key).unwrap_or_else(|| panic!("no {key}"));
         assert!(el.focusable, "{key} reachable by keyboard");
         assert_eq!(el.role, "radio", "{key} role");
         assert!(el.label.as_deref().is_some_and(|l| !l.is_empty()), "{key} label");
     }
-    let hex = w.element("bot-color-hex").expect("hex field");
-    assert!(hex.label.as_deref().is_some_and(|l| !l.is_empty()), "hex field label");
     assert!(w.has("bot-color-check-default"), "Default is active at first, marked by more than colour");
     let mut reached = false;
     for _ in 0..40 {
@@ -476,10 +459,7 @@ fn w13_light_and_dark_themes_keep_bot_colours_readable() {
         w.settle();
         let one = w.add_bot("One");
         let faint = if theme == "light" { "#f2f2f2" } else { "#1a1a1a" };
-        w.open_profile(one);
-        w.click("bot-color-custom");
-        w.type_in("bot-color-hex", faint);
-        w.click("bot-create");
+        w.give_own(one, faint);
         let data = w.pixels(&format!("bot-face-{one}"));
         let n = data
             .chunks(4)

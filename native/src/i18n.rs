@@ -2625,10 +2625,7 @@ pub fn t(source: &str) -> &str {
         "Face" => "Wajah",
         "Orange" => "Oranye",
         "Silver" => "Perak",
-        "Custom colour, as #RRGGBB" => "Warna custom, format #RRGGBB",
-        "Enter a colour as #RRGGBB, for example #4f8cff." => "Masukkan warna dengan format #RRGGBB, misalnya #4f8cff.",
-        "This colour is hard to see on the black Notch, so the face gets a light edge." =>
-            "Warna ini susah dilihat di Notch hitam, jadi wajahnya diberi garis tepi terang.",
+        "Current color" => "Warna sekarang",
         "That time has already passed." => "Waktu itu sudah lewat.",
         "There is no project called “{0}”." => "Tidak ada proyek bernama “{0}”.",
         "One part of the answer could not be read, so it was not done." => "Satu bagian jawaban tidak terbaca, jadi tidak dikerjakan.",
