@@ -214,11 +214,11 @@ fn rules(world: World<'_>, hints: bool) -> DataValidations {
             rule.set_type(DataValidationValues::List)
                 .set_formula1(format!("'{HIDDEN}'!${column}$2:${column}${}", count + 1))
                 .set_show_error_message(false);
-        } else if hints {
-            rule.set_type(DataValidationValues::None);
-        } else {
+        } else if !hints {
             continue;
         }
+        // A rule that only shows a hint has no type: the library writes `None` as a word that
+        // Excel does not know, and Excel would offer to repair the file.
         if hints {
             rule.set_show_input_message(true).set_prompt_title(field.name()).set_prompt(about(field));
         }

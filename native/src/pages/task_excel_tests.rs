@@ -51,6 +51,23 @@ fn planned(app: &App, bytes: Vec<u8>, make: bool) -> Plan {
     with_world(app, |world| plan::plan(&file, world, make))
 }
 
+/// Excel offers to repair a workbook whose rules have a type it does not know.
+#[test]
+fn every_rule_of_a_workbook_is_one_excel_knows() {
+    let (_root, mut app) = app();
+    project(&mut app, "Website");
+    for template in [true, false] {
+        let bytes = with_world(&app, |world| book::write(&[], world, template)).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let sheet = std::io::read_to_string(zip.by_name("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+        let rules: Vec<&str> = sheet.split("<dataValidation ").skip(1).map(|rule| rule.split('>').next().unwrap()).collect();
+        assert_eq!(rules.len(), if template { 14 } else { 4 }, "{sheet}");
+        for rule in rules {
+            assert!(!rule.contains("type=") || rule.contains("type=\"list\""), "{rule}");
+        }
+    }
+}
+
 /// A workbook with these rows on its first sheet. A number stays a number.
 fn sheet(rows: &[&[&str]]) -> Vec<u8> {
     let mut book = umya_spreadsheet::new_file();
@@ -615,13 +632,29 @@ fn a_change_behind_the_open_preview_is_shown_before_it_is_saved() {
     let file = root.path().join("tugas.xlsx");
     std::fs::write(&file, edited(&exported(&app), &[("G2", "Rina")])).unwrap();
     view::read(&mut app, &file);
-    app.store.write(|db| vestra_core::set_task_status(db, task.id, "in_progress".into())).unwrap();
-    view::import(&mut app);
-    assert_eq!(app.store.task(task.id).unwrap().owner, "");
-    view::import(&mut app);
-    let now = app.store.task(task.id).unwrap();
+    app.page = crate::Page::Tasks;
+    let mut screen = Screen::new(app, (1000.0, 700.0));
+    // Someone else moves the task on, later than the second the file was written in.
+    screen.rt.update(|s, _| {
+        s.store.write(|db| {
+            vestra_core::set_task_status(db, task.id, "in_progress".into())?;
+            db.execute("UPDATE tasks SET updated_at = updated_at + 5", []).map_err(|e| e.to_string())
+        });
+    });
+    screen.settle();
+    let now = |screen: &Screen| {
+        let task = screen.app().store.task(task.id).unwrap();
+        (task.owner.clone(), task.status.clone())
+    };
+    screen.click("excel-go");
+    // The rows were read again, and the row that changed waits for its own tick.
+    assert_eq!(now(&screen), (String::new(), "in_progress".into()));
+    screen.click("excel-go");
+    assert_eq!(now(&screen), (String::new(), "in_progress".into()));
+    screen.click("excel-tick-2");
+    screen.click("excel-go");
     // The file still says To do, and the second look showed that.
-    assert_eq!((now.owner.as_str(), now.status.as_str()), ("Rina", "todo"));
-    view::undo(&mut app);
-    assert_eq!(app.store.task(task.id).unwrap().status, "in_progress");
+    assert_eq!(now(&screen), ("Rina".into(), "todo".into()));
+    screen.click("excel-undo");
+    assert_eq!(now(&screen), (String::new(), "in_progress".into()));
 }
