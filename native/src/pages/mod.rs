@@ -135,6 +135,8 @@ mod notes_table_tests;
 mod notes_tools;
 #[cfg(test)]
 mod notes_tools_tests;
+#[cfg(test)]
+mod notes_delete_tests;
 mod onboarding;
 mod palette;
 mod parts;
