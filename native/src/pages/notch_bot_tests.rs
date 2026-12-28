@@ -38,7 +38,7 @@ fn a_failure_and_a_question_stay_until_the_chat_is_opened() {
 }
 
 fn mark(bot: i64, stage: Stage, since: u64) -> Mark {
-    Mark { bot, name: "Bot".into(), animal: Animal::Fox, stage, since, seen: false }
+    Mark { bot, name: "Bot".into(), animal: Animal::Fox, color: None, stage, since, seen: false }
 }
 
 #[test]

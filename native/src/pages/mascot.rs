@@ -1,9 +1,10 @@
 //! The bots' animal faces. The main window keeps engine motion off, so a face moves by
 //! swapping still poses and the window redraws only when a pose changes.
 
+use crate::bots::color::{self, MIN_CONTRAST};
 use crate::bots::{Animal, Motion};
 use crate::{App, Page};
-use rune::{El, Icon, Tx, el, icon};
+use rune::{Color, El, Icon, Tx, el, icon};
 use rune_kit::Kit;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -86,6 +87,96 @@ fn parts(animal: Animal) -> [&'static Icon; 4] {
         Animal::Deer => [&DEER, &DEER_EAR, &EYES_CAT, &SHUT_CAT],
         Animal::Dog => [&DOG, &DOG_EAR, &EYES_DOG, &SHUT_DOG],
     }
+}
+
+/// A face in the bot's own colour, `None` for the animal's colour as before. `surface` is
+/// what the face stands on, so a colour too close to it gets an edge that sets it apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tint {
+    pub color: Option<[u8; 3]>,
+    pub surface: Color,
+}
+
+/// The colour an animal's face is drawn in when the bot has none of its own.
+fn ink_of(animal: Animal) -> &'static str {
+    match animal {
+        Animal::Fox => "currentColor",
+        Animal::Bear => "#c08a74",
+        Animal::Cat => "#7f9ab6",
+        Animal::Rabbit => "#8ea68a",
+        Animal::Deer => "#a68aa5",
+        Animal::Dog => "#a19e97",
+    }
+}
+
+/// `shape` painted in `hex` instead of its own ink. Kept once per shape and colour, since an
+/// icon's body must live as long as the program.
+fn painted(shape: &'static Icon, animal: Animal, hex: &str) -> &'static Icon {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static KEPT: OnceLock<Mutex<HashMap<(&'static str, String), &'static Icon>>> = OnceLock::new();
+    let mut kept = KEPT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    kept.entry((shape.name, hex.to_owned()))
+        .or_insert_with(|| {
+            let body: &'static str = Box::leak(shape.body.replace(ink_of(animal), hex).into_boxed_str());
+            let name: &'static str = Box::leak(format!("{}-{hex}", shape.name).into_boxed_str());
+            Box::leak(Box::new(Icon { name, view: shape.view, body }))
+        })
+}
+
+fn channels(color: Color) -> [u8; 3] {
+    [color.r, color.g, color.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// A face at rest, or in the pose its motion allows, in the bot's own colour when it has one.
+pub fn face_in(
+    animal: Animal,
+    moving: Option<(Motion, bool, Pose)>,
+    size: f32,
+    tint: Option<Tint>,
+    k: &Kit,
+) -> El {
+    let Some(Tint { color: Some(chosen), surface }) = tint else {
+        return face(animal, moving, size, k);
+    };
+    let pose = moving.map_or_else(Pose::default, |(motion, working, pose)| {
+        pose.seen(motion, working)
+    });
+    let [still, perked, open, shut] = parts(animal);
+    let fill = color::paint(chosen);
+    let hex = color::to_hex(chosen);
+    let dark_eyes = rune::color::hex("#18181a").unwrap_or(Color::BLACK);
+    let light_eyes = rune::color::hex("#f2f2f2").unwrap_or(Color::WHITE);
+    let eyes = if color::contrast(dark_eyes, fill) >= MIN_CONTRAST {
+        dark_eyes
+    } else {
+        light_eyes
+    };
+    let shape = if pose.ear { perked } else { still };
+    let layer = |shape: &'static Icon, ink| {
+        el().pin(Some(0.0), Some(0.0), None, None)
+            .child(icon(shape, size).color(ink))
+    };
+    let mut face = el()
+        .size(size, size)
+        .rotate(f32::from(pose.lean) * 2f32.to_radians());
+    if color::contrast(fill, surface) < MIN_CONTRAST {
+        // Too close to what it stands on: a slightly larger copy behind draws a thin edge.
+        let edge = if color::contrast(light_eyes, surface) >= MIN_CONTRAST {
+            light_eyes
+        } else {
+            dark_eyes
+        };
+        let edge_hex = color::to_hex(channels(edge));
+        let grow = 1.0 + 3.0 / size.max(1.0);
+        face = face.child(
+            el().pin(Some(0.0), Some(0.0), None, None)
+                .child(icon(painted(shape, animal, &edge_hex), size).color(edge))
+                .scale(grow),
+        );
+    }
+    face.child(layer(painted(shape, animal, &hex), fill))
+        .child(layer(if pose.shut { shut } else { open }, eyes))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

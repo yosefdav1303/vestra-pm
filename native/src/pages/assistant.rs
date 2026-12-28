@@ -1007,6 +1007,7 @@ mod tests {
             animal: crate::bots::Animal::Fox,
             motion: Default::default(),
             off: Vec::new(),
+            color: None,
             project: None,
             name: format!("Bot {id}"),
             instructions: instructions.to_owned(),

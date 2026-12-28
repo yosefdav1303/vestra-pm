@@ -175,9 +175,13 @@ fn w01_add_bot_offers_colours_and_a_preset_shows_everywhere() {
     assert_eq!(w.stored(id).as_deref(), Some("#3fc777"));
     assert!(w.count(&format!("bot-face-{id}"), "3fc777") > 20, "list face");
     assert!(w.count("bot-face-header", "3fc777") > 10, "chat header face");
+    w.rt.state.chat.thread.push((true, "Halo".into()));
     w.rt.state.chat.thread.push((false, "Halo, ini jawaban bot.".into()));
+    w.rt.state.chat.current = None;
+    crate::pages::assistant::save_chats(&mut w.rt.state);
+    w.rt.invalidate();
     w.settle();
-    assert!(w.count("bot-face-turn-0", "3fc777") > 10, "bot message face");
+    assert!(w.count("bot-face-turn-1", "3fc777") > 10, "bot message face");
     assert!(count_in(&w.notch_face(id), "3fc777") > 10, "notch face");
 }
 
@@ -231,6 +235,9 @@ fn w04_colours_survive_closing_and_reopening() {
     w.click("bot-color-a68aa5");
     w.click("bot-create");
     let mut w = w.again();
+    if w.rt.state.bot_ui.active != one {
+        w.click(&format!("bot-{one}"));
+    }
     assert_eq!(w.stored(one).as_deref(), Some("#a68aa5"));
     assert!(w.count(&format!("bot-face-{one}"), "a68aa5") > 20);
     assert!(w.count("bot-face-header", "a68aa5") > 10);
@@ -393,6 +400,7 @@ fn w10_presets_contrast_on_black_and_dark_custom_colours_stay_visible() {
 #[test]
 fn w11_old_workspaces_load_with_every_bot_in_its_old_colour() {
     let root = tempfile::tempdir().unwrap();
+    crate::test_app(root.path());
     let path = vestra_core::database_path(root.path());
     {
         // A workspace as 0.9.2 left it: bots without any colour column.
