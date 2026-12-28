@@ -41,6 +41,12 @@ fn parse(said: &str) -> Option<Url> {
     (plain && url.host().is_some() && !said.contains(char::is_whitespace)).then_some(url)
 }
 
+/// Whether the name itself says that it belongs to a home or an office.
+fn local(name: &str) -> bool {
+    let ends = [".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".intranet", ".corp"];
+    !name.contains('.') || ends.iter().any(|end| name.ends_with(end))
+}
+
 /// Whether the page stands on the user's own network. A name with a dot has to be looked up,
 /// because an office uses such names for its own pages too.
 fn own(url: &Url) -> bool {
@@ -49,10 +55,11 @@ fn own(url: &Url) -> bool {
         Some(Host::Ipv6(ip)) => inner(ip.into()),
         Some(Host::Domain(name)) => {
             let name = name.trim_end_matches('.');
-            let local = [".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".intranet", ".corp"];
-            if !name.contains('.') || local.iter().any(|end| name.ends_with(end)) {
+            if local(name) {
                 return true;
             }
+            #[cfg(test)]
+            probe::LOOKED_UP.lock().unwrap_or_else(|e| e.into_inner()).push(name.to_owned());
             let found = (name, url.port_or_known_default().unwrap_or(80)).to_socket_addrs();
             found.is_ok_and(|found| {
                 let found: Vec<_> = found.collect();
@@ -97,6 +104,16 @@ pub(super) fn address(said: &str, asked: &str) -> Result<Url, String> {
         return Err(t("This address can change something, so it is only opened when you type it yourself.").to_owned());
     }
     Ok(url)
+}
+
+/// The web address that was named, without looking up where it leads.
+pub(super) fn named(said: &str) -> Option<String> {
+    let mut url = parse(said).filter(|_| !router(said))?;
+    if !url.domain().is_some_and(|name| !local(name.trim_end_matches('.'))) {
+        return None;
+    }
+    url.set_scheme("https").ok()?;
+    Some(url.into())
 }
 
 /// The address of a public page, which the web reader opens instead.
@@ -251,7 +268,10 @@ fn words(page: &Html) -> String {
 }
 
 #[cfg(test)]
-pub(super) mod probe {
+pub(crate) mod probe {
+    /// Names that were looked up on the network.
+    pub static LOOKED_UP: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
     pub fn inner(address: &str) -> bool {
         super::inner(address.parse().unwrap())
     }
