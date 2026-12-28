@@ -2948,7 +2948,33 @@ pub fn notch(s: &App, k: &Kit) -> El {
             let body = row().size(w, h).center().child(contents);
             let keyed = s.island.anchor.is_some() && crate::corners::keyed_notch();
             let hung = shell_shape(body, &shell.prefs, (w, h), progress, keyed);
-            el().h(h + gap).pt(gap).child(hung)
+            let caption = (!shell.open())
+                .then(|| super::notch_bot::status_caption(s))
+                .flatten()
+                .map(|words| {
+                    row()
+                        .key("notch-bot-status")
+                        .w_full()
+                        .justify_center()
+                        .pt(4.0)
+                        .child(
+                            el().px(8.0)
+                                .py(2.0)
+                                .radius(8.0)
+                                .fill(Color::BLACK.alpha(0.82))
+                                .child(
+                                    text(words.to_owned())
+                                        .font(face(10.5, 500.0))
+                                        .color(ink(0.88))
+                                        .truncate(),
+                                ),
+                        )
+                });
+            col()
+                .h(h + gap + if caption.is_some() { 22.0 } else { 0.0 })
+                .pt(gap)
+                .child(hung)
+                .children(caption)
         }
     };
     #[cfg(not(windows))]

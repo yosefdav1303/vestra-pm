@@ -112,13 +112,13 @@ fn t03_pop_spring_overshoots_and_exit_spring_settles_without_overshoot() {
     assert!(!pop.is_settled(), "T03: POP spring must be active after retarget");
 
     let mut max_pop = 0.0_f32;
-    let mut v_48 = 0.0_f32;
-    let mut v_144 = 0.0_f32;
+    let mut v_16 = 0.0_f32;
+    let mut v_96 = 0.0_f32;
     for t in (0..=1500).step_by(16) {
         pop.sample(t, false);
         max_pop = max_pop.max(pop.value());
-        if t == 48 { v_48 = pop.value(); }
-        if t == 144 { v_144 = pop.value(); }
+        if t == 16 { v_16 = pop.value(); }
+        if t == 96 { v_96 = pop.value(); }
     }
     assert!(
         max_pop > 1.05,
@@ -128,8 +128,8 @@ fn t03_pop_spring_overshoots_and_exit_spring_settles_without_overshoot() {
     assert!((pop.value() - 1.0).abs() < 1e-3);
 
     // Confirm non-linear curve
-    let ratio = (v_144 / 144.0) / (v_48 / 48.0).max(1e-6);
-    assert!((ratio - 1.0).abs() > 0.12, "T03: POP spring must not be linear (ratio {ratio})");
+    let ratio = (v_96 / 96.0) / (v_16 / 16.0).max(1e-6);
+    assert!((ratio - 1.0).abs() > 0.25, "T03: POP spring must not be linear (ratio {ratio})");
 
     // EXIT spring (380/36): 1.0 -> 0.0 without overshoot
     let mut exit = SpringTrack::new(1.0);

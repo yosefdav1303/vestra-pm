@@ -1,4 +1,5 @@
 use super::*;
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const BUSY: Told = Told { busy: true, failed: false, asks: false, seen: false };
 const IDLE: Told = Told { busy: false, ..BUSY };
@@ -38,7 +39,7 @@ fn a_failure_and_a_question_stay_until_the_chat_is_opened() {
 }
 
 fn mark(bot: i64, stage: Stage, since: u64) -> Mark {
-    Mark { bot, name: "Bot".into(), animal: Animal::Fox, stage, since, seen: false }
+    Mark { bot, name: "Bot".into(), animal: Animal::Fox, stage, since, seen: false, steps: Vec::new() }
 }
 
 #[test]
@@ -56,6 +57,7 @@ fn the_pill_waits_a_second_and_puts_what_waits_for_the_user_first() {
 
 #[test]
 fn the_main_window_tells_the_notch_and_a_press_opens_that_chat() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::test_app(dir.path());
     s.page = Page::Home;
@@ -132,4 +134,40 @@ fn what_the_pill_says_stays_inside_it() {
             assert!((8.0..=40.0).contains(&room), "{room} beside {stages:?} {clock} {still} {timer}");
         }
     }
+}
+
+#[test]
+fn thinking_real_steps_rotate_and_stop_waking_when_done() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    MARKS.lock().unwrap().clear();
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    let (work, report) = super::super::bot_work::Work::start([
+        super::super::bot_work::Step::Sources(vec!["Tasks".into()]),
+        super::super::bot_work::Step::Writing,
+    ]);
+    drop(report);
+    s.chat.work = Some(work);
+    share(&s);
+
+    let shared = MARKS.lock().unwrap().clone();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].stage, Stage::Thinks);
+    assert_eq!(shared[0].steps.len(), 2, "T02: real steps from Work must be forwarded");
+
+    // Put mark in shown and confirm status_caption returns only real steps.
+    s.island.bots.shown = shared;
+    let cap0 = status_caption(&s).unwrap().to_owned();
+    assert!(s.island.bots.shown[0].steps.contains(&cap0));
+
+    // Once thinking ends and resets, status_caption disappears and zero avatar wakes remain.
+    s.chat.waiting = None;
+    s.island.bots.shown.clear();
+    s.island.bots.thinking.reset();
+    assert_eq!(status_caption(&s), None);
+    assert!(!s.island.bots.thinking.springs_active());
+    assert!(!s.island.bots.thinking.is_active());
 }

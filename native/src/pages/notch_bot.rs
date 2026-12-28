@@ -8,9 +8,10 @@ use rune::{El, Sequence, Tx, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::assistant::Chat;
-use super::mascot::{self, Pose};
+use super::bot_avatar::{self, ThinkingMotion};
+use super::mascot;
 use super::notch::{self, face, ink};
-use crate::bots::{Animal, Motion};
+use crate::bots::Animal;
 use crate::i18n::t;
 use crate::{App, NotchJump, Page, ui};
 
@@ -47,6 +48,8 @@ struct Mark {
     since: u64,
     /// The user is looking at this chat.
     seen: bool,
+    /// Real steps reported while thinking (T02); empty outside thinking.
+    steps: Vec<String>,
 }
 
 /// The chats belong to the main window, so it writes this list and every Notch reads it.
@@ -93,6 +96,22 @@ pub fn share(s: &App) {
         };
         let (stage, since) = next(old, told, now)?;
         let known = s.bot_ui.fleet.bots.iter().find(|known| known.id == bot);
+        let steps = if stage == Stage::Thinks {
+            let mut list = chat
+                .work
+                .as_ref()
+                .map(super::bot_work::Work::status_steps)
+                .unwrap_or_default();
+            if chat.local_search.is_some() {
+                let searching = t("Searching your notes and files").to_owned();
+                if list.last().is_none_or(|prev| prev != &searching) {
+                    list.push(searching);
+                }
+            }
+            list
+        } else {
+            Vec::new()
+        };
         Some(Mark {
             bot,
             name: known.map_or("Vestra", |known| known.name.as_str()).to_owned(),
@@ -100,6 +119,7 @@ pub fn share(s: &App) {
             stage,
             since,
             seen: told.seen,
+            steps,
         })
     };
     let parked = s.bot_ui.parked.iter().map(|(id, chat)| (*id, chat));
@@ -125,8 +145,7 @@ pub fn left() {
 pub struct Bots {
     /// The marks to draw, the ones that wait for the user first.
     shown: Vec<Mark>,
-    pose: Pose,
-    lit: usize,
+    thinking: ThinkingMotion,
     /// Another app fills the screen, as last asked.
     covered: bool,
     asked: Option<u64>,
@@ -169,6 +188,7 @@ pub(super) fn tick(s: &mut App, tx: &mut Tx) -> bool {
     let Ok(mut marks) = MARKS.lock() else { return false };
     if !on || marks.is_empty() {
         bots.asked = None;
+        bots.thinking.reset();
         return !std::mem::take(&mut bots.shown).is_empty();
     }
     if bots.asked.is_none_or(|at| now.saturating_sub(at) >= LOOK) {
@@ -177,6 +197,7 @@ pub(super) fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if bots.covered {
         // The five seconds start when there is somebody to see them.
         marks.iter_mut().filter(|mark| mark.stage == Stage::Done).for_each(|mark| mark.since = now);
+        bots.thinking.reset();
         tx.wake_after(Duration::from_millis(LOOK));
         return !std::mem::take(&mut bots.shown).is_empty();
     }
@@ -185,16 +206,18 @@ pub(super) fn tick(s: &mut App, tx: &mut Tx) -> bool {
     if let Some(wait) = wait {
         tx.wake_after(Duration::from_millis(wait));
     }
-    let (mut pose, mut lit) = (Pose::default(), 0);
-    if !still && shown.iter().any(|mark| mark.stage == Stage::Thinks) {
-        let (posed, until) = mascot::at(now);
-        let (dot, step) = mascot::lit(now);
-        (pose, lit) = (posed, dot);
-        tx.wake_after(Duration::from_millis(until.min(step)));
+    let any_thinks = shown.iter().any(|mark| mark.stage == Stage::Thinks);
+    let step_count = shown
+        .iter()
+        .find(|mark| mark.stage == Stage::Thinks)
+        .map_or(0, |mark| mark.steps.len());
+    bots.thinking.set_thinking(any_thinks, now, still);
+    let (avatar_changed, avatar_wait) = bots.thinking.tick(now, step_count, still);
+    if let Some(wait) = avatar_wait {
+        tx.wake_after(Duration::from_millis(wait));
     }
-    let before = (std::mem::replace(&mut bots.pose, pose), std::mem::replace(&mut bots.lit, lit));
     let changed = std::mem::replace(&mut bots.shown, shown) != bots.shown;
-    changed || before != (pose, lit)
+    changed || avatar_changed
 }
 
 /// A game, a film or a presentation has the screen, or nobody is signed in to see it.
@@ -310,8 +333,7 @@ fn bot(s: &App, mark: &Mark, size: f32, k: &Kit) -> El {
     let still = s.island.reduced_motion.get();
     let key = |part: &str| format!("notch-bot-{part}-{}-{}", mark.bot, mark.since);
     if mark.stage == Stage::Thinks {
-        let moving = Some((Motion::Blink, true, s.island.bots.pose));
-        return mascot::face(mark.animal, moving, size, k);
+        return bot_avatar::face(mark.animal, Some(s.island.bots.thinking.frame()), size, still, k);
     }
     let dot = |tone: &str| el().size(7.0, 7.0).radius(3.5).fill(ui::rgb(tone));
     let sign = match mark.stage {
@@ -324,7 +346,7 @@ fn bot(s: &App, mark: &Mark, size: f32, k: &Kit) -> El {
             .fill(ui::rgb(notch::GREEN))
             .child(icon(&ui::CHECK, 11.0).color(rune::Color::BLACK)),
     };
-    let look = el().child(mascot::face(mark.animal, None, size, k));
+    let look = el().child(bot_avatar::face(mark.animal, None, size, still, k));
     let sign = el().size(14.0, 14.0).center().child(sign);
     let (look, sign) = match (still, mark.stage) {
         (true, _) => (look, sign),
@@ -337,18 +359,21 @@ fn bot(s: &App, mark: &Mark, size: f32, k: &Kit) -> El {
     row().gap(5.0).center_y().child(look).child(sign)
 }
 
-/// Three dots that light up one after the other, as beside the face in the chat.
+/// Three dots that pulse in turn while thinking, or stay still under reduced motion (T01/T05).
 fn dots(s: &App) -> El {
     let still = s.island.reduced_motion.get();
+    let shades = s.island.bots.thinking.frame().dots;
     let dot = |at: usize| {
-        let shade = match s.island.bots.lit {
-            _ if still => 0.55,
-            lit if lit == at => 0.9,
-            _ => 0.25,
-        };
+        let shade = if still { 0.55 } else { shades[at] };
         el().size(4.0, 4.0).radius(2.0).fill(ink(shade))
     };
     row().gap(3.0).center_y().a11y_hidden().children((0..3).map(dot))
+}
+
+/// Real status step caption shown below the pill while a bot is thinking (T01/T02).
+pub(super) fn status_caption(s: &App) -> Option<&str> {
+    let mark = s.island.bots.shown.iter().find(|mark| mark.stage == Stage::Thinks)?;
+    bot_avatar::status_text(&mark.steps, s.island.bots.thinking.frame().status_index)
 }
 
 /// The bots in the pill, after the clock where the pill shows one.
@@ -386,6 +411,7 @@ pub(crate) fn seed_demo(words: &[String]) {
         stage,
         since: if stage == Stage::Done { mascot::clock() } else { 0 },
         seen: false,
+        steps: if stage == Stage::Thinks { vec![t("Thinking").to_owned()] } else { Vec::new() },
     };
     let one = |stage| vec![mark(0, "Vestra", Animal::Fox, stage)];
     let thinks = |bot, animal| mark(bot, "Research", animal, Stage::Thinks);
