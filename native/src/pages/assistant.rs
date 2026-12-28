@@ -72,8 +72,6 @@ pub struct Chat {
     pub(super) folding: Option<bot_fold::Folding>,
     /// What happened during the latest model request.
     pub(super) work: Option<super::bot_work::Work>,
-    /// True after the user pressed Stop until the next request begins.
-    pub(super) user_stopped: bool,
     pub(super) web_terms: TextEdit,
     pub(super) local_search: Option<super::bot_requests::Search>,
     pub web_cancel: Option<Arc<AtomicBool>>,
@@ -130,7 +128,6 @@ impl Default for Chat {
             sent: None,
             slots: Vec::new(),
             local_search: None,
-            user_stopped: false,
             drafts: Vec::new(),
             outcomes: Vec::new(),
             deeds: Vec::new(),
@@ -459,9 +456,6 @@ impl Chat {
     pub fn busy(&self) -> bool {
         self.waiting.is_some() || self.local_search.is_some()
     }
-    pub fn was_stopped(&self) -> bool {
-        self.user_stopped || self.work.as_ref().is_some_and(super::bot_work::Work::was_stopped)
-    }
 }
 
 /// A cleared composer that keeps the keyboard: sending replaces the draft's TextEdit,
@@ -767,7 +761,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         super::focus::wake_windows();
     };
     match std::thread::Builder::new().name("assistant".into()).spawn(work) {
-        Ok(_) => { s.chat.user_stopped = false; s.chat.waiting = Some((inbox, want)); }
+        Ok(_) => s.chat.waiting = Some((inbox, want)),
         Err(error) => {
             s.chat.work = None;
             s.chat.error = Some(error.to_string());
@@ -835,7 +829,7 @@ pub(super) fn start_search(s: &mut App, words: String, offer: Option<super::bot_
         super::focus::wake_windows();
     };
     match std::thread::Builder::new().name("web".into()).spawn(search) {
-        Ok(_) => { s.chat.user_stopped = false; s.chat.waiting = Some((inbox, Want::Chat)); }
+        Ok(_) => s.chat.waiting = Some((inbox, Want::Chat)),
         Err(error) => {
             (s.chat.web_cancel, s.chat.work) = (None, None);
             s.chat.error = Some(error.to_string());
@@ -874,7 +868,6 @@ pub(super) fn stop(s: &mut App) {
     }
     s.chat.waiting = None;
     s.chat.sent = None;
-    s.chat.user_stopped = true;
     let mut said = t("Stopped. No more results will be added.").to_owned();
     if asked {
         said = format!(

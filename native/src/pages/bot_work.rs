@@ -96,10 +96,6 @@ impl Work {
         self.inbox = channel().1;
     }
 
-    pub(super) fn was_stopped(&self) -> bool {
-        self.steps.last() == Some(&Step::Stopped)
-    }
-
     fn close(&mut self, turn: usize, last: Step) {
         if self.turn.is_some() {
             return;

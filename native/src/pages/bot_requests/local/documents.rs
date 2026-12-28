@@ -90,7 +90,6 @@ pub(super) fn start(s: &mut App, prompt: &str, query: Query, results: &mut Resul
     let cancelled = Arc::new(AtomicBool::new(false));
     let (sender, inbox) = mpsc::channel();
     begin(s, prompt, Outcome::default());
-    s.chat.user_stopped = false;
     s.chat.local_search = Some(Search {
         inbox,
         cancelled: cancelled.clone(),
