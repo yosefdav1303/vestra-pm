@@ -38,6 +38,9 @@ pub struct BotUi {
     /// Last words of bots whose conversations are not loaded.
     previews: HashMap<i64, String>,
     pub(super) look: (crate::bots::Animal, crate::bots::Motion),
+    /// The colour picked in the open form, saved with Save or Create.
+    pub(super) color: super::bot_color::Pick,
+    pub(super) hex: TextEdit,
     pub(super) pose: super::mascot::Pose,
     /// The lit dot beside a working face.
     pub(super) beat: Option<usize>,
@@ -92,6 +95,8 @@ impl Default for BotUi {
             search: None,
             previews: HashMap::new(),
             look: (crate::bots::Animal::Fox, crate::bots::Motion::Blink),
+            color: Default::default(),
+            hex: TextEdit::new(""),
             pose: Default::default(),
             beat: None,
             process: false,
@@ -361,18 +366,31 @@ pub(super) fn profile_open(s: &App) -> bool {
 }
 
 /// The open bot's face, moving the way the bot was set to.
+/// A bot's colour on the chat's background.
+pub(super) fn tint(color: Option<[u8; 3]>, k: &Kit) -> super::mascot::Tint {
+    super::mascot::Tint { color, surface: paper(k) }
+}
+
+/// The open bot's face, moving the way the bot was set to.
 pub(super) fn moving_face(s: &App, size: f32, working: bool, k: &Kit) -> El {
     let (animal, motion) = active(s).map_or(Default::default(), |b| (b.animal, b.motion));
-    super::mascot::face(animal, Some((motion, working, s.bot_ui.pose)), size, k)
+    let color = active(s).and_then(|b| b.color);
+    super::mascot::face_in(animal, Some((motion, working, s.bot_ui.pose)), size, Some(tint(color, k)), k)
 }
 
 /// The fill and the words of the user's bubble, in the colour of the open bot.
 pub(super) fn bubble(s: &App, k: &Kit) -> (rune::Color, rune::Color) {
-    super::mascot::bubble(active(s).map_or(Default::default(), |b| b.animal), k)
+    let bot = active(s);
+    super::mascot::bubble(
+        bot.map_or(Default::default(), |b| b.animal),
+        bot.and_then(|b| b.color),
+        k,
+    )
 }
 
 pub(super) fn still_face(s: &App, size: f32, k: &Kit) -> El {
-    super::mascot::face(active(s).map_or(Default::default(), |b| b.animal), None, size, k)
+    let color = active(s).and_then(|b| b.color);
+    super::mascot::face_in(active(s).map_or(Default::default(), |b| b.animal), None, size, Some(tint(color, k)), k)
 }
 
 pub(super) fn change<T>(
@@ -407,6 +425,8 @@ pub(super) fn add(s: &mut App, name: &str, role: &str) {
     ui.instructions = TextEdit::new(role);
     ui.project = None;
     ui.projects_open = false;
+    ui.color = Default::default();
+    ui.hex = TextEdit::new("");
     ui.name.focused = true;
     let lower = role.to_lowercase();
     let mut matches = s
@@ -426,6 +446,9 @@ pub(super) fn profile(s: &mut App) {
     add(s, &b.name, &b.instructions);
     s.bot_ui.project = b.project;
     s.bot_ui.look = (b.animal, b.motion);
+    let (pick, hex) = super::bot_color::pick_of(b.color);
+    s.bot_ui.color = pick;
+    s.bot_ui.hex = TextEdit::new(&hex);
     s.bot_ui.history = false;
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;
@@ -445,17 +468,31 @@ pub(super) fn create(s: &mut App) {
         s.bot_ui.error = Some(t("Enter a bot name.").into());
         return;
     }
+    let color = match super::bot_color::chosen(s.bot_ui.color, &s.bot_ui.hex.text) {
+        Ok(color) => color,
+        Err(problem) => {
+            s.bot_ui.error = Some(problem);
+            return;
+        }
+    };
     if s.bot_ui.mode == Mode::Profile {
         let id = s.bot_ui.active;
         let (animal, motion) = s.bot_ui.look;
         let saved = change(s, |f, db| {
             f.edit_bot(db, id, name, role)?;
-            f.set_look(db, id, animal, motion)
+            f.set_look(db, id, animal, motion)?;
+            f.set_color(db, id, color)
         });
         if saved.is_some() {
             show_chat(s);
         }
-    } else if let Some(id) = change(s, |f, db| f.add_scoped(db, name, role.clone(), scope)) {
+    } else if let Some(id) = change(s, |f, db| {
+        let id = f.add_scoped(db, name, role.clone(), scope)?;
+        if color.is_some() {
+            f.set_color(db, id, color)?;
+        }
+        Ok(id)
+    }) {
         if s.bot_ui.from_prompt {
             s.chat.prompt = super::assistant::cleared_prompt();
         }
@@ -554,7 +591,15 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
             .label(bot.name.clone())
             .hover_fill(k.c.hover)
             .key(format!("bot-{id}"))
-            .child(super::mascot::face(bot.animal, None, 34., k))
+            .child(
+                el().key(format!("bot-face-{id}")).child(super::mascot::face_in(
+                    bot.animal,
+                    None,
+                    34.,
+                    Some(tint(bot.color, k)),
+                    k,
+                )),
+            )
             .child(
                 col()
                     .grow(1.)
@@ -677,7 +722,7 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
                 .focusable(true)
                 .press_on_return()
                 .on_press(profile)
-                .child(still_face(s, 24., k))
+                .child(el().key("bot-face-header").child(still_face(s, 24., k)))
                 .child(
                     text(name(s).to_owned())
                         .font(face(14., 700.))
@@ -922,6 +967,7 @@ fn setup(s: &App, k: &Kit) -> El {
                 .build(k)
                 .key("bot-instructions"),
         )
+        .child(super::bot_color::section(s, k))
         .child(label(t("Workspace access"), k))
         .child(
             btn(Some(&ui::CHEVRON_DOWN), p, Look::Outline, false, k)

@@ -200,7 +200,16 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
                 .w_full()
                 .gap(14.0)
                 .center_y()
-                .child(super::mascot::face(ui.look.0, Some((ui.look.1, false, ui.pose)), 52.0, k))
+                .child(super::mascot::face_in(
+                    ui.look.0,
+                    Some((ui.look.1, false, ui.pose)),
+                    52.0,
+                    Some(super::bot_view::tint(
+                        super::bot_color::chosen(ui.color, &ui.hex.text).ok().flatten(),
+                        k,
+                    )),
+                    k,
+                ))
                 .child(
                     col()
                         .grow(1.0)
@@ -218,6 +227,7 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
         .children(name)
         .child(job)
         .child(section(t("Face"), k).child(faces(s, k)))
+        .child(super::bot_color::section(s, k))
         .child(remembered(s, k))
         .child(readable(s, k))
         .children(turned_off(s, k))

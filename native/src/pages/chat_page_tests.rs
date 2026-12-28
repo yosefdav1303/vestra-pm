@@ -419,3 +419,53 @@ fn the_users_bubble_has_the_colour_of_the_bot() {
         seen.push(bubble.fill);
     }
 }
+
+/// The user's bubble takes the bot's own colour when the bot has one, with words that can be
+/// read on it, and the animal's colour again once the bot has none.
+#[test]
+fn the_users_bubble_takes_the_bots_own_colour() {
+    use crate::bots::color;
+    use crate::bots::{Animal, Motion};
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let bubble = |rt: &Runtime<crate::App>| {
+        let all = rt.elements();
+        let bubble = all.iter().find(|el| el.key.as_deref() == Some("chat-mine-0")).unwrap();
+        let words = all
+            .iter()
+            .find(|el| el.text.as_deref() == Some("halo") && el.rect[0] >= bubble.rect[0] && el.rect[1] >= bubble.rect[1])
+            .unwrap();
+        (bubble.fill, words.text_color.unwrap())
+    };
+    // A new viewport draws the chat again, and the bubble fades from one colour to the
+    // next, so it is read once the fade is over.
+    let mut step = 0.0;
+    let mut settle = |rt: &mut Runtime<crate::App>| {
+        step += 1.0;
+        rt.set_viewport((1281.0 + step, 860.0), 1.0);
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    crate::pages::bot_view::change(&mut rt.state, |f, db| f.set_look(db, 0, Animal::Bear, Motion::Blink)).unwrap();
+    settle(&mut rt);
+    let (bear, _) = bubble(&rt);
+
+    // A green and a near-black of its own, neither of them an animal's colour.
+    for hex in ["#3fc777", "#101014"] {
+        let own = color::parse(hex).unwrap();
+        crate::pages::bot_view::change(&mut rt.state, |f, db| f.set_color(db, 0, Some(own))).unwrap();
+        settle(&mut rt);
+        let (fill, words) = bubble(&rt);
+        assert_eq!(fill, color::paint(own), "bubble of a bot with colour {hex}");
+        let contrast = crate::ui::contrast(words, fill);
+        assert!(contrast >= 4.5, "words on {hex}: {contrast}");
+    }
+
+    crate::pages::bot_view::change(&mut rt.state, |f, db| f.set_color(db, 0, None)).unwrap();
+    settle(&mut rt);
+    let (fill, words) = bubble(&rt);
+    assert_eq!(fill, bear, "bubble of a bear without a colour of its own");
+    assert_ne!(fill, color::paint(color::parse("#101014").unwrap()), "the bear colour is not the custom one");
+    let contrast = crate::ui::contrast(words, fill);
+    assert!(contrast >= 4.5, "words on the bear colour: {contrast}");
+}
