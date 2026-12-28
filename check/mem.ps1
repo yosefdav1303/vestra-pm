@@ -1,4 +1,4 @@
-param([string]$New, [string]$Scenario)
+param([string]$New, [string]$Scenario, [int]$Rounds = 6, [int]$Per = 8)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -134,7 +134,7 @@ python check/seed.py $db check/answer.md; if ($LASTEXITCODE) { throw "seed" }
 python -c "import sqlite3,sys,time; c=sqlite3.connect(sys.argv[1]); c.execute('DELETE FROM bot_runs'); [c.execute('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,v,int(time.time()))) for k,v in [('provider.kind','ollama'),('provider.name','Ollama'),('provider.model','fake'),('provider.url','http://127.0.0.1:11434'),('native.theme','dark')]]; c.commit()" $db
 $env:MODEL_DELAY = "0.4"
 $model = Start-Process python -ArgumentList "-u check/model2.py" -PassThru -RedirectStandardOutput model.txt -WindowStyle Hidden
-$rounds = 6
+$rounds = $Rounds; $per = $Per
 if ($Scenario -eq "toggle") {
   Open "projects"
   function Toggle { Press 73 22; Press 110 118; Press 73 22; Press 110 72 }
@@ -149,12 +149,12 @@ if ($Scenario -eq "toggle") {
   1..3 | ForEach-Object { $n++; Say-It "cari di web harga semen terbaru nomor $n"; Wait-Answer "$n" 20 }
   Shot "$Scenario-first"; Fresh; Start-Sleep 45; Measure-App "warm"
   foreach ($r in 1..$rounds) {
-    foreach ($i in 1..8) { $n++; if ($Scenario -eq "search") { Say-It "cari di web harga semen terbaru nomor $n" } else { Say-It "tulis satu paragraf tentang kopi nomor $n" }; Wait-Answer "$n" 20 }
+    foreach ($i in 1..$per) { $n++; if ($i % 8 -eq 1 -and $i -gt 1) { Fresh; Start-Sleep 1 } if ($Scenario -eq "search") { Say-It "cari di web harga semen terbaru nomor $n" } else { Say-It "tulis satu paragraf tentang kopi nomor $n" }; Wait-Answer "$n" 20 }
     if ($r -in 1, $rounds) { Shot "$Scenario-round-$r" }
-    Fresh; Start-Sleep 25; Measure-App "after $($r * 8) asks"
+    Fresh; Start-Sleep 25; Measure-App "after $($r * $per) asks"
   }
   Shot "$Scenario-end"
 }
 Start-Sleep 120; Measure-App "2 min later"
 "alive $((Get-Process Vestra -ErrorAction SilentlyContinue | Measure-Object).Count)"
-Stop-Vestra; Stop-Process -Id $model.Id -Force; Get-Content asked.txt -ErrorAction SilentlyContinue | Select-Object -First 80
+Stop-Vestra; Stop-Process -Id $model.Id -Force; Get-Content asked.txt -ErrorAction SilentlyContinue | Select-Object -Last 12
