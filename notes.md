@@ -1,13 +1,14 @@
-Vestra 0.9.4 is a hotfix for Vestra Bot: every message sends 94% less text to your AI, and everyday Indonesian gets rules of its own.
+Vestra 0.10.1 keeps your conversation with a bot on the page when a routine brings a report. It also sends 94% less with every message to the AI, and asks before anything is deleted.
 
-- **Lighter messages:** Vestra Bot, routines and questions in the Notch sent every installed writing skill with each message, about 126,000 characters. An ordinary message now sends about 7,300, which uses less of your AI's limit. A web search sent them twice, so it saves the most.
-- **Skills when they fit:** naskah-id goes along when you work on a thesis, a paper or spelling, antislop-copywriting with captions and other promotion, and antislop-ui with a design on Canvas. You can still call any skill with its slash name.
-- **Everyday Indonesian:** the answer keeps your gue, aku or saya, writes words out in full, and avoids phrases that sound translated. Vestra also recognizes Indonesian in more short messages.
+- A routine's report joins the conversation you have with that bot. Until now it opened a chat of its own, so the conversation seemed to be gone. It was still saved, and it comes back in front after this update. (#332)
+- Saving a chat can never drop an earlier conversation. (#332)
+- Messages to the AI carry about 7,300 characters of instructions instead of 126,000, so they use fewer tokens. Writing guides go along only with the work they were made for, and Indonesian messages get a guide to everyday Indonesian. (#299)
+- Vestra asks before it deletes a task, template, picture, reminder, planning session or saved view. (#323)
+- Vestra Bot is stricter with web addresses, folders and Excel formulas. (#329, #330)
+- A bot's colour is picked from the palette. The field for a colour code is gone. (#328)
 
-Your notes, tasks, projects, files, skills and settings stay as they are.
-
-[Lighter messages #299](https://github.com/yosefdav1303/vestra-pm/pull/299) · [Windows build and tests](https://github.com/yosefdav1303/vestra-pm/actions/runs/52234125843)
+[Bump 0.10.1 #334](https://github.com/yosefdav1303/vestra-pm/pull/334) · [Windows build and tests](https://github.com/yosefdav1303/vestra-pm/actions/runs/52341271192)
 
 **Windows installer SHA-256**
 
-`39aed4c1affcff05c39827396ea5da4356e710be7472960274d7996b012d6cd9`
+`50be1e1257102c2cd1db2793f64585bc615d6828f90b57384c7b2f19fcc1bc37`

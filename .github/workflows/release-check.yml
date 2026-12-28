@@ -1,31 +1,22 @@
-name: Release check
+name: Draft release
 on:
   push:
     branches: ["diag/release-check"]
 permissions:
-  contents: read
+  contents: write
   actions: read
-env:
-  GH_TOKEN: ${{ github.token }}
 jobs:
-  update:
-    runs-on: windows-latest
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        old: ["v0.10.0", "v0.9.2"]
+  draft:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
-      - shell: pwsh
-        run: |
-          gh release download ${{ matrix.old }} --pattern "*_x64-setup.exe" --dir old
-          $id = (Get-Content check/run.txt).Trim()
-          while ((gh run view $id --json status --jq .status) -ne "completed") { Start-Sleep -Seconds 15 }
-          if ((gh run view $id --json conclusion --jq .conclusion) -ne "success") { throw "the build failed" }
-          gh run download $id --name vestra-rune-windows-x64 --dir new
-          Get-ChildItem old, new -Recurse -Filter *.exe | Get-FileHash | Format-List
-      - shell: pwsh
-        run: |
-          check\run.ps1 (Get-ChildItem old -Recurse -Filter *.exe)[0].FullName (Get-ChildItem new -Recurse -Filter *.exe)[0].FullName
-          exit 0
+      - run: |
+          set -e
+          if gh api "repos/$GH_REPO/releases" --jq '.[].tag_name' | grep -qx v0.10.1; then echo "0.10.1 is there already"; exit 1; fi
+          gh run download 52341271192 --name vestra-rune-windows-x64 --dir new
+          echo "50be1e1257102c2cd1db2793f64585bc615d6828f90b57384c7b2f19fcc1bc37  new/Vestra_0.10.1_x64-setup.exe" | sha256sum --check
+          gh release create v0.10.1 new/Vestra_0.10.1_x64-setup.exe --draft --target a6cb0ba332aca32e995307625df28c01686d6e24 --title v0.10.1 --notes-file notes.md
+          gh api "repos/$GH_REPO/releases" --jq '.[]|"\(.id) \(.tag_name) draft=\(.draft) \(.target_commitish) \(.assets[0].name) \(.assets[0].digest)"' | head -3
