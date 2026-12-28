@@ -3,7 +3,7 @@ use super::{
     assistant, bot_view,
     parts::{Look, btn, face},
 };
-use crate::{App, i18n::t, ui};
+use crate::{App, i18n::t};
 use rune::{El, TextEdit, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Dialog, Kit, TextInput};
 use serde_json::Value;
@@ -21,6 +21,33 @@ enum Provider {
     Slack,
     Mcp,
 }
+// Service artwork matches the approved connector mockup.
+static GMAIL: rune::Icon = rune::Icon {
+    name: "connector-gmail",
+    view: 48.0,
+    body: r##"<path fill="#4285F4" d="M4 12v25h8V19z"/><path fill="#34A853" d="M36 19v18h8V12z"/><path fill="#EA4335" d="M4 12l8 7 12 10 12-10 8-7-4-6-16 13L8 6z"/><path fill="#FBBC04" d="M4 12l8 7V8L8 6z"/><path fill="#C5221F" d="M36 8v11l8-7-4-6z"/>"##,
+};
+static GITHUB: rune::Icon = rune::Icon {
+    name: "connector-github",
+    view: 24.0,
+    body: r##"<path fill="currentColor" d="M12 .8a11.2 11.2 0 0 0-3.54 21.82c.56.1.77-.24.77-.54v-2.08c-3.12.68-3.78-1.32-3.78-1.32-.5-1.3-1.24-1.64-1.24-1.64-1.02-.7.08-.69.08-.69 1.12.08 1.71 1.15 1.71 1.15 1 .1 2.61.69 3.25.52.1-.73.39-1.22.71-1.5-2.49-.28-5.12-1.25-5.12-5.54 0-1.23.44-2.23 1.16-3.02-.12-.29-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15A10.6 10.6 0 0 1 12 5.75c.95 0 1.9.13 2.8.38 2.14-1.45 3.08-1.15 3.08-1.15.61 1.55.23 2.69.11 2.98.72.79 1.16 1.79 1.16 3.02 0 4.3-2.64 5.25-5.15 5.53.4.35.76 1.03.76 2.08v3.49c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/>"##,
+};
+static CALENDAR: rune::Icon = rune::Icon {
+    name: "connector-calendar",
+    view: 48.0,
+    body: r##"<rect x="6" y="5" width="36" height="38" rx="5" fill="#4285f4"/><path fill="#fff" d="M13 13h22v22H13z"/><path fill="#34a853" d="M35 13h7v22l-7 8V35z"/><path fill="#fbbc04" d="M13 35h22v8H13z"/><path d="M16 19h5v5h-3m3 0v5h-5m10-8 3-2v10m-3 0h6" fill="none" stroke="#4285f4" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>"##,
+};
+static SLACK: rune::Icon = rune::Icon {
+    name: "connector-slack",
+    view: 48.0,
+    body: r##"<g stroke-width="7" stroke-linecap="round"><path d="M17 7v15M7 17h15" stroke="#36c5f0"/><path d="M31 7v15M26 17h15" stroke="#2eb67d"/><path d="M17 26v15M7 31h15" stroke="#e01e5a"/><path d="M31 26v15M26 31h15" stroke="#ecb22e"/></g>"##,
+};
+static MCP: rune::Icon = rune::Icon {
+    name: "connector-mcp",
+    view: 48.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 27 15-15a7 7 0 0 1 10 10L21 37a4 4 0 0 1-6-6l14-14M19 19l8-8M20 37l7 7"/></g>"##,
+};
+
 const PROVIDERS: [Provider; 5] = [
     Provider::Gmail,
     Provider::GitHub,
@@ -86,11 +113,11 @@ impl Provider {
     }
     fn glyph(self) -> &'static rune::Icon {
         match self {
-            Self::Gmail => &ui::MESSAGE,
-            Self::GitHub => &ui::CODE,
-            Self::Calendar => &ui::CALENDAR,
-            Self::Slack => &ui::MESSAGE,
-            Self::Mcp => &ui::LINK,
+            Self::Gmail => &GMAIL,
+            Self::GitHub => &GITHUB,
+            Self::Calendar => &CALENDAR,
+            Self::Slack => &SLACK,
+            Self::Mcp => &MCP,
         }
     }
     fn index(self) -> usize {
@@ -346,20 +373,22 @@ fn command(prompt: &str) -> Option<Option<Provider>> {
     Some(if words.next().is_none() { p } else { None })
 }
 fn clean(value: &Value) -> String {
-    // Remote strings are displayed as literal text, never interpreted as Bot orders or Markdown.
-    value
-        .as_str()
-        .unwrap_or("—")
-        .chars()
-        .take(180)
-        .map(|c| {
-            if c.is_control() || matches!(c, '`' | '<' | '>' | '[' | ']' | '*' | '_' | '\\') {
-                ' '
-            } else {
-                c
+    // Preserve provider names and punctuation while escaping Markdown and line breaks.
+    let mut out = String::new();
+    for c in value.as_str().unwrap_or("—").chars().take(180) {
+        if c.is_control() {
+            out.push(' ');
+        } else {
+            if matches!(
+                c,
+                '`' | '<' | '>' | '[' | ']' | '*' | '_' | '\\' | '#' | '!' | '|'
+            ) {
+                out.push('\\');
             }
-        })
-        .collect()
+            out.push(c);
+        }
+    }
+    out
 }
 fn lookup_with(
     p: Provider,
@@ -436,6 +465,7 @@ fn lookup_with(
 }
 pub(super) struct Query {
     provider: Provider,
+    chat_id: Option<i64>,
     receiver: Receiver<Result<String, &'static str>>,
 }
 pub(super) fn ask(s: &mut App, prompt: &str) -> bool {
@@ -466,20 +496,25 @@ pub(super) fn ask(s: &mut App, prompt: &str) -> bool {
     let (sender, receiver) = mpsc::channel();
     s.chat.thread.push((true, prompt.to_owned()));
     s.chat.prompt = assistant::cleared_prompt();
+    assistant::save_chats(s);
     s.chat.connector_waiting = Some(Query {
         provider: p,
+        chat_id: s.chat.current,
         receiver,
     });
     std::thread::spawn(move || {
         let _ = sender.send(lookup_with(p, |url| read(url, &token)));
     });
-    assistant::save_chats(s);
     true
 }
 pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
     let Some(query) = &s.chat.connector_waiting else {
         return false;
     };
+    if query.chat_id != s.chat.current {
+        s.chat.connector_waiting = None;
+        return true;
+    }
     let p = query.provider;
     let result = match query.receiver.try_recv() {
         Ok(r) => r,
@@ -708,10 +743,10 @@ mod tests {
     fn github_reads_bounded_repository_metadata() {
         let data = lookup_with(Provider::GitHub, |url| {
             assert_eq!(url, Provider::GitHub.endpoint().unwrap());
-            Ok(serde_json::json!([{"full_name":"example/repo","updated_at":"2026-12-01","secret":"DO_NOT_SHOW"}]))
+            Ok(serde_json::json!([{"full_name":"example/my_repo","updated_at":"2026-12-01","secret":"DO_NOT_SHOW"}]))
         }).unwrap();
-        assert!(data.contains("example/repo"));
-        assert!(!data.contains("DO NOT SHOW"));
+        assert!(data.contains("example/my\\_repo"));
+        assert!(!data.contains("DO_NOT_SHOW"));
     }
     #[test]
     fn native_settings_rail_keeps_chat_and_opens_connector_list() {
@@ -784,6 +819,38 @@ mod tests {
         app.bot_ui.connectors.close();
         assert!(tx.send(Ok(Some("CANCELED_TOKEN".into()))).is_err());
         assert!(!app.bot_ui.connectors.statuses[Provider::Gmail.index()].verified);
+    }
+    #[test]
+    fn pending_connector_result_stays_with_its_original_bot_and_conversation() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        let other = bot_view::change(&mut app, |fleet, db| {
+            fleet.add(db, "Other".into(), "".into())
+        })
+        .unwrap();
+        app.chat.thread.push((true, "/connector github".into()));
+        assistant::save_chats(&mut app);
+        let original = app.chat.current;
+        let (sender, receiver) = mpsc::channel();
+        app.chat.connector_waiting = Some(Query {
+            provider: Provider::GitHub,
+            chat_id: original,
+            receiver,
+        });
+        super::super::assistant_view::new_chat(&mut app);
+        assert_eq!(app.chat.current, original); // busy conversation cannot be replaced
+        assistant::switch_bot(&mut app, other);
+        sender.send(Ok("fixture result".into())).unwrap();
+        assistant::poll_chat(&mut app, &mut Tx::default());
+        assert!(
+            !app.chat
+                .thread
+                .iter()
+                .any(|(_, words)| words.contains("fixture result"))
+        );
+        assistant::switch_bot(&mut app, 0);
+        assert_eq!(app.chat.current, original);
+        assert!(app.chat.thread.last().unwrap().1.contains("fixture result"));
     }
     #[test]
     fn connector_state_never_assumes_stored_credentials_are_verified() {

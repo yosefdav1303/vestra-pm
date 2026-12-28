@@ -675,9 +675,18 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .border_sides([0., 1., 0., 0.], k.c.border_muted)
         .child(head)
         .child(list)
-        .child(el().w_full().px(10.).py(8.).child(btn(Some(&ui::SETTINGS), t("Settings"), Look::Ghost, false, k).key("bot-settings").on_press(|s: &mut App| { show_chat(s); s.chat.prompt.focused = false; s.bot_ui.mode = Mode::Settings; s.bot_ui.connectors.load(); })))
         // The sidebar that shows this card is not on the bot page.
         .children(super::update_card(s, k).map(|card| el().w_full().px(10.).pt(8.).pb(2.).child(card)))
+        .child(el().w_full().px(10.).py(8.).child({
+            let mut settings = btn(Some(&ui::SETTINGS), t("Settings"), Look::Ghost, false, k).key("bot-settings");
+            if s.bot_ui.mode == Mode::Settings { settings = settings.fill(k.c.layer_02); }
+            settings.on_press(|s: &mut App| {
+                show_chat(s);
+                s.chat.prompt.focused = false;
+                s.bot_ui.mode = Mode::Settings;
+                s.bot_ui.connectors.load();
+            })
+        }))
 }
 
 /// What the conversation is written on: a step lighter than the bot list beside it.
