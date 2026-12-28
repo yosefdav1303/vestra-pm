@@ -390,8 +390,10 @@ fn panel(item: &Item, k: &Kit) -> El {
                 .key("preview-delete")
                 .label(format!("{} {}", t("Delete template"), item.name))
                 .on_press(move |s: &mut App| {
-                    mine::remove(s, &gone);
-                    s.lib.preview = None;
+                    super::notes_tools::ask_delete(
+                        s,
+                        super::notes_tools::PendingDelete::Template(gone.clone()),
+                    );
                 }),
         );
     }

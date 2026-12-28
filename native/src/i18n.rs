@@ -2606,6 +2606,8 @@ pub fn t(source: &str) -> &str {
         "Forget" => "Lupakan",
         "Delete bot" => "Hapus bot",
         "Delete {0}?" => "Hapus {0}?",
+        "Template" => "Template",
+        "Saved view" => "Tampilan tersimpan",
         "Delete {0}" => "Hapus {0}",
         "Its chats, memory, routines and reports are deleted for good. Tasks, notes and projects it made stay." => "Chat, ingatan, rutinitas, dan laporannya dihapus permanen. Tugas, catatan, dan proyek yang pernah dibuatnya tetap ada.",
         "Wait until this bot has answered, then delete it." => "Tunggu sampai bot ini selesai menjawab, lalu hapus.",
