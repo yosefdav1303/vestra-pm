@@ -244,7 +244,10 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                 .key(format!("chat-turn-{index}"))
                 .w_full()
                 .gap(FACE_GAP)
-                .child(super::bot_view::still_face(s, FACE, k))
+                .child(
+                    el().key(format!("bot-face-turn-{index}"))
+                        .child(super::bot_view::still_face(s, FACE, k)),
+                )
                 .child(
                     col()
                         .on_secondary_press(move |s: &mut App, at, _| {

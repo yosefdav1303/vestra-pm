@@ -12,6 +12,7 @@ pub mod learn;
 pub mod left_behind;
 mod news;
 pub mod orders;
+pub(crate) mod color;
 mod profile;
 mod reports;
 pub mod routine;
@@ -44,6 +45,8 @@ pub struct Bot {
     pub motion: Motion,
     /// Built-in abilities the user turned off.
     pub off: Vec<Builtin>,
+    /// The bot's own colour; `None` keeps the animal's colour.
+    pub color: Option<[u8; 3]>,
     pub id: i64,
     pub project: Option<i64>,
     pub name: String,
@@ -212,7 +215,7 @@ impl Fleet {
     }
 
     fn bots(db: &Connection) -> Result<Vec<Bot>, String> {
-        db.prepare("SELECT id,name,instructions,daily,hour,watch,project,model,animal,motion,builtins_off FROM bots WHERE archived=0 ORDER BY id").map_err(err)?
+        db.prepare("SELECT id,name,instructions,daily,hour,watch,project,model,animal,motion,builtins_off,color FROM bots WHERE archived=0 ORDER BY id").map_err(err)?
             .query_map([], |r| {
                 let id = r.get(0)?;
                 let (animal, motion) = profile::look(id, r.get(8)?, r.get(9)?);
@@ -222,6 +225,7 @@ impl Fleet {
                     animal,
                     motion,
                     off: profile::off(r.get(10)?),
+                    color: color::stored(r.get(11)?),
                     name: r.get(1)?,
                     instructions: r.get(2)?,
                     daily: r.get(3)?,

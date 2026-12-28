@@ -19,7 +19,10 @@ mod bot_form;
 mod bot_model;
 mod bot_panel;
 mod bot_prices;
+mod bot_color;
 mod bot_profile;
+#[cfg(test)]
+mod bot_color_tests;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
