@@ -316,9 +316,9 @@ fn share_does_not_invent_steps_when_work_is_none() {
     MARKS.lock().unwrap().clear();
 }
 
-/// Edge case: pressing Stop while unseen after >= 1s must return straight to idle (not Done 5s).
+/// Pressing Stop while unseen after >= 1s shows Done, as #318 expects (Stop is not idle).
 #[test]
-fn stop_while_unseen_after_patience_returns_directly_to_idle() {
+fn stop_while_unseen_after_patience_shows_done() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     for with_work in [true, false] {
         MARKS.lock().unwrap().clear();
@@ -342,10 +342,12 @@ fn stop_while_unseen_after_patience_returns_directly_to_idle() {
         super::super::assistant::stop(&mut s);
         share(&s);
         let after = MARKS.lock().unwrap().clone();
+        let stages: Vec<_> = after.iter().map(|mark| mark.stage).collect();
         assert!(
-            after.is_empty(),
-            "Stop (with_work={with_work}) must return straight to idle, not Done 5s; got {after:?}"
+            !stages.contains(&Stage::Thinks),
+            "Stop (with_work={with_work}) must leave thinking; got {stages:?}"
         );
+        assert_eq!(stages, [Stage::Done], "Stop (with_work={with_work}) must show Done");
     }
 }
 
@@ -461,7 +463,7 @@ fn stop_takes_the_pill_out_of_thinking() {
     share(&s);
     let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
     assert!(!stages.contains(&Stage::Thinks), "still thinking after Stop: {stages:?}");
-    assert!(stages.is_empty(), "Stop must return straight to idle, got {stages:?}");
+    assert_eq!(stages, [Stage::Done]);
 }
 
 /// A request that fails while the user is elsewhere shows failed in the pill, told by the
