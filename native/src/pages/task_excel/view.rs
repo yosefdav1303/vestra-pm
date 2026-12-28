@@ -498,10 +498,10 @@ fn item_row(view: &ExcelView, item: &Item, k: &Kit) -> El {
         .gap(10.0)
         .items_start()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
-        .child(tick)
+        .child(el().h(22.0).center().child(tick))
         .child(
             text(format!("{} {line}", t("Row")))
-                .font(face(12.0, 400.0).lh(18.0))
+                .font(face(12.0, 400.0).lh(22.0))
                 .color(c.text_faint)
                 .w(64.0),
         )
