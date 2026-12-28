@@ -366,6 +366,11 @@ pub(super) fn moving_face(s: &App, size: f32, working: bool, k: &Kit) -> El {
     super::mascot::face(animal, Some((motion, working, s.bot_ui.pose)), size, k)
 }
 
+/// The fill and the words of the user's bubble, in the colour of the open bot.
+pub(super) fn bubble(s: &App, k: &Kit) -> (rune::Color, rune::Color) {
+    super::mascot::bubble(active(s).map_or(Default::default(), |b| b.animal), k)
+}
+
 pub(super) fn still_face(s: &App, size: f32, k: &Kit) -> El {
     super::mascot::face(active(s).map_or(Default::default(), |b| b.animal), None, size, k)
 }

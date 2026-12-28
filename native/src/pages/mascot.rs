@@ -3,7 +3,7 @@
 
 use crate::bots::{Animal, Motion};
 use crate::{App, Page};
-use rune::{El, Icon, Tx, el, icon};
+use rune::{Color, El, Icon, Tx, el, icon};
 use rune_kit::Kit;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -86,6 +86,27 @@ fn parts(animal: Animal) -> [&'static Icon; 4] {
         Animal::Deer => [&DEER, &DEER_EAR, &EYES_CAT, &SHUT_CAT],
         Animal::Dog => [&DOG, &DOG_EAR, &EYES_DOG, &SHUT_DOG],
     }
+}
+
+/// The colour of an animal's face; the fox is drawn in the colour of the text.
+fn ink(animal: Animal, k: &Kit) -> Color {
+    let hex = match animal {
+        Animal::Fox => return k.c.text_base,
+        Animal::Bear => "#c08a74",
+        Animal::Cat => "#7f9ab6",
+        Animal::Rabbit => "#8ea68a",
+        Animal::Deer => "#a68aa5",
+        Animal::Dog => "#a19e97",
+    };
+    rune::color::hex(hex).unwrap_or(k.c.text_base)
+}
+
+/// The user's bubble in a chat with this bot, and its words: dark or white, whichever reads better.
+pub fn bubble(animal: Animal, k: &Kit) -> (Color, Color) {
+    let fill = ink(animal, k);
+    let dark = rune::color::hex("#18181a").unwrap_or(Color::BLACK);
+    let reads = |words| crate::ui::contrast(words, fill);
+    (fill, if reads(dark) >= reads(Color::WHITE) { dark } else { Color::WHITE })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

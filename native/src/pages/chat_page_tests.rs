@@ -351,3 +351,26 @@ fn a_long_switcher_subtitle_is_cut_before_the_count_and_the_tick() {
     assert!(subtitle.rect[0] + drawn <= badge[0], "subtitle drawn to {} over badge {badge:?}", subtitle.rect[0] + drawn);
     assert!(badge[0] + badge[2] <= tick[0], "badge {badge:?} tick {tick:?}");
 }
+
+/// The user's bubble has the colour of the bot they talk to, with words that can be read on it.
+#[test]
+fn the_users_bubble_has_the_colour_of_the_bot() {
+    use crate::bots::{Animal, Motion};
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let mut seen = Vec::new();
+    for (step, animal) in [Animal::Fox, Animal::Bear, Animal::Cat, Animal::Rabbit, Animal::Deer, Animal::Dog].into_iter().enumerate() {
+        crate::pages::bot_view::change(&mut rt.state, |f, db| f.set_look(db, 0, animal, Motion::Blink)).unwrap();
+        rt.set_viewport((1281.0 + step as f32, 860.0), 1.0);
+        frames(&mut rt);
+        let all = rt.elements();
+        let bubble = all.iter().find(|el| el.key.as_deref() == Some("chat-mine-0")).unwrap();
+        let words = all
+            .iter()
+            .find(|el| el.text.as_deref() == Some("halo") && el.rect[0] >= bubble.rect[0] && el.rect[1] >= bubble.rect[1])
+            .unwrap();
+        let contrast = crate::ui::contrast(words.text_color.unwrap(), bubble.fill);
+        assert!(contrast >= 4.5, "{animal:?}: {contrast}");
+        assert!(!seen.contains(&bubble.fill), "{animal:?} looks like another bot");
+        seen.push(bubble.fill);
+    }
+}
