@@ -1110,8 +1110,34 @@ pub(in crate::pages) fn plain_fact(word: &str) -> bool {
         "januari", "februari", "maret", "april", "juni", "juli", "agustus", "september", "oktober", "november", "desember",
         "january", "february", "march", "june", "july", "august", "october", "december",
     ];
+    const FIELDS: &[&str] = &[
+        "treasury", "settlement", "risk", "risiko", "credit", "kredit", "audit", "pajak", "legal", "hukum", "trading", "dealer",
+        "operations", "operation", "operasional", "accounting", "akuntansi", "insurance", "asuransi", "teknologi", "technology",
+        "digital", "security", "keamanan", "cloud", "data", "network", "jaringan", "hardware", "produksi", "logistik", "logistics",
+        "pendidikan", "education", "kesehatan", "health", "pariwisata", "travel", "restoran", "restaurant", "konstruksi",
+        "construction", "energi", "energy", "retail", "design", "desain", "media", "marketing", "pemasaran", "sales", "penjualan",
+    ];
+    // Words that a search is made of, whatever it is about. A note that holds one is no reason to
+    // leave it out.
+    const SEARCHED: &[&str] = &[
+        "aplikasi", "application", "project", "proyek", "task", "tugas", "kantor", "office", "rumah", "home", "toko", "store", "shop",
+        "laptop", "komputer", "computer", "printer", "handphone", "kamera", "camera", "monitor", "motor", "mobil", "sepeda",
+        "terbaik", "best", "terbaru", "newest", "murah", "cheap", "termurah", "mahal", "gratis", "free", "bagus", "good", "ringan",
+        "review", "ulasan", "rekomendasi", "recommendation", "recommended", "perbandingan", "bandingkan", "comparison", "compare",
+        "versus", "spesifikasi", "specs", "fitur", "features", "kelebihan", "kekurangan", "pros", "cons", "cara", "tutorial",
+        "panduan", "guide", "contoh", "example", "examples", "template", "tips", "syarat", "requirements", "requirement",
+        "jadwal", "schedule", "lokasi", "location", "alamat", "address", "kontak", "contact", "online", "offline", "internet",
+        "daftar", "list", "jenis", "types", "ukuran", "size", "warna", "color", "bahan", "material", "resep", "recipe", "manfaat",
+        "benefits", "arti", "meaning", "definisi", "definition", "sejarah", "history", "proses", "process", "management",
+        "manajemen", "tools", "platform", "layanan", "service", "services", "produk", "product", "products", "paket", "package",
+        "promo", "diskon", "discount", "beli", "sewa", "rent", "jual", "sell", "pengalaman", "experience", "tahun", "years", "year",
+        "bulan", "month", "minggu", "week", "hari", "days", "untuk", "dengan", "tanpa", "yang", "dari", "pada", "atau", "karena",
+        "with", "without", "from", "that", "this", "your", "about", "between", "into", "over", "near", "dekat", "dalam", "luar",
+        "baru", "lama", "besar", "kecil", "open", "opening", "openings", "apply", "lamar", "lamaran", "vacancies", "recruitment",
+        "rekrutmen", "karyawan", "pegawai", "employee",
+    ];
     let named = [PLACES, ROLES].iter().any(|list| list.iter().any(|term| holds(term, word)));
-    named || WORK.contains(&word) || MONTHS.contains(&word) || year(word).is_some() || common(word)
+    named || [WORK, FIELDS, SEARCHED].iter().any(|list| list.contains(&word)) || MONTHS.contains(&word) || year(word).is_some() || common(word)
 }
 
 /// A pasted link without the marks around it and without the campaign tags behind it.

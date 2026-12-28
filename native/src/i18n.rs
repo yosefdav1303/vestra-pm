@@ -33,7 +33,10 @@ pub fn spoken(message: &str) -> Option<bool> {
         ngga gak ga bukan belum sudah udah ada ini itu hari besok lusa kemarin minggu bulan tahun jam tugas catatan \
         catat proyek ingat ingetin ingatkan hapus cari cek dong deh sih nih ya halo hai terima kasih makasih selesai \
         semua saja aja lagi bisa mau harus jangan tiap setiap senin selasa rabu kamis jumat sabtu pagi siang sore malam \
-        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo ";
+        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo \
+        tulis tulisin tuliskan rapikan rapiin ringkas ringkasan jelaskan jelasin gambarkan carikan bandingkan tentang \
+        satu dua tiga sekarang nanti baru terbaru paling lebih kurang orang toko harga murah kerja laporan rapat menurut \
+        kita kami mereka dia sering masih pernah oleh pada dalam atas bawah antara karena supaya agar hanya cuma ";
     const EN: &str = " the a an is are was were what which when where who how why my me i you your to of in on for and \
         or with do does did can could please show make create add delete remind every today tomorrow yesterday week \
         this that it not don't all any hello hi hey thanks thank there have has from about at by if then ";
@@ -2615,6 +2618,8 @@ pub fn t(source: &str) -> &str {
         "Forget" => "Lupakan",
         "Delete bot" => "Hapus bot",
         "Delete {0}?" => "Hapus {0}?",
+        "Template" => "Template",
+        "Saved view" => "Tampilan tersimpan",
         "Delete {0}" => "Hapus {0}",
         "Its chats, memory, routines and reports are deleted for good. Tasks, notes and projects it made stay." => "Chat, ingatan, rutinitas, dan laporannya dihapus permanen. Tugas, catatan, dan proyek yang pernah dibuatnya tetap ada.",
         "Wait until this bot has answered, then delete it." => "Tunggu sampai bot ini selesai menjawab, lalu hapus.",
@@ -2634,10 +2639,7 @@ pub fn t(source: &str) -> &str {
         "Face" => "Wajah",
         "Orange" => "Oranye",
         "Silver" => "Perak",
-        "Custom colour, as #RRGGBB" => "Warna custom, format #RRGGBB",
-        "Enter a colour as #RRGGBB, for example #4f8cff." => "Masukkan warna dengan format #RRGGBB, misalnya #4f8cff.",
-        "This colour is hard to see on the black Notch, so the face gets a light edge." =>
-            "Warna ini susah dilihat di Notch hitam, jadi wajahnya diberi garis tepi terang.",
+        "Current color" => "Warna sekarang",
         "That time has already passed." => "Waktu itu sudah lewat.",
         "There is no project called “{0}”." => "Tidak ada proyek bernama “{0}”.",
         "One part of the answer could not be read, so it was not done." => "Satu bagian jawaban tidak terbaca, jadi tidak dikerjakan.",

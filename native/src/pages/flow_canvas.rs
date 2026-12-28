@@ -8,6 +8,8 @@ use crate::{App, Page};
 
 /// Most shapes taken over from one drawing.
 const MOST: usize = 40;
+/// Most lines between them.
+const LINES: usize = 200;
 /// Drawings of one answer that words put on a canvas together.
 const TOGETHER: usize = 3;
 
@@ -92,6 +94,10 @@ fn flowchart<'a>(lines: impl Iterator<Item = &'a str>) -> Option<(Vec<Node>, Vec
             let (group, after) = group(rest, &mut nodes)?;
             for from in &before {
                 for to in group.iter().filter(|to| *to != from) {
+                    // "a & b & …" on both sides multiplies, so the lines have a limit of their own.
+                    if edges.len() == LINES {
+                        return None;
+                    }
                     edges.push((*from, *to, words.clone()));
                 }
             }

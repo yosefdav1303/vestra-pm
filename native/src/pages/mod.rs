@@ -28,6 +28,7 @@ pub mod bot_remind;
 mod bot_routine;
 mod bot_routine_view;
 pub mod bot_view;
+mod bot_voice;
 pub mod switcher;
 mod bot_web;
 mod bot_work;
@@ -142,6 +143,8 @@ mod notes_tools;
 mod notes_tools_tests;
 #[cfg(test)]
 mod notes_delete_tests;
+#[cfg(test)]
+mod delete_paths_tests;
 mod onboarding;
 mod palette;
 mod parts;
@@ -223,7 +226,7 @@ pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
 pub use island::{tick as tick_notch, tick_preview};
-pub use notes_tools::{ctx_menu, note_delete_dialog};
+pub use notes_tools::{PendingDelete, ctx_menu, note_delete_dialog};
 pub use island::{notch_restored, prefs_saved};
 
 /// The text of a document, for the helper process that opens files of the user's own.

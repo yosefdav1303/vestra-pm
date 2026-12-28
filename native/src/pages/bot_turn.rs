@@ -28,7 +28,7 @@ pub(super) mod advice;
 mod aim;
 #[path = "bot_turn/brief.rs"]
 mod brief;
-pub(super) use brief::{prompt, system};
+pub(super) use brief::{prompt, system, told};
 
 /// How often the model is asked for one message, at most.
 const ROUNDS: usize = 5;
@@ -61,12 +61,18 @@ pub(super) struct Trip {
     typed: String,
     /// Bare words of the names in the workspace that would give something away in a search.
     names: Vec<String>,
-    /// Bare words of everything Vestra put next to the message: notes, tasks, memory and this chat.
+    /// Bare words of the user's own work that go along with the message: notes, tasks, memory and
+    /// files. None of them leaves in a search.
+    own: String,
+    /// Bare words of all that stands next to the message, this chat with its answers included.
     around: String,
     web: bool,
     reach: Reach,
     /// Files came with the message or were read since.
     read: bool,
+    /// Notes, tasks or an earlier answer from the web go along. Any of them can hold text that
+    /// someone else wrote.
+    mixed: bool,
     /// The model asked to read something, whatever came of it.
     looked: bool,
     shelf: Shelf,
@@ -141,6 +147,7 @@ impl Trip {
             line,
             reasoning: s.chat.reasoning.clone(),
             system,
+            own: brief::own_words(s, asked),
             around: web::spelled(&prompt),
             prompt,
             images: Vec::new(),
@@ -150,6 +157,7 @@ impl Trip {
             web,
             reach: reach(s, bot),
             read: false,
+            mixed: !s.chat.used.is_empty() || from_pages(s),
             looked: false,
             shelf: Shelf::default(),
             found: Vec::new(),
@@ -177,6 +185,7 @@ impl Trip {
     pub(super) fn with_files(mut self, docs: &[super::assistant_attach::Doc]) -> Self {
         self.images = super::assistant_attach::images(docs);
         self.read = !docs.is_empty();
+        self.own = format!("{} {}", self.own, web::spelled(&super::assistant_attach::documents(docs)));
         self
     }
 
@@ -272,7 +281,7 @@ impl Trip {
     /// first, before the rest is touched.
     fn fetch(&mut self, stopped: &AtomicBool, steps: &Sender<Step>) -> Option<Wait> {
         let linked = |words: &str| addresses(words).next().is_some();
-        let links = self.searches.iter().filter(|words| self.outside() && linked(words)).count();
+        let links = self.searches.iter().filter(|words| self.steered() && linked(words)).count();
         let many = self.links + links > LINKS;
         // Private words stay on this device and the rest is searched at once. Only when nothing
         // is left to look for without them does the user have to decide.
@@ -373,15 +382,23 @@ impl Trip {
         !self.shelf.is_empty() || self.read
     }
 
+    /// Whether an address the model writes may have been put into its mouth by someone else.
+    fn steered(&self) -> bool {
+        self.outside() || self.mixed
+    }
+
     /// Whether an address was there before the model wrote it: the user typed it, or it stands on
-    /// a page that was read. Any other could be made of the user's own words.
+    /// a page that was read or in a note that went along. Any other could be made of the user's
+    /// own words.
     fn given(&self, address: &str) -> bool {
-        web::stands(address, &self.typed) || web::stands(address, &self.shelf.prompt())
+        web::stands(address, &self.typed)
+            || web::stands(address, &self.shelf.prompt())
+            || self.mixed && web::stands(address, &self.prompt)
     }
 
     /// Whether these words may tell a site something the user did not type.
     fn telling(&self, words: &str) -> bool {
-        if self.outside() && addresses(words).next().is_some() {
+        if self.steered() && addresses(words).next().is_some() {
             return !addresses(words).all(|address| self.given(address));
         }
         let (lower, typed) = (web::spelled(words), web::spelled(&self.typed));
@@ -420,19 +437,24 @@ impl Trip {
             hidden.extend(web::beside(&self.asked));
             hidden.extend(self.names.iter().filter(|name| web::holds(&lower, name)).cloned());
         }
-        // What the user said about themselves earlier is theirs too, once a page could ask for it.
-        let public: Vec<&str> = self.typed.lines().filter(|line| self.shelf.is_empty() || !web::sensitive(line)).chain([self.asked.as_str()]).collect();
-        let public = web::spelled(&public.join("\n"));
-        let odd = |word: &&str| word.chars().count() > 3 && !web::holds(&public, word) && !web::plain_fact(word);
+        // What the user said about themselves earlier is theirs too, once someone else's text
+        // could ask for it.
+        let said = |line: &&str| !self.steered() || !web::sensitive(line);
+        let said: Vec<&str> = self.typed.lines().filter(said).chain(self.asked.lines()).collect();
+        let public = web::spelled(&said.join("\n"));
+        let telling = |word: &str| word.chars().count() > 3 || word.len() == 3 && word.bytes().all(|b| b.is_ascii_digit());
+        let odd = |word: &&str| telling(word) && !web::holds(&public, word) && !web::plain_fact(word);
         let odd: Vec<&str> = lower.split(' ').filter(odd).collect();
-        if self.read && odd.len() > 1 {
-            hidden.extend(odd.iter().map(|word| (*word).to_owned()));
-        } else if !self.shelf.is_empty() {
-            // A page may have told the model to look up what it knows about the user.
-            let pages = web::spelled(&self.shelf.prompt());
-            let own = |word: &str| web::holds(&self.around, word) || self.texts.iter().any(|text| web::holds(&web::spelled(text), word));
-            hidden.extend(odd.iter().filter(|word| own(word) && !web::holds(&pages, word)).map(|word| (*word).to_owned()));
-        }
+        // A word that stands on a page Vestra read is public. One that only the user's own work
+        // holds stays here, and once a page was read, one that only this chat holds does too.
+        let pages = if self.shelf.is_empty() { String::new() } else { web::spelled(&self.shelf.prompt()) };
+        let files = web::spelled(&self.texts.join("\n"));
+        let own = |word: &str| {
+            let held = web::holds(&self.own, word) || web::holds(&files, word);
+            held || !self.shelf.is_empty() && web::holds(&self.around, word)
+        };
+        let unseen = odd.iter().filter(|word| !web::holds(&pages, word));
+        hidden.extend(unseen.filter(|word| own(word) || self.read && odd.len() > 1).map(|word| (*word).to_owned()));
         hidden.retain(|phrase| web::holds(&lower, phrase));
         let mut kept = web::without(words, &hidden);
         if web::sensitive(&kept) {
@@ -441,7 +463,10 @@ impl Trip {
         if hidden.is_empty() && kept == words {
             return Some((kept, Vec::new()));
         }
-        let public = !kept.is_empty() && !web::sensitive(&kept) && web::says_what(&kept, &self.asked);
+        // One word out of a long search finds nothing of use, so there the user decides.
+        let count = |words: &str| words.split_whitespace().filter(|word| word.chars().count() > 2).count();
+        let useful = count(&kept) > 1 || count(words) < 4;
+        let public = useful && !web::sensitive(&kept) && said.iter().any(|line| web::says_what(&kept, line));
         public.then(|| {
             let left = web::left_out(words, &kept);
             (kept, left)
@@ -515,7 +540,9 @@ impl Trip {
                     }
                 }
                 Order::Look(look) => {
-                    more |= match look::public(&look) {
+                    // An address that waits for the user is not even looked up before that.
+                    let waits = look::named(&look).filter(|address| self.telling(address));
+                    more |= match waits.or_else(|| look::public(&look)) {
                         Some(address) => self.search(address),
                         None => self.look(look),
                     }
@@ -616,6 +643,9 @@ impl Trip {
             "" => t("Done.").to_owned(),
             _ if !self.shelf.is_empty() => self.shelf.finish(&text, &known),
             _ if self.read => web::vetted(&text, &known),
+            // Notes and earlier answers can ask for a link that carries something away. A site
+            // alone, as in "https://www.bi.go.id", carries nothing.
+            _ if self.mixed => web::vetted(&text, &format!("{known}\n{}", sites(&text))),
             text => text.to_owned(),
         };
         let text = match self.typed.contains(DOING) {
@@ -719,6 +749,19 @@ impl Trip {
 pub(super) fn typed(s: &App, asked: &str) -> String {
     let mine = s.chat.thread.iter().filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
     mine.chain([asked]).collect::<Vec<_>>().join("\n")
+}
+
+/// The addresses in a text that name a site and nothing on it.
+fn sites(text: &str) -> String {
+    let parts = text.split(|c: char| c.is_whitespace() || "()<>[]\"'|".contains(c));
+    let sites = parts.filter_map(|part| url::Url::parse(part.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_'])).ok());
+    let bare = sites.filter(|url| matches!(url.scheme(), "https" | "http") && url.path() == "/" && url.query().is_none() && url.fragment().is_none());
+    bare.map(|url| url.to_string()).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether an answer in this chat was written from web pages.
+fn from_pages(s: &App) -> bool {
+    s.chat.thread.iter().any(|(mine, words)| !mine && !super::assistant_side::listed(words).pages.is_empty())
 }
 
 /// The web addresses in the words of a search. They are opened instead of searched for.

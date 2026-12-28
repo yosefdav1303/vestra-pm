@@ -77,6 +77,9 @@ fn shapes_lines_and_labels_of_a_flowchart_are_read() {
     assert_eq!(named("gambarin flow rilis Vestra!", bare), "Flow rilis Vestra");
     assert_eq!(named("jelasin rilisnya", bare), format!("{}: A", t("Flow")));
 
+    let many = vec!["a & b"; 60].join(" & ");
+    assert!(read(&format!("flowchart LR\n{many} --> {many}")).is_none(), "more lines than a canvas can show");
+
     for other in ["sequenceDiagram\n A->>B: Halo", "erDiagram\n A ||--o{ B : has", "", "flowchart LR\n a[\"Sendiri\"]", "flowchart LR\n a[\"Buka --> b"] {
         assert!(read(other).is_none(), "{other}");
     }
