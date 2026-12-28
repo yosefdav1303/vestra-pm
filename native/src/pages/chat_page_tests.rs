@@ -603,12 +603,14 @@ fn a_new_chat_keeps_every_earlier_conversation() {
     let (dir, mut rt) = page(&[(true, "Obrolan 0"), (false, "Siap.")]);
     crate::pages::assistant::save_chats(&mut rt.state);
     for n in 1..60 {
+        press(&mut rt, "chat-history");
         press(&mut rt, "chat-new");
         assert!(rt.state.chat.thread.is_empty());
         answer(&mut rt.state, &format!("Obrolan {n}"), "Siap.", Outcome::default());
         rt.set_viewport((1280.0 + (n % 2) as f32, 860.0), 1.0);
         frames(&mut rt);
     }
+    press(&mut rt, "chat-history");
     press(&mut rt, "chat-new");
     press(&mut rt, "chat-history");
     let titles = |app: &crate::App| app.chat.chats.iter().map(|chat| chat.title.clone()).collect::<Vec<_>>();
