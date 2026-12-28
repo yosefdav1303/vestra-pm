@@ -42,6 +42,8 @@ pub struct BotUi {
     pub(super) color: super::bot_color::Pick,
     /// The colour the open profile was saved with.
     pub(super) saved_color: super::bot_color::Pick,
+    /// The way of working that is open in the profile.
+    pub(super) learn: super::bot_learn::Panel,
     pub(super) pose: super::mascot::Pose,
     /// The lit dot beside a working face.
     pub(super) beat: Option<usize>,
@@ -98,6 +100,7 @@ impl Default for BotUi {
             look: (crate::bots::Animal::Fox, crate::bots::Motion::Blink),
             color: Default::default(),
             saved_color: Default::default(),
+            learn: Default::default(),
             pose: Default::default(),
             beat: None,
             process: false,
@@ -343,6 +346,8 @@ pub fn escape(s: &mut App) -> bool {
         s.bot_ui.remind.close();
     } else if s.bot_ui.removing.is_some() {
         s.bot_ui.removing = None;
+    } else if profile_open(s) && s.bot_ui.learn.open.is_some() {
+        s.bot_ui.learn = Default::default();
     } else if s.bot_ui.mode != Mode::Chat {
         show_chat(s);
     } else if s.chat.preview.is_some() {
@@ -449,6 +454,7 @@ pub(super) fn profile(s: &mut App) {
     s.bot_ui.look = (b.animal, b.motion);
     s.bot_ui.saved_color = super::bot_color::pick_of(b.color);
     s.bot_ui.color = s.bot_ui.saved_color;
+    s.bot_ui.learn = Default::default();
     s.bot_ui.history = false;
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;

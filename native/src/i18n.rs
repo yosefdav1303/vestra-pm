@@ -2616,7 +2616,6 @@ pub fn t(source: &str) -> &str {
         "Wait until this bot has answered, then delete it." => "Tunggu sampai bot ini selesai menjawab, lalu hapus.",
         "Ask a question, have something looked up, or tell me to make a task, a note or a routine." => "Tanya apa saja, minta dicarikan sesuatu, atau suruh aku membuat tugas, catatan, atau rutinitas.",
         "What it remembers" => "Yang diingat",
-        "A way of working you taught it" => "Cara kerja yang kamu ajarkan",
         "Nothing yet. It remembers what matters as you chat, or when you say “remember …”." => "Belum ada. Bot mengingat hal penting selama kalian chat, atau saat kamu bilang “ingat …”.",
         "What it may read on this computer" => "Yang boleh dibaca di komputer ini",
         "Nothing yet. It asks first when you want it to read a folder, a file or a page such as your router." => "Belum ada. Bot minta izin dulu saat kamu menyuruhnya membaca folder, file, atau halaman seperti router.",
@@ -2699,6 +2698,6 @@ pub fn t(source: &str) -> &str {
         "I will remember this." => "Aku akan mengingat ini.",
         "I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval." => "Aku bisa menjawab soal tugas, catatan, file, jadwal, dan waktu fokus, membuat dan mengubah tugas atau catatan, serta menjalankan pengecekan terjadwal. Setiap perubahan menunggu persetujuanmu.",
         "Attach the files first with the + button, then send this again." => "Lampirkan filenya dulu lewat tombol +, lalu kirim lagi.",
-        other => crate::i18n_routines::words(other),
+        other => crate::i18n_learn::words(other),
     }
 }

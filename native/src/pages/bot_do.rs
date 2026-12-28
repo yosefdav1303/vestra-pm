@@ -46,6 +46,8 @@ pub enum Kind {
     Held(i64),
     Fact(memory::Fact),
     Forgot(memory::Fact),
+    /// A way of working, with the version in force before and after.
+    Skill { id: i64, was: Option<i64>, now: Option<i64> },
     None,
 }
 
@@ -135,6 +137,11 @@ pub(super) fn record_reminder(s: &mut App, turn: usize, title: String, id: i64) 
     super::assistant::save_chats(s);
 }
 
+/// Says under an answer what the bot learned from it, with the same Undo as everything else.
+pub(super) fn record_skill(s: &mut App, turn: usize, title: String, kind: Kind, note: Option<String>) {
+    s.chat.deeds.push(Deed { turn, title, kind, state: State::Done, note });
+}
+
 /// Does everything the model listed for this answer.
 pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
     // A project comes first, because tasks of the same reply may belong to it.
@@ -174,7 +181,9 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
             },
             Order::Forget(words) => match memory::drop_like(s, &words) {
                 Some(fact) => Ok((fact.words.clone(), Kind::Forgot(fact), None)),
-                None => Err(t("Nothing like this is remembered.").to_owned()),
+                None => super::bot_learn::drop_like(s, &words)
+                    .map(|(name, kind)| (name, kind, None))
+                    .ok_or_else(|| t("Nothing like this is remembered.").to_owned()),
             },
             Order::Delete { what, pick } => doomed(s, what, &pick).map(|(title, what)| (title, Kind::Delete(what), None)),
             order => {
@@ -565,7 +574,7 @@ fn holds_work(s: &App, project: i64) -> bool {
 }
 
 /// Takes back everything this answer did, the last thing first.
-fn undo(s: &mut App, turn: usize) {
+pub(super) fn undo(s: &mut App, turn: usize) {
     for at in (0..s.chat.deeds.len()).rev() {
         if s.chat.deeds[at].turn != turn || !reversible(&s.chat.deeds[at]) {
             continue;
@@ -609,6 +618,7 @@ fn undo(s: &mut App, turn: usize) {
                 .is_ok_and(|job| bot_view::change(s, |f, db| f.save_job(db, &job)).is_some()),
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
+            Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
             Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::None => false,
         };
         if done {
@@ -638,6 +648,8 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Routine(id, _) | Kind::Held(id) => format!("routine {id}"),
                 Kind::Fact(_) => "remember".to_owned(),
                 Kind::Forgot(_) => "forget".to_owned(),
+                Kind::Skill { now: None, .. } => "forget the way of working".to_owned(),
+                Kind::Skill { .. } => "way of working kept".to_owned(),
                 Kind::None => "request".to_owned(),
             };
             let state = match &deed.state {
@@ -665,7 +677,9 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Reminder(_) => ("Reminder", &ui::BELL),
         Kind::Routine(..) | Kind::Held(_) => ("Routine", &ui::CLOCK),
         Kind::Fact(_) => ("Remembered", &ui::CHECK),
-        Kind::Forgot(_) => ("Forgotten", &ui::CHECK),
+        Kind::Forgot(_) | Kind::Skill { now: None, .. } => ("Forgotten", &ui::CHECK),
+        Kind::Skill { was: None, .. } => ("Skill saved", &ui::BOOK),
+        Kind::Skill { .. } => ("Skill updated", &ui::BOOK),
         Kind::None => ("Not done", &ui::CLOSE),
     }
 }
@@ -778,6 +792,7 @@ fn open(s: &mut App, kind: &Kind) {
         }
         Kind::Routine(..) | Kind::Held(_) => bot_view::show_work(s, None),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
+        Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
         Kind::Delete(_) | Kind::Reminder(_) | Kind::None => {}
     }
 }

@@ -17,6 +17,8 @@ const KEPT: usize = 400;
 const LONGEST: usize = 500;
 /// Letters of memory sent with one question. More facts than fit are picked by their words.
 const SENT: usize = 4_000;
+/// Ways of working named in one request.
+const NAMED: usize = 12;
 
 /// Something the bot knows: about one project, or in general when it has none.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -400,10 +402,17 @@ pub(super) fn context(s: &App, asked: &str) -> String {
             None => format!("- {}", fact.words),
         })
         .collect();
-    if lines.is_empty() {
-        return String::new();
+    let mut parts = Vec::new();
+    if !lines.is_empty() {
+        parts.push(format!("What you remember about the user and their work:\n{}", lines.join("\n")));
     }
-    format!("What you remember about the user and their work:\n{}", lines.join("\n"))
+    // Only the names: the steps go along with the work they are for.
+    let taught = super::bot_learn::kept(s);
+    let taught: Vec<_> = taught.iter().filter(|skill| !skill.paused).map(super::bot_learn::name).take(NAMED).collect();
+    if !taught.is_empty() {
+        parts.push(format!("Ways of working the user taught you: {}.", taught.join("; ")));
+    }
+    parts.join("\n\n")
 }
 
 /// Inline citations include a text fragment so the browser can highlight the evidence.
