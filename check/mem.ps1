@@ -122,7 +122,7 @@ function Say-It([string]$words) {
   Press 600 632; [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
 }
 function Wait-Answer([string]$id, [int]$most) {
-  foreach ($i in 1..($most * 4)) { if ((Test-Path model.txt) -and (Select-String -Path model.txt -SimpleMatch "final $id" -Quiet)) { break }; Start-Sleep -Milliseconds 250 }
+  foreach ($i in 1..($most * 4)) { if ((Test-Path asked.txt) -and ((Get-Content asked.txt -Raw -ErrorAction SilentlyContinue) -match "final $id ")) { break }; Start-Sleep -Milliseconds 250 }
   Start-Sleep -Milliseconds 900
 }
 Install $New
@@ -143,10 +143,10 @@ if ($Scenario -eq "toggle") {
   foreach ($r in 1..$rounds) { Start-Sleep 90; Measure-App "idle $($r * 90) s" }
 } else {
   Open "assistant"; $n = 0
-  1..3 | ForEach-Object { $n++; Say-It "cari di web harga semen terbaru nomor $n"; Wait-Answer "$n" 60 }
+  1..3 | ForEach-Object { $n++; Say-It "cari di web harga semen terbaru nomor $n"; Wait-Answer "$n" 20 }
   Shot "$Scenario-first"; Press 820 22; Start-Sleep 45; Measure-App "warm"
   foreach ($r in 1..$rounds) {
-    foreach ($i in 1..8) { $n++; if ($Scenario -eq "search") { Say-It "cari di web harga semen terbaru nomor $n" } else { Say-It "tulis satu paragraf tentang kopi nomor $n" }; Wait-Answer "$n" 60 }
+    foreach ($i in 1..8) { $n++; if ($Scenario -eq "search") { Say-It "cari di web harga semen terbaru nomor $n" } else { Say-It "tulis satu paragraf tentang kopi nomor $n" }; Wait-Answer "$n" 20 }
     if ($r -eq 1) { Shot "$Scenario-round" }
     Press 820 22; Start-Sleep 25; Measure-App "after $($r * 8) asks"
   }
@@ -154,4 +154,4 @@ if ($Scenario -eq "toggle") {
 }
 Start-Sleep 120; Measure-App "2 min later"
 "alive $((Get-Process Vestra -ErrorAction SilentlyContinue | Measure-Object).Count)"
-Stop-Vestra; Stop-Process -Id $model.Id -Force; Get-Content model.txt | Select-Object -First 60
+Stop-Vestra; Stop-Process -Id $model.Id -Force; Get-Content asked.txt -ErrorAction SilentlyContinue | Select-Object -First 80

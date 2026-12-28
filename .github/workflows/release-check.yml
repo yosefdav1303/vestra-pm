@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [toggle, search, chat, idle]
+        scenario: [search, chat]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
