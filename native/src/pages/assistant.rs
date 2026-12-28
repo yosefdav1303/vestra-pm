@@ -114,6 +114,8 @@ pub struct Chat {
     pub context_size: Option<u64>,
     /// The flow that is open over the whole window.
     pub(super) flow: super::assistant_flow::Viewer,
+    /// The answer to scroll to once it is on the page.
+    pub(super) reveal: Option<usize>,
     /// The request in flight, and whether its answer is a screen to draw.
     pub(super) waiting: Option<(Receiver<Result<Answer, String>>, Want)>,
     /// The provider the pending answer is counted for in this month's usage.
@@ -144,6 +146,7 @@ impl Default for Chat {
             unsent: Default::default(),
             error: None,
             thread: Vec::new(),
+            reveal: None,
             chats: Vec::new(),
             archived: Vec::new(),
             current: None,
@@ -894,6 +897,9 @@ impl SavedChat {
 }
 
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
+    if let Some(turn) = s.chat.reveal.take() {
+        tx.scroll_into_view(format!("chat-turn-{turn}"));
+    }
     let working = |chat: &Chat| chat.busy() || chat.folding.is_some();
     let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
     let background: Vec<_> = parked.collect();
