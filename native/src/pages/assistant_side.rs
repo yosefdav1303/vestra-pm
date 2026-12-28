@@ -90,7 +90,7 @@ fn settle(s: &mut App) {
 }
 
 /// Keeps the picked project for this bot, also after a restart.
-fn pick_project(s: &mut App, value: &str) {
+pub(super) fn pick_project(s: &mut App, value: &str) {
     let key = super::assistant::bot_key(PROJECT, s.bot_ui.active);
     s.chat.memory.project = value.parse().ok();
     s.store
@@ -450,15 +450,92 @@ pub(super) struct Listed {
 }
 
 impl Listed {
-    /// The words the chat draws: with their page numbers only where a table compares things.
-    pub fn shown(&self) -> &str {
-        let ruled = |line: &str| {
-            let line = line.trim();
-            line.starts_with('|') && line.contains("--") && line.chars().all(|c| "|-: ".contains(c))
-        };
-        let compares = self.text.lines().any(ruled);
-        if compares { &self.cited } else { &self.text }
+    /// The words the chat draws. A page stands as a link right at the finding it belongs to, and
+    /// a table keeps its page numbers, so every price shows where it is from.
+    pub fn shown(&self) -> String {
+        at_findings(&self.cited)
     }
+}
+
+/// The answer with its page numbers turned into links that name the site. Each part of an answer
+/// names a page once: beside its bold title when it rests on one page, or else behind the first
+/// line that uses it. The addresses are those of pages Vestra read, never the model's own.
+fn at_findings(cited: &str) -> String {
+    fn site(address: &str) -> String {
+        let host = url::Url::parse(address).ok().and_then(|url| url.host_str().map(|host| host.trim_start_matches("www.").to_owned()));
+        format!("[{}]({address})", host.unwrap_or_else(|| t("Open").to_owned()))
+    }
+    fn flush(part: &mut Vec<(String, Vec<String>)>, out: &mut Vec<String>) {
+        let titled = part.first().is_some_and(|(line, _)| title(line));
+        let mut pages: Vec<String> = Vec::new();
+        for page in part.iter().flat_map(|(_, pages)| pages) {
+            if !pages.contains(page) {
+                pages.push(page.clone());
+            }
+        }
+        let mut told: Vec<&String> = Vec::new();
+        for (at, (line, own)) in part.iter().enumerate() {
+            let one = titled && pages.len() == 1;
+            let here: Vec<&String> = match at {
+                0 if one => pages.iter().collect(),
+                _ if one => Vec::new(),
+                _ => own.iter().filter(|page| !told.contains(page)).collect(),
+            };
+            let mut line = line.clone();
+            let links: Vec<String> = here.iter().map(|page| site(page)).collect();
+            if !links.is_empty() {
+                // A link inside a heading would be as large as the heading.
+                let gap = if line.trim_start().starts_with('#') { "\n\n" } else if titled && at == 0 { " · " } else { " " };
+                line = format!("{}{gap}{}", line.trim_end(), links.join(" "));
+            }
+            told.extend(here);
+            out.push(line);
+        }
+        part.clear();
+    }
+    let mut out = Vec::new();
+    let mut part = Vec::new();
+    for line in cited.lines() {
+        if line.trim_start().starts_with('|') {
+            flush(&mut part, &mut out);
+            out.push(line.to_owned());
+            continue;
+        }
+        let (bare, pages) = uncited(line);
+        if title(&bare) {
+            flush(&mut part, &mut out);
+        }
+        part.push((bare, pages));
+    }
+    flush(&mut part, &mut out);
+    out.join("\n")
+}
+
+/// A heading, or a line that is bold as a whole.
+fn title(line: &str) -> bool {
+    let line = line.trim().trim_end_matches(':');
+    line.starts_with('#') || line.len() > 4 && line.starts_with("**") && line.ends_with("**") && line.matches("**").count() == 2
+}
+
+/// A line without its page numbers, and the pages they led to.
+fn uncited(line: &str) -> (String, Vec<String>) {
+    let mut bare = String::with_capacity(line.len());
+    let mut pages = Vec::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("[\\[") {
+        let tail = &rest[at..];
+        let mark = tail.find("\\]](").filter(|mark| tail[3..*mark].bytes().all(|b| b.is_ascii_digit()));
+        let Some((address, end)) = mark.and_then(|mark| tail[mark + 4..].find(')').map(|end| (&tail[mark + 4..mark + 4 + end], mark + 5 + end))) else {
+            bare.push_str(&rest[..at + 3]);
+            rest = &tail[3..];
+            continue;
+        };
+        bare.push_str(rest[..at].trim_end_matches(' '));
+        pages.push(address.to_owned());
+        rest = &tail[end..];
+    }
+    bare.push_str(rest);
+    (bare, pages)
 }
 
 /// Takes the list of pages off the end of an answer. An answer whose last part is anything
@@ -500,24 +577,7 @@ pub(super) fn listed(answer: &str) -> Listed {
 
 /// The words without links such as "[1]", which only point to the list under the answer.
 fn unnumbered(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("[\\[") {
-        let tail = &rest[at..];
-        let end = tail.find("\\]](").filter(|mark| tail[3..*mark].bytes().all(|b| b.is_ascii_digit()));
-        match end.and_then(|mark| Some(mark + tail[mark..].find(')')? + 1)) {
-            Some(end) => {
-                shown.push_str(rest[..at].trim_end_matches(' '));
-                rest = &tail[end..];
-            }
-            None => {
-                shown.push_str(&rest[..at + 3]);
-                rest = &tail[3..];
-            }
-        }
-    }
-    shown.push_str(rest);
-    shown
+    text.split('\n').map(|line| uncited(line).0).collect::<Vec<_>>().join("\n")
 }
 
 /// "2026-10-31" the way dates read in the rest of the app. Other words stay as they are.
@@ -607,7 +667,16 @@ pub(super) fn details(s: &App, turn: usize, said: &Listed, k: &Kit) -> El {
     }
     let read = s.chat.work.as_ref().map(|work| work.details(turn)).unwrap_or_default();
     let rows = read.into_iter().map(|each| el().w_full().px(8.0).py(4.0).child(super::bot_work::detail(each, k)));
-    list.children(rows).children(said.checked.clone().map(|time| el().px(8.0).py(4.0).child(faint(time, k))))
+    // The user may still want those words in the search. The message is theirs to send.
+    let kept = s.chat.work.as_ref().and_then(|work| work.kept(turn)).filter(|_| !s.chat.busy()).map(|words| {
+        let ask = t("Search again with {0}").replace("{0}", words);
+        link(&ui::SEARCH, ask.clone(), None, k).key(format!("chat-search-with-{turn}")).on_press(move |s: &mut App| {
+            let draft = s.chat.prompt.text.trim_end().to_owned();
+            let words = if draft.is_empty() { ask.clone() } else { format!("{draft}\n{ask}") };
+            s.chat.prompt = rune::TextEdit::new(&words);
+        })
+    });
+    list.children(rows).children(kept).children(said.checked.clone().map(|time| el().px(8.0).py(4.0).child(faint(time, k))))
 }
 
 fn open_used(s: &mut App, kind: &str, id: i64) {

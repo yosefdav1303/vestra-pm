@@ -150,7 +150,7 @@ const parts = {
     const kept = await desk.screen("told", send("gue vegetarian ya"));
     assert(JSON.parse(desk.get("assistant.project_memory")).length === 1);
     assert.match(kept.text, /Tidak makan daging/);
-    await desk.screen("later", ["chat-new", ...send("enaknya makan apa malam ini?")]);
+    await desk.screen("later", ["chat-history", "chat-new", ...send("enaknya makan apa malam ini?")]);
     assert(ai.calls.at(-1).all.includes("Tidak makan daging"), "a new chat after a restart still knows it");
     // Another bot is told nothing of it.
     await desk.screen("other", ["bot-add", "bot-name", { paste: "Riset QA" }, "bot-create", rest(0.6), ...send("enaknya makan apa malam ini?")]);

@@ -1092,9 +1092,18 @@ pub fn t(source: &str) -> &str {
         "The search pages turned the request away. Wait a minute, then try again." => {
             "Halaman pencarian menolak permintaan ini. Tunggu sebentar, lalu coba lagi."
         }
-        "Check this first: {0} is not on the pages Vestra read." => {
-            "Cek dulu: {0} tidak ada di halaman yang dibaca Vestra."
+        "A number with ≈ is an estimate by the bot. None of the pages Vestra read holds it." => {
+            "Angka bertanda ≈ perkiraan bot, karena tidak tertulis di halaman yang dibaca Vestra."
         }
+        "Open in Canvas" => "Buka di Canvas",
+        "Paste image" => "Tempel gambar",
+        "in use" => "dipakai",
+        "There is no picture or file on the clipboard." => "Tidak ada gambar atau file di clipboard.",
+        "Search files, notes, tasks, and projects" => "Cari file, catatan, tugas, dan proyek",
+        "This drawing cannot be taken apart into shapes, so it stays in the chat." => "Gambar ini tidak bisa dipecah jadi kotak-kotak, jadi tetap di chat.",
+        "It is on a new canvas now, {0}. You can move every shape there." => "Sudah masuk ke Canvas baru, {0}. Kotaknya bisa kamu geser di sana.",
+        "Search again with {0}" => "Cari lagi dengan {0}",
+        "Not sent, because it is yours" => "Tidak dikirim, karena milik kamu",
         "no date" => "tanpa tanggal",
         "Searching the web" => "Mencari di web",
         "Reading pages" => "Membaca halaman",

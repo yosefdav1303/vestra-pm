@@ -547,6 +547,9 @@ pub(super) fn ask(s: &mut App, design: bool) {
     }
     // Any other message goes past the question the bot asked.
     s.chat.halt = None;
+    if bare && super::flow_canvas::told(s, &prompt) {
+        return;
+    }
     if bare && bot_view::scope(s).is_none() && super::palette::local(s, &prompt) {
         return;
     }
