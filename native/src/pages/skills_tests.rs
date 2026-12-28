@@ -96,15 +96,6 @@ fn a_prompt_calls_a_skill_by_its_slash_name() {
 }
 
 #[test]
-fn writing_style_packs_apply_to_every_answer() {
-    assert!(always_on("antislop"));
-    assert!(always_on("antislop-copywriting"));
-    assert!(always_on("naskah-id"));
-    assert!(always_on("naskah-id-nothinx"));
-    assert!(!always_on("tidy"));
-}
-
-#[test]
 fn a_root_skill_file_uses_its_front_matter_name() {
     let made = gather(
         "nothinx/naskah-id",

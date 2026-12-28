@@ -33,7 +33,10 @@ pub fn spoken(message: &str) -> Option<bool> {
         ngga gak ga bukan belum sudah udah ada ini itu hari besok lusa kemarin minggu bulan tahun jam tugas catatan \
         catat proyek ingat ingetin ingatkan hapus cari cek dong deh sih nih ya halo hai terima kasih makasih selesai \
         semua saja aja lagi bisa mau harus jangan tiap setiap senin selasa rabu kamis jumat sabtu pagi siang sore malam \
-        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo ";
+        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo \
+        tulis tulisin tuliskan rapikan rapiin ringkas ringkasan jelaskan jelasin gambarkan carikan bandingkan tentang \
+        satu dua tiga sekarang nanti baru terbaru paling lebih kurang orang toko harga murah kerja laporan rapat menurut \
+        kita kami mereka dia sering masih pernah oleh pada dalam atas bawah antara karena supaya agar hanya cuma ";
     const EN: &str = " the a an is are was were what which when where who how why my me i you your to of in on for and \
         or with do does did can could please show make create add delete remind every today tomorrow yesterday week \
         this that it not don't all any hello hi hey thanks thank there have has from about at by if then ";

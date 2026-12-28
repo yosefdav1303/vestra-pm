@@ -5,7 +5,7 @@ use crate::App;
 use crate::bots::Builtin;
 use crate::i18n::spoken;
 use crate::pages::assistant_attach::Doc;
-use crate::pages::{assistant_attach, assistant_ctx, assistant_flow, assistant_side, bot_do, bot_requests, bot_view};
+use crate::pages::{assistant_attach, assistant_ctx, assistant_flow, assistant_side, bot_do, bot_requests, bot_view, bot_voice};
 use chrono::{DateTime, Local};
 
 const TALK: &str = "HOW YOU TALK
@@ -69,8 +69,13 @@ You: Siap, tiap Jumat jam 16.00 gue siapin tugas yang belum kelar, harga minyak,
 ```",
 ];
 
-/// Who the bot is and how it works. An ability that is turned off is not mentioned.
+/// What the bot is told before a message: who it is, how it works and how it writes.
 pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
+    bot_voice::with(told(s, asked), &s.set.pack.skills, asked, bot_voice::Work::Words, None)
+}
+
+/// Who the bot is and how it works. An ability that is turned off is not mentioned.
+pub(in crate::pages) fn told(s: &App, asked: &str) -> String {
     let bot = s.bot_ui.fleet.bots.iter().find(|bot| bot.id == s.bot_ui.active);
     let mut parts = vec![format!(
         "You are {}, the user's personal assistant inside Vestra, an app for notes, tasks, projects and routines on their computer. Through Vestra you also read their files and folders, the state of their computer and pages on their own network.",
@@ -102,8 +107,7 @@ pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
     let examples = &EXAMPLES[..if on(Builtin::Schedules) { 2 } else { 1 }];
     parts.push(format!("EXAMPLES\n{}", examples.join("\n\n")));
     let rule = super::super::bot_learn::rule(s, asked);
-    let system = parts.into_iter().chain(rule).collect::<Vec<_>>().join("\n\n");
-    super::super::assistant::with_style_skills(system, &s.set.pack.skills, None)
+    parts.into_iter().chain(rule).collect::<Vec<_>>().join("\n\n")
 }
 
 /// Letters of the conversation that go along, and of one message in it.

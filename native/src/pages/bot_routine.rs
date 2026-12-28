@@ -251,7 +251,7 @@ fn start(s: &mut App, claim: Claim) {
             return shut(s, claim, words, Fix::Again);
         }
     };
-    let mut system = super::assistant::with_style_skills(RULES.to_owned(), &s.set.pack.skills, None);
+    let mut system = super::bot_voice::with(RULES.to_owned(), &s.set.pack.skills, &ask.what, super::bot_voice::Work::Words, None);
     system = format!("{system}\n\nYour name is {}.", owner.name);
     if !owner.instructions.trim().is_empty() {
         system = format!("{system} Bot instructions:\n{}", owner.instructions);

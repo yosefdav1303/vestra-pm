@@ -25,6 +25,7 @@ pub mod bot_remind;
 mod bot_routine;
 mod bot_routine_view;
 pub mod bot_view;
+mod bot_voice;
 pub mod switcher;
 mod bot_web;
 mod bot_work;

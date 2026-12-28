@@ -575,8 +575,8 @@ fn send_question(s: &mut App) {
         };
         // The Notch has its own App state and may predate a skill download in the main window.
         super::skills::load_skills(s);
-        let system =
-            super::assistant::with_style_skills(ASK_PROMPT.to_owned(), &s.set.pack.skills, None);
+        let work = super::bot_voice::Work::Words;
+        let system = super::bot_voice::with(ASK_PROMPT.to_owned(), &s.set.pack.skills, &question, work, None);
         Some((route, system, ask_prompt(&s.island.ask_turns, &question)))
     };
     s.island.ask_pending = Some(question.clone());
