@@ -71,20 +71,20 @@ function Full([string]$name) {
   $b.Save("$out\win-$name.png"); $g.Dispose(); $b.Dispose(); Emit "$out\win-$name.png"
 }
 function Hit([string]$name, [string]$key) { $p = At $name $key; Press $p[0] $p[1] }
-function Type([string]$words) { [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 900 }
+function Keys([string]$words) { [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 900 }
 $env:VX_LANG = "id"
 $run = Start-Process $exe -ArgumentList "tasks" -PassThru; Start-Sleep -Seconds 12
 if ($run.HasExited) { throw "closed by itself" }
 Place; Full "start"
 Hit "menu-id" "excel"; Full "menu"
 Hit "menu-id" "excel-template"; Start-Sleep -Seconds 3; Full "save-dialog"
-Type "%n"; Type "^a"; Type "$out\win-template.xlsx"; Type "{ENTER}"; Start-Sleep -Seconds 3; Full "template-saved"
+Keys "%n"; Keys "^a"; Keys "$out\win-template.xlsx"; Keys "{ENTER}"; Start-Sleep -Seconds 3; Full "template-saved"
 "TEMPLATE SAVED $(Test-Path "$out\win-template.xlsx")"
 Hit "menu-id" "excel"; Hit "menu-id" "excel-all"; Start-Sleep -Seconds 3
-Type "%n"; Type "^a"; Type "$out\win-export.xlsx"; Type "{ENTER}"; Start-Sleep -Seconds 3; Full "exported"
+Keys "%n"; Keys "^a"; Keys "$out\win-export.xlsx"; Keys "{ENTER}"; Start-Sleep -Seconds 3; Full "exported"
 "EXPORT SAVED $(Test-Path "$out\win-export.xlsx")"
 Hit "menu-id" "excel"; Hit "menu-id" "excel-import"; Start-Sleep -Seconds 3; Full "open-dialog"
-Type "%n"; Type "^a"; Type "$out\import-id.xlsx"; Type "{ENTER}"; Start-Sleep -Seconds 3; Full "preview"
+Keys "%n"; Keys "^a"; Keys "$out\import-id.xlsx"; Keys "{ENTER}"; Start-Sleep -Seconds 3; Full "preview"
 Tasks "WINDOW BEFORE"
 Hit "preview-id" "excel-go"; Start-Sleep -Seconds 2; Full "imported"
 Tasks "WINDOW IMPORTED"

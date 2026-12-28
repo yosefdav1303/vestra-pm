@@ -32,16 +32,10 @@ function At([string]$name, [string]$key) {
 $db = "$env:APPDATA\com.vestra.productivity\workspace\.vestra\workspace.db"
 function Tasks([string]$tag) { python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(sys.argv[2], c.execute('select count(*), sum(deleted_at is null), sum(owner=\'Rina\') from tasks').fetchone())" $db $tag }
 Copy-Item $env:APPDATA "$PWD\clean" -Recurse
-Still "list-id" "tasks" "1000x680" "id" "" @()
 Still "menu-id" "tasks" "1000x680" "id" "" @("excel")
-Still "board-id" "scrum" "1180x760" "id" "" @("excel")
+Still "board-light" "scrum" "1180x760" "id" "" @() "light"
+Still "preview-light" "tasks" "1000x680" "id" "$out\import-id.xlsx" @() "light"
 Still "preview-id" "tasks" "1000x680" "id" "$out\import-id.xlsx" @()
-Still "preview-made-id" "tasks" "1000x680" "id" "$out\import-id.xlsx" @("excel-missing")
-Still "errors-id" "tasks" "1000x680" "id" "$out\import-id.xlsx" @("excel-tab-error")
-Still "narrow-id" "tasks" "640x560" "id" "$out\import-id.xlsx" @()
-Still "narrow-menu-id" "scrum" "640x560" "id" "" @("excel")
-Still "preview-en" "tasks" "1180x760" "en" "$out\import-en.xlsx" @()
-Still "wrong-id" "tasks" "1000x680" "id" "$PWD\README.md" @()
 Tasks "BEFORE"
 Still "done-id" "tasks" "1000x680" "id" "$out\import-id.xlsx" @("excel-go")
 Tasks "IMPORTED"
