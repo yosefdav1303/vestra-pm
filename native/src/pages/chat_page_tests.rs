@@ -594,3 +594,48 @@ fn a_long_report_starts_at_its_top() {
     let y = rect(&rt, "chat-turn-2").unwrap()[1];
     assert!((0.0..500.0).contains(&y), "the report starts at {y}");
 }
+
+/// New chat puts the conversation away and drops nothing: every one of them stays in the list,
+/// also after many of them and a restart.
+#[test]
+fn a_new_chat_keeps_every_earlier_conversation() {
+    use crate::pages::bot_requests::{Outcome, answer};
+    let (dir, mut rt) = page(&[(true, "Obrolan 0"), (false, "Siap.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    for n in 1..60 {
+        press(&mut rt, "chat-new");
+        assert!(rt.state.chat.thread.is_empty());
+        answer(&mut rt.state, &format!("Obrolan {n}"), "Siap.", Outcome::default());
+        rt.set_viewport((1280.0 + (n % 2) as f32, 860.0), 1.0);
+        frames(&mut rt);
+    }
+    press(&mut rt, "chat-new");
+    press(&mut rt, "chat-history");
+    let titles = |app: &crate::App| app.chat.chats.iter().map(|chat| chat.title.clone()).collect::<Vec<_>>();
+    let all: Vec<_> = (0..60).rev().map(|n| format!("Obrolan {n}")).collect();
+    assert_eq!(titles(&rt.state), all);
+    assert!(rect(&rt, "chat-open-60").is_some(), "the latest one stands in the list");
+    drop(rt);
+    let mut app = crate::test_app(dir.path());
+    crate::pages::load_chats(&mut app);
+    assert_eq!((titles(&app), app.chat.thread[0].1.as_str()), (all, "Obrolan 59"));
+}
+
+/// Chats that could not be read at the start come back with the next save instead of being
+/// written over by it.
+#[test]
+fn a_save_never_drops_a_conversation_that_is_stored() {
+    use crate::pages::bot_requests::{Outcome, answer};
+    let (dir, mut rt) = page(&[(true, "Lama"), (false, "Siap.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    drop(rt);
+    let mut app = crate::test_app(dir.path());
+    assert!(app.chat.chats.is_empty(), "nothing was read");
+    answer(&mut app, "Baru", "Siap.", Outcome::default());
+    let titles: Vec<_> = app.chat.chats.iter().map(|chat| (chat.id, chat.title.as_str())).collect();
+    assert_eq!(titles, [(2, "Baru"), (1, "Lama")]);
+    app.store.write(|db| vestra_core::write_setting(db, "native.chats", "{rusak")).unwrap();
+    answer(&mut app, "Lagi", "Siap.", Outcome::default());
+    assert_eq!(app.store.setting("native.chats.unreadable").as_deref(), Some("{rusak"));
+    assert_eq!(app.chat.chats.len(), 2);
+}
