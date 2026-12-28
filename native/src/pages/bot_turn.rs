@@ -28,7 +28,7 @@ mod advice;
 mod aim;
 #[path = "bot_turn/brief.rs"]
 mod brief;
-pub(super) use brief::{prompt, system};
+pub(super) use brief::{prompt, system, told};
 
 /// How often the model is asked for one message, at most.
 const ROUNDS: usize = 5;

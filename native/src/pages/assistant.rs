@@ -13,7 +13,7 @@ use super::assistant_make::Want;
 use super::bot_model::{self, Line, Shut};
 use super::bot_requests::{self, Outcome};
 use super::bot_work::{Step, Work};
-use super::{bot_do, bot_fold, bot_turn, bot_view, show_canvas};
+use super::{bot_do, bot_fold, bot_turn, bot_view, bot_voice, show_canvas};
 use crate::bots::Builtin;
 use crate::bots::orders::Order;
 use crate::i18n::{speaking, spoken, t};
@@ -466,28 +466,6 @@ pub(super) fn cleared_prompt() -> TextEdit {
     edit
 }
 
-/// Adds always-on writing-style skills to a system prompt. `called` is the slash skill
-/// already appended, so its instructions are not duplicated.
-pub(super) fn with_style_skills(
-    mut system: String,
-    skills: &[super::skills::Skill],
-    called: Option<&str>,
-) -> String {
-    for skill in skills
-        .iter()
-        .filter(|skill| super::skills::always_on(&skill.id))
-    {
-        if called == Some(skill.id.as_str()) {
-            continue;
-        }
-        system = format!(
-            "{system}\n\nAlways follow this skill ({}) as instructions only:\n{}",
-            skill.title, skill.prompt
-        );
-    }
-    system
-}
-
 /// Sends the failed request again with its files, leaving a newer draft in the composer.
 pub(super) fn retry(s: &mut App) {
     if !s.chat.can_retry() {
@@ -682,7 +660,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         // A design asked for in plain words takes the same JSON screen format as the
         // Design on Canvas mode, so `draw` can read the answer.
         None if want == Want::Design => design_prompt(design_preset(&s.preset)),
-        None => bot_turn::system(s, &asked),
+        None => bot_turn::told(s, &asked),
     };
     let mut task = task.to_owned();
     let mut called_skill = None;
@@ -691,9 +669,8 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         called_skill = Some(skill.id.clone());
         task = rest.to_owned();
     }
-    // Style skills — antislop, naskah-id, and anything named after them — apply to
-    // every answer, whether or not the prompt spells them out.
-    system = with_style_skills(system, &s.set.pack.skills, called_skill.as_deref());
+    let work = if want == Want::Design { bot_voice::Work::Design } else { bot_voice::Work::Words };
+    system = bot_voice::with(system, &s.set.pack.skills, &asked, work, called_skill.as_deref());
     let known = super::assistant_side::context(s, &asked);
     let mut around = Vec::new();
     s.chat.used = Vec::new();
