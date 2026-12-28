@@ -406,3 +406,46 @@ fn a_source_opens_the_page_at_its_line() {
     window.type_in("!");
     assert!(window.body().contains("baris 250!\n"));
 }
+
+#[test]
+fn saved_mermaid_flows_draw_in_notes_without_rewriting_the_document() {
+    let body = "Intro\n```mermaid\nflowchart TD\n A[User] --> B[Workspace]\n B --> C{Trigger}\n C -->|Chat| D[Execution]\n D --> A\n```\nNext\n```mermaid\nflowchart LR\n x[\"Input\"] --> y[\"Output\"]\n```\n```mermaid\nzzz not a diagram\n```\nEnd";
+    let mut window = Window::open(body);
+    for size in [(1440.0, 2400.0), (760.0, 2400.0)] {
+        window.rt.set_viewport(size, 1.0);
+        window.settle();
+        for index in [1, 3] {
+            let key = format!("note-flow-{index}");
+            let [x, _, w, h] = window.rt.elements().iter()
+                .find(|el| el.key.as_deref() == Some(key.as_str()) && !el.exiting)
+                .unwrap_or_else(|| panic!("missing {key} at {size:?}")).rect;
+            assert!(x >= 0.0 && x + w <= size.0 && h > 20.0, "{key}: {x} {w} {h}");
+        }
+        assert!(window.rt.find("note-flow-4").is_none());
+        assert_eq!(window.body(), body);
+        assert!(window.rt.state.note_dirty.is_none());
+    }
+    assert_eq!(window.saved(), body);
+    crate::pages::open_note(&mut window.rt.state, window.id);
+    window.settle();
+    assert!(window.rt.find("note-flow-1").is_some());
+    assert_eq!(window.body(), body);
+}
+
+#[test]
+fn a_rendered_flow_can_still_be_edited_as_its_original_markdown() {
+    let body = "Intro\n```mermaid\nflowchart TD\n A[Before] --> B[After]\n```\nEnd";
+    let mut window = Window::open(body);
+    let (x, y) = window.rt.find("note-flow-edit-1").unwrap();
+    window.click(x, y);
+    assert!(window.rt.find("note-flow-source").is_some());
+    let edit = window.rt.state.nv.live.flow_edit.as_mut().unwrap();
+    assert_eq!(edit.draft.text, "```mermaid\nflowchart TD\n A[Before] --> B[After]\n```");
+    let revised = edit.draft.text.replace("After", "Done");
+    edit.draft = rune::TextEdit::new(revised);
+    window.settle();
+    let (x, y) = window.rt.find("note-flow-save").unwrap();
+    window.click(x, y);
+    assert_eq!(window.saved(), body.replace("After", "Done"));
+    assert!(window.rt.find("note-flow-1").is_some());
+}
