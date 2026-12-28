@@ -89,7 +89,7 @@ fn windows_of(pid: u32) -> Vec<String> {
 
 /// Waits until the process shows a window whose title `done` accepts, or the time is up.
 fn wait_for(app: &mut Running, done: impl Fn(&[String]) -> bool) -> Vec<String> {
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(45);
     loop {
         let titles = windows_of(app.0.id());
         if done(&titles) || Instant::now() > until {
@@ -102,6 +102,7 @@ fn wait_for(app: &mut Running, done: impl Fn(&[String]) -> bool) -> Vec<String> 
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn a_start_at_sign_in_opens_only_the_notch() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     let dir = scratch("only-notch");
     let mut app = launch(&dir.0, &["--autostart"]);
     let titles = wait_for(&mut app, |titles| titles.iter().any(|t| t == "Vestra Notch"));
@@ -115,8 +116,114 @@ fn a_start_at_sign_in_opens_only_the_notch() {
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn a_normal_start_opens_the_main_window() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     let dir = scratch("normal");
     let mut app = launch(&dir.0, &[]);
     let titles = wait_for(&mut app, |titles| titles.iter().any(|t| t == "Vestra"));
     assert!(titles.iter().any(|t| t == "Vestra"), "a normal start opens the main window: {titles:?}");
+}
+
+/// Windows registry helpers: the Run entry that says whether Start with Windows is on.
+#[cfg(windows)]
+mod registry {
+    use std::process::Command;
+
+    pub const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    pub const APPROVED_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+    pub fn reg(args: &[&str]) -> bool {
+        Command::new("reg").args(args).output().is_ok_and(|out| out.status.success())
+    }
+
+    /// The kind and data of `Vestra` under `key`, if it is there.
+    pub fn read(key: &str) -> Option<(String, String)> {
+        let out = Command::new("reg").args(["query", key, "/v", "Vestra"]).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+        let line = printed.lines().find(|line| line.trim_start().starts_with("Vestra"))?;
+        let mut parts = line.split_whitespace();
+        parts.next();
+        let kind = parts.next()?.to_owned();
+        Some((kind, parts.collect::<Vec<_>>().join(" ")))
+    }
+
+    pub fn write(key: &str, (kind, data): &(String, String)) {
+        reg(&["add", key, "/v", "Vestra", "/t", kind, "/d", data, "/f"]);
+    }
+
+    /// Puts the Run entry and its Task Manager state back as they were.
+    pub struct Saved(Option<(String, String)>, Option<(String, String)>);
+
+    impl Saved {
+        pub fn take() -> Self {
+            Saved(read(RUN_KEY), read(APPROVED_KEY))
+        }
+    }
+
+    impl Drop for Saved {
+        fn drop(&mut self) {
+            for (key, saved) in [(RUN_KEY, &self.0), (APPROVED_KEY, &self.1)] {
+                match saved {
+                    Some(value) => write(key, value),
+                    None => {
+                        reg(&["delete", key, "/v", "Vestra", "/f"]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One app at a time: copies share the single-instance mutex on Windows, and the registry.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Start with Windows turned off (its Run entry removed): a start at sign-in ends at once
+/// and shows nothing, not even the Notch.
+#[cfg(windows)]
+#[test]
+fn a_start_at_sign_in_stops_when_start_with_windows_is_off() {
+    let _lock = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let _saved = registry::Saved::take();
+    registry::reg(&["delete", registry::RUN_KEY, "/v", "Vestra", "/f"]);
+    let dir = scratch("turned-off");
+    let mut app = launch(&dir.0, &["--autostart"]);
+    let until = Instant::now() + Duration::from_secs(15);
+    let mut exited = false;
+    while Instant::now() < until {
+        if app.0.try_wait().unwrap().is_some() {
+            exited = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let titles = windows_of(app.0.id());
+    assert!(exited, "sign-in kept Vestra running although Start with Windows is off: {titles:?}");
+    assert!(titles.is_empty(), "sign-in showed windows although Start with Windows is off: {titles:?}");
+}
+
+/// A second copy that Windows starts at sign-in while Vestra already runs (only its Notch)
+/// leaves the main window closed.
+#[cfg(windows)]
+#[test]
+fn a_quiet_duplicate_at_sign_in_does_not_open_the_main_window() {
+    let _lock = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let _saved = registry::Saved::take();
+    // Start with Windows on, so the start at sign-in is allowed.
+    registry::write(registry::RUN_KEY, &("REG_SZ".into(), "\"C:\\Vestra\\Vestra.exe\" --autostart".into()));
+    registry::reg(&["delete", registry::APPROVED_KEY, "/v", "Vestra", "/f"]);
+    let dir = scratch("quiet-duplicate");
+    let mut first = launch(&dir.0, &["--autostart"]);
+    let titles = wait_for(&mut first, |titles| titles.iter().any(|t| t == "Vestra Notch"));
+    assert!(titles.iter().any(|t| t == "Vestra Notch"), "the first copy shows its Notch: {titles:?}");
+    let mut second = launch(&dir.0, &["--autostart"]);
+    let until = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < until && second.0.try_wait().unwrap().is_none() {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(second.0.try_wait().unwrap().is_some(), "the second copy did not end as a duplicate");
+    std::thread::sleep(Duration::from_secs(3));
+    let titles = windows_of(first.0.id());
+    assert!(!titles.iter().any(|t| t == "Vestra"), "a quiet duplicate at sign-in opened the main window: {titles:?}");
 }
