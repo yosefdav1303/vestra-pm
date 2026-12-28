@@ -1,5 +1,11 @@
-Vestra 0.9.3 fixes chat, update and autostart problems, and adds reminders from chat, message copy, routines and flows in Vestra Bot.
+Vestra 0.10.0 asks before a note is deleted, starts the Notch at sign-in, keeps the canvas menu in view, pastes Excel cells as a table, and colours the chat bubble by bot. It also brings the Notch pill that shows a bot thinking and done, and everything written up for 0.9.3, which was never released.
 
+- Notes asks for confirmation before a note is deleted. (#321)
+- The Notch starts at sign-in, and task reminders stay out of Vestra Bot. (#322)
+- The canvas menu stays above the tools, cells copied from Excel paste as a table, and the user's chat bubble takes the colour of the bot. (#324)
+- The Notch pill shows when a bot is thinking and when it is done. (#295)
+- A flow shows whole in a narrow chat, and the switcher menu has room for the count and the tick. (#297)
+- Custom bot colours. (#319)
 - Vestra Bot chat: wide tables scroll sideways, with a Copy button on each table. (#277)
 - Reminders can be created directly from chat without a model. (#280)
 - Tray routines run with the AI chosen after start. (#282)
@@ -16,3 +22,4 @@ Vestra 0.9.3 fixes chat, update and autostart problems, and adds reminders from 
 - Start with Windows shows as on only for this copy of Vestra. (#293)
 - Notch Today wiring tests. (#271)
 - Single-row Vestra Bot composer. (#274)
+- Tests that close the gaps QA found in #295 and #297. (#318)
