@@ -144,7 +144,7 @@ fn cell(node: Node<'_, '_>, shared: &[String]) -> Cell {
 fn lines(xml: &str, shared: &[String]) -> Result<Vec<Line>, String> {
     let document = parse(xml)?;
     let mut out = Vec::new();
-    let mut number = 0;
+    let mut number: u32 = 0;
     for data in named(document.root_element(), "sheetData") {
         for row in named(data, "row") {
             number = attribute(row, "r").and_then(|at| at.parse().ok()).unwrap_or(number.saturating_add(1));
