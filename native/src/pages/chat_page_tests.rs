@@ -224,14 +224,14 @@ fn a_wide_flow_shrinks_below_sixty_percent_to_fit_a_narrow_chat() {
     rt.set_viewport((1600.0, 700.0), 1.0);
     frames(&mut rt);
     let full = rect(&rt, "fit").unwrap()[2];
-    for (width, panel) in [(420.0, false), (380.0, false)] {
+    for width in [420.0, 380.0] {
         rt.set_viewport((width, 700.0), 1.0);
         frames(&mut rt);
         let [x, _, w, _] = rect(&rt, "chat-flow-picture-1-0").unwrap();
         let [left, _, wide, _] = rect(&rt, "fit").unwrap();
         let scale = wide / full;
-        assert!(scale < 0.6, "{width} {panel}: drawn at {scale} of {full}");
-        assert!(left >= x && left + wide <= x + w + 0.5, "{width} {panel}: {left} {wide} in {x} {w}");
+        assert!(scale < 0.6, "{width}: drawn at {scale} of {full}");
+        assert!(left >= x && left + wide <= x + w + 0.5, "{width}: {left} {wide} in {x} {w}");
     }
 }
 
@@ -250,7 +250,7 @@ fn switcher_with_count_and_tick() -> (tempfile::TempDir, [[f32; 4]; 5]) {
     let row = rect(&rt, "switch-bot").unwrap();
     let tick = rect(&rt, "switch-here").unwrap();
     let all = rt.elements();
-    let inside = |r: [f32; 4]| !r.is_empty() && r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+    let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
     let text = |words: &str| {
         all.iter().find(|el| el.text.as_deref() == Some(words) && !el.exiting && inside(el.rect)).unwrap_or_else(|| panic!("missing {words}")).rect
     };

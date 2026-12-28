@@ -143,7 +143,8 @@ fn stop_takes_the_pill_out_of_thinking() {
     let (_reply, inbox) = std::sync::mpsc::channel();
     s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
     share(&s);
-    assert_eq!(MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect::<Vec<_>>(), [Stage::Thinks]);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert_eq!(stages, [Stage::Thinks]);
 
     MARKS.lock().unwrap()[0].since = 0;
     super::super::assistant::stop(&mut s);
@@ -163,11 +164,13 @@ fn a_failed_request_shows_failed_in_the_pill() {
     let (_reply, inbox) = std::sync::mpsc::channel();
     s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
     share(&s);
-    assert_eq!(MARKS.lock().unwrap()[0].stage, Stage::Thinks);
+    let stage = MARKS.lock().unwrap()[0].stage;
+    assert_eq!(stage, Stage::Thinks);
 
     MARKS.lock().unwrap()[0].since = 0;
     s.chat.waiting = None;
     s.chat.error = Some("The provider did not answer.".to_owned());
     share(&s);
-    assert_eq!(MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect::<Vec<_>>(), [Stage::Failed]);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert_eq!(stages, [Stage::Failed]);
 }
