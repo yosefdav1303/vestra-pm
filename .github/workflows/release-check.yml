@@ -1,23 +1,25 @@
-name: Draft release
+name: Memory check
 on:
   push:
     branches: ["diag/release-check"]
 permissions:
-  contents: write
+  contents: read
   actions: read
 jobs:
-  draft:
-    runs-on: ubuntu-latest
+  memory:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [toggle, search, chat, idle]
     env:
       GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          set -e
-          if gh api "repos/$GH_REPO/releases" --jq '.[].tag_name' | grep -qx v0.9.3; then echo "0.9.3 is there already"; exit 1; fi
-          test "$(gh api "repos/$GH_REPO/commits/feat/react-migration" --jq .commit.tree.sha)" = "$(gh api "repos/$GH_REPO/commits/1f364df379f527c77f6387d4ec9113ac01412156" --jq .commit.tree.sha)"
-          gh run download 52164450912 --name vestra-rune-windows-x64 --dir new
-          echo "463be82951f9c00a3378c1c5098bfaa91ca00eb9e596a5b34cb7dd5358972556  new/Vestra_0.9.3_x64-setup.exe" | sha256sum --check
-          gh release create v0.9.3 new/Vestra_0.9.3_x64-setup.exe --draft --target 19fed57a3c77d344062254ef9f08db91a1fcbd5a --title v0.9.3 --notes-file notes.md
-          gh api "repos/$GH_REPO/releases" --jq '.[]|select(.tag_name=="v0.9.3")|"\(.id) draft=\(.draft) \(.assets[0].name) \(.assets[0].digest)"'
+      - shell: pwsh
+        run: |
+          gh run download (Get-Content check/run.txt).Trim() --name vestra-rune-windows-x64 --dir new
+          Get-ChildItem new -Recurse -Filter *.exe | Get-FileHash | Format-List
+      - shell: pwsh
+        run: check\mem.ps1 (Get-ChildItem new -Recurse -Filter *.exe)[0].FullName ${{ matrix.scenario }}
