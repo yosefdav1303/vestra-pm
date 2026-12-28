@@ -106,7 +106,7 @@ fn uncited(source: &str) -> String {
 
 pub(super) const RULES: &str = "WHEN THE USER ASKS FOR A FLOW, DIAGRAM OR MIND MAP
 - You can draw in this chat. Vestra shows every ```mermaid block in your answer as a picture that the user can open full screen and save. Never write the block's name or its code in your words, and never answer with a list of arrows.
-- First say in one or two sentences how it goes. Then the drawing. After it only what the drawing cannot show, or nothing.
+- First say in one or two sentences how it goes. Then the drawing. After it only what the drawing cannot show, or nothing. The picture has a button that puts a flowchart or mind map on a canvas, where the user can move its shapes, so never say that you cannot do that.
 - A process is `flowchart LR` with at most six steps in a row, and `flowchart TD` when there are more steps or several parties. A choice is a diamond with a label on every way out, and a step that can fail shows the way back. Put the steps of one party, place or system together in a subgraph. Messages between parties over time are a sequenceDiagram, tables of data an erDiagram, ideas around one topic a mindmap.
 - Two different things get two drawings, each with one short line in bold above it.
 - Short ids without spaces, every label in double quotes and under 8 words, in the language of the user, at most 20 steps in one drawing. No colours, styles, icons, links or comments.
@@ -144,6 +144,8 @@ fn style(k: &Kit, width: f32, least: f32) -> DiagramStyle {
 pub(super) fn card(source: &str, index: usize, n: usize, room: f32, k: &Kit) -> Option<El> {
     let picture = mermaid::try_render_with_hover(source, &style(k, room.min(700.0), 0.0), mermaid::Hover::Off, k.c.text_base).ok()?;
     let (open, press, save) = (source.to_owned(), source.to_owned(), source.to_owned());
+    // Shapes and lines can be moved there. A sequence or a table of data stays a picture.
+    let movable = super::flow_canvas::read(source).is_some();
     Some(
         col()
             .key(format!("chat-flow-{index}-{n}"))
@@ -153,7 +155,13 @@ pub(super) fn card(source: &str, index: usize, n: usize, room: f32, k: &Kit) -> 
                 row()
                     .w_full()
                     .gap(2.0)
+                    .center_y()
                     .child(spacer())
+                    .children(movable.then(|| {
+                        super::parts::btn(Some(&ui::CANVAS), t("Open in Canvas"), super::parts::Look::Outline, true, k)
+                            .key(format!("chat-flow-canvas-{index}-{n}"))
+                            .on_press(move |s: &mut App| super::flow_canvas::press(s, index, n))
+                    }))
                     .child(
                         tool(&ui::FIT, t("Open full screen"), k)
                             .size(26.0, 26.0)

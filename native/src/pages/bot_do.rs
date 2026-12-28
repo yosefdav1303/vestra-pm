@@ -44,6 +44,8 @@ pub enum Kind {
     Routine(i64, Option<Box<serde_json::Value>>),
     /// A routine like this was there before the message.
     Held(i64),
+    /// A canvas made from a drawing of the chat: the answer it stood in, and which one of it.
+    Canvas(i64, usize, usize),
     Fact(memory::Fact),
     Forgot(memory::Fact),
     /// A way of working, with the version in force before and after.
@@ -127,13 +129,12 @@ fn fail(e: impl std::fmt::Display) -> String {
 
 /// Records a directly saved reminder under a chat turn so the user gets the same Undo button.
 pub(super) fn record_reminder(s: &mut App, turn: usize, title: String, id: i64) {
-    s.chat.deeds.push(Deed {
-        turn,
-        title,
-        kind: Kind::Reminder(id),
-        state: State::Done,
-        note: None,
-    });
+    record(s, turn, title, Kind::Reminder(id));
+}
+
+/// Records something Vestra made without the model, with the same line and Undo as the rest.
+pub(super) fn record(s: &mut App, turn: usize, title: String, kind: Kind) {
+    s.chat.deeds.push(Deed { turn, title, kind, state: State::Done, note: None });
     super::assistant::save_chats(s);
 }
 
@@ -616,6 +617,14 @@ pub(super) fn undo(s: &mut App, turn: usize) {
             Kind::Routine(id, None) => bot_view::change(s, |f, db| f.delete_job(db, *id)).is_some(),
             Kind::Routine(_, Some(old)) => serde_json::from_value::<Job>((**old).clone())
                 .is_ok_and(|job| bot_view::change(s, |f, db| f.save_job(db, &job)).is_some()),
+            Kind::Canvas(id, ..) => {
+                let gone = s.store.write(|db| vestra_core::delete_canvas(db, *id)).is_some();
+                // The page must not go on showing what is no longer there.
+                if gone && s.store.canvas == *id {
+                    super::canvas::show_canvas(s, 1);
+                }
+                gone
+            }
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
             Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
@@ -646,6 +655,7 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Delete(_) => "delete".to_owned(),
                 Kind::Reminder(_) => "reminder".to_owned(),
                 Kind::Routine(id, _) | Kind::Held(id) => format!("routine {id}"),
+                Kind::Canvas(..) => "canvas made from the flow above".to_owned(),
                 Kind::Fact(_) => "remember".to_owned(),
                 Kind::Forgot(_) => "forget".to_owned(),
                 Kind::Skill { now: None, .. } => "forget the way of working".to_owned(),
@@ -676,6 +686,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Delete(_) => ("Delete", &ui::TRASH),
         Kind::Reminder(_) => ("Reminder", &ui::BELL),
         Kind::Routine(..) | Kind::Held(_) => ("Routine", &ui::CLOCK),
+        Kind::Canvas(..) => ("Canvas", &ui::CANVAS),
         Kind::Fact(_) => ("Remembered", &ui::CHECK),
         Kind::Forgot(_) | Kind::Skill { now: None, .. } => ("Forgotten", &ui::CHECK),
         Kind::Skill { was: None, .. } => ("Skill saved", &ui::BOOK),
@@ -791,6 +802,7 @@ fn open(s: &mut App, kind: &Kind) {
             s.page = Page::Notes;
         }
         Kind::Routine(..) | Kind::Held(_) => bot_view::show_work(s, None),
+        Kind::Canvas(id, ..) => super::flow_canvas::open(s, *id),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
         Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
         Kind::Delete(_) | Kind::Reminder(_) | Kind::None => {}

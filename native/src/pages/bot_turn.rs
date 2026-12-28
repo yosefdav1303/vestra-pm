@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
 #[path = "bot_turn/advice.rs"]
-mod advice;
+pub(super) mod advice;
 #[path = "bot_turn/aim.rs"]
 mod aim;
 #[path = "bot_turn/brief.rs"]
@@ -61,6 +61,11 @@ pub(super) struct Trip {
     typed: String,
     /// Bare words of the names in the workspace that would give something away in a search.
     names: Vec<String>,
+    /// Bare words of the user's own work that go along with the message: notes, tasks, memory and
+    /// files. None of them leaves in a search.
+    own: String,
+    /// Bare words of all that stands next to the message, this chat with its answers included.
+    around: String,
     web: bool,
     reach: Reach,
     /// Files came with the message or were read since.
@@ -142,6 +147,8 @@ impl Trip {
             line,
             reasoning: s.chat.reasoning.clone(),
             system,
+            own: brief::own_words(s, asked),
+            around: web::spelled(&prompt),
             prompt,
             images: Vec::new(),
             asked: asked.to_owned(),
@@ -164,8 +171,12 @@ impl Trip {
             orders: Vec::new(),
             round: 0,
             nudged: false,
-            advice: if web && advice::wants(asked) { vec![advice::PRICES, advice::LOOK] } else { Vec::new() },
-            flow: flow::asked(asked),
+            advice: match web {
+                true if advice::wants(asked) => vec![advice::PRICES, advice::LOOK],
+                true if web::seeks_opening(asked) => vec![advice::MORE, advice::LOOK_FOR],
+                _ => Vec::new(),
+            },
+            flow: flow::asked(asked) || super::flow_canvas::sends(asked),
             tokens: 0,
             used: (None, None),
         }
@@ -174,6 +185,7 @@ impl Trip {
     pub(super) fn with_files(mut self, docs: &[super::assistant_attach::Doc]) -> Self {
         self.images = super::assistant_attach::images(docs);
         self.read = !docs.is_empty();
+        self.own = format!("{} {}", self.own, web::spelled(&super::assistant_attach::documents(docs)));
         self
     }
 
@@ -259,10 +271,10 @@ impl Trip {
     /// `advice`.
     fn incomplete(&mut self, text: &str) -> bool {
         if !self.shelf.is_empty() {
-            self.advice.retain(|ask| *ask != advice::LOOK);
+            self.advice.retain(|ask| ![advice::LOOK, advice::LOOK_FOR].contains(ask));
         }
-        let priced = advice::priced(text) && !self.shelf.is_empty();
-        !self.advice.is_empty() && !priced && text.chars().count() > 60
+        let whole = if self.advice.contains(&advice::MORE) { advice::compared(text) } else { advice::priced(text) };
+        !self.advice.is_empty() && !(whole && !self.shelf.is_empty()) && text.chars().count() > 60
     }
 
     /// Searches and reads what was asked for. Anything the user has to allow comes back
@@ -271,8 +283,24 @@ impl Trip {
         let linked = |words: &str| addresses(words).next().is_some();
         let links = self.searches.iter().filter(|words| self.steered() && linked(words)).count();
         let many = self.links + links > LINKS;
-        let waits = |words: &&String| !self.cleared.contains(words) && (many && linked(words) || self.telling(words));
-        let private: Vec<_> = self.searches.iter().filter(waits).cloned().collect();
+        // Private words stay on this device and the rest is searched at once. Only when nothing
+        // is left to look for without them does the user have to decide.
+        let (mut sent, mut kept, mut private) = (Vec::new(), Vec::new(), Vec::new());
+        for words in &self.searches {
+            if self.cleared.contains(words) {
+                sent.push(words.clone());
+            } else if linked(words) {
+                if many || self.telling(words) { private.push(words.clone()) } else { sent.push(words.clone()) }
+            } else {
+                match self.lean(words) {
+                    Some((words, left)) => {
+                        sent.push(words);
+                        kept.extend(left);
+                    }
+                    None => private.push(words.clone()),
+                }
+            }
+        }
         if !private.is_empty() {
             return Some(Wait::Search(private));
         }
@@ -280,8 +308,20 @@ impl Trip {
             return Some(Wait::Look(need));
         }
         self.links += links;
-        let searches = std::mem::take(&mut self.searches);
+        self.searches.clear();
+        let mut searches: Vec<String> = Vec::new();
+        for words in sent {
+            // Two searches can be the same once their private words are out.
+            if !searches.iter().any(|held| held.eq_ignore_ascii_case(&words)) {
+                searches.push(words);
+            }
+        }
         if !searches.is_empty() {
+            kept.sort();
+            kept.dedup();
+            if !kept.is_empty() {
+                steps.send(Step::Kept(kept.join(", "))).ok();
+            }
             steps.send(Step::Searching(searches.join(", "))).ok();
             for (words, why) in self.shelf.fill(&searches, &self.typed, stopped, steps) {
                 self.found.push(format!("The search “{words}” brought nothing: {why}"));
@@ -375,6 +415,62 @@ impl Trip {
         });
         let odd = |word: &&&str| word.chars().count() > 3 && !mine(word) && !web::common(word);
         web::sensitive(words) || named || self.read && parts.iter().filter(odd).count() > 1
+    }
+
+    /// The words of a search without those that would tell a site something about the user, and
+    /// what was left out. None when nothing to look for is left without them.
+    fn lean(&self, words: &str) -> Option<(String, Vec<String>)> {
+        let (lower, typed) = (web::spelled(words), web::spelled(&self.typed));
+        let mine = |phrase: &str| web::holds(&typed, phrase);
+        let mut hidden = Vec::new();
+        for name in &self.names {
+            if name.chars().count() >= 3 && web::holds(&lower, name) && !mine(name) {
+                hidden.push(name.clone());
+                continue;
+            }
+            // Three words in a row are enough to recognise a longer title.
+            let parts: Vec<&str> = name.split_whitespace().collect();
+            hidden.extend(parts.windows(3).map(|three| three.join(" ")).filter(|three| web::holds(&lower, three) && !mine(three)));
+        }
+        // Someone the user works with is named in the message itself, or next to it.
+        if web::sensitive(&self.asked) {
+            hidden.extend(web::beside(&self.asked));
+            hidden.extend(self.names.iter().filter(|name| web::holds(&lower, name)).cloned());
+        }
+        // What the user said about themselves earlier is theirs too, once someone else's text
+        // could ask for it.
+        let said = |line: &&str| !self.steered() || !web::sensitive(line);
+        let said: Vec<&str> = self.typed.lines().filter(said).chain(self.asked.lines()).collect();
+        let public = web::spelled(&said.join("\n"));
+        let telling = |word: &str| word.chars().count() > 3 || word.len() == 3 && word.bytes().all(|b| b.is_ascii_digit());
+        let odd = |word: &&str| telling(word) && !web::holds(&public, word) && !web::plain_fact(word);
+        let odd: Vec<&str> = lower.split(' ').filter(odd).collect();
+        // A word that stands on a page Vestra read is public. One that only the user's own work
+        // holds stays here, and once a page was read, one that only this chat holds does too.
+        let pages = if self.shelf.is_empty() { String::new() } else { web::spelled(&self.shelf.prompt()) };
+        let files = web::spelled(&self.texts.join("\n"));
+        let own = |word: &str| {
+            let held = web::holds(&self.own, word) || web::holds(&files, word);
+            held || !self.shelf.is_empty() && web::holds(&self.around, word)
+        };
+        let unseen = odd.iter().filter(|word| !web::holds(&pages, word));
+        hidden.extend(unseen.filter(|word| own(word) || self.read && odd.len() > 1).map(|word| (*word).to_owned()));
+        hidden.retain(|phrase| web::holds(&lower, phrase));
+        let mut kept = web::without(words, &hidden);
+        if web::sensitive(&kept) {
+            kept = web::without_private(&kept, &[]);
+        }
+        if hidden.is_empty() && kept == words {
+            return Some((kept, Vec::new()));
+        }
+        // One word out of a long search finds nothing of use, so there the user decides.
+        let count = |words: &str| words.split_whitespace().filter(|word| word.chars().count() > 2).count();
+        let useful = count(&kept) > 1 || count(words) < 4;
+        let public = useful && !web::sensitive(&kept) && said.iter().any(|line| web::says_what(&kept, line));
+        public.then(|| {
+            let left = web::left_out(words, &kept);
+            (kept, left)
+        })
     }
 
     fn ask(&mut self, words: &str, last: bool, steps: &Sender<Step>) -> Result<String, String> {

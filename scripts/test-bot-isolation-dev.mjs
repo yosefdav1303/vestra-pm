@@ -80,7 +80,7 @@ try {
     assert.equal(history(id)[0].turns.at(-1)[1],"Reply to "+name);
   }
   // Words from the workspace wait for the user before they go to a search page.
-  const guard=["bot-5","chat-new",...send("What should the report cover?"),{t:5,type:"move",x:1,y:1}];
+  const guard=["bot-5","chat-history","chat-new",...send("What should the report cover?"),{t:5,type:"move",x:1,y:1}];
   const waits=await screen("web-guard",guard);
   assert.ok(waits.has("bot-allow-yes")&&waits.has("bot-allow-no"));
   const previous=calls.length;

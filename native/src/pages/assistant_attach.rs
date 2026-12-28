@@ -160,7 +160,7 @@ pub(super) fn pasted_image(png: &[u8]) -> Result<(String, String, Vec<u8>), Stri
     Ok(("jpg".to_owned(), "image/jpeg".to_owned(), bytes))
 }
 
-fn push_doc(s: &mut App, doc: Result<Doc, String>) {
+pub(super) fn push_doc(s: &mut App, doc: Result<Doc, String>) {
     if s.chat.docs.len() >= MOST {
         s.chat.error = Some(t("You can attach up to 4 files.").to_owned());
         return;
@@ -194,7 +194,7 @@ pub fn paste(s: &mut App, content: &rune::ClipboardContent) -> bool {
 }
 
 /// `VESTRA_PICK_PATHS` (split on `|`) stands in for the dialog in automated tests.
-fn pick(s: &mut App, tx: &mut Tx) {
+pub(super) fn pick(s: &mut App, tx: &mut Tx) {
     if let Ok(preset) = std::env::var("VESTRA_PICK_PATHS") {
         let paths: Vec<PathBuf> = preset
             .split('|')
@@ -264,20 +264,6 @@ pub fn outgoing(earlier: &[(bool, String)], docs: &[Doc], prompt: &str) -> Strin
     }
     parts.push(format!("Question:\n{prompt}"));
     parts.join("\n\n")
-}
-
-pub fn button(k: &Kit) -> El {
-    el().size(28.0, 28.0)
-        .center()
-        .radius(8.0)
-        .hover_fill(k.c.layer_02)
-        .role("button")
-        .label(t("Attach image or document"))
-        .focusable(true)
-        .press_on_return()
-        .key("chat-attach")
-        .on_press_tx(pick)
-        .child(icon(&ui::PAPERCLIP, 15.0).color(k.c.text_faint))
 }
 
 /// The staged documents above the question, each with a remove button.

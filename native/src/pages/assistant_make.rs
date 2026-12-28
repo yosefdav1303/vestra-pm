@@ -125,8 +125,8 @@ const DOCUMENTS: [&str; 33] = [
     "ringkasan eksekutif",
 ];
 const REACH: usize = 60;
-const NODE_W: f64 = 170.0;
-const NODE_H: f64 = 64.0;
+pub(super) const NODE_W: f64 = 170.0;
+pub(super) const NODE_H: f64 = 64.0;
 const MOST: usize = 40;
 const GAP_X: f64 = 110.0;
 const GAP_Y: f64 = 56.0;
@@ -439,11 +439,8 @@ pub fn parse(answer: &str, fallback: &str) -> Option<Diagram> {
     })
 }
 
-/// Draws the diagram on a canvas of its own and opens it; the answer says what was drawn.
-pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
-    let diagram = parse(answer, t("Diagram")).ok_or_else(|| {
-        t("The model did not return a diagram. Try again or pick another model.").to_owned()
-    })?;
+/// Puts the shapes and lines on a new canvas and gives back its number.
+pub(super) fn place(s: &mut App, diagram: &Diagram) -> Result<i64, String> {
     let made = s.store.write(|connection| {
         let canvas = vestra_core::create_canvas(connection, &diagram.title)?;
         let mut ids = Vec::new();
@@ -486,7 +483,15 @@ pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
         }
         Ok(canvas.id)
     });
-    let id = made.ok_or_else(|| s.store.error.clone().unwrap_or_default())?;
+    made.ok_or_else(|| s.store.error.clone().unwrap_or_default())
+}
+
+/// Draws the diagram on a canvas of its own and opens it; the answer says what was drawn.
+pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
+    let diagram = parse(answer, t("Diagram")).ok_or_else(|| {
+        t("The model did not return a diagram. Try again or pick another model.").to_owned()
+    })?;
+    let id = place(s, &diagram)?;
     super::canvas::show_canvas(s, id);
     s.page = Page::Canvas;
     let lines: Vec<String> = diagram

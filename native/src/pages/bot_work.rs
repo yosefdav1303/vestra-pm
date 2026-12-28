@@ -15,6 +15,8 @@ pub enum Step {
     Sources(Vec<String>),
     /// The words that went to a search page.
     Searching(String),
+    /// Words that were left out of a search, because they are the user's own.
+    Kept(String),
     /// The sites whose pages are open.
     Reading(Vec<String>),
     /// A folder, a file or a page of the user's own.
@@ -34,7 +36,7 @@ impl Step {
         match self {
             Step::Files(_) => t("Reading your files").into(),
             Step::Sources(_) => t("Looking through your notes and tasks").into(),
-            Step::Searching(_) => t("Searching the web").into(),
+            Step::Searching(_) | Step::Kept(_) => t("Searching the web").into(),
             Step::Reading(_) => t("Reading pages").into(),
             Step::Looking(name) => t("Reading {0}").replace("{0}", name),
             Step::Writing | Step::Answered => t("Writing the answer").into(),
@@ -48,6 +50,7 @@ impl Step {
             Step::Files(names) => Some((t("Your files"), names.join(", "))),
             Step::Sources(names) => Some((t("Your notes and tasks"), names.join(", "))),
             Step::Searching(words) => Some((t("Searched the web"), words.clone())),
+            Step::Kept(words) => Some((t("Not sent, because it is yours"), words.clone())),
             Step::Reading(sites) => Some((t("Pages read"), sites.join(", "))),
             Step::Looking(name) => Some((t("Read for you"), name.clone())),
             _ => None,
@@ -110,6 +113,15 @@ impl Work {
         self.refresh();
         let asked = |step: &Step| matches!(step, Step::Waiting(_) | Step::Thinking | Step::Writing);
         self.steps.iter().any(asked)
+    }
+
+    /// The words of the user's own that no search for this answer took along.
+    pub(super) fn kept(&self, turn: usize) -> Option<&str> {
+        let mine = self.turn == Some(turn);
+        self.steps.iter().rev().filter(|_| mine).find_map(|step| match step {
+            Step::Kept(words) => Some(words.as_str()),
+            _ => None,
+        })
     }
 
     /// What was read or sent for the answer at this turn.
@@ -179,7 +191,9 @@ pub(super) fn live(s: &App, k: &Kit) -> El {
         None => t("Thinking").to_owned(),
     };
     let read: Vec<_> = work.map(|work| work.steps.iter().filter_map(Step::detail).collect()).unwrap_or_default();
-    let open = s.bot_ui.process && !read.is_empty();
+    // What goes to a search page stands in sight while it runs. A press folds it.
+    let sent = work.is_some_and(|work| work.steps.iter().any(|step| matches!(step, Step::Searching(_))));
+    let open = s.bot_ui.process != sent && !read.is_empty();
     let mut line = going(s, &words, k);
     if !read.is_empty() {
         let mark = if open { &ui::CHEVRON_UP } else { &ui::CHEVRON_DOWN };
