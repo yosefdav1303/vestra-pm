@@ -1,18 +1,7 @@
-Vestra 0.9.3 fixes chat, update and autostart problems, and adds reminders from chat, message copy, routines and flows in Vestra Bot.
+Vestra 0.9.4 is a hotfix for Vestra Bot: every message sends 94% less text to your AI, and everyday Indonesian gets rules of its own.
 
-- Vestra Bot chat: wide tables scroll sideways, with a Copy button on each table. (#277)
-- Reminders can be created directly from chat without a model. (#280)
-- Tray routines run with the AI chosen after start. (#282)
-- Any message in Vestra Bot can be copied. (#283)
-- Five chat problems are fixed. (#284)
-- The sidebar speaks of saving only when saving fails. (#285)
-- Edits that were not saved yet are kept. (#286)
-- Buttons and timers that did nothing or stopped early work again. (#287)
-- Only the update that was checked is run. (#288)
-- Routines panel beside the chat, with the history of every run. (#289)
-- Readable light theme, and a window that fits at 960 px. (#290)
-- Flows in the chat, better answers, and projects that never go missing. (#291)
-- Every control can be reached from the keyboard, and the words are finished. (#292)
-- Start with Windows shows as on only for this copy of Vestra. (#293)
-- Notch Today wiring tests. (#271)
-- Single-row Vestra Bot composer. (#274)
+- **Lighter messages:** Vestra Bot, routines and questions in the Notch sent every installed writing skill with each message, about 126,000 characters. An ordinary message now sends about 7,300, which uses less of your AI's limit. A web search sent them twice, so it saves the most.
+- **Skills when they fit:** naskah-id goes along when you work on a thesis, a paper or spelling, antislop-copywriting with captions and other promotion, and antislop-ui with a design on Canvas. You can still call any skill with its slash name.
+- **Everyday Indonesian:** the answer keeps your gue, aku or saya, writes words out in full, and avoids phrases that sound translated. Vestra also recognizes Indonesian in more short messages.
+
+Your notes, tasks, projects, files, skills and settings stay as they are.
