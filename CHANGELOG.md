@@ -11,7 +11,7 @@ Everything below landed after v0.9.2. v0.9.3 and v0.9.4 were never released, so 
 - Tests that close the gaps QA found in #295 and #297. No change in behaviour. (#318)
 - The Notch pill shows when a bot is thinking and when it is done. (#295)
 - A flow shows whole in a narrow chat, and the switcher menu has room for the count and the tick. (#297)
-- Custom bot colours. (#319, comes in once #319 merges)
+- Custom bot colours. (#319)
 
 ### Written up for 0.9.3, never released
 - Vestra Bot chat: wide tables scroll sideways, with a Copy button on each table. (#277)
