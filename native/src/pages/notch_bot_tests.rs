@@ -171,3 +171,180 @@ fn thinking_real_steps_rotate_and_stop_waking_when_done() {
     assert!(!s.island.bots.thinking.springs_active());
     assert!(!s.island.bots.thinking.is_active());
 }
+
+/// T01/T02 (QA-MUT-4 + window height fix):
+/// Status caption renders below the pill and fits inside the Notch window without clipping,
+/// while idle window height remains 36 px.
+#[test]
+fn thinking_status_caption_fits_inside_notch_window_and_idle_stays_36px() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.notch = true;
+
+    let idle_win = s.island.shell.window(super::super::island::pill(&s));
+    assert_eq!(idle_win.1, 36.0, "idle Notch window height must stay 36px");
+
+    let mut m = mark(0, Stage::Thinks, 0);
+    m.steps = vec!["Looking through your notes and tasks".to_owned()];
+    s.island.bots.shown = vec![m];
+
+    let (win_w, win_h) = s.island.shell.window(super::super::island::pill(&s));
+    assert!(
+        win_h > 36.0,
+        "T01/T02: Notch window must grow while thinking caption is shown (got {win_h})"
+    );
+
+    let mut rt = rune::Runtime::new(s, crate::view, (win_w, win_h), rune::Env::new(true, 1.0));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let all = rt.elements();
+    let cap = all
+        .iter()
+        .find(|el| el.key.as_deref() == Some("notch-bot-status"))
+        .expect("T01/T02 (QA-MUT-4): status caption must render in notch()");
+    assert!(cap.target[2] > 0.0 && cap.target[3] > 0.0, "caption must have non-zero size");
+    assert!(
+        cap.target[1] >= 30.0,
+        "caption must sit below the 30px pill (y={})",
+        cap.target[1]
+    );
+    assert!(
+        cap.target[1] + cap.target[3] <= win_h + 0.5,
+        "T01/T02: caption bottom ({}) must fit inside window height ({win_h})",
+        cap.target[1] + cap.target[3]
+    );
+    let has_text = all
+        .iter()
+        .any(|el| el.text.as_deref() == Some("Looking through your notes and tasks"));
+    assert!(has_text, "T02: real step text must appear in rendered elements");
+
+    // Once thinking ends, window height returns to 36 px.
+    rt.state.island.bots.shown.clear();
+    let after_win = rt.state.island.shell.window(super::super::island::pill(&rt.state));
+    assert_eq!(after_win.1, 36.0, "Notch window must return to 36px after thinking");
+}
+
+/// T01/T05 (QA-MUT-6): 3 thinking dots render distinct pulsing alphas and freeze at 0.55 under reduced motion.
+#[test]
+fn thinking_dots_render_distinct_pulsing_shades_and_freeze_on_reduced_motion() {
+    let render_dots = |still: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = crate::test_app(dir.path());
+        s.notch = true;
+        s.island.reduced_motion.set(still);
+        s.island.bots.shown = vec![mark(0, Stage::Thinks, 0)];
+        s.island.bots.thinking.set_thinking(true, 0, still);
+        s.island.bots.thinking.tick(300, 1, still);
+        let mut rt = rune::Runtime::new(s, crate::view, (300.0, 100.0), rune::Env::new(true, 1.0));
+        rt.set_system_reduced_motion(still);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements()
+            .into_iter()
+            .filter(|el| {
+                (el.target[2] - 4.0).abs() < 0.1
+                    && (el.target[3] - 4.0).abs() < 0.1
+                    && (el.radius - 2.0).abs() < 0.1
+            })
+            .map(|el| el.fill.a)
+            .collect::<Vec<_>>()
+    };
+
+    let moving = render_dots(false);
+    assert_eq!(moving.len(), 3, "T01: expected 3 thinking dots");
+    let min_a = moving.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_a = moving.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        max_a - min_a > 0.1,
+        "T01 (QA-MUT-6): 3 dots must pulse with distinct shades, got {moving:?}"
+    );
+
+    let frozen = render_dots(true);
+    assert_eq!(frozen.len(), 3);
+    assert!(
+        frozen.iter().all(|&a| (a - 0.55).abs() < 0.02),
+        "T05: reduced motion dots must stay static at 0.55, got {frozen:?}"
+    );
+}
+
+/// T01/T06 (QA-MUT-8): notch_bot::tick must schedule avatar wakes while thinking.
+#[test]
+fn notch_bot_tick_schedules_avatar_wake_while_thinking() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    MARKS.lock().unwrap().clear();
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.notch = true;
+    s.island.shell.prefs.bot = true;
+    // since = 0 so PATIENCE has elapsed and visible() itself schedules no wake.
+    MARKS.lock().unwrap().push(mark(0, Stage::Thinks, 0));
+
+    let mut rt = rune::Runtime::new(s, |_, _| rune::el(), (140.0, 60.0), rune::Env::new(true, 1.0));
+    rt.poll = Some(|s, _clock, tx| tick(s, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.wake_deadline().is_some(),
+        "T01 (QA-MUT-8): notch_bot::tick must call tx.wake_after for thinking avatar"
+    );
+    MARKS.lock().unwrap().clear();
+}
+
+/// T02 (QA-MUT-9): share() must never invent fake steps when chat.work is None.
+#[test]
+fn share_does_not_invent_steps_when_work_is_none() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    MARKS.lock().unwrap().clear();
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    s.chat.work = None;
+    s.chat.local_search = None;
+    share(&s);
+
+    let shared = MARKS.lock().unwrap().clone();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].stage, Stage::Thinks);
+    assert!(
+        shared[0].steps.is_empty(),
+        "T02 (QA-MUT-9): share() must not invent steps when work is None, got {:?}",
+        shared[0].steps
+    );
+    MARKS.lock().unwrap().clear();
+}
+
+/// Edge case: pressing Stop while unseen after >= 1s must return straight to idle (not Done 5s).
+#[test]
+fn stop_while_unseen_after_patience_returns_directly_to_idle() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for with_work in [true, false] {
+        MARKS.lock().unwrap().clear();
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = crate::test_app(dir.path());
+        s.page = Page::Home; // unseen
+        let (_reply, inbox) = std::sync::mpsc::channel();
+        s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+        if with_work {
+            let (work, _report) = super::super::bot_work::Work::start([
+                super::super::bot_work::Step::Thinking,
+            ]);
+            s.chat.work = Some(work);
+        }
+        share(&s);
+        assert_eq!(MARKS.lock().unwrap().len(), 1);
+        assert_eq!(MARKS.lock().unwrap()[0].stage, Stage::Thinks);
+
+        // Simulate >= 1s elapsed before user stops the request.
+        MARKS.lock().unwrap()[0].since = 0;
+        super::super::assistant::stop(&mut s);
+        share(&s);
+        let after = MARKS.lock().unwrap().clone();
+        assert!(
+            after.is_empty(),
+            "Stop (with_work={with_work}) must return straight to idle, not Done 5s; got {after:?}"
+        );
+    }
+}

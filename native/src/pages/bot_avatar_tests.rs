@@ -260,3 +260,153 @@ fn t09_vestra_silver_fox_palette_and_squash_geometry() {
         "T09/T01: squashed fox must be shorter in Y"
     );
 }
+
+/// T01 (QA-MUT-3): Squash & stretch frequency must be ~1.1 Hz (2–3 cycles in 2 s), not 5 Hz.
+#[test]
+fn t01_squash_frequency_is_around_1_1_hz() {
+    let mut motion = ThinkingMotion::new();
+    motion.set_thinking(true, 0, false);
+
+    let mut prev = 0.0_f32;
+    let mut rising_crossings = 0_u32;
+    for t in (0..=2000).step_by(16) {
+        motion.tick(t, 1, false);
+        let cur = motion.frame().scale_x - 1.0;
+        if prev <= 0.0 && cur > 0.0 {
+            rising_crossings += 1;
+        }
+        prev = cur;
+    }
+    assert!(
+        (2..=3).contains(&rising_crossings),
+        "T01: expected 2-3 rising crossings in 2s at ~1.1 Hz, got {rising_crossings}"
+    );
+}
+
+/// T03 (QA-MUT-1 + QA-MUT-2 + exit easing):
+/// ThinkingMotion enter uses POP (overshoots > 1.05), exit eases scale smoothly via EXIT spring
+/// instead of snapping to 1.0, and stops waking once settled.
+#[test]
+fn t03_thinking_motion_enter_uses_pop_and_exit_eases_scale_via_progress() {
+    let mut motion = ThinkingMotion::new();
+    motion.set_thinking(true, 0, false);
+
+    let mut max_progress = 0.0_f32;
+    let mut peak_t = 0_u64;
+    let mut peak_dev = 0.0_f32;
+    for t in (0..=1200).step_by(16) {
+        motion.tick(t, 1, false);
+        let f = motion.frame();
+        max_progress = max_progress.max(f.progress);
+        let dev = (f.scale_x - 1.0).abs();
+        if t >= 600 && dev > peak_dev {
+            peak_dev = dev;
+            peak_t = t;
+        }
+    }
+    assert!(
+        max_progress > 1.05,
+        "T03: ThinkingMotion enter must use POP spring with >5% overshoot, got {max_progress}"
+    );
+    assert!(
+        (motion.frame().progress - 1.0).abs() < 0.02,
+        "T03: settled active thinking progress must be ~1.0, got {}",
+        motion.frame().progress
+    );
+
+    // Exit from a clearly deformed moment so scale must ease back rather than snap to 1.0.
+    let mut motion2 = ThinkingMotion::new();
+    motion2.set_thinking(true, 0, false);
+    for t in (0..=peak_t).step_by(16) {
+        motion2.tick(t, 1, false);
+    }
+    let before_exit_dev = (motion2.frame().scale_x - 1.0).abs();
+    assert!(before_exit_dev > 0.04, "expected deformed frame at t={peak_t}");
+
+    motion2.set_thinking(false, peak_t, false);
+    let (_, wake1) = motion2.tick(peak_t + 16, 0, false);
+    assert!(wake1.is_some(), "T03: exit spring must schedule wakes while settling");
+    let mid_p = motion2.frame().progress;
+    let mid_dev = (motion2.frame().scale_x - 1.0).abs();
+    assert!(
+        mid_p > 0.2 && mid_p < 0.99,
+        "T03: exit progress should ease smoothly, got {mid_p}"
+    );
+    assert!(
+        mid_dev > 0.01 && mid_dev < before_exit_dev,
+        "T03: exit scale_x should ease smoothly via EXIT spring, not snap to 1.0 (before={before_exit_dev}, mid={mid_dev})"
+    );
+
+    // Drain until settled; verify 0 wakes afterwards.
+    let mut now = peak_t + 16;
+    let mut steps = 0_u32;
+    while let (_, Some(wait)) = motion2.tick(now, 0, false) {
+        now += wait;
+        steps += 1;
+        assert!(steps < 200, "T06: exit spring must settle");
+    }
+    assert_eq!(motion2.frame().progress, 0.0);
+    assert_eq!(motion2.frame().scale_x, 1.0);
+    assert_eq!(motion2.frame().scale_y, 1.0);
+    assert_eq!(motion2.tick(now + 100, 0, false), (false, None));
+}
+
+fn capture_face_pixels(animal: Animal, frame: Option<ThinkingFrame>, reduced_motion: bool) -> Vec<u8> {
+    let env = rune::Env::new(true, 1.0);
+    let mut rt = rune::Runtime::new(
+        (animal, frame, reduced_motion),
+        |state, _cx| {
+            let k = rune_kit::Kit::neutral(true);
+            rune::el()
+                .key("face-shot")
+                .size(32.0, 32.0)
+                .center()
+                .child(face(state.0, state.1.as_ref(), 24.0, state.2, &k))
+        },
+        (32.0, 32.0),
+        env,
+    );
+    rt.frame(1.0 / 60.0);
+    rt.capture_subtree_pixels("face-shot").unwrap().rgba().to_vec()
+}
+
+/// T03 + T05 + T09 (QA-MUT-2, QA-MUT-5, QA-MUT-7):
+/// face() reads frame.progress, respects reduced_motion, and renders distinct non-Fox animals.
+#[test]
+fn t03_t05_t09_face_wiring_progress_reduced_motion_and_non_fox_animals() {
+    let rest_fox = capture_face_pixels(Animal::Fox, None, false);
+    let active_frame = ThinkingFrame {
+        progress: 1.0,
+        scale_x: 1.06,
+        scale_y: 0.94,
+        dots: [0.9, 0.4, 0.5],
+        status_index: 0,
+    };
+    let zero_progress_frame = ThinkingFrame {
+        progress: 0.0,
+        ..active_frame.clone()
+    };
+
+    let active_fox = capture_face_pixels(Animal::Fox, Some(active_frame.clone()), false);
+    let zero_prog_fox = capture_face_pixels(Animal::Fox, Some(zero_progress_frame), false);
+    let reduced_fox = capture_face_pixels(Animal::Fox, Some(active_frame), true);
+
+    assert_ne!(active_fox, rest_fox, "T01/T03: active thinking fox must deform");
+    assert_eq!(
+        zero_prog_fox, rest_fox,
+        "T03 (QA-MUT-2): progress=0.0 must produce rest face without deformation"
+    );
+    assert_ne!(
+        active_fox, zero_prog_fox,
+        "T03 (QA-MUT-2): face() must be driven by ThinkingFrame.progress"
+    );
+    assert_eq!(
+        reduced_fox, rest_fox,
+        "T05 (QA-MUT-7): face() must ignore deformation when reduced_motion is true"
+    );
+
+    // T09 (QA-MUT-5): non-Fox animals must render their own mascot, not all Cat.
+    let bear = capture_face_pixels(Animal::Bear, None, false);
+    let cat = capture_face_pixels(Animal::Cat, None, false);
+    assert_ne!(bear, cat, "T09 (QA-MUT-5): Bear must not render as Cat");
+}
