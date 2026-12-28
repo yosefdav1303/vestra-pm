@@ -275,10 +275,15 @@ pub fn load_chats(s: &mut App) {
         .unwrap_or_default();
     s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
     s.chat.chats = read_chats(&saved);
+    // A report opened as a chat, without a word of the user, would hide their conversations.
+    let talks = |chat: &&SavedChat| chat.turns.iter().any(|(mine, _)| *mine);
+    let held = || s.chat.chats.iter();
     let target = saved["current"]
         .as_i64()
-        .filter(|id| s.chat.chats.iter().any(|chat| chat.id == *id))
-        .or_else(|| s.chat.chats.first().map(|chat| chat.id));
+        .and_then(|id| held().filter(talks).find(|chat| chat.id == id))
+        .or_else(|| held().find(talks))
+        .or_else(|| held().next())
+        .map(|chat| chat.id);
     if let Some(id) = target {
         super::assistant_more::reopen(s, id);
     }
@@ -1066,6 +1071,17 @@ mod tests {
             let saved = history(id, Some(raw.to_owned()), || panic!("unexpected import"));
             assert_eq!(read_chats(&saved)[0].turns, [(true, "Hello".to_owned())]);
         }
+    }
+
+    /// A report opened as a chat has no words of the user. It must not cover their conversations.
+    #[test]
+    fn a_restart_opens_the_last_conversation_and_not_a_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        let saved = r#"{"folders":[],"current":3,"chats":[{"id":3,"title":"Task reminder","turns":[[false,"4 tasks need your attention."]]},{"id":2,"title":"Flow","turns":[[true,"Bikin flow"],[false,"Siap."]]}],"archived":[]}"#;
+        app.store.write(|db| vestra_core::write_setting(db, CHATS, saved)).unwrap();
+        load_chats(&mut app);
+        assert_eq!((app.chat.current, app.chat.chats.len()), (Some(2), 2));
     }
 
     #[test]

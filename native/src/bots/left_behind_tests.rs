@@ -62,7 +62,10 @@ fn says_why_each_task_is_left_behind_most_urgent_first() {
         reasons(&fleet),
         [Reason::Late(2), Reason::Today, Reason::Untouched(4)]
     );
-    assert!(run.unread() && run.bot == 0 && run.job.is_none());
+    assert!(run.bot == 0 && run.job.is_none());
+    assert_eq!((run.unread(), fleet.unread(0)), (false, 0), "a reminder is not a report of the bot");
+    fleet.news(&mut db, false).unwrap();
+    assert_eq!(super::super::news::waiting(&db).len(), 1, "it waits in the Notch");
 }
 
 #[test]
@@ -75,7 +78,7 @@ fn every_report_is_new_only_until_it_is_opened() {
     let mut run = fleet.runs[0].clone();
     fleet.seen(&mut db, id).unwrap();
     let mut read = fleet.runs[0].clone();
-    for extra in [run.extra.clone(), Extra::Failed(super::super::Fix::Again), Extra::Answer] {
+    for extra in [Extra::Plain, Extra::Failed(super::super::Fix::Again), Extra::Answer] {
         (run.extra, read.extra) = (extra.clone(), extra);
         assert!(run.unread() && !read.unread());
     }
@@ -273,6 +276,28 @@ fn a_project_bot_reminds_about_its_project_only() {
 }
 
 #[test]
+fn bots_that_see_the_same_tasks_remind_of_each_only_once() {
+    let mut db = db();
+    let mut fleet = seeded(&db);
+    for name in ["Treasury", "Riset"] {
+        let bot = fleet.add_scoped(&mut db, name.into(), String::new(), None).unwrap();
+        fleet.set_reminder(&mut db, &Reminder::new(bot), at(10, 8, 0)).unwrap();
+    }
+    // More than one reminder lists, so the rest must not come up in the next bot either.
+    for n in 0..MOST + 2 {
+        task(&db, &format!("Late {n}"), "todo", Some(at(8, 9, 0)), at(1, 8, 0));
+    }
+    assert!(fleet.tick_at(&mut db, at(10, 9, 0)).unwrap());
+    let owners: Vec<_> = fleet.runs.iter().map(|run| run.bot).collect();
+    assert_eq!(owners, [0]);
+    // The next day brings the two that were left out, again from one bot.
+    assert!(fleet.tick_at(&mut db, at(11, 9, 0)).unwrap());
+    let owners: Vec<_> = fleet.runs.iter().map(|run| (run.bot, run.tasks.len())).collect();
+    assert_eq!(owners, [(0, 2), (0, MOST)]);
+    assert!(!fleet.tick_at(&mut db, at(12, 9, 0)).unwrap());
+}
+
+#[test]
 fn schedules_turned_off_keep_the_reminder_quiet() {
     let mut db = db();
     let mut fleet = seeded(&db);
@@ -371,14 +396,14 @@ fn one_window_tells_about_new_reports_and_combines_them() {
     first.tick_at(&mut one, at(10, 9, 0)).unwrap();
     let mut second = seeded(&two);
     let (title, body) = first.news(&mut one, false).unwrap().unwrap();
-    assert!(title.starts_with("Vestra · ") && !title.contains("2026"), "{title}");
+    assert_eq!(title, "Task reminder", "a reminder names no bot");
     assert!(body.contains("Late"), "{body}");
     assert_eq!(second.news(&mut two, false).unwrap(), None);
     assert_eq!(first.news(&mut one, false).unwrap(), None);
-    assert!(first.runs[0].unread());
+    assert!(first.runs[0].waits());
     let id = first.runs[0].id;
     first.seen(&mut one, id).unwrap();
-    assert!(!first.runs[0].unread());
+    assert!(!first.runs[0].waits());
 
     let job = parse_at("Overdue tasks", 0, &[], &[], None, at(2, 7, 0));
     let job = job.unwrap().unwrap();

@@ -251,6 +251,7 @@ pub fn t(source: &str) -> &str {
         "1 task needs your attention." => "1 tugas perlu perhatian.",
         "{0} tasks need your attention." => "{0} tugas perlu perhatian.",
         "Task reminder" => "Pengingat tugas",
+        "Not moving" => "Tidak bergerak",
         "1 other task is waiting. See the rest in Tasks." => "1 tugas lain menunggu. Lihat sisanya di Tasks.",
         "{0} other tasks are waiting. See the rest in Tasks." => "{0} tugas lain menunggu. Lihat sisanya di Tasks.",
         "{0} new reports in Vestra Bot" => "{0} laporan baru di Vestra Bot",

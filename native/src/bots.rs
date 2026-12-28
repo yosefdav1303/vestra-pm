@@ -261,7 +261,7 @@ impl Fleet {
         )
         SELECT id,bot,title,CASE WHEN id IN recent THEN body ELSE '' END,
                at,status,job,note,follow_up,CASE WHEN id IN recent THEN sources ELSE '[]' END,
-               project,mark,CASE WHEN id IN recent THEN extra ELSE '' END
+               project,mark,extra
         FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0) ORDER BY id DESC").map_err(err)?
         .query_map([],|r| {
             let sources:String=r.get(9)?;

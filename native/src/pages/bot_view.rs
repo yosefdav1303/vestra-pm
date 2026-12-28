@@ -378,6 +378,16 @@ pub(super) fn moving_face(s: &App, size: f32, working: bool, k: &Kit) -> El {
     super::mascot::face_in(animal, Some((motion, working, s.bot_ui.pose)), size, Some(tint(color, k)), k)
 }
 
+/// The fill and the words of the user's bubble, in the colour of the open bot.
+pub(super) fn bubble(s: &App, k: &Kit) -> (rune::Color, rune::Color) {
+    let bot = active(s);
+    super::mascot::bubble(
+        bot.map_or(Default::default(), |b| b.animal),
+        bot.and_then(|b| b.color),
+        k,
+    )
+}
+
 pub(super) fn still_face(s: &App, size: f32, k: &Kit) -> El {
     let color = active(s).and_then(|b| b.color);
     super::mascot::face_in(active(s).map_or(Default::default(), |b| b.animal), None, size, Some(tint(color, k)), k)
@@ -1284,11 +1294,11 @@ fn activity(s: &App, k: &Kit) -> El {
             .gap(6.)
             .flex_wrap()
             .children(keep_buttons(r, k))
-            .child(
+            .children((!reminder).then(|| {
                 btn(None, t("Open in chat"), Look::Outline, false, k)
                     .key("bot-open-chat")
-                    .on_press(move |s: &mut App| super::bot_remind::open(s, id)),
-            );
+                    .on_press(move |s: &mut App| super::bot_remind::open(s, id))
+            }));
         if r.status == "pending" {
             actions = actions.child(
                 btn(None, t("Dismiss"), Look::Ghost, false, k)

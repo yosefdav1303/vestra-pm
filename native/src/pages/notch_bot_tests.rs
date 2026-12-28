@@ -173,3 +173,44 @@ fn q7_notch_pill_via_share_uses_the_saved_colour() {
         .count();
     assert!(green > 10, "notch pill face shows the saved colour via share(), got {green}");
 }
+
+/// Stop ends the request, so the pill stops thinking: after more than a second it shows done.
+#[test]
+fn stop_takes_the_pill_out_of_thinking() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    share(&s);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert_eq!(stages, [Stage::Thinks]);
+
+    MARKS.lock().unwrap()[0].since = 0;
+    super::super::assistant::stop(&mut s);
+    share(&s);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert!(!stages.contains(&Stage::Thinks), "still thinking after Stop: {stages:?}");
+    assert_eq!(stages, [Stage::Done]);
+}
+
+/// A request that fails while the user is elsewhere shows failed in the pill, told by the
+/// main window itself.
+#[test]
+fn a_failed_request_shows_failed_in_the_pill() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    s.page = Page::Home;
+    let (_reply, inbox) = std::sync::mpsc::channel();
+    s.chat.waiting = Some((inbox, super::super::assistant_make::Want::Chat));
+    share(&s);
+    let stage = MARKS.lock().unwrap()[0].stage;
+    assert_eq!(stage, Stage::Thinks);
+
+    MARKS.lock().unwrap()[0].since = 0;
+    s.chat.waiting = None;
+    s.chat.error = Some("The provider did not answer.".to_owned());
+    share(&s);
+    let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
+    assert_eq!(stages, [Stage::Failed]);
+}
