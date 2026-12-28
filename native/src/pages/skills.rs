@@ -256,13 +256,6 @@ const DEFAULT_STYLE_PACKS: [(&str, &str, &str); 2] = [
     (NASKAH_FLAG, NASKAH_REPO, "naskah"),
 ];
 
-/// Whether a writing-style skill guides every answer instead of waiting for its slash command.
-pub fn always_on(id: &str) -> bool {
-    DEFAULT_STYLE_PACKS
-        .iter()
-        .any(|(_, _, prefix)| id.starts_with(prefix))
-}
-
 /// Style packs are installed once in the background. A flag lands only on success, so a
 /// failed download retries next launch while a pack the user removed on purpose is never
 /// reinstalled.
