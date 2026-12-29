@@ -6,7 +6,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Duration,
@@ -35,7 +35,7 @@ pub(super) fn url(raw: &str) -> Result<Url, &'static str> {
     {
         return Err("Only HTTP(S) addresses without credentials are supported.");
     }
-    if parsed.query_pairs().any(|(key, _)| {
+    let sensitive_key = |key: &str| {
         let key = key.to_ascii_lowercase();
         [
             "password",
@@ -51,7 +51,15 @@ pub(super) fn url(raw: &str) -> Result<Url, &'static str> {
         ]
         .iter()
         .any(|word| key.contains(word))
-    }) {
+    };
+    if parsed.query_pairs().any(|(key, _)| sensitive_key(&key))
+        || parsed.fragment().is_some_and(|fragment| {
+            // OAuth can put credentials in URL fragments instead of queries.
+            fragment.contains('=')
+                && url::form_urlencoded::parse(fragment.as_bytes())
+                    .any(|(key, _)| sensitive_key(&key))
+        })
+    {
         return Err("Do not put sign-in credentials or tokens in browser commands.");
     }
     if parsed.host_str().is_some_and(|h| h.ends_with('.')) {
@@ -119,29 +127,53 @@ pub(super) struct Proxy {
     pub(super) port: u16,
     allowed: Arc<Mutex<HashMap<String, SocketAddr>>>,
     stop: Arc<AtomicBool>,
+    clients: Arc<Mutex<HashMap<usize, TcpStream>>>,
+}
+fn close_clients(clients: &Mutex<HashMap<usize, TcpStream>>) {
+    if let Ok(mut entries) = clients.lock() {
+        for (_, socket) in entries.drain() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
 }
 impl Proxy {
+    #[cfg(test)]
     pub(super) fn start() -> io::Result<Self> {
+        Self::start_with_cancel(Arc::new(AtomicBool::new(false)))
+    }
+    pub(super) fn start_with_cancel(stop: Arc<AtomicBool>) -> io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let allowed = Arc::new(Mutex::new(HashMap::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let active = Arc::new(AtomicUsize::new(0));
-        let (rules, halt) = (allowed.clone(), stop.clone());
+        let clients = Arc::new(Mutex::new(HashMap::<usize, TcpStream>::new()));
+        let (rules, halt, sockets) = (allowed.clone(), stop.clone(), clients.clone());
         thread::spawn(move || {
+            let mut next_id = 0usize;
             while !halt.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut sock, _)) => {
-                        if active.load(Ordering::Relaxed) >= MAX_ACTIVE {
+                        let Ok(tracked) = sock.try_clone() else {
+                            continue;
+                        };
+                        let Ok(mut entries) = sockets.lock() else {
+                            break;
+                        };
+                        if halt.load(Ordering::Relaxed) || entries.len() >= MAX_ACTIVE {
+                            drop(entries);
                             let _ = deny(&mut sock);
                             continue;
                         }
-                        active.fetch_add(1, Ordering::Relaxed);
-                        let (rules, active) = (rules.clone(), active.clone());
+                        let id = next_id;
+                        next_id = next_id.wrapping_add(1);
+                        entries.insert(id, tracked);
+                        drop(entries);
+                        let (rules, sockets) = (rules.clone(), sockets.clone());
                         thread::spawn(move || {
                             let _ = connect(sock, &rules);
-                            active.fetch_sub(1, Ordering::Relaxed);
+                            if let Ok(mut entries) = sockets.lock() {
+                                entries.remove(&id);
+                            }
                         });
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -150,11 +182,14 @@ impl Proxy {
                     Err(_) => break,
                 }
             }
+            // Revoke existing sockets even if CDP is waiting for a response.
+            close_clients(&sockets);
         });
         Ok(Self {
             port,
             allowed,
             stop,
+            clients,
         })
     }
     pub(super) fn permit(&self, grant: Grant) {
@@ -171,6 +206,7 @@ impl Proxy {
 impl Drop for Proxy {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        close_clients(&self.clients);
         if let Ok(mut map) = self.allowed.lock() {
             map.clear();
         }
@@ -334,6 +370,9 @@ mod tests {
             "http://u:p@example.com",
             "http://[::1]",
             "http://x./",
+            "https://example.test/?access_token=synthetic",
+            "https://example.test/#access_token=synthetic",
+            "https://example.test/#%74oken=synthetic",
         ] {
             assert!(url(bad).is_err(), "{bad}");
         }
@@ -346,8 +385,59 @@ mod tests {
         ] {
             assert!(resolve(&url(bad).unwrap(), false).is_err(), "{bad}");
         }
+        assert!(url("https://example.test/#about").is_ok());
         assert!(resolve(&url("http://192.168.0.1").unwrap(), true).is_ok());
         assert!(resolve(&url("http://127.0.0.1").unwrap(), true).is_err());
+    }
+    #[test]
+    fn cancelling_session_closes_in_flight_proxy_socket() {
+        let fixture = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = fixture.local_addr().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let proxy = Proxy::start_with_cancel(cancel.clone()).unwrap();
+        let allowed = format!("http://synthetic.test:{}", addr.port());
+        proxy.permit(Grant {
+            origin: allowed.clone(),
+            addr,
+        });
+        let (ready, wait) = std::sync::mpsc::channel();
+        let (finish, done) = std::sync::mpsc::channel();
+        let serve = thread::spawn(move || {
+            let (mut stream, _) = fixture.accept().unwrap();
+            assert!(
+                header(&mut stream)
+                    .unwrap()
+                    .starts_with("GET /slow HTTP/1.1")
+            );
+            ready.send(()).unwrap();
+            let _ = done.recv_timeout(Duration::from_secs(5));
+        });
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        write!(
+            client,
+            "GET {allowed}/slow HTTP/1.1\r\nHost: ignore.test\r\n\r\n"
+        )
+        .unwrap();
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        cancel.store(true, Ordering::Relaxed);
+        let mut one = [0u8; 1];
+        let result = client.read(&mut one);
+        finish.send(()).unwrap();
+        serve.join().unwrap();
+        match result {
+            Ok(0) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::BrokenPipe
+                ) => {}
+            got => panic!("cancelled client socket should close: {got:?}"),
+        }
     }
     #[test]
     fn proxy_denies_other_origins_and_pins_fixture() {

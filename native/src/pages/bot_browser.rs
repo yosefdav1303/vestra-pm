@@ -202,6 +202,9 @@ impl State {
     pub(super) fn busy(&self) -> bool {
         self.working
     }
+    pub(super) fn needs_poll(&self) -> bool {
+        self.working || self.session.is_some() || self.pending.is_some()
+    }
     pub(super) fn stop(&mut self) {
         self.session = None;
         self.working = false;
@@ -299,18 +302,39 @@ fn owner(s: &App) -> (i64, Option<i64>) {
     (s.bot_ui.active, s.chat.current)
 }
 fn allowed(s: &App) -> bool {
-    bot_view::scope(s).is_none() && bot_view::allows(s, Builtin::Web)
+    (s.bot_ui.active == 0 || bot_view::active(s).is_some())
+        && bot_view::scope(s).is_none()
+        && bot_view::allows(s, Builtin::Web)
+}
+// Browser commands should not be parked as ordinary chat drafts. The current
+// native prompt is in-memory, not part of the persisted SavedChat JSON.
+pub(super) fn clear_unsent_command(chat: &mut assistant::Chat) {
+    if parse(&chat.prompt.text).is_some() {
+        chat.prompt = assistant::cleared_prompt();
+    }
+}
+fn revoke_if_invalid(s: &mut App) -> bool {
+    if s.chat.browser.needs_poll() && (s.chat.browser.owner != Some(owner(s)) || !allowed(s)) {
+        s.chat.browser.stop();
+        s.chat.browser.message =
+            "Browser authorization changed. Open a new browser session if permitted.".into();
+        return true;
+    }
+    false
 }
 pub(super) fn stop(s: &mut App) {
     s.chat.browser.stop();
 }
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
-    if s.chat.browser.owner.is_some_and(|o| o != owner(s)) || !allowed(s) {
-        let busy = s.chat.browser.busy();
-        s.chat.browser.stop();
-        return busy;
+    if revoke_if_invalid(s) {
+        return true;
     }
-    s.chat.browser.poll(tx)
+    if s.chat.browser.needs_poll() {
+        // Keep checking idle and parked sessions, including revoked/deleted bots.
+        tx.wake_after(Duration::from_millis(250));
+        return s.chat.browser.poll(tx);
+    }
+    false
 }
 pub(super) fn show(s: &mut App) {
     let who = owner(s);
@@ -589,6 +613,44 @@ mod tests {
         rt.state.chat.close();
         assert!(cancelled.load(Ordering::Relaxed));
         assert!(!rt.state.chat.browser.shown);
+    }
+    #[test]
+    fn idle_browser_revocation_drops_session_and_unsent_commands_not_normal_drafts() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        bot_view::load(&mut app);
+        show(&mut app);
+        let (sender, _jobs) = mpsc::channel();
+        let (_response, receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        app.chat.browser.session = Some(Session {
+            sender,
+            receiver,
+            cancel: cancelled.clone(),
+        });
+        assert!(app.chat.browser.needs_poll());
+        assert!(!app.chat.browser.busy());
+        // Revoke Web permission while the same conversation is idle.
+        let bot = app
+            .bot_ui
+            .fleet
+            .bots
+            .iter_mut()
+            .find(|b| b.id == 0)
+            .expect("default bot");
+        bot.off.push(Builtin::Web);
+        assert!(revoke_if_invalid(&mut app));
+        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(!app.chat.browser.needs_poll());
+        // A removed bot is not the default unrestricted Vestra bot.
+        app.bot_ui.active = 999;
+        assert!(!allowed(&app));
+        app.chat.prompt = rune::TextEdit::new("isi browser 2 dengan synthetic");
+        clear_unsent_command(&mut app.chat);
+        assert!(app.chat.prompt.text.is_empty());
+        app.chat.prompt = rune::TextEdit::new("ordinary unsent draft");
+        clear_unsent_command(&mut app.chat);
+        assert_eq!(app.chat.prompt.text, "ordinary unsent draft");
     }
     #[test]
     fn commands_are_explicit_and_values_not_selectors() {

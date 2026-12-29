@@ -251,6 +251,7 @@ pub fn switch_bot(s: &mut App, id: i64) {
     }
     let old = s.bot_ui.active;
     let next = s.bot_ui.parked.remove(&id);
+    super::bot_browser::clear_unsent_command(&mut s.chat);
     let current = std::mem::take(&mut s.chat);
     s.bot_ui.parked.insert(old, current);
     s.bot_ui.active = id;
@@ -477,6 +478,7 @@ impl Chat {
         if self.current == next {
             return;
         }
+        super::bot_browser::clear_unsent_command(self);
         if !self.prompt.text.trim().is_empty() || !self.docs.is_empty() {
             self.unsent.insert(
                 self.current,
@@ -931,26 +933,27 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         // Bringing a report that is longer than the page into view would show its end instead.
         tx.scroll_center_in_instant("chat-thread-scroll", format!("chat-from-{turn}"));
     }
-    let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy();
+    let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy() || chat.browser.needs_poll();
     let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
     let background: Vec<_> = parked.collect();
     let mut changed = false;
     for id in background {
         let old = std::mem::replace(&mut s.bot_ui.active, id);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
+        changed |= super::bot_browser::poll(s, tx);
         changed |= poll_reply(s, tx);
         bot_fold::poll(s);
         bot_learn::poll(s);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         s.bot_ui.active = old;
     }
+    changed |= super::bot_browser::poll(s, tx);
     bot_fold::poll(s);
     bot_learn::poll(s);
     poll_reply(s, tx) || changed
 }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
-    if s.chat.browser.busy() { return super::bot_browser::poll(s, tx); }
     if s.chat.connector_waiting.is_some() { return super::bot_connectors::poll_query(s, tx); }
     if s.chat.local_search.is_some() {
         return bot_requests::poll_search(s, tx);

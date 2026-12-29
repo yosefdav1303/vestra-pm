@@ -171,6 +171,13 @@ impl Drop for Owned {
     fn drop(&mut self) {
         // Close the one browser owned by this session. Kill only this child if
         // the graceful CDP Browser.close path has not completed.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if self.child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -243,7 +250,8 @@ impl Browser {
             .prefix("vestra-browser-")
             .tempdir()
             .map_err(|_| "Could not create an isolated browser profile.")?;
-        let proxy = Proxy::start().map_err(|_| "Could not start the browser network guard.")?;
+        let proxy = Proxy::start_with_cancel(cancel.clone())
+            .map_err(|_| "Could not start the browser network guard.")?;
         let mut command = Command::new(program);
         command
             .arg(format!("--user-data-dir={}", profile.path().display()))
