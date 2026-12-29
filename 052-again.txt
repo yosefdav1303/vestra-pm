@@ -1,2 +1,3 @@
 HIT ^Vestra$ (Vestra)
 HIT ^Rutinitas dan aktivitas$ (Rutinitas dan aktivitas)
+HIT ^Ringkasan pagi$ ()
