@@ -1,0 +1,1 @@
+Hit "^Ollama$" "Button"; Wheel -8 800 500; Start-Sleep 1; Shot "006-ollama"; Seen | Where-Object { $_.Current.ControlType.ProgrammaticName -match "Edit|Button|Combo" -and $_.Current.BoundingRectangle.X -gt 300 } | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.BoundingRectangle)" }
