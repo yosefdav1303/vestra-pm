@@ -923,7 +923,8 @@ impl SavedChat {
 
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     if let Some(turn) = s.chat.reveal.take() {
-        tx.scroll_into_view(format!("chat-from-{turn}"));
+        // Bringing a report that is longer than the page into view would show its end instead.
+        tx.scroll_center_in_instant("chat-thread-scroll", format!("chat-from-{turn}"));
     }
     let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy();
     let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
