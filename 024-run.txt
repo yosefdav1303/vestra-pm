@@ -2,3 +2,4 @@
   21 BOT: Oke, jam 16.37 gue ingetin lo matiin kompor.
 HIT ^Jalankan sekarang$ (Jalankan sekarang)
 @@IMG 024-running
+answered after 3 s, busy False
