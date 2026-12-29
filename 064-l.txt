@@ -7,3 +7,16 @@ HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 065-a
 answered after 53 s, busy False
+@@IMG 065-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 8 turns
+  6 ME : bikinin project Pindahan Kantor, tugasnya: sewa truk jumat jam 9, packing dokumen paling telat 5 januari, bayar DP kantor baru 9 januari prioritas tinggi. ingetin gue besok jam 8 pagi telepon Bu Rina, sama simpen catatan: password wifi kantor baru belum dikasih
+  7 BOT: Project **Pindahan Kantor** sudah dibuat beserta tiga tugasmu dan notifikasi yang harus dilakukan. Berikut isi detailnya:
+- Sewa truk Jumat jam 09.00
+- Packing dokumen paling lambat 5 Januari jam 08.00
+- Bayar DP kantor baru 9 Januari prioritas tinggi (belum ada waktu spesifik karena kamu belum sebutkan)
+
+Ingat: password wifi kantor baru belum dikasih ke kamu sampai nanti saat pindahan terjadi. Mau aku tambahkan tanggal pasti untuk sewa truk dan DP?
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
+box: Tulis pertanyaan lanjutan…
