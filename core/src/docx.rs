@@ -152,7 +152,9 @@ fn table(rows: &[&str]) -> String {
             continue;
         }
         out.push_str("<w:tr>");
-        for cell in cells(row) {
+        let mut row_cells = cells(row);
+        row_cells.resize(columns, String::new());
+        for cell in row_cells {
             let content = if header {
                 run(&cell, true, false, false)
             } else {
@@ -186,10 +188,28 @@ pub fn document_xml(title: &str, body: &str) -> String {
     let mut index = 0;
     // Hitungan daftar bernomor per tingkat indentasi.
     let mut numbers: Vec<u32> = Vec::new();
+    let mut fenced = false;
     while index < lines.len() {
         let line = lines[index];
         let trimmed = line.trim_start();
         let depth = (line.len() - trimmed.len()) / 2;
+        // Preserve code and diagram sources literally, including lines that resemble Markdown
+        // tables or headings. This also makes the fallback readable outside Vestra.
+        if fenced || trimmed.starts_with("```") {
+            out.push_str(&paragraph(None, 0, &run(line, false, false, true)));
+            if trimmed == "```" && fenced {
+                fenced = false;
+            } else if !fenced && trimmed.starts_with("```") {
+                let marker = trimmed.trim_start_matches("```");
+                // A standalone language starts a fenced block; old Notes also has inline code.
+                fenced = marker.trim() == marker
+                    && !marker.chars().any(char::is_whitespace)
+                    && lines[index + 1..].iter().any(|next| next.trim() == "```");
+            }
+            numbers.clear();
+            index += 1;
+            continue;
+        }
         if trimmed.starts_with('|') {
             let end = lines[index..]
                 .iter()
@@ -253,8 +273,10 @@ pub fn document_xml(title: &str, body: &str) -> String {
 }
 
 fn wrap_body(body: &str) -> String {
-    format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#)
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#
+    )
 }
 
 /// Preserve literal PDF text (including Markdown punctuation) and page boundaries.
@@ -317,5 +339,33 @@ pub fn file_name(title: &str) -> String {
         "Document".to_string()
     } else {
         name.to_string()
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn word_body_preserves_editable_tables_headings_format_and_code_sources() {
+        let body = "## In scope\n**Critical** decision\n- Action\n| No. | Requirement |\n| --- | --- |\n| 1 | Project |\n| 2 |\n\n```mermaid\nflowchart TD\n  A --> B\n| not | a table |\n```";
+        let bytes = docx_bytes("BRD", body).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains("BRD"));
+        assert!(xml.contains("Heading2"));
+        assert!(xml.contains("<w:b/>"));
+        assert!(xml.contains("Critical"));
+        assert_eq!(xml.matches("<w:tbl>").count(), 1);
+        assert_eq!(xml.matches("<w:tc>").count(), 6);
+        assert!(xml.contains("  A --&gt; B"));
+        assert!(xml.contains("| not | a table |"));
+        assert!(archive.by_name("word/styles.xml").is_ok());
     }
 }
