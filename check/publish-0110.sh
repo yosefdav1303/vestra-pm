@@ -15,8 +15,12 @@ fail() { echo "STOP: $*" >&2; exit 1; }
 test "$(gh api "$prefix/git/ref/heads/feat/react-migration" --jq .object.sha)" = "$target" || fail "main advanced"
 test "$(gh api "$prefix/git/commits/$target" --jq .tree.sha)" = "$tree" || fail "wrong release tree"
 test "$(gh api "$prefix/git/commits/$candidate" --jq .tree.sha)" = "$tree" || fail "candidate not identical"
-existing="$(gh api --paginate "$prefix/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.11.0") | .id')"
-test -z "$existing" || fail "release or draft already exists"
+draft_url='https://github.com/yosefdav1303/vestra-pm/releases/tag/untagged-618af6c3db8642969f32'
+# Resume only the exact draft newly created in run 52478497988, never create another.
+release_id="$(gh api --paginate "$prefix/releases?per_page=100" --jq '.[] | select(.html_url == "https://github.com/yosefdav1303/vestra-pm/releases/tag/untagged-618af6c3db8642969f32") | .id')"
+[[ "$release_id" =~ ^[0-9]+$ ]] || fail "could not uniquely identify our exact draft"
+other="$(gh api --paginate "$prefix/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.11.0" and .html_url != "https://github.com/yosefdav1303/vestra-pm/releases/tag/untagged-618af6c3db8642969f32") | .id')"
+test -z "$other" || fail "another v0.11.0 release already exists"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 if gh api "$prefix/git/ref/tags/$tag" >"$tmp/tag.json" 2>"$tmp/tag.err"; then
@@ -24,7 +28,7 @@ if gh api "$prefix/git/ref/tags/$tag" >"$tmp/tag.json" 2>"$tmp/tag.err"; then
 else
   grep -q 'HTTP 404' "$tmp/tag.err" || fail "tag lookup failed unexpectedly"
 fi
-echo "PREFLIGHT_PASS main=$target and no existing tag/release"
+echo "PREFLIGHT_PASS main=$target no tag and exact prior draft id=$release_id"
 gh run view "$run" --repo "$repo" --json headSha,conclusion,status >"$tmp/run.json"
 jq -e --arg sha "$candidate" '.headSha==$sha and .conclusion=="success" and .status=="completed"' "$tmp/run.json" >/dev/null
 gh api "$prefix/actions/runs/$run/artifacts" >"$tmp/artifacts.json"
@@ -39,15 +43,20 @@ size="$(stat -c %s "$file")"
 gh api "$prefix/contents/release/notes.md?ref=$target" --jq .content | base64 -d >"$tmp/notes.md"
 echo "$notes_sha  $tmp/notes.md" | sha256sum --check -
 echo "ARTIFACT_PASS id=$artifact_id sha256=$asset_sha size=$size notes from $target"
-# Create only a new draft. No existing draft/release is touched.
-gh release create "$tag" --repo "$repo" --target "$target" --title "Vestra 0.11.0" --notes-file "$tmp/notes.md" --draft --latest=false
-release_id="$(gh api --paginate "$prefix/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.11.0") | .id')"
-[[ "$release_id" =~ ^[0-9]+$ ]] || fail "expected exactly one new draft release"
+# Verify the exact draft URL, title, target, notes, and empty assets before attaching.
 gh api "$prefix/releases/$release_id" >"$tmp/draft.json"
-jq -e --arg sha "$target" --arg tag "$tag" '.draft==true and .prerelease==false and .tag_name==$tag and .target_commitish==$sha and (.assets|length)==0' "$tmp/draft.json" >/dev/null
+jq -e --arg sha "$target" --arg url "$draft_url" --argjson id "$release_id" '.id==$id and .html_url==$url and .draft==true and .prerelease==false and .name=="Vestra 0.11.0" and .target_commitish==$sha and (.assets|length)==0' "$tmp/draft.json" >/dev/null || fail "draft identity or empty assets check failed"
 jq -e --rawfile notes "$tmp/notes.md" '(.body==$notes) or (.body==($notes|rtrimstr("\n")))' "$tmp/draft.json" >/dev/null || fail "draft notes differ from approved main"
-echo "DRAFT_PASS id=$release_id target=$target"
-gh release upload "$tag" "$file" --repo "$repo"
+upload="https://uploads.github.com/repos/$repo/releases/$release_id/assets"
+test "$(jq -r .upload_url "$tmp/draft.json")" = "$upload{?name,label}" || fail "unexpected draft upload endpoint"
+echo "DRAFT_PASS id=$release_id target=$target url=$draft_url"
+curl --silent --show-error --fail-with-body --request POST \
+  --header "Authorization: Bearer $GH_TOKEN" \
+  --header "Accept: application/vnd.github+json" \
+  --header "Content-Type: application/octet-stream" \
+  --header "X-GitHub-Api-Version: 2022-11-28" \
+  --data-binary "@$file" "$upload?name=$asset_name" >"$tmp/upload.json"
+jq -e --arg name "$asset_name" --argjson size "$size" '.name==$name and .size==$size and .state=="uploaded"' "$tmp/upload.json" >/dev/null
 # Verify the actual stored GitHub asset digest before publication. A missing or mismatched
 # digest stops this workflow, leaving the newly created release draft unpublished.
 verified=0
@@ -87,7 +96,7 @@ resolve_tag() {
 test "$(resolve_tag)" = "$target" || fail "tag points to wrong commit"
 echo "TAG_PASS $tag => $target"
 # This is the only publication operation. It is gated by all of the preceding checks.
-gh api --method PATCH "$prefix/releases/$release_id" -F draft=false -F prerelease=false -f make_latest=true >"$tmp/published.json"
+gh api --method PATCH "$prefix/releases/$release_id" -F draft=false -F prerelease=false -f make_latest=true -f tag_name="$tag" -f target_commitish="$target" >"$tmp/published.json"
 gh api "$prefix/releases/tags/$tag" >"$tmp/final.json"
 jq -e --arg tag "$tag" --arg name "$asset_name" --arg digest "sha256:$asset_sha" --argjson id "$release_id" --argjson size "$size" '.id==$id and .tag_name==$tag and .draft==false and .prerelease==false and (.assets|length)==1 and .assets[0].name==$name and .assets[0].state=="uploaded" and .assets[0].size==$size and .assets[0].digest==$digest' "$tmp/final.json" >/dev/null
 latest=""
