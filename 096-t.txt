@@ -1,3 +1,11 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 096-a
 answered after 5 s, busy False
+@@IMG 096-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 17 turns
+  15 ME : sewa truknya geser ke senin jam 8 ya
+  16 BOT: Sewa truk pindahan kantor pindah ke Senin, 4 Januari 2027 jam 08.00.
+[native.chats.bot.1] chat 2 'jelasin cara nyimpen semen di gudang' of 2, 8 turns
+  6 ME : terlalu panjang, bikin poin singkat
+  7 BOT: - Tutup rapat
+- Habis dalam 6 bulan
