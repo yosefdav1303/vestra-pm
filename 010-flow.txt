@@ -1,1 +1,8 @@
 HIT ^claude-tester$ (claude-tester)
+['key', 'value']
+('provider.kind', 'ollama')
+('provider.name', 'Ollama')
+('provider.model', 'claude-tester')
+('provider.url', 'http://localhost:11434')
+('provider.context', '')
+('provider.models', '{"kind":"ollama","models":[{"context":null,"id":"claude-tester","name":"claude-tester"}],"url":"http://localhost:11434"}')
