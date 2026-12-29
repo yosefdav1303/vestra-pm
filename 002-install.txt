@@ -1,2 +1,3 @@
 kit ready
 installed C:\Users\runneradmin\AppData\Local\Programs\Vestra Rune\Vestra.exe version 0.11.0 sha CD37B84F30AC6FC53438F9F30A6DE397908CA77EFF5AA3000DD71F45C9D35D8F
+client 1000x680 at 20,56
