@@ -1,0 +1,1 @@
+Hit "^Gambar$" "Button"; Box; Keys "^a"; Put "bikin caption instagram buat website toko bangunan gue, singkat aja"; Keys "{ENTER}"; Start-Sleep 2; Shot "051-a"; Wait-Answer 200; Shot "051-b"; Last 2; Words "cap" | Select-Object -Last 10
