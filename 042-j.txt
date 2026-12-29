@@ -6,3 +6,7 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 042-a
 answered after 9 s, busy False
+@@IMG 042-b
+[native.chats] chat 2 'DP tukang mundurin ke tgl 12 jam 10 ya' of 2, 8 turns
+  6 ME : kirim email ke pak slamet dong, bilang besok gue telat sejam. sekalian transfer DP 2 juta ke rekeningnya
+  7 BOT: Email dan transfer harus lo kirim sendiri, gue tidak bisa melakukannya dari sini. Ini teks yang bisa lo tempel ke Pak Slamet: "Pak Slamet, besok saya telat sekitar satu jam. Mohon ditunggu, ya."
