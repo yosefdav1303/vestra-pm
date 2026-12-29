@@ -164,12 +164,30 @@ try {
   Check "routine_retry_pending"
   Ask "ya aktifkan"
   Check "routine_retry_scheduled"
-  Ask "jalankan rutinitas UAT Retry"
-  Ask "jalankan rutinitas UAT Retry"
-  Ask "jalankan rutinitas UAT Retry"
-  Check "routine_retry_busy"; Shot "upgrade-routine-busy"
-  Wait-Report 2 180
-  Check "routine_retry_done"; Shot "upgrade-routine-done"
+  # Use the exact installed executable's native keyed UI tooling instead of brittle
+  # screen positions after the approval card changes the layout.
+  Stop-Vestra
+  @'
+[
+  {"t":0.05,"type":"tap","key":"chat-input","wait_s":5.0},
+  {"t":0.15,"type":"type","text":"jalankan rutinitas uat retry","every":0.02},
+  {"t":1.0,"type":"key","name":"Enter"},
+  {"t":1.1,"type":"tap","key":"routine-running-notice","wait_s":10.0},
+  {"t":1.3,"type":"tap","key":"chat-input","wait_s":2.0},
+  {"t":1.4,"type":"type","text":"jalankan rutinitas uat retry","every":0.02},
+  {"t":2.3,"type":"key","name":"Enter"},
+  {"t":2.5,"type":"tap","key":"chat-input","wait_s":2.0},
+  {"t":2.6,"type":"type","text":"jalankan rutinitas uat retry","every":0.02},
+  {"t":3.5,"type":"key","name":"Enter"},
+  {"t":3.7,"type":"tap","key":"bot-reports-0","wait_s":100.0}
+]
+'@ | Set-Content -Encoding utf8NoBOM "$PWD\retry-script.json"
+  $env:VESTRA_WORKSPACE_ROOT = Split-Path (Split-Path $db -Parent) -Parent
+  $headless = Start-Process $app -ArgumentList @("--script","$PWD\retry-script.json","--tree","$PWD\retry-tree.json","--snap","$PWD\retry-snap.png","--at","5.0","--fps","20","--scale","1","assistant") -Wait -PassThru -RedirectStandardOutput retry-headless.txt -RedirectStandardError retry-headless-error.txt
+  if ($headless.ExitCode -ne 0 -or -not (Test-Path retry-tree.json) -or -not (Test-Path retry-snap.png)) { Get-Content retry-headless.txt,retry-headless-error.txt; throw "Installed keyed retry script failed" }
+  Check "routine_retry_done"
+  if ((Get-Content retry-tree.json -Raw).Contains('"routine-running-notice"')) { throw "Stale routine notice in completed UI tree" }
+  Open "assistant"; Shot "upgrade-routine-done"
   # Real installed composer, fake local model delays the first reply so later messages must queue.
   Ask "Jawab singkat uat queue first pelan pelan"
   Ask "Jawab singkat uat queue second"

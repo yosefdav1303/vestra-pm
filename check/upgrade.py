@@ -154,13 +154,14 @@ def check():
             assert len(pending)==1,pending
         elif phase=="routine_retry_scheduled":
             assert len(jobs)==2 and len(reports)==1,(jobs,reports)
-        elif phase=="routine_retry_busy":
-            assert len(jobs)==2 and len(reports)==1,(jobs,reports)
-            assert sum(1 for mine,w in first["turns"] if mine and w=="jalankan rutinitas UAT Retry")==3
-            assert first["turns"][-1]==[False,"Rutinitas ini sedang berjalan."],first["turns"][-4:]
         elif phase=="routine_retry_done":
             assert len(jobs)==2 and len(reports)==2,(jobs,reports)
             assert db.execute("SELECT count(*) FROM bot_runs WHERE bot=77").fetchone()[0]==0
+            requests=[(i,w) for i,(mine,w) in enumerate(first["turns"]) if mine and w.casefold()=="jalankan rutinitas uat retry"]
+            assert len(requests)==3,first["turns"][-12:]
+            replies=[first["turns"][i+1][1] for i,_ in requests]
+            assert "sedang berjalan" in replies[0].casefold(),replies
+            assert replies[1:]==["Rutinitas ini sedang berjalan.","Rutinitas ini sedang berjalan."],replies
         print("PASS installed routine retry",phase,"jobs",len(jobs),"reports",len(reports))
     if phase.startswith("queue_"):
         queue=get("native.chat.queue")

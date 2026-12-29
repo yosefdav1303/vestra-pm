@@ -60,4 +60,9 @@ jobs:
             baseline.json
             model.txt
             modelerr.txt
+            retry-script.json
+            retry-tree.json
+            retry-snap.png
+            retry-headless.txt
+            retry-headless-error.txt
           if-no-files-found: warn
