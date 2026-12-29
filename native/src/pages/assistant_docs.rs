@@ -99,6 +99,8 @@ pub fn docx(bytes: Vec<u8>) -> Result<String, String> {
 }
 
 pub const XLSX_INCOMPLETE: &str = "Excel coverage incomplete:";
+/// Versioned marker for complete extracts. Old queued text must be reattached, not replayed.
+pub const XLSX_COMPLETE: &str = "Vestra XLSX extract v2 (complete within limits; formula results NOT VERIFIED)";
 
 fn coverage(detail: impl std::fmt::Display) -> String {
     format!("{XLSX_INCOMPLETE} {detail}. Split the workbook into complete smaller ranges before analysis or editing.")
@@ -152,8 +154,8 @@ pub fn xlsx(bytes: Vec<u8>) -> Result<String, String> {
         let xml = member(&mut archive, &path).ok_or_else(|| coverage("shared strings cannot be read"))?;
         pieces(&xml, "si").into_iter().map(|si| plain(body(si))).collect()
     } else { Vec::new() };
-    let mut out = Vec::new();
-    let mut length = 0usize;
+    let mut out = vec![XLSX_COMPLETE.to_owned()];
+    let mut length = XLSX_COMPLETE.chars().count() + 1;
     for sheet in sheets {
         let name = attribute(sheet, "name").map(plain).ok_or_else(|| coverage("worksheet has no name"))?;
         let id = attribute(sheet, "r:id").ok_or_else(|| coverage(format!("sheet {name} has no relationship")))?;

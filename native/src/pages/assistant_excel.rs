@@ -473,8 +473,8 @@ pub fn finish(target: &Target, answer: &str) -> Result<String, String> {
     let (output, formulas) = apply_copy(target, &plan)?;
     let summary = if formulas {
         "Workbook copy saved. Formula results are NOT VERIFIED. Cached results were cleared; open and recalculate the copy in Excel before numeric use. Do not enable external links or macros. Vestra does not verify calculated formula results.".to_owned()
-    } else if plan.summary.trim().is_empty() {
-        t("I updated the workbook copy.").to_owned()
-    } else { plan.summary.trim().to_owned() };
+    } else {
+        format!("Workbook copy saved with {} model-proposed operations. Values and financial results are NOT independently verified.", plan.operations.len())
+    };
     Ok(format!("{summary}\n\n**{}:** `{}`\n\n{}", t("Updated Excel copy"), output.display(), t("The original file was left unchanged.")))
 }

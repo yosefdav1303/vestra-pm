@@ -85,11 +85,13 @@ pub fn image_bytes(
 }
 
 pub fn read(path: &Path) -> Result<Doc, String> {
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let bytes = std::fs::read(path).map_err(|error| {
+        if super::assistant_excel::is_excel(&name) { format!("{} {name}: {error}", super::assistant_docs::XLSX_INCOMPLETE) } else { error.to_string() }
+    })?;
     if let Some(mime) = mime(&name) {
         return image_bytes(&name, mime, &bytes, Some(path.to_path_buf()));
     }
@@ -254,6 +256,9 @@ pub fn workbook_budget_error(docs: &[Doc]) -> Option<String> {
         return Some(format!("{} Remove the failed attachment {} before sending, or replace it with a valid complete range.", failed.text, failed.name));
     }
     if !files.iter().any(|doc| super::assistant_excel::is_excel(&doc.name)) { return None; }
+    if let Some(legacy) = files.iter().find(|doc| super::assistant_excel::is_excel(&doc.name) && !doc.text.starts_with(super::assistant_docs::XLSX_COMPLETE)) {
+        return Some(format!("{} {} was extracted before coordinate/coverage validation. Remove and reattach the original workbook; the old snapshot will not be replayed.", super::assistant_docs::XLSX_INCOMPLETE, legacy.name));
+    }
     let each = (BUDGET / files.len()).max(4_000);
     let mut left = BUDGET;
     for doc in files {

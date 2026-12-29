@@ -101,7 +101,8 @@ fn finish_reports_the_copy_and_preserves_the_original_notice() {
       {"type":"set_cell","sheet":"QA","cell":"A1","value":"OK"}
     ]}"#;
     let text = finish(&target, answer).unwrap();
-    assert!(text.contains("Analisa QA ditambahkan."));
+    assert!(text.contains("model-proposed operations") && text.contains("NOT independently verified"));
+    assert!(!text.contains("Analisa QA ditambahkan."));
     assert!(text.contains("Updated Excel copy") || text.contains("Salinan Excel"));
     assert!(text.contains("_vestra.xlsx"));
     std::fs::remove_dir_all(dir).ok();
