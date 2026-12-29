@@ -1,3 +1,5 @@
 @@IMG 047-c
 box: Tulis pertanyaan lanjutan…
 @@IMG 048-a
+answered after 7 s, busy False
+@@IMG 048-b
