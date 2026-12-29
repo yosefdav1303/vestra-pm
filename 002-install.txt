@@ -1,3 +1,23 @@
 kit ready
 installed C:\Users\runneradmin\AppData\Local\Programs\Vestra Rune\Vestra.exe version 0.11.0 sha CD37B84F30AC6FC53438F9F30A6DE397908CA77EFF5AA3000DD71F45C9D35D8F
 client 1000x680 at 20,56
+@@IMG 001-first 1024x768
+@@IMG 001-onboard
+@@WORDS first
+Button: Minimize
+Button: Maximize
+Button: Close
+Window: Welcome to Vestra
+Text: Welcome to Vestra
+Text: Three quick choices. You can change them later in Settings.
+Text: What should we call you?
+Edit: Your name
+Text: Language
+Button: English
+Button: Indonesia
+Text: Theme
+Button: Dark
+Button: Light
+Button: Start using Vestra
+Text: Everything stays on this computer. No account needed.
+@@END
