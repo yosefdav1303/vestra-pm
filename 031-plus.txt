@@ -1,1 +1,2 @@
 HIT ^Rutinitas dan aktivitas$ (Rutinitas dan aktivitas)
+HIT ^File dan alat$ (File dan alat)
