@@ -1,0 +1,21 @@
+name: Publish approved Vestra v0.11.0 once
+on:
+  push:
+    branches: ["release/publish-v0.11.0-once"]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: vestra-release-v0.11.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify, draft, upload, publish and verify exact v0.11.0
+        shell: bash
+        run: bash check/publish-0110.sh
