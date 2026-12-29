@@ -6,9 +6,9 @@ fn zz_bench_flows() {
         for n in 1..nodes { flow.push_str(&format!("\n    N{}[Langkah nomor {}] --> N{n}[Langkah nomor {n}]", n / 2, n / 2)); }
         let body = format!("Halo\n\n```mermaid\n{flow}\n```\n\nakhir");
         let start = std::time::Instant::now();
-        for _ in 0..20 { std::hint::black_box(super::super::notes_text::parts(&body)); }
+        for _ in 0..20 { std::hint::black_box(crate::pages::notes_text::parts(&body)); }
         let parse = start.elapsed().as_micros() / 20;
-        let mut page = Page::open(&body);
+        let mut page = Window::open(&body);
         page.settle();
         let start = std::time::Instant::now();
         for _ in 0..20 { page.type_in("a"); }
