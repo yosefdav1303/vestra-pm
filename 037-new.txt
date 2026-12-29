@@ -3,3 +3,4 @@ HIT ^Vestra Bot ()
 @@IMG 037-bot
 HIT ^Percakapan$ ()
 @@IMG 037-list
+HIT ^Chat baru$|^Percakapan baru$ ()
