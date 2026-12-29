@@ -18,7 +18,7 @@ const SHOWN: usize = 80;
 /// carries the number of its report, so nothing puts it there twice.
 pub(super) fn deliver(s: &mut App) -> bool {
     // An answer on its way keeps its conversation as it is, and the Notch shows none.
-    if s.notch || s.chat.busy() {
+    if s.notch || s.chat.history_locked || s.chat.busy() {
         return false;
     }
     let bot = s.bot_ui.active;
@@ -40,7 +40,7 @@ pub(super) fn deliver(s: &mut App) -> bool {
             continue;
         }
         let Some(report) = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, run)) else { continue };
-        if s.chat.current == Some(home) {
+        if s.chat.current == Some(home) || super::chat_migration::mapped_home(s, home) {
             let turn = s.chat.thread.len();
             s.chat.outcomes.push(Outcome::report_at(turn, run));
             s.chat.thread.push((false, report.body));

@@ -29,7 +29,6 @@ fn each_bot_asks_its_own_model_and_answers_return_to_their_owner() {
     switch(&mut app, other);
     let call = talk(&mut app, &inbox, "Tell me about birds", "About birds");
     assert_eq!(call.model(), "one");
-    new_chat(&mut app);
 
     give(&mut app, other, &base, "two");
     switch(&mut app, 0);
@@ -266,7 +265,6 @@ fn the_limit_of_a_bot_decides_which_notes_leave() {
     std::mem::drop(db);
     let mut app = open_with(&dir, &base, "one");
     let sent = |app: &mut App| {
-        new_chat(app);
         let all = talk(app, &inbox, "Jelaskan saldo zebra", "ok").all();
         ["NOTE_GENERAL", "NOTE_P1", "NOTE_P2"].map(|tag| all.contains(tag))
     };

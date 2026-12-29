@@ -6,6 +6,7 @@ mod archive;
 mod audit_tests;
 mod assistant;
 mod assistant_queue;
+mod chat_migration;
 #[cfg(test)]
 mod migration_gate_tests;
 #[cfg(test)]

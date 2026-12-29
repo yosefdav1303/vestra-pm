@@ -439,6 +439,10 @@ fn the_tray_looks_and_the_window_brings_the_message_home() {
     sites.find(&strs(&urls));
     let id = order(&mut app);
     let home = app.chat.current.unwrap();
+    // A legacy second conversation is present before the next installed app opens.
+    crate::pages::assistant_view::new_chat(&mut app);
+    bot_requests::answer(&mut app, "legacy separate", "legacy answer", bot_requests::Outcome::default());
+    assert!(app.chat.chats.len() >= 2);
     morning(&mut app, at(21, 8, 45), None);
     let fresh = "https://karier.bankbaru.example/ba-104";
     sites.put(fresh, job("BA-104", "Treasury Business Analyst", "Bank Baru", "2099-01-05", "2026-12-22", APPLY));
@@ -472,7 +476,10 @@ fn the_tray_looks_and_the_window_brings_the_message_home() {
     // The window opens later on, finds the message in the conversation, and nothing runs twice.
     let mut app = start();
     load_chats(&mut app);
-    let held = app.chat.chats.iter().find(|chat| chat.id == home).unwrap();
+    assert_eq!(app.chat.chats.len(),1);
+    assert_ne!(app.chat.current,Some(home));
+    assert!(crate::pages::chat_migration::mapped_home(&app,home));
+    let held = &app.chat.chats[0];
     assert_eq!(held.outcomes.iter().filter(|out| out.run.is_some()).count(), 1);
     assert!(held.turns.last().unwrap().1.contains("BA-104"));
     bot_routine::poll(&mut app, &mut rune::Tx::default());

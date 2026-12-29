@@ -148,7 +148,7 @@ impl Trip {
         let plain = !words.is_empty() && !tells(asked) && s.chat.docs.is_empty();
         let at_once = web && plain && (public || web::wants(asked) || web::reads(asked));
         let posted = super::bot_connectors::results(s);
-        let reported = (0..s.chat.thread.len()).any(|turn| web_report(s, turn));
+        let reported = (super::chat_migration::context_start(s)..s.chat.thread.len()).any(|turn| web_report(s, turn));
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
@@ -755,7 +755,7 @@ impl Trip {
 
 /// Everything the user typed in this chat, with the message at the end.
 pub(super) fn typed(s: &App, asked: &str) -> String {
-    let mine = s.chat.thread.iter().filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
+    let mine = s.chat.thread.iter().skip(super::chat_migration::context_start(s)).filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
     mine.chain([asked]).collect::<Vec<_>>().join("\n")
 }
 
@@ -776,7 +776,7 @@ pub(super) fn web_report(s: &App, turn: usize) -> bool {
 
 /// Whether an answer in this chat was written from web pages.
 fn from_pages(s: &App) -> bool {
-    s.chat.thread.iter().any(|(mine, words)| !mine && !super::assistant_side::listed(words).pages.is_empty())
+    s.chat.thread.iter().skip(super::chat_migration::context_start(s)).any(|(mine, words)| !mine && !super::assistant_side::listed(words).pages.is_empty())
 }
 
 /// The web addresses in the words of a search. They are opened instead of searched for.
