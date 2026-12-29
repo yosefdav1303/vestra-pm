@@ -2,3 +2,7 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 033-a
 answered after 5 s, busy False
+@@IMG 033-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 29 turns
+  27 ME : hapus project Renovasi Gudang sama semua isinya
+  28 BOT: Project Renovasi Gudang siap dihapus, tinggal lo konfirmasi di bawah.
