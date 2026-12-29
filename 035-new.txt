@@ -1,0 +1,5 @@
+HIT ^Tutup$ ()
+ERROR Exception calling "FromHandle" with "1" argument(s): "hwnd cannot be IntPtr.Zero or null." at Seen, D:\a\vestra-pm\vestra-pm\kit\lib.ps1: line 107
+at Hit, D:\a\vestra-pm\vestra-pm\kit\lib.ps1: line 113
+at <ScriptBlock>, D:\a\vestra-pm\vestra-pm\ran\035-new.ps1: line 1
+at <ScriptBlock>, <No file>: line 1
