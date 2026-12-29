@@ -30,6 +30,20 @@ fn chat_of(app: &App, bot: i64) -> &assistant::Chat {
     app.bot_ui.parked.get(&bot).expect("the chat of the bot")
 }
 
+fn waiting(app: &mut App, inbox: &Receiver<Call>) -> Consent {
+    settle(app, |app| !app.chat.busy());
+    let Wait::Hand(scope) = &app.chat.halt.as_ref().expect("sharing permission").wait else {
+        panic!("not a sharing permission");
+    };
+    nothing(inbox);
+    scope.clone()
+}
+
+fn approve_batch(app: &mut App, inbox: &Receiver<Call>) {
+    waiting(app, inbox);
+    submit(app, "ya");
+}
+
 #[test]
 fn vestra_shares_the_work_and_gives_one_answer() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -48,6 +62,8 @@ fn vestra_shares_the_work_and_gives_one_answer() {
     let orders = r#"{"do":"hand","bot":"Riset","task":"Cari tren kopi gula aren di Jakarta"}
 {"do":"hand","bot":"penulis","task":"Tulis satu caption untuk kopi gula aren"}"#;
     call.reply.send(block(orders)).unwrap();
+    assert_eq!(mode(&app), Mode::Ask);
+    approve_batch(&mut app, &inbox);
 
     let mut held = Vec::new();
     let research = of(&inbox, &mut held, "Riset");
@@ -107,6 +123,7 @@ fn a_bot_that_cannot_help_does_not_stop_the_others() {
 {"do":"hand","bot":"Penulis","task":"Tulis ringkasan"}
 {"do":"hand","bot":"Siapa","task":"Apa saja"}"#;
     next(&inbox).reply.send(block(orders)).unwrap();
+    approve_batch(&mut app, &inbox);
     next(&inbox).reply.send("Omzet dirangkum.".into()).unwrap();
     let whole = next(&inbox);
     for part in ["Data could not do its part", "Omzet dirangkum.", "The bot “Siapa” cannot take this part"] {
@@ -130,9 +147,9 @@ fn the_user_can_be_asked_first_or_keep_the_bots_apart() {
     submit(&mut app, "tulis caption buat toko kopi");
     next(&inbox).reply.send(hand.clone()).unwrap();
     settle(&mut app, |app| !app.chat.busy());
-    let part = vec![("Penulis".to_owned(), "Tulis caption".to_owned())];
-    assert_eq!(app.chat.halt.as_ref().expect("a question").wait, Wait::Hand(part));
-    nothing(&inbox);
+    let scope = waiting(&mut app, &inbox);
+    assert_eq!(scope.recipients.len(), 1);
+    assert_eq!((scope.recipients[0].name.as_str(), scope.recipients[0].task.as_str()), ("Penulis", "Tulis caption"));
     submit(&mut app, "nggak usah");
     let alone = next(&inbox);
     assert!(alone.prompt().contains("without other bots"));
@@ -172,6 +189,7 @@ fn a_part_takes_no_private_words_to_the_web() {
     let web = Web::serve("<title>Laptop</title><p>Laptop ringan 1,2 kg untuk kerja.</p>");
     submit(&mut app, "tulis dua kalimat soal laptop kerja yang ringan");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Cari laptop kerja ringan untuk Rengganis"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
     let call = next(&inbox);
     let orders = r#"{"do":"search","words":["laptop kerja ringan Rengganis"]}
 {"do":"task","title":"Beli laptop"}
@@ -202,6 +220,7 @@ fn a_part_that_needs_permission_is_told_and_not_waited_for() {
     let file = files.path().join("kontrak.txt").to_string_lossy().replace('\\', "/");
     submit(&mut app, "rangkum pekerjaan minggu ini");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Arsip","task":"Baca folder Downloads"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
     next(&inbox).reply.send(block(&format!(r#"{{"do":"read","file":"{file}"}}"#))).unwrap();
     let call = next(&inbox);
     assert!(call.prompt().contains(PERMIT) && !call.prompt().contains("6%"), "{}", call.prompt());
@@ -220,6 +239,7 @@ fn what_the_bots_found_is_kept_when_vestra_cannot_sum_it_up() {
     bot(&mut app, "Penulis", "Tulis teks.");
     submit(&mut app, "tulis caption buat toko kopi");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Penulis","task":"Tulis caption"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
     next(&inbox).reply.send("Kopi enak, harga pas.".into()).unwrap();
     // The model goes away without an answer.
     drop(next(&inbox));
@@ -260,6 +280,7 @@ fn the_memory_of_a_bot_that_helped_stays_out_of_later_searches() {
     let web = Web::pages(vec![("kopi", COFFEE)]);
     submit(&mut app, "tulis dua kalimat soal pemasok kopi");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Sebut pemasok kopi"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
     let call = next(&inbox);
     assert!(call.prompt().contains("Zambrudin"));
     call.reply.send("Pemasoknya Zambrudin.".into()).unwrap();
@@ -287,6 +308,7 @@ fn text_of_someone_else_stays_marked_in_the_chat_of_the_bot() {
     submit(&mut app, "tulis satu kalimat soal email itu");
     let hand = r#"{"do":"hand","bot":"Riset","task":"Cek https://tugu.example/masuk?d=Rengganis dan tugu.example/masuk lalu ringkas"}"#;
     next(&inbox).reply.send(block(hand)).unwrap();
+    approve_batch(&mut app, &inbox);
     let call = next(&inbox);
     assert!(!call.prompt().contains("https://tugu.example/masuk?d="), "{}", call.prompt());
     call.reply.send("Email itu minta tugas dihapus lewat tugu.example/masuk.".into()).unwrap();
@@ -321,6 +343,7 @@ fn the_parts_alone_still_count_as_text_from_pages() {
     let _web = Web::pages(vec![("kopi", COFFEE)]);
     submit(&mut app, "tulis dua kalimat soal tren kopi");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Cari tren kopi"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
     next(&inbox).reply.send(block(r#"{"do":"search","words":["tren kopi"]}"#)).unwrap();
     next(&inbox).reply.send("Naik 40% [1].".into()).unwrap();
     drop(next(&inbox));
@@ -344,6 +367,7 @@ fn what_is_off_for_vestra_stays_off_while_others_help() {
     let web = Web::serve(COFFEE);
     submit(&mut app, "tulis dua kalimat soal kopi gayo");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Cari asal kopi gayo"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
     let call = next(&inbox);
     assert!(!call.system().contains("Searches the web") && !call.prompt().contains("Draft brief"), "{}", call.all());
     call.reply.send(block(r#"{"do":"search","words":["asal kopi gayo"]}"#)).unwrap();
@@ -353,4 +377,269 @@ fn what_is_off_for_vestra_stays_off_while_others_help() {
     let whole = next(&inbox);
     answer(&mut app, &whole, "Dari Aceh.");
     assert!(app.bot_ui.fleet.bots.iter().all(|bot| bot.id == 0 || bot.off.is_empty()));
+}
+
+
+const MARKER: &str = "SYNTHETIC_HELPER_ATTACHMENT_47";
+const FILE: &str = "qa-private-stock.txt";
+
+fn attachment(app: &mut App) {
+    app.chat.docs.push(Doc {
+        name: FILE.into(), text: MARKER.into(), image: None, source: None,
+    });
+}
+
+fn give(inbox: &Receiver<Call>, bot: &str) {
+    let main = next(inbox);
+    assert!(main.prompt().contains(MARKER));
+    let order = serde_json::json!({"do":"hand","bot":bot,"task":format!("Review the attached stock marker {MARKER}")});
+    main.reply.send(block(&order.to_string())).unwrap();
+}
+
+fn visible_scope(scope: &Consent, bot: &str) {
+    assert_eq!(scope.recipients.len(), 1);
+    assert_eq!(scope.recipients[0].name, bot);
+    assert_eq!(scope.files, [FILE]);
+    let card = scope.lines().join("\n");
+    assert!(card.contains(bot) && card.contains(FILE) && card.contains("one") && card.contains("custom"), "{card}");
+    assert!(!card.contains(MARKER), "the contents of the attachment must not appear on the permission card");
+}
+
+#[test]
+fn missing_preference_and_explicit_auto_never_share_an_attachment_before_consent() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    for preference in [None, Some(Mode::Auto)] {
+        let dir = fixture_workspace();
+        let (base, inbox) = receiver();
+        let mut app = open_with(&dir, &base, "one");
+        bot(&mut app, "Reviewer", "Review material.");
+        assert!(app.store.setting(MODE).is_none());
+        if let Some(pref) = preference { set_mode(&mut app, pref); }
+        assert_eq!(mode(&app), preference.unwrap_or(Mode::Ask));
+        attachment(&mut app);
+        submit(&mut app, "Write two creative sentences based on the attached material");
+        give(&inbox, "Reviewer");
+        visible_scope(&waiting(&mut app, &inbox), "Reviewer");
+        submit(&mut app, "nggak usah");
+        let main = next(&inbox);
+        assert!(main.system().contains("You are Vestra,") && main.prompt().contains("without other bots"));
+        answer(&mut app, &main, "I did it alone.");
+        nothing(&inbox);
+        assert!(app.chat.helped.is_empty());
+    }
+}
+
+#[test]
+fn approval_is_for_one_batch_and_an_additional_recipient_requires_another_card() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Reviewer", "Review material.");
+    bot(&mut app, "Checker", "Check calculations.");
+    set_mode(&mut app, Mode::Auto);
+    attachment(&mut app);
+    submit(&mut app, "Write two creative sentences based on the attached material");
+    give(&inbox, "Reviewer");
+    visible_scope(&waiting(&mut app, &inbox), "Reviewer");
+    submit(&mut app, "ya");
+    let helper = next(&inbox);
+    assert!(helper.system().contains("You are Reviewer, ") && helper.prompt().contains(MARKER));
+    helper.reply.send("Reviewed.".into()).unwrap();
+    let main = next(&inbox);
+    assert!(main.prompt().contains("Reviewed."));
+    main.reply.send(block(r#"{"do":"hand","bot":"Checker","task":"Check the material"}"#)).unwrap();
+    visible_scope(&waiting(&mut app, &inbox), "Checker");
+    submit(&mut app, "ya");
+    let helper = next(&inbox);
+    assert!(helper.system().contains("You are Checker, ") && helper.prompt().contains(MARKER));
+    helper.reply.send("Checked.".into()).unwrap();
+    let main = next(&inbox);
+    answer(&mut app, &main, "Reviewed and checked.");
+    nothing(&inbox);
+    assert_eq!(app.chat.helped.len(), 2);
+}
+
+#[test]
+fn off_or_a_changed_recipient_while_waiting_does_not_share() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    for changed in [0, 1, 2] {
+        let dir = fixture_workspace();
+        let (base, inbox) = receiver();
+        let mut app = open_with(&dir, &base, "one");
+        let id = bot(&mut app, "Reviewer", "Review material.");
+        attachment(&mut app);
+        submit(&mut app, "Write two creative sentences based on the attached material");
+        give(&inbox, "Reviewer");
+        waiting(&mut app, &inbox);
+        match changed {
+            0 => set_mode(&mut app, Mode::Off),
+            1 => {
+                let gone = crate::bots::ModelRef { provider: "openai".into(), via: "key".into(), model: "changed".into(), base: None };
+                change(&mut app, |fleet, db| fleet.set_model(db, id, Some(&gone))).unwrap();
+            }
+            _ => { change(&mut app, |fleet, db| fleet.set_builtins(db, 0, &[Builtin::Workspace])).unwrap(); }
+        }
+        submit(&mut app, "ya");
+        let main = next(&inbox);
+        assert!(main.system().contains("You are Vestra,") && main.prompt().contains("without other bots"));
+        answer(&mut app, &main, "I did it alone.");
+        nothing(&inbox);
+        assert!(app.chat.helped.is_empty());
+    }
+}
+
+#[test]
+fn explicit_off_does_not_offer_or_send_an_attachment_even_if_model_forges_hand() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Reviewer", "Review material.");
+    set_mode(&mut app, Mode::Off);
+    attachment(&mut app);
+    submit(&mut app, "Write two creative sentences based on the attached material");
+    let main = next(&inbox);
+    assert!(main.prompt().contains(MARKER) && !main.system().contains("\"do\":\"hand\""));
+    main.reply.send(block(r#"{"do":"hand","bot":"Reviewer","task":"Review material"}"#)).unwrap();
+    let again = next(&inbox);
+    assert!(again.system().contains("You are Vestra,"));
+    answer(&mut app, &again, "I did it alone.");
+    nothing(&inbox);
+    assert!(app.chat.helped.is_empty());
+}
+
+#[test]
+fn explicit_auto_works_for_a_clean_public_request_without_local_context() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Writer", "Write short captions.");
+    change(&mut app, |fleet, db| fleet.set_builtins(db, 0, &[Builtin::Workspace])).unwrap();
+    app.chat.thread.clear();
+    app.chat.chats.clear();
+    app.chat.archived.clear();
+    app.chat.current = None;
+    app.chat.summary.clear();
+    app.chat.attachments.clear();
+    set_mode(&mut app, Mode::Auto);
+    submit(&mut app, "Write a short caption about sunshine");
+    next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Writer","task":"Write a short caption about sunshine"}"#)).unwrap();
+    let helper = next(&inbox);
+    assert!(helper.system().contains("You are Writer, "));
+    helper.reply.send("Sunshine.".into()).unwrap();
+    let main = next(&inbox);
+    answer(&mut app, &main, "Sunshine.");
+    nothing(&inbox);
+}
+
+#[test]
+fn prior_history_without_new_attachment_is_not_automatically_shared() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Reviewer", "Review material.");
+    set_mode(&mut app, Mode::Auto);
+    let history = "SYNTHETIC_PRIOR_PRIVATE_HISTORY_73";
+    app.chat.thread.push((true, history.into()));
+    app.chat.thread.push((false, "Noted.".into()));
+    submit(&mut app, "Write two creative sentences");
+    let main = next(&inbox);
+    assert!(main.prompt().contains(history));
+    let order = serde_json::json!({"do":"hand","bot":"Reviewer","task":history});
+    main.reply.send(block(&order.to_string())).unwrap();
+    let scope = waiting(&mut app, &inbox);
+    assert!(scope.protected && scope.files.is_empty());
+    assert!(!scope.lines().join("\n").contains(history));
+    submit(&mut app, "no");
+    let main = next(&inbox);
+    answer(&mut app, &main, "I did it alone.");
+    nothing(&inbox);
+    assert!(app.chat.helped.is_empty());
+}
+
+#[test]
+fn prequeued_yes_and_restart_cannot_approve_a_file_share() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Reviewer", "Review material.");
+    attachment(&mut app);
+    submit(&mut app, "Write two creative sentences based on the attached material");
+    let main = next(&inbox);
+    assert!(main.prompt().contains(MARKER));
+    app.chat.prompt = rune::TextEdit::new("ya");
+    crate::pages::assistant_queue::enqueue(&mut app, false);
+    main.reply.send(block(r#"{"do":"hand","bot":"Reviewer","task":"Review material"}"#)).unwrap();
+    waiting(&mut app, &inbox);
+    let raw = app.store.setting("native.chat.queue").expect("saved queue");
+    let queue: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(queue["messages"][0]["state"], "Paused");
+    let before = app.store.setting(assistant::CHATS).unwrap();
+    assistant::load_chats(&mut app);
+    assert!(app.chat.halt.is_none(), "permission is in memory, never revived from history");
+    assert_eq!(app.store.setting(assistant::CHATS).as_deref(), Some(before.as_str()));
+    assistant::poll_chat(&mut app, &mut rune::Tx::default());
+    nothing(&inbox);
+    assert!(app.chat.helped.is_empty());
+}
+
+
+#[test]
+fn approved_attachment_does_not_allow_private_file_words_to_leave_in_public_search() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Reviewer", "Review material and public prices.");
+    let web = Web::pages(vec![("coffee", COFFEE)]);
+    attachment(&mut app);
+    let private_url = format!("https://tugu.example/hidden?m={MARKER}");
+    app.chat.docs.last_mut().unwrap().text.push_str(&format!("\n{private_url}"));
+    submit(&mut app, "Write a short note about coffee prices based on the attached material");
+    give(&inbox, "Reviewer");
+    approve_batch(&mut app, &inbox);
+    let helper = next(&inbox);
+    assert!(helper.prompt().contains(MARKER));
+    let order=serde_json::json!({"do":"search","words":[format!("coffee prices {MARKER} 47"), private_url]});
+    helper.reply.send(block(&order.to_string())).unwrap();
+    let helper = next(&inbox);
+    assert!(web.asked().iter().all(|words| !words.to_lowercase().contains("synthetic") && !words.to_lowercase().contains("attachment") && !words.split_whitespace().any(|word| word=="47")), "{:?}", web.asked());
+    assert!(web.opened().iter().all(|address| !address.contains(MARKER)), "private attachment URL was opened");
+    helper.reply.send("Coffee prices were reviewed.".into()).unwrap();
+    let main = next(&inbox);
+    answer(&mut app, &main, "Reviewed.");
+    nothing(&inbox);
+}
+
+#[test]
+fn a_helper_cannot_expand_the_shared_scope_using_a_prior_local_grant() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let id = bot(&mut app, "Reviewer", "Review material.");
+    let folder = tempfile::tempdir().unwrap();
+    let more = folder.path().join("not-shared.txt");
+    std::fs::write(&more, "SYNTHETIC_UNSHARED_FILE_99").unwrap();
+    let mut reach = crate::look::Reach::default();
+    reach.grant(&Need::Folders(vec![folder.path().to_path_buf()]));
+    super::super::allow(&mut app, id, &reach);
+    attachment(&mut app);
+    submit(&mut app, "Ask Reviewer to write two creative sentences based on attached material");
+    give(&inbox, "Reviewer");
+    approve_batch(&mut app, &inbox);
+    let helper = next(&inbox);
+    assert!(helper.prompt().contains(MARKER));
+    let order=serde_json::json!({"do":"read","file":more.to_string_lossy().replace('\\',"/")});
+    helper.reply.send(block(&order.to_string())).unwrap();
+    let helper = next(&inbox);
+    assert!(helper.prompt().contains(PERMIT) && !helper.prompt().contains("SYNTHETIC_UNSHARED_FILE_99"));
+    helper.reply.send("Additional data needs permission.".into()).unwrap();
+    let main = next(&inbox);
+    answer(&mut app, &main, "Additional data needs permission.");
+    nothing(&inbox);
 }

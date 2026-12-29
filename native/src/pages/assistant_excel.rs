@@ -48,8 +48,8 @@ pub struct Target {
 
 #[derive(Debug, Deserialize)]
 pub struct Plan {
-    #[serde(default)]
-    summary: String,
+    #[serde(default, rename = "summary")]
+    _summary: String,
     #[serde(default)]
     operations: Vec<Operation>,
 }
@@ -196,12 +196,8 @@ pub fn parse(answer: &str) -> Result<Plan, String> {
         return Err(t("The Excel edit plan is too large.").to_owned());
     }
     if plan.operations.is_empty() {
-        let why = if plan.summary.trim().is_empty() {
-            t("The provider did not propose any Excel change.").to_owned()
-        } else {
-            plan.summary.trim().to_owned()
-        };
-        return Err(why);
+        // Model prose cannot establish a completed edit; report the native outcome.
+        return Err(t("The provider did not propose any Excel change.").to_owned());
     }
     Ok(plan)
 }

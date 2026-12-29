@@ -325,8 +325,8 @@ fn sharing(s: &App, k: &Kit) -> Option<El> {
             .on_press(move |s: &mut App| hand::set_mode(s, mode))
     });
     let about = match now {
-        Mode::Auto => "Vestra gives a part to the bot that is good at it, and puts the answers together. Each bot uses its own AI, and gets the files you attach.",
-        Mode::Ask => "Vestra asks you before a part goes to another bot.",
+        Mode::Auto => "Vestra can share simple requests automatically. Attachments, private or workspace context, and additional recipients require your approval first.",
+        Mode::Ask => "Vestra asks before each new group of recipients and shows the model and files that would be shared.",
         Mode::Off => "Vestra does everything by itself.",
     };
     Some(

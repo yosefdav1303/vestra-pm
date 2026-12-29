@@ -31,7 +31,7 @@ pub(super) fn presentation_output(prompt: &str) -> bool {
 }
 
 fn chart_requested(prompt: &str) -> bool {
-    prompt.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "grafik" | "chart" | "charts" | "graph" | "visualisasi" | "diagram" | "forecast" | "forecasting" | "proyeksi" | "projection"))
+    prompt.lines().next().unwrap_or("").to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "grafik" | "chart" | "charts" | "graph" | "visualisasi" | "diagram" | "forecast" | "forecasting" | "proyeksi" | "projection"))
 }
 
 pub(super) fn presentation_prompt() -> String {
@@ -361,6 +361,7 @@ mod tests {
         assert!(!presentation_output("tambah data Excel untuk slide nanti"));
         assert!(!presentation_output("bagaimana cara buat PPT?"));
         assert!(!presentation_output("buat laporan Word\nTerlampir: proposal.pptx"));
+        assert!(!chart_requested("buat PPT proposal\nTerlampir: forecast.xlsx"));
         let root=tempfile::tempdir().unwrap();
         let mut app=crate::test_app(root.path());
         super::super::bot_view::load(&mut app);

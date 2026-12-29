@@ -115,8 +115,16 @@ pub(super) struct Trip {
     seats: Vec<hand::Seat>,
     parts: Vec<hand::Part>,
     helped: Vec<hand::Help>,
-    /// The user wants to be asked before a part goes to another bot.
+    /// Sharing preference remains in force for every batch of helpers.
     asks: bool,
+    /// Context which needs explicit permission to cross into another bot's model.
+    share_context: bool,
+    share_origin_off: Vec<Builtin>,
+    share_origin_project: Option<i64>,
+    share_files: Vec<String>,
+    share_reads: Vec<String>,
+    /// Consent applies to exactly one immutable request, never the entire turn.
+    share_allowed: Option<hand::Consent>,
     /// What the models of other bots used, by the provider that counts it.
     spent: Vec<(&'static str, u64)>,
     /// This bot does only this part of the message, for Vestra.
@@ -131,8 +139,8 @@ pub(super) enum Wait {
     Look(Need),
     /// Words for the web that may say something private.
     Search(Vec<String>),
-    /// Parts for other bots, each with the name of its bot.
-    Hand(Vec<(String, String)>),
+    /// One batch, with its recipients, model routes and data scope.
+    Hand(hand::Consent),
 }
 
 pub struct Halt {
@@ -171,6 +179,18 @@ impl Trip {
         let at_once = web && plain && (public || web::wants(asked) || web::reads(asked));
         let posted = super::bot_connectors::results(s);
         let reported = s.chat.helped.iter().any(|help| help.outside) || (0..s.chat.thread.len()).any(|turn| web_report(s, turn));
+        // Do not guess that a historical answer, a local overview or saved memory is public.
+        // An opt-in to Automatic is only for a clean request with no such context.
+        let workspace = super::bot_view::allows(s, Builtin::Workspace)
+            && (s.store.tasks.iter().any(|task| task.deleted_at.is_none())
+                || s.store.projects.iter().any(|project| project.status != "archived"));
+        let share_context = workspace
+            || s.bot_ui.active == 0 && super::bot_view::active(s).is_some_and(|bot| !bot.instructions.trim().is_empty())
+            || web::sensitive(asked) || web::secret(asked) || super::bot_requests::private(s, asked)
+            || !s.chat.thread.is_empty() || !s.chat.summary.is_empty()
+            || !s.chat.attachments.is_empty() || !s.chat.documents.is_empty()
+            || !s.chat.used.is_empty() || !super::assistant_side::context(s, asked).is_empty()
+            || super::bot_learn::words(s, asked).is_some() || !posted.is_empty();
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
@@ -215,6 +235,12 @@ impl Trip {
             parts: Vec::new(),
             helped: Vec::new(),
             asks: false,
+            share_context,
+            share_origin_off: super::bot_view::active(s).map(|bot| bot.off.clone()).unwrap_or_default(),
+            share_origin_project: super::assistant_side::project(s),
+            share_files: Vec::new(),
+            share_reads: Vec::new(),
+            share_allowed: None,
             spent: Vec::new(),
             part: None,
             strict: false,
@@ -223,6 +249,7 @@ impl Trip {
 
     pub(super) fn with_files(mut self, docs: &[super::assistant_attach::Doc]) -> Self {
         self.images = super::assistant_attach::images(docs);
+        self.share_files = docs.iter().map(|doc| doc.name.clone()).collect();
         self.read |= !docs.is_empty();
         self.own = format!("{} {}", self.own, web::spelled(&super::assistant_attach::documents(docs)));
         self
@@ -233,7 +260,7 @@ impl Trip {
         loop {
             if let Some(wait) = self.fetch(stopped, steps) {
                 // "I cannot reach it" above the question for permission would only confuse.
-                let words = if said.trim().is_empty() || denies(&said, &self.asked) { wait.words() } else { said };
+                let words = if matches!(&wait, Wait::Hand(_)) || said.trim().is_empty() || denies(&said, &self.asked) { wait.words() } else { said };
                 return Ok(self.halted(words, wait));
             }
             if stopped.load(Ordering::Relaxed) {
@@ -354,10 +381,7 @@ impl Trip {
         if let Some(need) = self.needed() {
             return Some(Wait::Look(need));
         }
-        if self.asks && !self.parts.is_empty() {
-            return Some(Wait::Hand(self.handing()));
-        }
-        self.links += links;
+         self.links += links;
         self.searches.clear();
         let mut searches: Vec<String> = Vec::new();
         for words in sent {
@@ -382,11 +406,25 @@ impl Trip {
             if stopped.load(Ordering::Relaxed) {
                 return None;
             }
+            // A helper has no way to obtain a new permission. The approval to send a
+            // particular file is not authorization to read another one on this computer.
+            if self.part.is_some() {
+                self.found.push(format!("{}: {PERMIT}", name(&look)));
+                self.looks.remove(0);
+                continue;
+            }
             steps.send(Step::Looking(name(&look))).ok();
             let read = look::read(&look, &self.reach, &self.asked, &|| stopped.load(Ordering::Relaxed));
             let read = match read {
                 Ok(text) => {
                     self.read = true;
+                    let scope = match &look {
+                        Look::File(file) | Look::Folder(file) => file.clone(),
+                        Look::Find { .. } => t("Local file search results").to_owned(),
+                        Look::Computer => t("This computer").to_owned(),
+                        Look::Page(_) => t("Page content read in this request").to_owned(),
+                    };
+                    self.share_reads.push(scope);
                     self.texts.push(text.clone());
                     Ok(text)
                 }
@@ -411,7 +449,14 @@ impl Trip {
             self.found.push(told);
             self.looks.remove(0);
         }
-        if !self.parts.is_empty() {
+        if !self.parts.is_empty() && !stopped.load(Ordering::Relaxed) {
+            // All permitted reads have happened; the scope on this card now includes them.
+            // Recheck the exact batch after resuming; no later recipient inherits approval.
+            let scope = self.handing();
+            if (self.asks || scope.protected) && self.share_allowed.as_ref() != Some(&scope) {
+                return Some(Wait::Hand(scope));
+            }
+            self.share_allowed = None;
             self.lend(stopped, steps);
         }
         None
@@ -454,6 +499,11 @@ impl Trip {
 
     /// Whether these words may tell a site something the user did not type.
     fn telling(&self, words: &str) -> bool {
+        // File sharing permission is not permission for a helper to open an address
+        // copied out of that file, a private note or prior conversation.
+        if self.part.is_some() && addresses(words).next().is_some() {
+            return !addresses(words).all(|address| web::stands(address, &self.asked) || web::stands(address, &self.shelf.prompt()));
+        }
         if self.steered() && addresses(words).next().is_some() {
             return !addresses(words).all(|address| self.given(address));
         }
@@ -511,6 +561,17 @@ impl Trip {
         };
         let unseen = odd.iter().filter(|word| !web::holds(&pages, word));
         hidden.extend(unseen.filter(|word| own(word) || self.read && odd.len() > 1).map(|word| (*word).to_owned()));
+        if self.part.is_some() {
+            // A separate model can turn a file's contents into new web queries. Keep
+            // private context (including short numeric quantities) out unless the
+            // words were in the current user request or came from an actual public page.
+            let asked = web::spelled(&self.asked);
+            hidden.extend(lower.split_whitespace().filter(|word| {
+                (word.chars().count() > 2 || word.chars().all(|ch| ch.is_ascii_digit()))
+                    && !web::holds(&asked, word) && !web::holds(&pages, word)
+                    && (web::holds(&self.own, word) || web::holds(&files, word) || web::holds(&self.around, word))
+            }).map(str::to_owned));
+        }
         hidden.retain(|phrase| web::holds(&lower, phrase));
         let mut kept = web::without(words, &hidden);
         if web::sensitive(&kept) {
@@ -804,6 +865,7 @@ impl Trip {
                 });
             }
             Wait::Hand(_) => {
+                self.share_allowed = None;
                 self.parts.clear();
                 self.seats.clear();
                 self.found.push("The user wants you to do this yourself, without other bots. Answer now.".to_owned());
@@ -1079,7 +1141,14 @@ fn decide(s: &mut App, yes: bool) {
             trip.refuse(wait);
         }
         Wait::Search(words) => trip.cleared.extend(words.iter().cloned()),
-        Wait::Hand(_) => trip.asks = false,
+        Wait::Hand(scope) => {
+            if hand::mode(s) == hand::Mode::Off || !trip.same_recipients(s, scope) {
+                trip.refuse(&wait);
+                trip.found.push("The sharing setting or selected helper changed. Do not send anything to another bot.".to_owned());
+            } else {
+                trip.share_allowed = Some(scope.clone());
+            }
+        }
         Wait::Look(Need::Window(_)) => {}
         Wait::Look(need) => {
             trip.reach.grant(need);
@@ -1143,10 +1212,8 @@ impl Wait {
                 let how = t("Vestra never sees your password. When the page you need is open, press Read page.").to_owned();
                 (title, vec![how, goes], t("Read page"), t("Cancel"))
             }
-            Wait::Hand(parts) => {
-                let mut lines: Vec<_> = parts.iter().map(|(bot, task)| format!("•  {bot}: {task}")).collect();
-                lines.push(t("Each bot uses its own AI once or a few times.").to_owned());
-                (t("Let other bots help with this?").to_owned(), lines, t("Let them help"), t("Do it alone"))
+            Wait::Hand(scope) => {
+                (t("Let other bots help with this?").to_owned(), scope.lines(), t("Let them help"), t("Do it alone"))
             }
             Wait::Search(words) => {
                 let mut lines: Vec<_> = words.iter().map(|words| format!("•  {words}")).collect();

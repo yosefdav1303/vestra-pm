@@ -486,3 +486,13 @@ fn a_bot_note_order_keeps_the_mermaid_that_notes_draws() {
     assert_eq!(rt.state.note_body.text, body);
     assert!(rt.state.note_dirty.is_none());
 }
+
+
+#[test]
+fn one_off_routine_proposal_roundtrips_the_date_without_chrono_serde() {
+    let when = When::Once(NaiveDate::from_ymd_opt(2030, 1, 7).unwrap(), 540);
+    let order = Order::Routine(Routine { title:"One-off proposal".to_owned(), when:Some(when), ..Routine::default() });
+    let kind = Kind::Proposed(Box::new(order), None, None, None);
+    let saved = serde_json::to_string(&kind).unwrap();
+    assert_eq!(serde_json::from_str::<Kind>(&saved).unwrap(), kind);
+}

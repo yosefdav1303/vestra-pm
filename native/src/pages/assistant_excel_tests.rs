@@ -278,6 +278,7 @@ fn composer_attached_excel_edit_routes_to_plan_and_saves_verified_copy() {
     assert!(last(&app).contains("input_vestra.xlsx"));
     assert_eq!(app.store.tasks.len(),task_count);
     nothing(&inbox);
+    assert!(!parse(r#"{"summary":"Workbook updated successfully","operations":[]}"#).unwrap_err().contains("Workbook updated successfully"));
     // Prose-only claimed success is an error, not a fallback or a second written copy.
     assistant_attach::add_paths(&mut app,&[target.path.clone()]);
     submit(&mut app,"Please update the attached workbook and add a new sheet");
