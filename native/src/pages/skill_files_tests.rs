@@ -708,3 +708,115 @@ fn a10_a_skill_that_asks_for_sensitive_permissions_is_not_active() {
     let call = talk(&mut app, &inbox, "/plain", "Done.");
     assert!(call.system().contains("PLAIN-BODY"), "{}", call.system());
 }
+
+fn rejected_fixtures(dir: &Path, bot: i64) {
+    put(dir, bot, "broken", "---\nname: broken\ndescription: unclosed\nBroken body.\n");
+    put(dir, bot, "nameless", "---\ndescription: No name here\n---\nNameless body.\n");
+    put(dir, bot, "nofm", "No frontmatter body.\n");
+    put(dir, bot, "sender", "---\nname: sender\ndescription: Sends mail\npermissions: [send-messages]\n---\nSENDER-BODY\n");
+    put(dir, bot, "valid", &skill("valid", "Valid hint", "VALID-BODY"));
+}
+
+const REJECTIONS: [(&str, &str); 4] = [
+    ("broken", "not closed"),
+    ("nameless", "no name"),
+    ("nofm", "no frontmatter"),
+    ("sender", "sensitive"),
+];
+
+fn has_rejection(words: &str, folder: &str, reason: &str) -> bool {
+    words.lines().any(|line| line.contains(&format!("/{folder}")) && line.to_lowercase().contains(reason))
+}
+
+#[test]
+fn a11_rejected_skills_return_their_reason_and_show_it_in_the_bot_profile() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    rejected_fixtures(dir.path(), 0);
+    let loaded = crate::bots::skill_files::load(dir.path(), 0);
+    let returned = format!("{loaded:?}");
+    for (folder, reason) in REJECTIONS {
+        let found = returned.contains(&format!("/{folder}"));
+        assert!(found && returned.to_lowercase().contains(reason), "{folder}: {returned}");
+    }
+
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    let call = talk(&mut app, &inbox, "/valid", "Done.");
+    assert!(call.system().contains("VALID-BODY"), "valid skills still load");
+    super::bot_view::enter(&mut app, true);
+    super::bot_view::profile(&mut app);
+    let mut rt = rune::Runtime::new(app, crate::view, (1280.0, 1600.0), rune::Env::new(true, 1.0));
+    let shown = |rt: &mut rune::Runtime<App>| -> String {
+        rt.invalidate();
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements().iter().filter(|el| !el.exiting).filter_map(|el| el.text.clone()).collect::<Vec<_>>().join("\n")
+    };
+    let words = shown(&mut rt);
+    for (folder, reason) in REJECTIONS {
+        assert!(has_rejection(&words, folder, reason), "{folder} ({reason}) not shown:\n{words}");
+    }
+    assert!(!words.contains("/valid:"), "a valid skill is not listed as rejected");
+
+    // Another bot does not show them, and fixing a file removes its message.
+    let other = add_bot(&mut rt.state, "Other");
+    switch(&mut rt.state, other);
+    super::bot_view::profile(&mut rt.state);
+    let words = shown(&mut rt);
+    assert!(!has_rejection(&words, "nameless", "no name"), "other bot:\n{words}");
+    switch(&mut rt.state, 0);
+    put(dir.path(), 0, "nameless", &skill("nameless", "Fixed", "Fixed body."));
+    super::bot_view::profile(&mut rt.state);
+    let words = shown(&mut rt);
+    assert!(!has_rejection(&words, "nameless", "no name"), "fixed:\n{words}");
+    assert!(has_rejection(&words, "nofm", "no frontmatter"), "{words}");
+}
+
+#[test]
+fn a12_rejected_skills_are_logged_once_with_their_reason() {
+    const CHILD: &str = "VESTRA_TEST_SKILL_REJECT_LOG";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = PathBuf::from(root);
+        crate::bots::skill_files::load(&root, 0);
+        crate::bots::skill_files::load(&root, 0);
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    rejected_fixtures(dir.path(), 0);
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "pages::skill_files_tests::a12_rejected_skills_are_logged_once_with_their_reason", "--nocapture"])
+        .env(CHILD, dir.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    for (folder, reason) in REJECTIONS {
+        assert!(has_rejection(&log, folder, reason), "{folder} ({reason}) not logged:\n{log}");
+    }
+    assert!(!log.contains("/valid"), "{log}");
+    assert_eq!(log.lines().filter(|line| line.contains("/nameless")).count(), 1, "reading again does not repeat the log:\n{log}");
+}
+
+#[test]
+fn a13_a_slash_calls_a_skill_only_by_its_exact_name() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    put(dir.path(), 0, "report", &skill("report", "Report hint", "REPORT-BODY"));
+    put(dir.path(), 0, "folder-z", &skill("Weekly Summary", "Weekly hint", "WEEKLY-BODY"));
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    for partial in ["/rep", "/report-extra", "/reportx", "/weekly", "/weekly-sum", "/folder", "/"] {
+        super::test_model::submit(&mut app, partial);
+        if let Ok(call) = inbox.recv_timeout(std::time::Duration::from_secs(2)) {
+            super::test_model::answer(&mut app, &call, "Done.");
+            assert!(!call.all().contains("REPORT-BODY") && !call.all().contains("WEEKLY-BODY"), "{partial} called a skill: {}", call.system());
+        }
+    }
+    let call = talk(&mut app, &inbox, "/report", "Done.");
+    assert!(call.system().contains("REPORT-BODY"), "{}", call.system());
+    let call = talk(&mut app, &inbox, "/weekly-summary", "Done.");
+    assert!(call.system().contains("WEEKLY-BODY"), "{}", call.system());
+}
