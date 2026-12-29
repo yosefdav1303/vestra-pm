@@ -1,3 +1,7 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 017-a
 answered after 18 s, busy False
+@@IMG 017-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 12 turns
+  10 ME : bikin ui ux aplikasi kasir buat toko bangunan saya, yang simpel buat karyawan
+  11 BOT: Sudah digambar di Canvas baru.
