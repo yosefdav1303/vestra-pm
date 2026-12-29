@@ -68,8 +68,10 @@ pub(super) struct Trip {
     around: String,
     web: bool,
     reach: Reach,
-    /// Files came with the message or were read since.
+    /// Files came with the message or were read since, or a connected service wrote into this chat.
     read: bool,
+    /// What connected services wrote into this chat. No address in it counts as given.
+    posted: String,
     /// Notes, tasks, a way of working or an earlier answer from the web go along. Any of them can
     /// hold text that someone else wrote.
     mixed: bool,
@@ -143,11 +145,12 @@ impl Trip {
         let public = web::need(asked) == web::Need::Web && !super::bot_requests::private(s, asked);
         let plain = !words.is_empty() && !tells(asked) && s.chat.docs.is_empty();
         let at_once = web && plain && (public || web::wants(asked) || web::reads(asked));
+        let posted = super::bot_connectors::results(s);
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
             system,
-            own: brief::own_words(s, asked),
+            own: format!("{} {}", brief::own_words(s, asked), web::spelled(&posted)),
             around: web::spelled(&prompt),
             prompt,
             images: Vec::new(),
@@ -156,7 +159,8 @@ impl Trip {
             names: super::bot_requests::workspace_names(s).iter().map(|name| web::spelled(name)).collect(),
             web,
             reach: reach(s, bot),
-            read: false,
+            read: !posted.is_empty(),
+            posted,
             mixed: !s.chat.used.is_empty() || from_pages(s) || super::bot_learn::words(s, asked).is_some(),
             looked: false,
             shelf: Shelf::default(),
@@ -184,7 +188,7 @@ impl Trip {
 
     pub(super) fn with_files(mut self, docs: &[super::assistant_attach::Doc]) -> Self {
         self.images = super::assistant_attach::images(docs);
-        self.read = !docs.is_empty();
+        self.read |= !docs.is_empty();
         self.own = format!("{} {}", self.own, web::spelled(&super::assistant_attach::documents(docs)));
         self
     }
@@ -393,7 +397,7 @@ impl Trip {
     fn given(&self, address: &str) -> bool {
         web::stands(address, &self.typed)
             || web::stands(address, &self.shelf.prompt())
-            || self.mixed && web::stands(address, &self.prompt)
+            || self.mixed && web::stands(address, &self.prompt) && !web::stands(address, &self.posted)
     }
 
     /// Whether these words may tell a site something the user did not type.
