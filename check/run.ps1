@@ -115,7 +115,7 @@ if ($env:TOUR) { Tour "new-dark" $true }
 python check/dump.py $db after.json; if ($LASTEXITCODE) { throw "dump" }
 python check/compare.py before.json after.json; $same = $LASTEXITCODE
 Open "assistant"; Rest 600 660; Shot "new-back"; Press 400 101; Rest 600 660; Shot "new-joined"
-Press 912 22; Rest 600 660; Shot "new-history"; Stop-Vestra
+Press 821 22; Rest 600 660; Shot "new-history"; Stop-Vestra
 python check/chats.py $db "NEW"
 Open "assistant"; Rest 600 660; Shot "new-restarted"; Stop-Vestra
 if ($env:TOUR) { Theme "light"; Tour "new-light" $true }
