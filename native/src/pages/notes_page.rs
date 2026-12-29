@@ -1134,6 +1134,7 @@ fn compact_document(s: &App, width: f32) -> bool {
 pub fn paste_note(s: &mut App, content: &rune::ClipboardContent, width: f32) {
     if s.page != Page::Notes
         || s.nv.extract.is_some()
+        || s.nv.zoom.is_some()
         || s.nv
             .meeting
             .as_ref()
@@ -1203,56 +1204,106 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), spots: &
         page = page.child(rail(s, note, k).key("note-details"));
     }
     if let Some(open) = &s.nv.zoom {
-        zoom(s, open, k, layer);
+        zoom(s, open, k, layer, window);
     }
     live::flow_editor(s, k, layer, width);
     page
 }
 
-fn zoom(s: &App, open: &super::notes_images::Zoom, k: &Kit, layer: &mut Vec<El>) {
+fn zoom(
+    s: &App,
+    open: &super::notes_images::Zoom,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    window: (f32, f32),
+) {
     let id = open.id;
-    let mut body = col().w_full().center().child(
+    // Keep the controls inside even a narrow Notes window. The dialog itself adds 16pt
+    // margins. The canvas is clipped independently, so magnifying never enlarges the dialog.
+    let panel_w = (window.0 - 32.0).clamp(1.0, 900.0);
+    let pane = [(panel_w - 24.0).max(1.0), (window.1 - 192.0).clamp(64.0, 720.0)];
+    let mut body = col().w_full().h(pane[1]).center().child(
         text(t("This picture is no longer in Files.").to_owned())
             .font(face(13.0, 400.0))
             .color(k.c.text_muted),
     );
+    let mut zoom_tools = None;
     // The page's smaller picture stands in while the full one decodes.
-    let shown = open.full().or_else(|| s.nv.tools.pictures.get(id));
-    if let Some(image) = shown {
-        body = col().w_full().center().child(
+    let full = open.full().filter(|image| image.intrinsic_size().is_some());
+    let shown = full.or_else(|| s.nv.tools.pictures.get(id));
+    if let Some((image, size)) = shown.and_then(|image| super::notes_images::view_size(image).map(|size| (image, size))) {
+        const PAD: f32 = 8.0;
+        let fit = ((pane[0] - PAD * 2.0).max(1.0) / size[0])
+            .min((pane[1] - PAD * 2.0).max(1.0) / size[1]);
+        let view = rune_kit::Canvas::new(
+            |s: &mut App| &mut s.nv.zoom.as_mut().expect("open picture").view,
+            size,
             el().key(format!("zoom-picture-{id}"))
-                .w_full()
-                .pixels(image.pixels()),
-        );
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+        )
+            .key("note-image-viewport")
+            .label(t("Picture"))
+            .padding(PAD)
+            .min_scale(fit * 0.25)
+            .max_scale(fit * 8.0)
+            .grows(true)
+            .build(&open.view, pane);
+        body = col().w_full().h(pane[1]).child(view);
+        // Report magnification relative to Fit, so it stays meaningful for any pixel dimensions.
+        let level = format!("{}%", (open.view.scale() / open.view.geom().fit_scale() * 100.0).round());
+        zoom_tools = Some(row().w_full().center_y().gap(6.0)
+            .child(rune::spacer())
+            .child(tool(&ui::MINUS, t("Zoom out"), k).key("note-image-zoom-out")
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    if let Some(open) = &mut s.nv.zoom {
+                        open.view.zoom_by(1.0 / rune_kit::zoom_pan::ZOOM_STEP, tx);
+                    }
+                }))
+            .child(text(level).key("note-image-zoom-level")
+                .font(face(12.0, 500.0)).color(k.c.text_muted).w(52.0).align(rune::Align::Center))
+            .child(tool(&ui::PLUS, t("Zoom in"), k).key("note-image-zoom-in")
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    if let Some(open) = &mut s.nv.zoom {
+                        open.view.zoom_by(rune_kit::zoom_pan::ZOOM_STEP, tx);
+                    }
+                }))
+            .child(tool(&ui::FIT, t("Fit to window"), k).key("note-image-fit")
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    if let Some(open) = &mut s.nv.zoom { open.view.fit(tx); }
+                }))
+            .child(rune::spacer()));
+    } else if shown.is_some() || open.loading() {
+        // Decoding is asynchronous: leave the same space for the incoming picture.
+        body = col().w_full().h(pane[1]).center().child(
+            text(t("Loading preview…")).font(face(13.0, 400.0)).color(k.c.text_muted));
     }
     let action = |glyph: &'static Icon, label: &str, k: &Kit| {
-        btn(Some(glyph), label, Look::Outline, true, k)
+        if panel_w < 400.0 { tool(glyph, label, k) }
+        else { btn(Some(glyph), label, Look::Outline, true, k) }
     };
-    let mut actions = row().w_full().pt(10.0).gap(8.0).center_y();
-    // Copying a picture that is still decoding would leave the clipboard as it was.
-    if open.full().is_some() {
-        actions = actions.child(action(&ui::COPY, t("Copy image"), k).on_press_tx(
-            move |s: &mut App, tx: &mut Tx| {
+    let mut actions = row().w_full().gap(8.0).center_y();
+    // Copy always uses the original decoded image, regardless of magnification or pan.
+    if full.is_some() {
+        actions = actions.child(action(&ui::COPY, t("Copy image"), k)
+            .key("note-image-copy").on_press_tx(|s: &mut App, tx: &mut Tx| {
                 if let Some(image) = s.nv.zoom.as_ref().and_then(|zoom| zoom.full()) {
                     tx.copy_image(image);
                 }
-            },
-        ));
+            }));
     }
-    actions =
-        actions
-            .child(el().grow(1.0))
-            .child(
-                action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
-                    super::notes_tools::ask_delete(s, super::notes_tools::PendingDelete::Image(id));
-                }),
-            );
+    actions = actions
+        .child(el().grow(1.0))
+        .child(action(&ui::TRASH, t("Delete image"), k).key("note-image-delete")
+            .on_press(move |s: &mut App| {
+                super::notes_tools::ask_delete(s, super::notes_tools::PendingDelete::Image(id));
+            }));
     Dialog::new("note-zoom", t("Picture"))
         .open(true)
-        .width(900.0)
+        .width(panel_w)
         .fit()
         .on_close(|s: &mut App| s.nv.zoom = None)
-        .child(col().w_full().child(body).child(actions))
+        .child(col().w_full().px(12.0).pb(10.0).gap(6.0)
+            .child(body).children(zoom_tools).child(actions))
         .build(k, layer);
 }
 
