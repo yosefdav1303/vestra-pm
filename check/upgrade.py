@@ -114,7 +114,13 @@ def check():
     assert other_data==base["other_data"], (other_data,base["other_data"])
     assert main_data["folders"]==base["main_data"]["folders"]
     old_main=[c for c in main_data["chats"] if c["id"]==2]
-    assert old_main==[c for c in base["main_data"]["chats"] if c["id"]==2],old_main
+    prior=[c for c in base["main_data"]["chats"] if c["id"]==2]
+    assert len(old_main)==len(prior)==1,(prior,old_main)
+    # First save of a legacy minimal record materializes only canonical absent defaults.
+    # Every original field, including any existing attachment/metadata, must stay exact.
+    defaults={"acts":[],"attachments":[],"context_size":None,"context_used":None,"deeds":[],"documents":{},"drafts":[],"folded":0,"outcomes":[],"slots":[],"summary":""}
+    assert all(k in old_main[0] and old_main[0][k]==value for k,value in prior[0].items()),(prior,old_main)
+    assert all(k in prior[0] or (k in defaults and value==defaults[k]) for k,value in old_main[0].items()),(prior,old_main)
     if phase=="restored":
         assert first["turns"]==main_turns
         assert db.execute("SELECT count(*) FROM bot_jobs").fetchone()[0]==0
