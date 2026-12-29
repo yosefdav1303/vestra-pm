@@ -1,3 +1,4 @@
 HIT Opsional. Ceritakan (Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.)
 HIT ^Buat Gambar$ ()
 @@IMG 046-made
+box: Tulis pekerjaan untuk Gambar
