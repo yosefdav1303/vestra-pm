@@ -1,2 +1,3 @@
 HIT ^Rutinitas dan aktivitas$ (Rutinitas dan aktivitas)
 HIT ^File dan alat$ (File dan alat)
+@@IMG 031-plus
