@@ -313,7 +313,10 @@ fn axes_chart(svg: &mut String, kind: ChartKind, labels: &[String], series: &[Se
                                     pts.join(" ")
                                 ));
                             }
-                            pts.clear();
+                            // Leading gaps keep the join point with the last historical value.
+                            if pts.len() != 1 || !s.forecast {
+                                pts.clear();
+                            }
                         }
                     }
                 }
