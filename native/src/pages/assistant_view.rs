@@ -198,6 +198,8 @@ fn connect(key: &'static str, k: &Kit) -> El {
 const SIDE: f32 = 20.0;
 const FACE: f32 = 26.0;
 const FACE_GAP: f32 = 12.0;
+/// How much of the conversation above a report shows when the page scrolls to it.
+const ABOVE: f32 = 110.0;
 
 fn thread(s: &App, k: &Kit, space: f32) -> El {
     let room = space - 2.0 * SIDE - FACE - FACE_GAP;
@@ -244,6 +246,8 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                 .key(format!("chat-turn-{index}"))
                 .w_full()
                 .gap(FACE_GAP)
+                // Scrolling to a report goes to this, so what was said before it stays in sight.
+                .child(el().key(format!("chat-from-{index}")).pin(Some(0.0), Some(-ABOVE), None, Some(0.0)).w(1.0))
                 .child(
                     el().key(format!("bot-face-turn-{index}"))
                         .child(super::bot_view::still_face(s, FACE, k)),

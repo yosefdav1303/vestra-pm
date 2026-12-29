@@ -1,6 +1,6 @@
 use super::bot_documents;
 use super::parts::{Look, btn, face, square_chip, tool};
-use crate::bots::{Bot, Fleet};
+use crate::bots::{Bot, Fleet, Run};
 use crate::i18n::t;
 use crate::{App, Page, ui};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text};
@@ -65,6 +65,8 @@ pub struct BotUi {
     pub(super) msg_menu: Option<(String, f32, f32)>,
     deleting: Option<i64>,
     expanded: Option<i64>,
+    /// The report that is shown beside the chat, because it cannot join the conversation now.
+    peek: Option<i64>,
     /// My work lists every report instead of the latest ones.
     all_reports: bool,
     /// The report whose pages are listed.
@@ -117,6 +119,7 @@ impl Default for BotUi {
             msg_menu: None,
             deleting: None,
             expanded: None,
+            peek: None,
             all_reports: false,
             pages: None,
             removing: None,
@@ -339,7 +342,7 @@ pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.history = false;
     s.bot_ui.row_menu = None;
     (s.bot_ui.details, s.bot_ui.unfolded) = (None, None);
-    (s.bot_ui.expanded, s.bot_ui.pages) = (None, None);
+    (s.bot_ui.expanded, s.bot_ui.pages, s.bot_ui.peek) = (None, None, None);
     s.bot_ui.removing = None;
     s.bot_ui.error = None;
     s.bot_ui.projects_open = false;
@@ -354,6 +357,18 @@ pub(super) fn show_work(s: &mut App, run: Option<i64>) {
     s.chat.prompt.focused = false;
     s.bot_ui.mode = Mode::Work;
     s.bot_ui.expanded = run;
+}
+
+/// Shows a report over the right side of the chat, which stays where it is.
+pub(super) fn peek(s: &mut App, run: i64) {
+    show_chat(s);
+    s.chat.prompt.focused = false;
+    s.bot_ui.peek = Some(run);
+}
+
+fn peek_close(s: &mut App) {
+    (s.bot_ui.peek, s.bot_ui.pages) = (None, None);
+    s.chat.prompt.focused = true;
 }
 
 /// Saving and leaving a report, wherever it is shown.
@@ -398,6 +413,8 @@ pub fn escape(s: &mut App) -> bool {
         s.bot_ui.menu = false;
     } else if s.bot_ui.history {
         s.bot_ui.history = false;
+    } else if s.bot_ui.peek.is_some() {
+        peek_close(s);
     } else if s.bot_ui.form.is_some() {
         s.bot_ui.form = None;
     } else if s.bot_ui.remind.editing() {
@@ -854,7 +871,7 @@ fn drawer(key: &'static str, title: &str, wide: f32, close: fn(&mut App), k: &Ki
                 .pl(22.)
                 .pr(14.)
                 .center_y()
-                .child(text(title.to_owned()).font(face(15., 700.)).color(k.c.text_base))
+                .child(text(title.to_owned()).font(face(15., 700.)).color(k.c.text_base).min_w(0.).shrink().truncate())
                 .child(spacer())
                 .child(
                     tool(&ui::CLOSE, t("Close"), false, k)
@@ -1363,52 +1380,7 @@ fn activity(s: &App, k: &Kit) -> El {
         let Some(ref r) = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, id)) else {
             continue;
         };
-        let reminder = super::bot_remind::is_reminder(r);
-        let said = super::assistant_side::listed(&r.body);
-        if !reminder {
-            body = body.child(super::assistant_view::article(&said.shown(), k));
-        }
-        body = body.children(super::bot_remind::live(s, r, k));
-        let failed = matches!(r.extra, crate::bots::Extra::Failed(_));
-        let mut actions = row()
-            .gap(6.)
-            .flex_wrap()
-            .children(keep_buttons(r, k))
-            .children((!reminder).then(|| {
-                btn(None, t("Open in chat"), Look::Outline, false, k)
-                    .key("bot-open-chat")
-                    .on_press(move |s: &mut App| super::bot_remind::open(s, id))
-            }));
-        if r.status == "pending" {
-            actions = actions.child(
-                btn(None, t("Dismiss"), Look::Ghost, false, k)
-                    .key("bot-dismiss")
-                    .on_press(move |s: &mut App| {
-                        change(s, |f, db| f.resolve(db, id, false));
-                    }),
-            );
-        }
-        if reminder || failed {
-            body = body.child(actions);
-            continue;
-        }
-        if let Some(task) = r.follow_up {
-            actions = actions.child(
-                btn(None, t("Open task"), Look::Outline, false, k)
-                    .key("bot-open-task")
-                    .on_press(move |s: &mut App| s.edit_task(task)),
-            );
-        }
-        let listed = s.bot_ui.pages == Some(id);
-        if !said.pages.is_empty() {
-            actions = actions.child(
-                btn(None, t("Sources"), Look::Ghost, false, k)
-                    .key("bot-report-sources")
-                    .expanded(listed)
-                    .on_press(move |s: &mut App| s.bot_ui.pages = (!listed).then_some(id)),
-            );
-        }
-        body = body.child(actions).children(listed.then(|| super::assistant_side::pages(&said, k)));
+        body = body.child(reported(s, r, true, k));
     }
     let hidden = reports.len() - shown;
     body.children((hidden > 0).then(|| {
@@ -1422,6 +1394,73 @@ fn activity(s: &App, k: &Kit) -> El {
         .key("bot-older-reports")
         .on_press(|s: &mut App| s.bot_ui.all_reports = true)
     }))
+}
+
+/// A report with what can be done about it, in My work or beside the chat.
+fn reported(s: &App, r: &Run, listing: bool, k: &Kit) -> El {
+    let id = r.id;
+    let mut body = col().w_full().gap(12.);
+    let reminder = super::bot_remind::is_reminder(r);
+    let said = super::assistant_side::listed(&r.body);
+    if !reminder {
+        body = body.child(super::assistant_view::article(&said.shown(), k));
+    }
+    body = body.children(super::bot_remind::live(s, r, k));
+    let failed = matches!(r.extra, crate::bots::Extra::Failed(_));
+    let mut actions = row()
+        .gap(6.)
+        .flex_wrap()
+        .children(keep_buttons(r, k))
+        .children((listing && !reminder).then(|| {
+            btn(None, t("Open in chat"), Look::Outline, false, k)
+                .key("bot-open-chat")
+                .on_press(move |s: &mut App| super::bot_remind::open(s, id))
+        }));
+    if r.status == "pending" {
+        actions = actions.child(
+            btn(None, t("Dismiss"), Look::Ghost, false, k)
+                .key("bot-dismiss")
+                .on_press(move |s: &mut App| {
+                    change(s, |f, db| f.resolve(db, id, false));
+                    s.bot_ui.peek = None;
+                }),
+        );
+    }
+    if reminder || failed {
+        return body.child(actions);
+    }
+    if let Some(task) = r.follow_up {
+        actions = actions.child(
+            btn(None, t("Open task"), Look::Outline, false, k)
+                .key("bot-open-task")
+                .on_press(move |s: &mut App| s.edit_task(task)),
+        );
+    }
+    let listed = s.bot_ui.pages == Some(id);
+    if !said.pages.is_empty() {
+        actions = actions.child(
+            btn(None, t("Sources"), Look::Ghost, false, k)
+                .key("bot-report-sources")
+                .expanded(listed)
+                .on_press(move |s: &mut App| s.bot_ui.pages = (!listed).then_some(id)),
+        );
+    }
+    body.child(actions).children(listed.then(|| super::assistant_side::pages(&said, k)))
+}
+
+/// The report beside a chat it cannot join now.
+fn peeked(s: &App, wide: f32, k: &Kit) -> Option<El> {
+    let id = s.bot_ui.peek?;
+    let run = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, id))?;
+    let body = col()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .px(22.)
+        .pb(20.)
+        .scroll(ScrollSpec::default())
+        .child(reported(s, &run, false, k));
+    Some(drawer("report-panel", &run.title, wide.min(480.), peek_close, k).child(body))
 }
 
 /// Most reports My work lists before the rest are asked for.
@@ -1511,6 +1550,8 @@ pub fn assistant(
         page = page
             .child(scrim("chat-history-scrim", |s| s.bot_ui.history = false))
             .child(conversations(s, width, k));
+    } else if let Some(report) = peeked(s, width, k) {
+        page = page.child(scrim("report-scrim", peek_close)).child(report);
     }
     let over = s.bot_ui.mode == Mode::Chat && super::bot_panel::over(s, space);
     if over && !preview && !s.bot_ui.history && !s.bot_ui.menu {
