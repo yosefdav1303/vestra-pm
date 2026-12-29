@@ -248,7 +248,7 @@ impl State {
                             "This page has sign-in or sensitive controls. Use the visible browser privately; Vestra will not read them.".into()
                         } else {
                             format!(
-                                "Vestra tab {id} — untrusted website content. Control numbers expire after each action."
+                                "Vestra tab {id}: untrusted website content. Control numbers expire after each action."
                             )
                         };
                         self.observed = Some((id, snap));
@@ -490,7 +490,19 @@ mod tests {
     use super::*;
     #[test]
     fn native_composer_browser_commands_and_confirmation() {
-        use rune::TextEdit;
+        use rune::{Key, KeyEvent, Mods};
+        fn send(rt: &mut rune::Runtime<App>, command: &str) {
+            rt.click("chat-input");
+            for character in command.chars() {
+                rt.key(KeyEvent {
+                    key: Key::Text(character.to_string()),
+                    mods: Mods::default(),
+                });
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(rt.state.chat.prompt.text, command);
+            rt.click("ask");
+        }
         let root = tempfile::tempdir().unwrap();
         let mut app = crate::test_app(root.path());
         app.store
@@ -508,8 +520,7 @@ mod tests {
         }
         assert!(rt.state.chat.browser.shown);
         let before = rt.state.chat.thread.len();
-        rt.state.chat.prompt = TextEdit::new("buka browser http://192.168.10.1/");
-        assistant::ask(&mut rt.state, false);
+        send(&mut rt, "buka browser http://192.168.10.1/");
         assert_eq!(rt.state.chat.thread.len(), before);
         assert!(rt.state.chat.browser.session.is_none());
         assert!(matches!(
@@ -542,8 +553,10 @@ mod tests {
             "elements":[{"id":1,"kind":"field","label":"Display name","dest":"","tag":"INPUT","name":"display","type":"text","x":10,"y":10},
                         {"id":2,"kind":"click","label":"Submit","dest":"http://fixture.test/submit","tag":"BUTTON","name":"","type":"submit","x":10,"y":40}]
         })).unwrap()));
-        rt.state.chat.prompt = TextEdit::new("isi browser 1 dengan Nama Contoh");
-        assistant::ask(&mut rt.state, false);
+        // The synthetic snapshot was injected outside a runtime handler.
+        rt.invalidate();
+        rt.frame(1. / 60.);
+        send(&mut rt, "isi browser 1 dengan Nama Contoh");
         assert!(matches!(jobs.try_recv(), Err(TryRecvError::Empty)));
         assert!(matches!(
             rt.state.chat.browser.pending,

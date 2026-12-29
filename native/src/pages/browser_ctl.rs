@@ -430,7 +430,7 @@ impl Browser {
             .iter()
             .map(|t| {
                 format!(
-                    "{}{} — {}",
+                    "{}{} · {}",
                     if self.selected == Some(t.id) {
                         "● "
                     } else {
