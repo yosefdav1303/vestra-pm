@@ -29,3 +29,4 @@ Text: “Kabar sore” sudah aktif.
 Button: Jalankan sekarang
 Button: Buka rutinitas
 Button: Salin jawaban
+box: Tulis pertanyaan lanjutan…
