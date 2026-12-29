@@ -6,3 +6,4 @@ HIT ^Percakapan$ ()
 HIT ^Chat baru$|^Percakapan baru$ ()
 @@IMG 037-new
 box: Tulis pekerjaan untuk Vestra
+@@IMG 037-a
