@@ -11,3 +11,4 @@ HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 @@IMG 010-bot
 box: Tulis pertanyaan lanjutan…
+@@IMG 010-a
