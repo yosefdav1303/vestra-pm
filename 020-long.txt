@@ -1,2 +1,7 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 020-a
+answered after 4 s, busy False
+@@IMG 020-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 16 turns
+  14 ME : bro tolong ya, gue mau renovasi gudang bulan januari. bikinin project Renovasi Gudang, tugasnya: ukur gudang jumat ini jam 9, minta penawaran ke 3 tukang paling telat 5 januari, beli semen sama besi tgl 8, bayar DP tukang 9 januari prioritas tinggi, terus beresin izin ke RT. yang ukur gudang ada langkahnya: siapin meteran, foto kondisi, catat ukuran. sekalian ingetin gue besok jam 8 pagi telepon Pak Slamet, sama simpen catatan: warna cat pilihan istri abu muda kode 7042
+  15 BOT: Project Renovasi Gudang sudah berisi 5 tugas, pengingat telepon Pak Slamet kupasang besok jam 08.00, dan warna catnya tersimpan di catatan. Izin RT belum gue beri tanggal karena lo tidak menyebutnya.
