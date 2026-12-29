@@ -3,3 +3,7 @@ HIT ^Batal$ ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 034-a
 answered after 4 s, busy False
+@@IMG 034-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 31 turns
+  29 ME : DP tukang mundurin ke tgl 12 jam 10 ya
+  30 BOT: Bayar DP tukang mundur ke 12 Januari jam 10.00.
