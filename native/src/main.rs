@@ -9,6 +9,8 @@ mod corners;
 mod hotkey;
 mod desk;
 mod i18n;
+mod i18n_excel;
+mod i18n_learn;
 mod i18n_routines;
 mod illus;
 mod look;
@@ -102,6 +104,7 @@ pub struct App {
     pub query: TextEdit,
     pub project_filter: Option<i64>,
     pub tasks: pages::TaskView,
+    pub excel: pages::ExcelView,
     pub scrum: pages::ScrumView,
     pub projects: pages::ProjectsView,
     pub cal: pages::CalendarView,
@@ -249,6 +252,7 @@ fn app_on(store: Store, notch: bool) -> App {
         tasks: pages::TaskView {
             ..Default::default()
         },
+        excel: pages::ExcelView::default(),
         slim: false,
         welcome: TextEdit::new(""),
         scrum: pages::ScrumView::default(),
@@ -325,7 +329,6 @@ fn workspace(notch: bool) -> App {
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
     pages::load_skills(&mut app);
-    pages::auto_install(&mut app);
     if let Some(id) = app.note {
         // The page the window starts on reads as any opened page does, pictures included.
         pages::open_note(&mut app, id);
@@ -976,6 +979,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     pages::detail_dialog(s, &k, &mut layer, cx.window_size());
     pages::scrum_reopen_dialog(s, &k, &mut layer);
+    pages::excel_dialog(s, &k, &mut layer, cx.window_size());
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     pages::flow_viewer(s, &k, &mut layer, cx.window_size());

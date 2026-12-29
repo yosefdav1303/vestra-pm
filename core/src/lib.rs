@@ -14,6 +14,7 @@ mod notes;
 mod relocate;
 #[cfg(test)]
 mod relocate_tests;
+mod task_rows;
 
 pub use backup::{
     auto_backup_tick_impl as tick_auto_backup, backup_safety_status, backup_workspace_now,
@@ -28,6 +29,7 @@ pub use file_ops::*;
 pub use files::*;
 pub use notes::*;
 pub use relocate::*;
+pub use task_rows::*;
 
 use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, TimeZone, Weekday};
 use rusqlite::{params, Connection, OptionalExtension};
