@@ -1,0 +1,1 @@
+installed C:\Users\runneradmin\AppData\Local\Programs\Vestra Rune\Vestra.exe version 0.11.0 sha 94B2B50315D43A8334E89652275BE26D4AC67CCB832EF596C29C765E16803A6B
