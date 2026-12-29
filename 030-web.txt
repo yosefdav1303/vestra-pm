@@ -1,2 +1,19 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 030-a
+answered after 29 s, busy False
+@@IMG 030-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 25 turns
+  23 ME : ada lowongan treasury di Jakarta ga ya?
+  24 BOT: Ada satu yang benar-benar treasury: **Officer Treasury Jasum, PT Cipta Krida Bahari** [\[1\]](https://karir.jakarta.go.id/job/officer-treasury-jasum). Syaratnya cukup 1 tahun pengalaman, tapi lowongannya sudah dipasang 4 bulan lalu, jadi cek dulu apakah masih dibuka.
+
+| Lowongan | Cocok | Alasan | Terbit |
+|---|---|---|---|
+| **Officer Treasury Jasum**, PT Cipta Krida Bahari, Jakarta | Paling cocok | Pembayaran impor, rekonsiliasi, dan dokumen treasury, S-1, pengalaman 1 tahun [\[1\]](https://karir.jakarta.go.id/job/officer-treasury-jasum) | 4 bulan lalu |
+| **Banking Staff**, Bank Mandiri, Jakarta | Mungkin cocok | Lowongan bank, bukan khusus treasury, tutup 31 Desember 2026 [\[2\]](https://www.idntimes.com/business/economy/6-lowongan-bumn-desember-2026-tutup-akhir-tahun-01-26qxf-8yn203) | 15 Desember 2026 |
+
+Gajinya tidak dicantumkan, dan beberapa situs lowongan membatasi akses jadi belum terbaca.
+
+Sumber
+
+1. [Officer Treasury Jasum - KarirJakarta � karir.jakarta.go.id](https://karir.jakarta.go.id/job/officer-treasury-jasum) � tanpa tanggal
+2. [6 Lowongan BUMN Desember 2026, Tutup Akhir Tahun � www.idntimes.com](https://www.idntimes.com/business/economy/6-lowongan-bumn-desember-2026-tutup-akhir-tahun-01-26qxf-8yn203) � 2026-12-15
