@@ -114,6 +114,23 @@ def check():
         assert "Laporan toko" in first["turns"][outcomes[0]["turn"]][1]
         assert len(first["turns"])==len(main_turns)+3,first["turns"]
         assert db.execute("SELECT count(*) FROM bot_jobs WHERE bot=77").fetchone()[0]==0
+    if phase.startswith("routine_retry_"):
+        jobs=db.execute("SELECT id,bot FROM bot_jobs WHERE bot=0").fetchall()
+        reports=db.execute("SELECT id,bot,title FROM bot_runs WHERE bot=0").fetchall()
+        if phase=="routine_retry_pending":
+            assert len(jobs)==1
+            pending=[out for out in first.get("outcomes",[]) if out.get("pending") and out.get("job") and out["turn"]==len(first["turns"])-1]
+            assert len(pending)==1,pending
+        elif phase=="routine_retry_scheduled":
+            assert len(jobs)==2 and len(reports)==1,(jobs,reports)
+        elif phase=="routine_retry_busy":
+            assert len(jobs)==2 and len(reports)==1,(jobs,reports)
+            assert sum(1 for mine,w in first["turns"] if mine and w=="jalankan rutinitas UAT Retry")==3
+            assert first["turns"][-1]==[False,"Rutinitas ini sedang berjalan."],first["turns"][-4:]
+        elif phase=="routine_retry_done":
+            assert len(jobs)==2 and len(reports)==2,(jobs,reports)
+            assert db.execute("SELECT count(*) FROM bot_runs WHERE bot=77").fetchone()[0]==0
+        print("PASS installed routine retry",phase,"jobs",len(jobs),"reports",len(reports))
     if phase.startswith("queue_"):
         queue=get("native.chat.queue")
         prompts=["Jawab singkat uat queue first pelan pelan","Jawab singkat uat queue second","Jawab singkat uat queue third"]
@@ -123,8 +140,8 @@ def check():
         off=next(i for i,(mine,words) in enumerate(turns) if mine and words==prompts[0])
         expected=[turn for prompt,reply in zip(prompts,replies) for turn in [[True,prompt],[False,reply]]]
         messages=queue["messages"]
-        assert len(db.execute("SELECT id FROM bot_jobs WHERE bot=0").fetchall())==1
-        assert len(db.execute("SELECT id FROM bot_runs WHERE bot=0").fetchall())==1
+        assert len(db.execute("SELECT id FROM bot_jobs WHERE bot=0").fetchall())==2
+        assert len(db.execute("SELECT id FROM bot_runs WHERE bot=0").fetchall())==2
         if phase=="queue_wait":
             assert turns[off:]==[[True,prompts[0]]],turns[off:]
             assert [(m["prompt"],m["state"],m["chat"]) for m in messages]==[(prompts[1],"Waiting",1),(prompts[2],"Waiting",1)],messages

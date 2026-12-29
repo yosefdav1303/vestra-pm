@@ -158,6 +158,18 @@ try {
   Wait-Report 1 240
   Notch "upgrade-notice"; Press-Notch; Place; Check "report"; Shot "upgrade-report"
   Stop-Vestra; Open "assistant"; Check "restart"; Shot "upgrade-restart"
+  # A separate future-dated routine is started manually, then retried while its local
+  # model worker is delayed. Only one additional report may be created.
+  Ask "tolong buat uat retry itu untukku"
+  Check "routine_retry_pending"
+  Ask "ya aktifkan"
+  Check "routine_retry_scheduled"
+  Ask "jalankan rutinitas UAT Retry"
+  Ask "jalankan rutinitas UAT Retry"
+  Ask "jalankan rutinitas UAT Retry"
+  Check "routine_retry_busy"; Shot "upgrade-routine-busy"
+  Wait-Report 2 180
+  Check "routine_retry_done"; Shot "upgrade-routine-done"
   # Real installed composer, fake local model delays the first reply so later messages must queue.
   Ask "Jawab singkat uat queue first pelan pelan"
   Ask "Jawab singkat uat queue second"
@@ -179,7 +191,7 @@ try {
   Copy-Item "$PWD\upgrade-backup" $workspace -Recurse
   Install $OldSetup
   Open "assistant"; Stop-Vestra; Check "restored"
-  "UPGRADE_UAT_PASS old=$oldVersion new=$newVersion original chat IDs, messages, managed asset, routine report, installed queue FIFO/approval/restart and backup restoration verified"
+  "UPGRADE_UAT_PASS old=$oldVersion new=$newVersion original chat IDs, messages, managed asset, routine report/retry, installed queue FIFO/approval/restart and backup restoration verified"
 } finally {
   Stop-Vestra
   if ($model -and -not $model.HasExited) { Stop-Process -Id $model.Id -Force }
