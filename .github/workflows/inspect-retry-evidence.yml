@@ -1,0 +1,32 @@
+name: Inspect synthetic installed retry evidence
+on:
+  push:
+    branches: ["diag/inspect-retry-0111"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          gh run download 52508052518 --repo $repo --name synthetic-upgrade-evidence --dir retry
+          if($LASTEXITCODE -ne 0){throw "retry evidence unavailable"}
+          gh run download 52504160312 --repo $repo --name synthetic-upgrade-evidence --dir headless
+          if($LASTEXITCODE -ne 0){throw "headless evidence unavailable"}
+          foreach($file in @("upgrade-retry-input-3.jpg","upgrade-retry-after-3.jpg")) {
+            $path=Join-Path retry $file
+            if(-not (Test-Path $path)){throw "missing $file"}
+            "@@IMG $file"
+            $encoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path $path).Path))
+            for($offset=0;$offset -lt $encoded.Length;$offset+=3000) { "@@ "+$encoded.Substring($offset,[Math]::Min(3000,$encoded.Length-$offset)) }
+            "@@END"
+          }
+          "HEADLESS LOGS"
+          Get-Content headless/retry-headless.txt,headless/retry-headless-error.txt -ErrorAction SilentlyContinue | Select-Object -First 120
