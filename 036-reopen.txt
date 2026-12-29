@@ -13,3 +13,5 @@ MSCTFIME UI False 0,0,0,0
 Default IME False 0,0,0,0
 Default IME False 0,0,0,0
 
+client 1264x792 at 48,30
+@@IMG 036-open
