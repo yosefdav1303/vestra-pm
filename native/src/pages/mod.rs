@@ -15,17 +15,22 @@ mod bot_do;
 mod bot_fold;
 mod bot_turn;
 mod bot_learn;
+mod bot_learn_view;
 mod bot_form;
 mod bot_model;
 mod bot_panel;
 mod bot_prices;
+mod bot_color;
 mod bot_profile;
+#[cfg(test)]
+mod bot_color_tests;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
 mod bot_routine_card;
 mod bot_routine_view;
 pub mod bot_view;
+mod bot_voice;
 pub mod switcher;
 mod bot_web;
 mod bot_work;
@@ -47,6 +52,8 @@ mod assistant_excel;
 #[cfg(test)]
 mod assistant_excel_tests;
 mod assistant_flow;
+mod assistant_plus;
+mod flow_canvas;
 mod assistant_make;
 #[cfg(test)]
 mod assistant_make_tests;
@@ -106,6 +113,7 @@ mod notch;
 mod notch_alert;
 #[cfg(test)]
 mod notch_alert_tests;
+pub(crate) mod notch_bot;
 pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
 mod notch_ask_chat;
@@ -135,6 +143,10 @@ mod notes_table_tests;
 mod notes_tools;
 #[cfg(test)]
 mod notes_tools_tests;
+#[cfg(test)]
+mod notes_delete_tests;
+#[cfg(test)]
+mod delete_paths_tests;
 mod onboarding;
 mod palette;
 mod parts;
@@ -163,6 +175,7 @@ mod skills;
 mod task_bulk;
 mod task_detail;
 mod task_views;
+mod task_excel;
 mod tasklist;
 mod tasks;
 mod templates;
@@ -206,9 +219,10 @@ pub use settings_system::tick_update;
 pub use update_notice::update_card;
 pub use notes_images::tick_zoom;
 pub use settings_usage::tick_usage;
-pub use skills::{auto_install, load_skills, tick_skills};
+pub use skills::{load_skills, tick_skills};
 pub use parts::dismiss_button;
 pub use task_detail::{Edits as TaskEdits, detail_dialog, save as save_detail, edits as task_edits};
+pub use task_excel::{ExcelView, excel_dialog};
 pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::project_options;
 pub use templates::templates;
@@ -216,7 +230,7 @@ pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
 pub use island::{tick as tick_notch, tick_preview};
-pub use notes_tools::ctx_menu;
+pub use notes_tools::{PendingDelete, ctx_menu, note_delete_dialog};
 pub use island::{notch_restored, prefs_saved};
 
 /// The text of a document, for the helper process that opens files of the user's own.

@@ -1203,6 +1203,7 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), spots: &
     if let Some(open) = &s.nv.zoom {
         zoom(s, open, k, layer);
     }
+    live::flow_editor(s, k, layer, width);
     page
 }
 
@@ -1241,8 +1242,7 @@ fn zoom(s: &App, open: &super::notes_images::Zoom, k: &Kit, layer: &mut Vec<El>)
             .child(el().grow(1.0))
             .child(
                 action(&ui::TRASH, t("Delete image"), k).on_press(move |s: &mut App| {
-                    super::notes_images::remove(s, id);
-                    s.nv.zoom = None;
+                    super::notes_tools::ask_delete(s, super::notes_tools::PendingDelete::Image(id));
                 }),
             );
     Dialog::new("note-zoom", t("Picture"))
@@ -1438,15 +1438,7 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
         .child(
             tool(&ui::TRASH, t("Move to trash"), k)
                 .key("trash-note")
-                .on_press(move |s: &mut App| {
-                    if leave_note(s)
-                        && s.store
-                        .write(|connection| vestra_core::delete_note(connection, id))
-                        .is_some()
-                    {
-                        close_note(s);
-                    }
-                }),
+                .on_press(move |s: &mut App| tools::ask_delete_note(s, id)),
         )
 }
 

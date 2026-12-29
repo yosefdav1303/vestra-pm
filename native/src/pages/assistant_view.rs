@@ -166,7 +166,7 @@ pub(super) fn history(s: &App, k: &Kit, find: &str, mut list: El) -> El {
     list.children(archived(s, k))
 }
 
-fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
+pub(super) fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
     ask(s, design);
     if s.palette.open {
         tx.focus("palette-input", false);
@@ -194,8 +194,15 @@ fn connect(key: &'static str, k: &Kit) -> El {
         .on_press(super::settings_ai::open)
 }
 
-fn thread(s: &App, k: &Kit) -> El {
+/// The space at the sides of the conversation, and the face with its gap beside an answer.
+const SIDE: f32 = 20.0;
+const FACE: f32 = 26.0;
+const FACE_GAP: f32 = 12.0;
+
+fn thread(s: &App, k: &Kit, space: f32) -> El {
+    let room = space - 2.0 * SIDE - FACE - FACE_GAP;
     let c = &k.c;
+    let (fill, ink) = super::bot_view::bubble(s, k);
     let mut list = col().w_full().py(26.0).gap(18.0);
     for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
         if *mine {
@@ -210,12 +217,12 @@ fn thread(s: &App, k: &Kit) -> El {
                 .min_w(0.0)
                 .px(14.0)
                 .py(10.0)
-                .fill(c.layer_02)
+                .fill(fill)
                 .corners([14.0, 14.0, 4.0, 14.0])
                 .child(
                     text(words.clone())
                         .font(face(14.0, 400.0).lh(20.0))
-                        .color(c.text_base)
+                        .color(ink)
                         .wrap()
                         .max_w(550.0)
                         .min_w(0.0),
@@ -236,8 +243,11 @@ fn thread(s: &App, k: &Kit) -> El {
             row()
                 .key(format!("chat-turn-{index}"))
                 .w_full()
-                .gap(12.0)
-                .child(super::bot_view::still_face(s, 26.0, k))
+                .gap(FACE_GAP)
+                .child(
+                    el().key(format!("bot-face-turn-{index}"))
+                        .child(super::bot_view::still_face(s, FACE, k)),
+                )
                 .child(
                     col()
                         .on_secondary_press(move |s: &mut App, at, _| {
@@ -247,7 +257,7 @@ fn thread(s: &App, k: &Kit) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
-                        .child(super::assistant_tables::reply(said.shown(), index, k))
+                        .child(super::assistant_tables::reply(&said.shown(), index, room, k))
                         .children(super::bot_do::card(s, index, k))
                         .children(super::bot_turn::card(s, index, k))
                         .children(super::assistant_act::card(s, index, k))
@@ -521,6 +531,15 @@ pub(super) fn pick_model(s: &mut App, value: &str) {
     super::bot_view::change(s, |fleet, db| fleet.set_model(db, id, Some(&to)));
 }
 
+/// How long the model may think, and the mark of those choices in the list of models.
+const LEVELS: [(&str, &str); 4] = [("off", "Off"), ("low", "Low"), ("medium", "Medium"), ("high", "High")];
+const THINKS: &str = "reasoning:";
+
+fn think(s: &mut App, level: &str) {
+    s.chat.reasoning = level.to_owned();
+    s.store.write(|db| vestra_core::write_setting(db, super::assistant::REASONING, level));
+}
+
 fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let (models, model_choice) = model_picks(s);
@@ -532,69 +551,27 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .find(|(id, _, _)| *id == model_choice)
             .map(|(_, model, _)| model.clone()),
     };
+    // How long the model thinks stands with the models, above them so a long list hides nothing.
+    let level = s.chat.reasoning.as_str();
+    let levels = LEVELS.iter().map(|(id, name)| {
+        let name = if *id == level { format!("{} · {}", t(name), t("in use")) } else { t(name).to_owned() };
+        SelectOption::new(format!("{THINKS}{id}"), name).group(t("Reasoning mode"))
+    });
+    let chosen = chosen.map(|model| match LEVELS.iter().find(|(id, _)| *id == level && *id != "off") {
+        Some((_, name)) => format!("{model} ({})", t(name).to_lowercase()),
+        None => model,
+    });
     let model_options = models
         .into_iter()
         .map(|(id, model, provider)| match provider {
             Some(provider) => SelectOption::new(id, format!("{model} · {provider}")),
             None => SelectOption::new(id, model),
         })
-        .collect();
-    let controls = row()
-        .key("composer-tools")
-        .w_full()
-        .gap(6.0)
-        .center_y()
-        .flex_wrap()
-        .child(super::assistant_attach::button(k))
-        .child(
-            btn(
-                Some(&ui::CANVAS),
-                t("Design on Canvas"),
-                Look::Ghost,
-                false,
-                k,
-            )
-            .key("design")
-            .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, true)),
-        )
-        .child(
-            btn(Some(&ui::BOOK), t("Skills and guides"), Look::Ghost, false, k)
-                .key("meeting-skills")
-                .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                    super::open_palette(s, tx);
-                    s.query = TextEdit::new("/");
-                }),
-        )
-        // The label and its value wrap to the next line together.
-        .child(row().gap(6.0).center_y().child(
-            text(t("Reasoning mode"))
-                .font(face(12.0, 400.0))
-                .color(c.text_muted),
-        )
-        .child(
-            select(
-                s,
-                "chat-reasoning",
-                vec![
-                    SelectOption::new("off", t("Off")),
-                    SelectOption::new("low", t("Low")),
-                    SelectOption::new("medium", t("Medium")),
-                    SelectOption::new("high", t("High")),
-                ],
-                Some(&s.chat.reasoning),
-                |s, value| {
-                    s.chat.reasoning = value.to_owned();
-                    s.store.write(|connection| {
-                        vestra_core::write_setting(connection, super::assistant::REASONING, value)
-                    });
-                },
-            )
-            .label(t("Reasoning mode"))
-            .build(k, layer),
-        ));
+        .map(|option| option.group(t("AI model")));
+    let model_options = levels.chain(model_options).collect();
     // Shown while a project is picked, so it is clear whose notes and tasks the bot reads.
     let limited = super::bot_view::scope(s).is_some();
-    let picking = !limited && (s.bot_ui.tools || super::assistant_side::project(s).is_some());
+    let picking = !limited && super::assistant_side::project(s).is_some();
     let project = picking.then(|| {
         super::assistant_side::project_picker(s, "chat-project", t("No project"), k, layer)
     });
@@ -606,15 +583,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .gap(8.0)
         .items_end()
-        .child(
-            tool(if s.bot_ui.tools { &ui::CLOSE } else { &ui::PLUS }, t("Files and tools"), k)
-                .size(32.0, 32.0)
-                .radius(16.0)
-                .expanded(s.bot_ui.tools)
-                .press_on_return()
-                .key("bot-tools")
-                .on_press(|s: &mut App| s.bot_ui.tools = !s.bot_ui.tools),
-        )
+        .child(super::assistant_plus::button(s, k, layer))
         .child(
             TextArea::new(&s.chat.prompt)
                 .plain()
@@ -631,6 +600,9 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 })
                 // Enter sends; Shift+Enter keeps its newline.
                 .on_key(|s: &mut App, key: &rune::KeyEvent, tx: &mut Tx| {
+                    if super::assistant_plus::typed(s, key, tx) {
+                        return true;
+                    }
                     if key.key != rune::Key::Enter || key.mods.shift {
                         return false;
                     }
@@ -648,7 +620,10 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 "chat-model",
                 model_options,
                 Some(&model_choice),
-                pick_model,
+                |s: &mut App, value: &str| match value.strip_prefix(THINKS) {
+                    Some(level) => think(s, level),
+                    None => pick_model(s, value),
+                },
             )
             .current_label(chosen)
             .label(t("AI model"))
@@ -662,12 +637,8 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             connect("chat-connect", k)
         })
         .child(send(s, k));
-    let tools = col()
-        .w_full()
-        .gap(8.0)
-        .children(s.bot_ui.tools.then_some(controls))
-        // Its own line, so a long project name never pushes Send out of a narrow window.
-        .children(project.map(|picker| row().w_full().child(picker)));
+    // Its own line, so a long project name never pushes Send out of a narrow window.
+    let project = project.map(|picker| row().w_full().child(picker));
     let card = col()
         .key("chat-composer-card")
         .w_full()
@@ -682,7 +653,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(if ui::theme().light { c.layer_01 } else { c.layer_02 })
         .children(super::assistant_attach::chips(s, k))
         .children(skill_hints(s, k))
-        .children((s.bot_ui.tools || picking).then_some(tools))
+        .children(project)
         .child(line);
     col().w_full().px(20.0).pb(20.0).child(card)
 }
@@ -801,7 +772,8 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
     ]
 }
 
-pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The conversation in `space` points of width.
+pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, space: f32) -> El {
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
     let page = col().key("assistant").w_full().grow(1.).min_h(0.);
     if empty {
@@ -829,11 +801,11 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .w_full()
             .grow(1.)
             .min_h(0.)
-            .px(20.)
+            .px(SIDE)
             .items_center()
             .scroll(rune::ScrollSpec::stick_bottom())
             .key("chat-thread-scroll")
-            .child(thread(s, k)),
+            .child(thread(s, k, space)),
     )
     .child(
         col()

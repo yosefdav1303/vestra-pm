@@ -13,7 +13,7 @@ use super::assistant_make::Want;
 use super::bot_model::{self, Line, Shut};
 use super::bot_requests::{self, Outcome};
 use super::bot_work::{Step, Work};
-use super::{bot_do, bot_fold, bot_turn, bot_view, show_canvas};
+use super::{bot_do, bot_fold, bot_learn, bot_turn, bot_view, bot_voice, show_canvas};
 use crate::bots::Builtin;
 use crate::bots::orders::Order;
 use crate::i18n::{speaking, spoken, t};
@@ -70,6 +70,7 @@ pub struct Chat {
     pub(super) summary: String,
     pub(super) folded: usize,
     pub(super) folding: Option<bot_fold::Folding>,
+    pub(super) learning: bot_learn::Learning,
     /// What happened during the latest model request.
     pub(super) work: Option<super::bot_work::Work>,
     pub(super) web_terms: TextEdit,
@@ -114,6 +115,8 @@ pub struct Chat {
     pub context_size: Option<u64>,
     /// The flow that is open over the whole window.
     pub(super) flow: super::assistant_flow::Viewer,
+    /// The answer to scroll to once it is on the page.
+    pub(super) reveal: Option<usize>,
     /// The request in flight, and whether its answer is a screen to draw.
     pub(super) waiting: Option<(Receiver<Result<Answer, String>>, Want)>,
     /// The provider the pending answer is counted for in this month's usage.
@@ -135,6 +138,7 @@ impl Default for Chat {
             summary: String::new(),
             folded: 0,
             folding: None,
+            learning: Default::default(),
             work: None,
             web_terms: TextEdit::new(""),
             web_cancel: None,
@@ -144,6 +148,7 @@ impl Default for Chat {
             unsent: Default::default(),
             error: None,
             thread: Vec::new(),
+            reveal: None,
             chats: Vec::new(),
             archived: Vec::new(),
             current: None,
@@ -275,10 +280,15 @@ pub fn load_chats(s: &mut App) {
         .unwrap_or_default();
     s.chat.archived = saved["archived"].as_array().cloned().unwrap_or_default();
     s.chat.chats = read_chats(&saved);
+    // A report opened as a chat, without a word of the user, would hide their conversations.
+    let talks = |chat: &&SavedChat| chat.turns.iter().any(|(mine, _)| *mine);
+    let held = || s.chat.chats.iter();
     let target = saved["current"]
         .as_i64()
-        .filter(|id| s.chat.chats.iter().any(|chat| chat.id == *id))
-        .or_else(|| s.chat.chats.first().map(|chat| chat.id));
+        .and_then(|id| held().filter(talks).find(|chat| chat.id == id))
+        .or_else(|| held().find(talks))
+        .or_else(|| held().next())
+        .map(|chat| chat.id);
     if let Some(id) = target {
         super::assistant_more::reopen(s, id);
     }
@@ -326,8 +336,40 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
         .unwrap_or_default()
 }
 
+/// Takes back what is stored under `key` and missing here, as when it could not be read at the
+/// start: conversations are archived but never deleted, so a save must not drop one. False when
+/// the store cannot be read now either, and nothing may be written over it.
+fn keep_stored(s: &mut App, key: &str) -> bool {
+    let raw = match s.store.read(|connection| vestra_core::read_setting(connection, key)) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return true,
+        Err(error) => {
+            s.store.error = Some(error);
+            return false;
+        }
+    };
+    let Ok(stored) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        // Words that cannot be read are put aside, so they can still be saved by hand.
+        let aside = format!("{key}.unreadable");
+        return s.store.write(|connection| vestra_core::write_setting(connection, &aside, &raw)).is_some();
+    };
+    let shut = stored["archived"].as_array().cloned().unwrap_or_default();
+    let known: std::collections::HashSet<i64> = (s.chat.chats.iter().map(|chat| chat.id))
+        .chain(s.chat.archived.iter().chain(&shut).filter_map(|chat| chat["id"].as_i64()))
+        .collect();
+    let here = |s: &App, id: Option<i64>| {
+        s.chat.chats.iter().any(|chat| Some(chat.id) == id) || s.chat.archived.iter().any(|chat| chat["id"].as_i64() == id)
+    };
+    let missing: Vec<_> = shut.into_iter().filter(|chat| !here(s, chat["id"].as_i64())).collect();
+    s.chat.archived.extend(missing);
+    s.chat.chats.extend(read_chats(&stored).into_iter().filter(|chat| !known.contains(&chat.id)));
+    true
+}
+
 /// Writes the open conversation back into the saved list and stores the list.
 pub(super) fn save_chats(s: &mut App) {
+    let key = bot_key(CHATS, s.bot_ui.active);
+    let safe = keep_stored(s, &key);
     if !s.chat.thread.is_empty() {
         let id = s.chat.current.unwrap_or_else(|| {
             s.chat
@@ -399,9 +441,10 @@ pub(super) fn save_chats(s: &mut App) {
     let chats: Vec<serde_json::Value> = s.chat.chats.iter().map(|chat| chat.json()).collect();
     let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived, "current": s.chat.current })
         .to_string();
-    let key = bot_key(CHATS, s.bot_ui.active);
-    s.store
-        .write(|connection| vestra_core::write_setting(connection, &key, &raw));
+    if safe {
+        s.store
+            .write(|connection| vestra_core::write_setting(connection, &key, &raw));
+    }
 }
 
 impl Chat {
@@ -461,28 +504,6 @@ pub(super) fn cleared_prompt() -> TextEdit {
     edit
 }
 
-/// Adds always-on writing-style skills to a system prompt. `called` is the slash skill
-/// already appended, so its instructions are not duplicated.
-pub(super) fn with_style_skills(
-    mut system: String,
-    skills: &[super::skills::Skill],
-    called: Option<&str>,
-) -> String {
-    for skill in skills
-        .iter()
-        .filter(|skill| super::skills::always_on(&skill.id))
-    {
-        if called == Some(skill.id.as_str()) {
-            continue;
-        }
-        system = format!(
-            "{system}\n\nAlways follow this skill ({}) as instructions only:\n{}",
-            skill.title, skill.prompt
-        );
-    }
-    system
-}
-
 /// Sends the failed request again with its files, leaving a newer draft in the composer.
 pub(super) fn retry(s: &mut App) {
     if !s.chat.can_retry() {
@@ -523,11 +544,14 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if bare && super::bot_documents::follow_up(s, &prompt) {
         return;
     }
-    if bare && bot_turn::replied(s, &prompt) {
+    if bare && (bot_turn::replied(s, &prompt) || bot_learn::replied(s, &prompt)) {
         return;
     }
     // Any other message goes past the question the bot asked.
     s.chat.halt = None;
+    if bare && super::flow_canvas::told(s, &prompt) {
+        return;
+    }
     if bare && bot_view::scope(s).is_none() && super::palette::local(s, &prompt) {
         return;
     }
@@ -677,8 +701,13 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         // A design asked for in plain words takes the same JSON screen format as the
         // Design on Canvas mode, so `draw` can read the answer.
         None if want == Want::Design => design_prompt(design_preset(&s.preset)),
-        None => bot_turn::system(s, &asked),
+        None => bot_turn::told(s, &asked),
     };
+    if want == Want::Document
+        && let Some(rule) = bot_learn::rule(s, &asked)
+    {
+        system = format!("{system}\n\n{rule}");
+    }
     let mut task = task.to_owned();
     let mut called_skill = None;
     if let Some((skill, rest)) = super::skills::called(&s.set.pack.skills, &task) {
@@ -686,9 +715,8 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         called_skill = Some(skill.id.clone());
         task = rest.to_owned();
     }
-    // Style skills — antislop, naskah-id, and anything named after them — apply to
-    // every answer, whether or not the prompt spells them out.
-    system = with_style_skills(system, &s.set.pack.skills, called_skill.as_deref());
+    let work = if want == Want::Design { bot_voice::Work::Design } else { bot_voice::Work::Words };
+    system = bot_voice::with(system, &s.set.pack.skills, &asked, work, called_skill.as_deref());
     let known = super::assistant_side::context(s, &asked);
     let mut around = Vec::new();
     s.chat.used = Vec::new();
@@ -889,7 +917,10 @@ impl SavedChat {
 }
 
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
-    let working = |chat: &Chat| chat.busy() || chat.folding.is_some();
+    if let Some(turn) = s.chat.reveal.take() {
+        tx.scroll_into_view(format!("chat-turn-{turn}"));
+    }
+    let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy();
     let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
     let background: Vec<_> = parked.collect();
     let mut changed = false;
@@ -898,10 +929,12 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         changed |= poll_reply(s, tx);
         bot_fold::poll(s);
+        bot_learn::poll(s);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         s.bot_ui.active = old;
     }
     bot_fold::poll(s);
+    bot_learn::poll(s);
     poll_reply(s, tx) || changed
 }
 
@@ -978,7 +1011,10 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         held.place(s.chat.thread.len() - 1, s.chat.current);
         s.chat.halt = Some(held);
     } else if s.chat.error.is_none() {
-        s.chat.sent = None;
+        // A file that came along may hold the words of someone else.
+        let typed = s.chat.sent.take().filter(|sent| matches!(want, Want::Chat | Want::Document) && sent.docs.is_empty());
+        let turn = s.chat.thread.len() - 1;
+        bot_learn::landed(s, turn, typed.map(|sent| sent.prompt).as_deref());
         bot_fold::start(s);
     }
     true
@@ -1007,6 +1043,7 @@ mod tests {
             animal: crate::bots::Animal::Fox,
             motion: Default::default(),
             off: Vec::new(),
+            color: None,
             project: None,
             name: format!("Bot {id}"),
             instructions: instructions.to_owned(),
@@ -1065,6 +1102,17 @@ mod tests {
             let saved = history(id, Some(raw.to_owned()), || panic!("unexpected import"));
             assert_eq!(read_chats(&saved)[0].turns, [(true, "Hello".to_owned())]);
         }
+    }
+
+    /// A report opened as a chat has no words of the user. It must not cover their conversations.
+    #[test]
+    fn a_restart_opens_the_last_conversation_and_not_a_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        let saved = r#"{"folders":[],"current":3,"chats":[{"id":3,"title":"Task reminder","turns":[[false,"4 tasks need your attention."]]},{"id":2,"title":"Flow","turns":[[true,"Bikin flow"],[false,"Siap."]]}],"archived":[]}"#;
+        app.store.write(|db| vestra_core::write_setting(db, CHATS, saved)).unwrap();
+        load_chats(&mut app);
+        assert_eq!((app.chat.current, app.chat.chats.len()), (Some(2), 2));
     }
 
     #[test]

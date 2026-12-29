@@ -260,13 +260,13 @@ pub fn html_pieces(html: &str) -> Vec<Piece> {
         if skipping {
             continue;
         }
-        if !in_table && tag.name == "table" {
+        // Cells copied from Excel arrive without the `<table>` around them.
+        if !in_table && matches!(tag.name.as_str(), "table" | "col" | "colgroup" | "tbody" | "tr" | "td" | "th") {
             flush(&mut line, &mut pieces);
             in_table = true;
             rows.clear();
             row = None;
             cell = None;
-            continue;
         }
         if in_table {
             match tag.name.as_str() {

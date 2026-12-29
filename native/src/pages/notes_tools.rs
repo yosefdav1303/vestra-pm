@@ -365,6 +365,7 @@ pub fn kind_name(part: &Part) -> &'static str {
         What::Callout => "Callout",
         What::Quote => "Quote",
         What::Table => "Table",
+        What::Flow => "Flow",
         What::Divider => "Divider",
         what if what.is_code() => "Code",
         _ => "Text",
@@ -1129,16 +1130,7 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
             &ui::TRASH,
             t("Move to trash").to_owned(),
             true,
-            |s, id| {
-                if leave_note(s)
-                    && s.store
-                    .write(|connection| vestra_core::delete_note(connection, id))
-                    .is_some()
-                    && s.note == Some(id)
-                {
-                    super::notes::close_note(s);
-                }
-            },
+            ask_delete_note,
             "ctx-trash",
         ));
     layer.push(
@@ -1148,4 +1140,195 @@ pub fn ctx_menu(s: &App, k: &Kit, layer: &mut Vec<El>, window_h: f32) {
             .key("ctx-menu-host")
             .child(menu),
     );
+}
+
+/// What waits for the shared delete confirm dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PendingDelete {
+    Note(i64),
+    Task(i64),
+    /// An archived note (true) or task (false) that goes to Trash.
+    Archived(bool, i64),
+    /// Archived items picked in Archive, moved to Trash together.
+    ArchivedMany(Vec<(bool, i64)>),
+    Template(String),
+    Image(i64),
+    Reminder(i64),
+    Session(i64),
+    View(String),
+}
+
+/// Asks before a note goes to Trash, from the toolbar or the sidebar's right-click menu.
+pub fn ask_delete_note(s: &mut App, id: i64) {
+    s.ctx_menu = None;
+    ask_delete(s, PendingDelete::Note(id));
+}
+
+/// Opens the confirm dialog; nothing is deleted until Hapus is pressed.
+pub fn ask_delete(s: &mut App, what: PendingDelete) {
+    s.delete_ask = Some(what);
+}
+
+fn cancel_delete(s: &mut App) {
+    s.delete_ask = None;
+}
+
+fn named(title: &str, fallback: &str) -> String {
+    if title.trim().is_empty() {
+        t(fallback).to_owned()
+    } else {
+        title.to_owned()
+    }
+}
+
+/// The name the dialog shows and whether the delete is permanent; None when the item is gone.
+fn describe(s: &App, what: &PendingDelete) -> Option<(String, bool)> {
+    Some(match what {
+        PendingDelete::Note(id) => (named(&s.store.note(*id)?.title, "Untitled"), false),
+        PendingDelete::Task(id) => (named(&s.store.task(*id)?.title, "Untitled"), false),
+        PendingDelete::Archived(note, id) => {
+            let title = if *note {
+                s.store.note(*id)?.title.clone()
+            } else {
+                s.store.task(*id)?.title.clone()
+            };
+            (named(&title, "Untitled"), false)
+        }
+        PendingDelete::ArchivedMany(items) => {
+            let count = items.len();
+            let name = if count == 1 {
+                format!("1 {}", t("item"))
+            } else {
+                format!("{count} {}", t("items"))
+            };
+            (name, false)
+        }
+        PendingDelete::Template(id) => {
+            let list = super::templates_mine::load(s);
+            (named(&list.iter().find(|item| &item.id == id)?.name, "Template"), true)
+        }
+        PendingDelete::Image(id) => {
+            let name = parts(&s.note_body.text)
+                .iter()
+                .filter(|part| part.what == What::Picture(*id))
+                .find_map(|part| {
+                    super::notes_images::reference(&s.note_body.text[part.range.clone()])
+                        .map(|(name, _)| name.to_owned())
+                })?;
+            (named(&name, "Picture"), false)
+        }
+        PendingDelete::Reminder(id) => {
+            let words = super::notch::reminders(s)
+                .into_iter()
+                .find(|item| item.0 == *id)?
+                .1;
+            (named(&words, "Reminder"), true)
+        }
+        PendingDelete::Session(id) => {
+            let block = s.store.planned.iter().find(|block| block.id == *id)?;
+            (named(&block.title, "Session"), true)
+        }
+        PendingDelete::View(name) => (named(name, "Saved view"), true),
+    })
+}
+
+fn archive_to_trash(s: &mut App, note: bool, id: i64) {
+    let what = if note {
+        super::archive::What::Page
+    } else {
+        super::archive::What::Task
+    };
+    super::archive::remove(s, what, id);
+}
+
+/// Deletes what waits in the confirm dialog, the same way its button did before.
+fn confirm_delete(s: &mut App) {
+    let Some(what) = s.delete_ask.take() else { return };
+    match what {
+        PendingDelete::Note(id) => {
+            if leave_note(s)
+                && s.store
+                    .write(|connection| vestra_core::delete_note(connection, id))
+                    .is_some()
+                && s.note == Some(id)
+            {
+                super::notes::close_note(s);
+            }
+        }
+        PendingDelete::Task(id) => {
+            if s.store
+                .write(|connection| vestra_core::delete_task(connection, id))
+                .is_some()
+            {
+                super::task_detail::dismiss(s);
+            }
+        }
+        PendingDelete::Archived(note, id) => archive_to_trash(s, note, id),
+        PendingDelete::ArchivedMany(items) => {
+            for (note, id) in items {
+                archive_to_trash(s, note, id);
+            }
+            s.lib.picked.clear();
+        }
+        PendingDelete::Template(id) => {
+            super::templates_mine::remove(s, &id);
+            s.lib.preview = None;
+        }
+        PendingDelete::Image(id) => {
+            super::notes_images::remove(s, id);
+            s.nv.zoom = None;
+        }
+        PendingDelete::Reminder(id) => super::notch::remove_reminder(s, id),
+        PendingDelete::Session(id) => {
+            s.store.write(|db| {
+                db.execute("DELETE FROM work_blocks WHERE id=?1", [id])
+                    .map_err(|e| e.to_string())
+            });
+        }
+        PendingDelete::View(name) => {
+            let mut list = super::task_views::saved(s);
+            list.retain(|item| item.name != name);
+            super::task_views::store(s, &list);
+        }
+    }
+}
+
+/// The confirm dialog for every delete: Batal holds the focus and Esc, Hapus is red.
+pub fn note_delete_dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(what) = &s.delete_ask else {
+        return;
+    };
+    let Some((title, permanent)) = describe(s, what) else {
+        return;
+    };
+    let about = match what {
+        PendingDelete::Image(_) => "Remove from note",
+        _ if permanent => "Delete permanently",
+        _ => "Move to trash",
+    };
+    use super::parts::{Look, btn};
+    rune_kit::Dialog::new("note-delete", t("Delete {0}?").replace("{0}", &title))
+        .description(t(about))
+        .width(400.0)
+        .fit()
+        .open(true)
+        .click_outside(false)
+        .close_button(false)
+        .on_close(cancel_delete)
+        .footer(
+            row()
+                .gap(8.0)
+                .child(
+                    btn(None, t("Cancel"), Look::Outline, false, k)
+                        .key("note-delete-cancel")
+                        .autofocus()
+                        .on_press(cancel_delete),
+                )
+                .child(
+                    btn(None, t("Delete"), Look::Danger, false, k)
+                        .key("note-delete-confirm")
+                        .on_press(confirm_delete),
+                ),
+        )
+        .build(k, layer);
 }

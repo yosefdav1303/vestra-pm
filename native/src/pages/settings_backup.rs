@@ -340,16 +340,6 @@ fn restore_file(s: &mut App, paths: Vec<PathBuf>) {
     }
 }
 
-pub(super) fn export_tasks(s: &mut App) {
-    let _ = write_tasks_csv(s);
-}
-
-pub(super) fn export_tasks_and_open(s: &mut App) {
-    if let Some(dir) = write_tasks_csv(s) {
-        let _ = vestra_core::open_in_os(&dir);
-    }
-}
-
 fn csv_cell(value: &str) -> String {
     let safe = if value.starts_with(['=', '+', '-', '@', '\t', '\r'])
         || value.trim_start().starts_with(['=', '+', '-', '@'])
@@ -361,7 +351,7 @@ fn csv_cell(value: &str) -> String {
     format!("\"{}\"", safe.replace('"', "\"\""))
 }
 
-fn write_tasks_csv(s: &mut App) -> Option<PathBuf> {
+pub(super) fn export_tasks(s: &mut App) {
     let mut sheet =
         String::from("\u{feff}Title,Status,Priority,Due,Project,Sprint,Description\r\n");
     for task in &s.store.tasks {
@@ -392,7 +382,6 @@ fn write_tasks_csv(s: &mut App) -> Option<PathBuf> {
         sheet.push_str(&cells.map(csv_cell).join(","));
         sheet.push_str("\r\n");
     }
-    let mut exports_dir = None;
     run(s, "Tasks export created:", |root| {
         let dir = root.join("Exports");
         std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -401,10 +390,8 @@ fn write_tasks_csv(s: &mut App) -> Option<PathBuf> {
             chrono::Local::now().format("%Y%m%d-%H%M%S")
         ));
         std::fs::write(&path, sheet).map_err(|error| error.to_string())?;
-        exports_dir = Some(dir);
         Ok(vestra_core::display_path(&path))
     });
-    exports_dir
 }
 
 fn stat(label: &str, value: String, note: El, k: &Kit) -> El {

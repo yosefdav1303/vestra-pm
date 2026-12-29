@@ -6,7 +6,7 @@ use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, Placement, Popover, TextInput};
 use vestra_core::Task;
 
-use super::task_views;
+use super::{task_excel, task_views};
 use super::parts::{Look, btn};
 use crate::i18n::t;
 use crate::ui::{self, Finish, day_of, is_open};
@@ -502,6 +502,11 @@ fn groups(s: &App) -> Vec<Group<'_>> {
     out
 }
 
+/// The tasks the list holds under its filter, in the order they stand there.
+pub(super) fn shown(s: &App) -> Vec<&Task> {
+    groups(s).into_iter().flat_map(|group| group.items).collect()
+}
+
 fn add_in(s: &mut App, project: Option<i64>) {
     let title = s.tasks.title.text.trim().to_owned();
     if title.is_empty() {
@@ -834,11 +839,7 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .flex_wrap()
         .gap(5.0)
         .center_y()
-        .child(
-            button(&ui::SHEET, t("Export Excel").into(), k)
-                .key("export")
-                .on_press(super::settings_backup::export_tasks_and_open),
-        )
+        .child(task_excel::button(s, k, layer, task_excel::Place::List))
         .child(
             button(layout.0, layout.1.into(), k)
                 .key("layout")
@@ -941,7 +942,8 @@ pub fn tasks(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .gap(12.0)
                 .child(title)
                 .child(quick)
-                .child(tools.clip_corners([0.0; 4])),
+                .child(tools.clip_corners([0.0; 4]))
+                .children(task_excel::notice(s, k)),
         )
         .child(
             col()

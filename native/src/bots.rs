@@ -11,8 +11,10 @@ mod jobs;
 mod language;
 pub mod learn;
 pub mod left_behind;
+mod lessons;
 mod news;
 pub mod orders;
+pub(crate) mod color;
 mod profile;
 mod reports;
 pub mod routine;
@@ -27,12 +29,13 @@ pub use language::parse_at;
 pub use language::parse;
 #[cfg(test)]
 pub use skills::tests::stored as stored_skill;
+pub use lessons::Correction;
 pub use left_behind::{Reason, Reminder, Wish, wish};
 pub use news::{Extra, Fix, close_waiting, waiting};
 pub use profile::{Animal, Builtin, ModelRef, Motion};
 pub use reports::Report;
 pub use routine_words::{needs, points_back, retimed, terms, wanted};
-pub use skills::Skill;
+pub use skills::{Origin, Procedure, Skill};
 pub use web::web_watch;
 #[cfg(test)]
 #[path = "bots/tests.rs"]
@@ -46,6 +49,8 @@ pub struct Bot {
     pub motion: Motion,
     /// Built-in abilities the user turned off.
     pub off: Vec<Builtin>,
+    /// The bot's own colour; `None` keeps the animal's colour.
+    pub color: Option<[u8; 3]>,
     pub id: i64,
     pub project: Option<i64>,
     pub name: String,
@@ -144,6 +149,7 @@ impl Fleet {
         }
         profile::migrate(db)?;
         skills::migrate(db)?;
+        lessons::migrate(db)?;
         let migrated: bool = db
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='sources')",
@@ -214,7 +220,7 @@ impl Fleet {
     }
 
     fn bots(db: &Connection) -> Result<Vec<Bot>, String> {
-        db.prepare("SELECT id,name,instructions,daily,hour,watch,project,model,animal,motion,builtins_off FROM bots WHERE archived=0 ORDER BY id").map_err(err)?
+        db.prepare("SELECT id,name,instructions,daily,hour,watch,project,model,animal,motion,builtins_off,color FROM bots WHERE archived=0 ORDER BY id").map_err(err)?
             .query_map([], |r| {
                 let id = r.get(0)?;
                 let (animal, motion) = profile::look(id, r.get(8)?, r.get(9)?);
@@ -224,6 +230,7 @@ impl Fleet {
                     animal,
                     motion,
                     off: profile::off(r.get(10)?),
+                    color: color::stored(r.get(11)?),
                     name: r.get(1)?,
                     instructions: r.get(2)?,
                     daily: r.get(3)?,
@@ -259,7 +266,7 @@ impl Fleet {
         )
         SELECT id,bot,title,CASE WHEN id IN recent THEN body ELSE '' END,
                at,status,job,note,follow_up,CASE WHEN id IN recent THEN sources ELSE '[]' END,
-               project,mark,CASE WHEN id IN recent THEN extra ELSE '' END
+               project,mark,extra
         FROM bot_runs WHERE bot IN (SELECT id FROM bots WHERE archived=0) ORDER BY id DESC").map_err(err)?
         .query_map([],|r| {
             let sources:String=r.get(9)?;
@@ -377,6 +384,8 @@ impl Fleet {
             "DELETE FROM bot_skill_versions WHERE skill IN (SELECT id FROM bot_skills WHERE bot=?1)",
             "DELETE FROM bot_skill_rejections WHERE bot=?1",
             "DELETE FROM bot_skills WHERE bot=?1",
+            "DELETE FROM bot_corrections WHERE bot=?1",
+            "DELETE FROM bot_lessons WHERE bot=?1",
             // The number is given to a later bot, which must not find the old chats.
             "DELETE FROM settings WHERE key GLOB '*.bot.' || ?1",
             "DELETE FROM bots WHERE id=?1",

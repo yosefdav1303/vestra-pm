@@ -53,7 +53,7 @@ for (const [name, open, size] of [
   for (const key of ["bot-rail", "bot-menu-close", "chat-input", "bot-tools"]) {
     assert(menu.keys.has(key), `${name}: ${key}`);
   }
-  for (const [way, action] of [["close", "bot-menu-close"], ["bot", "bot-0"], ["new", "chat-new"]]) {
+  for (const [way, action] of [["close", "bot-menu-close"], ["bot", "bot-0"], ["history", "chat-history"]]) {
     const shut = await screen(`${name}-${way}`, [...open, action], { size });
     assert(!shut.keys.has("bot-menu-close") && shut.keys.has("chat-input"), `${name}: ${way}`);
   }
@@ -115,7 +115,7 @@ for (const [name, size] of [["tools-1280", "1280x800"], ["tools-820", "820x700"]
   const open = size === "560x700" ? ["bot-menu"] : [];
   const tools = await screen(name, [...open, "chat-history", `chat-open-${saved.chats[0].id}`, "bot-tools"], { size });
   const [left, top, width, height] = tools.keys.get("assistant-composer");
-  for (const key of ["bot-tools", "design", "chat-model-trigger", "ask"]) {
+  for (const key of ["bot-tools", "chat-model-trigger", "ask"]) {
     const [x, y, w, h] = tools.keys.get(key);
     assert(x >= left && y >= top && x + w <= left + width && y + h <= top + height, `${name}: ${key}`);
   }

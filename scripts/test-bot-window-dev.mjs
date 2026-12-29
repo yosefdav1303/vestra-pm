@@ -73,10 +73,10 @@ await run("Sign-in window test", {
     assert.match(window.text, /Masuk ke 127\.0\.0\.1/);
     assert(window.keys.has("bot-allow-yes") && window.keys.has("bot-allow-no"));
     const user = signIn(port);
-    const read = await desk.screen("signed-in", ["chat-new", ...asked, rest(20), { key: "bot-allow-yes", wait_s: 20 }, rest(5)], { flags: ["--realtime"] });
+    const read = await desk.screen("signed-in", ["chat-history", "chat-new", ...asked, rest(20), { key: "bot-allow-yes", wait_s: 20 }, rest(5)], { flags: ["--realtime"] });
     await user;
     // Cancel closes the window and forgets what its pages stored, while Vestra goes on.
-    const refused = await desk.screen("cancelled", ["chat-new", ...asked, { key: "bot-allow-no", wait_s: 20 }, rest(5)], { flags: ["--realtime"] });
+    const refused = await desk.screen("cancelled", ["chat-history", "chat-new", ...asked, { key: "bot-allow-no", wait_s: 20 }, rest(5)], { flags: ["--realtime"] });
     assert(!refused.keys.has("bot-allow-no"));
     ai.close();
     server.close();

@@ -464,3 +464,26 @@ fn undo_keeps_a_project_with_other_work_and_archived_ones_take_nothing() {
     assert_eq!(titled(&app, "Cat rak").project_id, None);
     assert!(of(&app, turn)[0].note.as_ref().unwrap().contains("Gudang"));
 }
+
+#[test]
+fn a_bot_note_order_keeps_the_mermaid_that_notes_draws() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    let body = "## Main flow\n```mermaid\nflowchart TD\n A[User] --> B[Workspace]\n B --> C{Ready?}\n C -->|Yes| A\n```\nFinish.";
+    let order = serde_json::json!({"do":"note","title":"Flow report","body":body}).to_string();
+    let turn = done(&mut app, "Simpan flow ke Notes", &order);
+    all_done(&app, turn);
+    let note = app.store.notes.iter().find(|note| note.title == "Flow report").unwrap();
+    assert_eq!(note.body, body);
+    let id = note.id;
+    app.page = crate::Page::Notes;
+    crate::pages::open_note(&mut app, id);
+    let mut rt = rune::Runtime::new(app, crate::view, (1280.0, 1800.0), rune::Env::new(true, 1.0));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("note-flow-1").is_some(), "saved note must draw the flow");
+    assert_eq!(rt.state.note_body.text, body);
+    assert!(rt.state.note_dirty.is_none());
+}

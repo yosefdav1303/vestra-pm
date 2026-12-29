@@ -1,9 +1,10 @@
 //! The bots' animal faces. The main window keeps engine motion off, so a face moves by
 //! swapping still poses and the window redraws only when a pose changes.
 
+use crate::bots::color::{self, MIN_CONTRAST};
 use crate::bots::{Animal, Motion};
 use crate::{App, Page};
-use rune::{El, Icon, Tx, el, icon};
+use rune::{Color, El, Icon, Tx, el, icon};
 use rune_kit::Kit;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -88,6 +89,118 @@ fn parts(animal: Animal) -> [&'static Icon; 4] {
     }
 }
 
+/// A face in the bot's own colour, `None` for the animal's colour as before. `surface` is
+/// what the face stands on, so a colour too close to it gets an edge that sets it apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tint {
+    pub color: Option<[u8; 3]>,
+    pub surface: Color,
+}
+
+/// The colour an animal's face is drawn in when the bot has none of its own.
+fn ink_of(animal: Animal) -> &'static str {
+    match animal {
+        Animal::Fox => "currentColor",
+        Animal::Bear => "#c08a74",
+        Animal::Cat => "#7f9ab6",
+        Animal::Rabbit => "#8ea68a",
+        Animal::Deer => "#a68aa5",
+        Animal::Dog => "#a19e97",
+    }
+}
+
+/// `shape` painted in `hex` instead of its own ink. Kept once per shape and colour, since an
+/// icon's body must live as long as the program.
+fn painted(shape: &'static Icon, animal: Animal, hex: &str) -> &'static Icon {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static KEPT: OnceLock<Mutex<HashMap<(&'static str, String), &'static Icon>>> = OnceLock::new();
+    let mut kept = KEPT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    kept.entry((shape.name, hex.to_owned()))
+        .or_insert_with(|| {
+            let body: &'static str = Box::leak(shape.body.replace(ink_of(animal), hex).into_boxed_str());
+            let name: &'static str = Box::leak(format!("{}-{hex}", shape.name).into_boxed_str());
+            Box::leak(Box::new(Icon { name, view: shape.view, body }))
+        })
+}
+
+fn channels(color: Color) -> [u8; 3] {
+    [color.r, color.g, color.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// A face at rest, or in the pose its motion allows, in the bot's own colour when it has one.
+pub fn face_in(
+    animal: Animal,
+    moving: Option<(Motion, bool, Pose)>,
+    size: f32,
+    tint: Option<Tint>,
+    k: &Kit,
+) -> El {
+    let Some(Tint { color: Some(chosen), surface }) = tint else {
+        return face(animal, moving, size, k);
+    };
+    let pose = moving.map_or_else(Pose::default, |(motion, working, pose)| {
+        pose.seen(motion, working)
+    });
+    let [still, perked, open, shut] = parts(animal);
+    let fill = color::paint(chosen);
+    let hex = color::to_hex(chosen);
+    let dark_eyes = rune::color::hex("#18181a").unwrap_or(Color::BLACK);
+    let light_eyes = rune::color::hex("#f2f2f2").unwrap_or(Color::WHITE);
+    let eyes = if color::contrast(dark_eyes, fill) >= MIN_CONTRAST {
+        dark_eyes
+    } else {
+        light_eyes
+    };
+    let shape = if pose.ear { perked } else { still };
+    let layer = |shape: &'static Icon, ink| {
+        el().pin(Some(0.0), Some(0.0), None, None)
+            .child(icon(shape, size).color(ink))
+    };
+    let mut face = el()
+        .size(size, size)
+        .rotate(f32::from(pose.lean) * 2f32.to_radians());
+    if color::contrast(fill, surface) < MIN_CONTRAST {
+        // Too close to what it stands on: a slightly larger copy behind draws a thin edge.
+        let edge = if color::contrast(light_eyes, surface) >= MIN_CONTRAST {
+            light_eyes
+        } else {
+            dark_eyes
+        };
+        let edge_hex = color::to_hex(channels(edge));
+        let grow = 1.0 + 3.0 / size.max(1.0);
+        face = face.child(
+            el().pin(Some(0.0), Some(0.0), None, None)
+                .child(icon(painted(shape, animal, &edge_hex), size).color(edge))
+                .scale(grow),
+        );
+    }
+    face.child(layer(painted(shape, animal, &hex), fill))
+        .child(layer(if pose.shut { shut } else { open }, eyes))
+}
+
+/// The colour of an animal's face; the fox is drawn in the colour of the text.
+fn ink(animal: Animal, k: &Kit) -> Color {
+    let hex = match animal {
+        Animal::Fox => return k.c.text_base,
+        Animal::Bear => "#c08a74",
+        Animal::Cat => "#7f9ab6",
+        Animal::Rabbit => "#8ea68a",
+        Animal::Deer => "#a68aa5",
+        Animal::Dog => "#a19e97",
+    };
+    rune::color::hex(hex).unwrap_or(k.c.text_base)
+}
+
+/// The user's bubble in a chat with this bot, and its words: dark or white, whichever reads better.
+/// The bubble takes the bot's own colour when it has one, otherwise the animal's colour.
+pub fn bubble(animal: Animal, chosen: Option<[u8; 3]>, k: &Kit) -> (Color, Color) {
+    let fill = chosen.map_or_else(|| ink(animal, k), color::paint);
+    let dark = rune::color::hex("#18181a").unwrap_or(Color::BLACK);
+    let reads = |words| crate::ui::contrast(words, fill);
+    (fill, if reads(dark) >= reads(Color::WHITE) { dark } else { Color::WHITE })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pose {
     shut: bool,
@@ -115,16 +228,18 @@ const POSES: [(u64, Pose); 10] = {
     ]
 };
 
-fn at(elapsed: u64) -> (Pose, u64) {
+/// The pose at `elapsed`, and how long until the next one.
+pub(super) fn at(elapsed: u64) -> (Pose, u64) {
     let now = elapsed % CYCLE;
     let index = POSES.iter().rposition(|(from, _)| *from <= now).unwrap_or(0);
     let next = POSES.get(index + 1).map_or(CYCLE, |(from, _)| *from);
     (POSES[index].1, next - now)
 }
 
-fn clock() -> u64 {
+/// Milliseconds since shortly before Vestra first asked, the same in every window.
+pub(super) fn clock() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    2 * CYCLE + START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 impl Pose {
@@ -156,12 +271,17 @@ pub(super) fn moving(s: &App) -> Option<(Motion, bool)> {
 /// How long each of the three dots beside a working face stays lit, in milliseconds.
 const BEAT: u64 = 300;
 
+/// The dot that is lit at `elapsed`, and how long until the next one.
+pub(super) fn lit(elapsed: u64) -> (usize, u64) {
+    ((elapsed / BEAT % 3) as usize, BEAT - elapsed % BEAT)
+}
+
 /// The dot that is lit now. None while nothing works, and under reduced motion.
 fn beat(s: &App) -> Option<usize> {
     let works = s.page == Page::Assistant
         && (s.chat.busy() || super::bot_routine::busy())
         && !s.island.reduced_motion.get();
-    works.then(|| (clock() / BEAT % 3) as usize)
+    works.then(|| lit(clock()).0)
 }
 
 /// Whether the pose on screen changed or the next dot is lit.
@@ -171,11 +291,11 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(wait));
         pose.seen(motion, working)
     });
-    let lit = beat(s);
-    if lit.is_some() {
-        tx.wake_after(Duration::from_millis(BEAT - clock() % BEAT));
+    let dot = beat(s);
+    if dot.is_some() {
+        tx.wake_after(Duration::from_millis(lit(clock()).1));
     }
-    let stepped = std::mem::replace(&mut s.bot_ui.beat, lit) != lit;
+    let stepped = std::mem::replace(&mut s.bot_ui.beat, dot) != dot;
     let posed = std::mem::replace(&mut s.bot_ui.pose, pose) != pose;
     stepped || posed
 }

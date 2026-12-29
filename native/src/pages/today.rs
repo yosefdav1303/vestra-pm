@@ -10,7 +10,7 @@ use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
-use super::notch::{add_reminder_at, moment_in, reminders, remove_reminder};
+use super::notch::{add_reminder_at, moment_in, reminders};
 use crate::i18n::t;
 use crate::ui::{self, day_of, is_open};
 use crate::{App, Page};
@@ -282,6 +282,7 @@ fn main_column(s: &App, wide: bool, k: &Kit) -> El {
         }
         body = body.child(list);
     }
+    body = body.children(super::bot_remind::untouched(s, k));
     // What is due in the next days fits here too, once today is done.
     let mut later: Vec<&Task> = s
         .store
@@ -897,7 +898,12 @@ fn side_column(s: &App, wide: bool, k: &Kit) -> El {
                 )
                 .child(
                     tool(&ui::TRASH, format!("{}: {words}", t("Delete reminder")), k)
-                        .on_press(move |s: &mut App| remove_reminder(s, id))
+                        .on_press(move |s: &mut App| {
+                            super::notes_tools::ask_delete(
+                                s,
+                                super::notes_tools::PendingDelete::Reminder(id),
+                            )
+                        })
                         .key(format!("today-reminder-delete-{id}")),
                 )
                 .key(format!("today-reminder-{index}-{id}")),
