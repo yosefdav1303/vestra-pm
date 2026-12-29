@@ -3,3 +3,4 @@ HIT ^Rutinitas dan aktivitas$ (Rutinitas dan aktivitas)
 HIT ^Ringkasan pagi$ ()
 @@IMG 052-detail
 HIT ^Jalankan sekarang$ (Jalankan sekarang)
+@@IMG 052-run
