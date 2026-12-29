@@ -1,1 +1,38 @@
 HIT ^Tambah bot$ (Tambah bot)
+@@IMG 043-add
+@@WORDS add
+Button: Pindah antara Vestra dan Vestra Bot
+Button: Cari bot
+Button: Tambah bot
+Button: Vestra
+Text: Email dan transfer harus lo kirim sendiri, gue tidak bisa melakukannya dari sini
+Button: Pekerjaan saya
+Button: Settings
+Button: Profil bot
+Text: Vestra
+Button: Kecilkan
+Button: Maksimalkan
+Button: Tutup
+Text: Tambah bot
+Text: Nama bot
+Edit: Beri nama bot
+Text: Pekerjaan apa yang ingin kamu serahkan ke bot ini?
+Edit: Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.
+Text: Jenis bot
+RadioButton: Rubah
+RadioButton: Beruang
+RadioButton: Kucing
+RadioButton: Kelinci
+RadioButton: Rusa
+RadioButton: Anjing
+Text: Warna
+RadioButton: Bawaan
+RadioButton: Oranye
+RadioButton: Hijau
+RadioButton: Perak
+Text: Akses ruang kerja
+Button: Seluruh ruang kerja
+Text: Instruksi ini memandu jawaban bot. Kamu bisa memeriksa pekerjaan berulang sebelum mengaktifkannya.
+Button: Buat bot
+Button: Batal
+@@END
