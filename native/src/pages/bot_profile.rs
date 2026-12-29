@@ -41,7 +41,7 @@ fn section(title: &str, k: &Kit) -> El {
 /// The 6 bot types to choose from (2x3 grid, #316). Used in both Add bot and Bot profile.
 pub(super) fn faces(s: &App, k: &Kit) -> El {
     let animal = s.bot_ui.look.0;
-    let chosen_color = super::bot_color::chosen(s.bot_ui.color, &s.bot_ui.hex.text).ok().flatten();
+    let chosen_color = super::bot_color::chosen(s.bot_ui.color);
     let card = |(each, id): (Animal, &'static str)| {
         let on = each == animal;
         let preview = if on { chosen_color } else { None };
