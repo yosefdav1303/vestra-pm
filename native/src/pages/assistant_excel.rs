@@ -141,7 +141,7 @@ pub fn wants_edit(prompt: &str, has_target: bool) -> bool {
     [
         "tambah", "update", "perbarui", "ubah", "edit", "revisi", "masukkan", "masukin", "isikan",
         "isiin", "isi ", "sisipkan", "insert", "tulis ke", "write to", "add ",
-        "perbaiki", "benarkan", "koreksi", "fix ", "repair ", "correct ",
+        "perbaiki", "benerin", "benarin", "benarkan", "koreksi", "fix ", "repair ", "correct ",
     ]
     .iter()
     .any(|verb| lower.contains(verb))
@@ -383,6 +383,9 @@ fn clear_formula_values(xml: &str) -> Result<(String, bool), String> {
                 let stop = part[value..].find("</v>").ok_or("Malformed generated cached value")? + value + 4;
                 part.replace_range(value..stop, "");
             }
+            if part.contains("<v ") || part.contains("<is>") || part.contains("<is ") {
+                return Err("Unknown generated formula cache format; no workbook was written.".into());
+            }
         }
         out.push_str(&part);
         rest = &cell[end..];
@@ -423,7 +426,7 @@ fn recalc_copy(source: &Path, output: &mut std::fs::File) -> Result<bool, String
                 };
                 xml.replace_range(at..end, calc);
             } else {
-                let at = xml.rfind("</workbook>").ok_or("Malformed generated workbook")?;
+                let at = xml.find("<extLst").or_else(|| xml.rfind("</workbook>")).ok_or("Malformed generated workbook")?;
                 xml.insert_str(at, calc);
             }
             writer.write_all(xml.as_bytes()).map_err(|e| e.to_string())?;
@@ -469,7 +472,7 @@ pub fn finish(target: &Target, answer: &str) -> Result<String, String> {
     let plan = parse(answer)?;
     let (output, formulas) = apply_copy(target, &plan)?;
     let summary = if formulas {
-        "Workbook copy saved. Formula results are NOT VERIFIED. Cached results were cleared; open and recalculate the copy in Excel before using or uploading it for numeric analysis.".to_owned()
+        "Workbook copy saved. Formula results are NOT VERIFIED. Cached results were cleared; open and recalculate the copy in Excel before numeric use. Do not enable external links or macros. Vestra does not verify calculated formula results.".to_owned()
     } else if plan.summary.trim().is_empty() {
         t("I updated the workbook copy.").to_owned()
     } else { plan.summary.trim().to_owned() };

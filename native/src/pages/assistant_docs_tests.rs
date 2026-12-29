@@ -28,9 +28,9 @@ fn xlsx_rows_read_shared_strings_numbers_and_inline_text() {
             "xl/workbook.xml",
             r#"<workbook><sheets><sheet name="Stok" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
         ),
-        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="strings/custom.xml"/></Relationships>"#),
         (
-            "xl/sharedStrings.xml",
+            "xl/strings/custom.xml",
             r#"<sst><si><t>Barang</t></si><si><r><t>Jum</t></r><r><t>lah</t></r></si><si><t>Kopi</t></si></sst>"#,
         ),
         (
@@ -80,4 +80,23 @@ fn finance_large_ranges_fail_closed_with_exact_coverage() {
 fn finance_oversize_text_is_not_returned_as_complete() {
     let xml = format!(r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row></sheetData></worksheet>"#, "x".repeat(25_000));
     assert!(xlsx(custom_book(&xml)).unwrap_err().contains("24,000"));
+}
+
+#[test]
+fn finance_exact_400_rows_includes_399_data_rows() {
+    let mut xml = "<worksheet><sheetData>".to_owned();
+    for row in 1..=400 { xml.push_str(&format!(r#"<row r="{row}"><c r="A{row}"><v>{row}</v></c></row>"#)); }
+    xml.push_str("</sheetData></worksheet>");
+    let output = xlsx(custom_book(&xml)).unwrap();
+    assert_eq!(output.lines().count(), 401);
+    assert!(output.ends_with("Row 400\t400"));
+}
+
+#[test]
+fn finance_duplicate_ids_and_missing_row_are_not_silently_normalized() {
+    let data = custom_book(r#"<worksheet><sheetData><row r="11"><c r="A11" t="inlineStr"><is><t>INV-05-02</t></is></c><c r="G11"><v>56000</v></c></row><row r="12"><c r="A12" t="inlineStr"><is><t>INV-05-02</t></is></c><c r="G12"><v>56000</v></c></row><row r="14"><c r="A14" t="inlineStr"><is><t>INV-06-02</t></is></c><c r="G14"><v>60000</v></c></row></sheetData></worksheet>"#);
+    let out = xlsx(data).unwrap();
+    assert_eq!(out.matches("INV-05-02").count(), 2);
+    assert!(out.contains("Row 11\t") && out.contains("Row 12\t") && out.contains("Row 14\t"));
+    assert!(!out.contains("Row 13\t"));
 }

@@ -141,10 +141,17 @@ pub fn xlsx(bytes: Vec<u8>) -> Result<String, String> {
     let sheets = pieces(&workbook, "sheet");
     if sheets.is_empty() { return Err(coverage("no worksheet")); }
     if sheets.len() > SHEETS { return Err(coverage(format!("{} sheets; maximum {SHEETS}", sheets.len()))); }
-    let shared: Vec<String> = member(&mut archive, "xl/sharedStrings.xml")
-        .map(|xml| pieces(&xml, "si").into_iter().map(|si| plain(body(si))).collect())
-        .unwrap_or_default();
     let relationships = pieces(&rels, "Relationship");
+    let shared: Vec<String> = if let Some(rel) = relationships.iter().find(|rel|
+        attribute(rel, "Type").is_some_and(|kind| kind.ends_with("/sharedStrings"))) {
+        if attribute(rel, "TargetMode") == Some("External") {
+            return Err(coverage("external shared strings relationship"));
+        }
+        let path = attribute(rel, "Target").and_then(worksheet_path)
+            .ok_or_else(|| coverage("invalid shared strings relationship"))?;
+        let xml = member(&mut archive, &path).ok_or_else(|| coverage("shared strings cannot be read"))?;
+        pieces(&xml, "si").into_iter().map(|si| plain(body(si))).collect()
+    } else { Vec::new() };
     let mut out = Vec::new();
     let mut length = 0usize;
     for sheet in sheets {
@@ -181,7 +188,7 @@ pub fn xlsx(bytes: Vec<u8>) -> Result<String, String> {
                 let value = pieces(cell, "v").first().map(|v| plain(body(v)));
                 let value = if let Some(formula) = pieces(cell, "f").first() {
                     let expression = plain(body(formula));
-                    format!("[{reference} FORMULA ={expression}; result NOT VERIFIED]")
+                    if expression.is_empty() { format!("[{reference} FORMULA source unavailable (shared or array); result NOT VERIFIED]") } else { format!("[{reference} FORMULA ={expression}; result NOT VERIFIED]") }
                 } else {
                     match (attribute(cell, "t"), value) {
                         (Some("s"), Some(at)) => shared.get(at.parse::<usize>().map_err(|_| coverage("invalid shared string index"))?)

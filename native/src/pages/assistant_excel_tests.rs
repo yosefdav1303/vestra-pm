@@ -33,6 +33,7 @@ fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
     assert!(wants_edit("update workbook ini dengan analisa", true));
     assert!(wants_edit("Tolong analisis dan perbaiki file Excel", true));
     assert!(wants_edit("Fix this Excel workbook", true));
+    assert!(wants_edit("Benerin Excel ini", true));
     assert!(!wants_edit("How should I fix this Excel workbook?", true));
     assert!(!wants_edit("apa yang perlu ditambahkan di excelnya?", true));
     assert!(!wants_edit("oke tambahkan di excelnya", false));
@@ -142,6 +143,11 @@ fn a_formula_stays_inside_the_workbook() {
 #[test]
 fn finance_saved_formulas_are_uncalculated_and_no_copy_overwritten() {
     let (dir, target) = workbook();
+    let mut book = umya_spreadsheet::reader::xlsx::read(&target.path).unwrap();
+    let sheet = book.sheet_by_name_mut("Data").unwrap();
+    sheet.cell_mut("D2").set_value_number(58000);
+    sheet.cell_mut("D2").set_formula("C2+1");
+    umya_spreadsheet::writer::xlsx::write(&book, &target.path).unwrap();
     let original = std::fs::read(&target.path).unwrap();
     for index in 1..100 {
         let suffix = if index == 1 { String::new() } else { format!("_{index}") };
@@ -152,6 +158,14 @@ fn finance_saved_formulas_are_uncalculated_and_no_copy_overwritten() {
     assert!(result.contains("NOT VERIFIED"));
     assert!(!result.contains("Forecast verified 510000"));
     let output = dir.join("input_vestra_100.xlsx");
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+    let mut xml = String::new();
+    use std::io::Read;
+    zip.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+    assert!(!xml.contains("58000"), "stale dependent formula cache was retained");
+    let mut manifest = String::new();
+    zip.by_name("xl/workbook.xml").unwrap().read_to_string(&mut manifest).unwrap();
+    assert!(manifest.contains("fullCalcOnLoad=\"1\""));
     let extract = super::assistant_docs::xlsx(std::fs::read(output).unwrap()).unwrap();
     assert!(extract.contains("C2 FORMULA =B2*2; result NOT VERIFIED"), "{extract}");
     assert_eq!(std::fs::read(dir.join("input_vestra.xlsx")).unwrap(), b"existing-copy");
