@@ -40,6 +40,11 @@ fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
     assert!(wants_edit("Update workbook Excel terlampir dan tambahkan sheet QA", true));
     assert!(wants_edit("Update workbook Excel terlampir dan tambahkan sheet Corrected_Actual serta Forecast_Q3. Gunakan Invoice_Register sebagai acuan valid, buat salinan XLSX baru tanpa menimpa sumber; hitung revenue/COGS/Opex/gross profit/EBITDA tiap bulan H1 dan forecast Juli–September dengan tren linear +10.000 USD/bulan, COGS 60%, Opex 20.000 per bulan. Gunakan formula Excel. Perbaiki juga rumus yang salah pada Summary.", true));
     assert!(wants_edit("Please update the attached workbook without overwriting the original", true));
+    assert!(wants_edit("Edit file Excel terlampir. Pada sheet Summary ubah rumus E5 menjadi =B5-C5 dan F7 menjadi =E7-D7. Buat salinan XLSX baru, jangan timpa file sumber. Tidak perlu memperbaiki sel lain.", true));
+    use super::assistant_excel::{edit_intent, EditIntent};
+    assert_eq!(edit_intent("Update workbook Excel terlampir, jangan gunakan angka H1", true), EditIntent::Ambiguous);
+    assert_eq!(edit_intent("Jangan perbaiki workbook Excel", true), EditIntent::Discuss);
+    assert_eq!(edit_intent("Apa yang perlu ditambahkan di workbook Excel?", true), EditIntent::Discuss);
     assert!(wants_edit("Please add a new sheet to the attached workbook", true));
     assert!(!wants_edit("Jangan update workbook Excel terlampir", true));
     assert!(!wants_edit("Do not edit the workbook; give advice only", true));
@@ -266,7 +271,7 @@ fn composer_attached_excel_edit_routes_to_plan_and_saves_verified_copy() {
     let task_count=app.store.tasks.len();
     assistant_attach::add_paths(&mut app,&[target.path.clone()]);
     assert_eq!(app.chat.docs.len(),1);
-    submit(&mut app,"Update workbook Excel terlampir dan tambahkan sheet QA. Buat salinan XLSX baru tanpa menimpa sumber.");
+    submit(&mut app,"Edit file Excel terlampir. Tambahkan sheet QA. Buat salinan XLSX baru, jangan timpa file sumber. Tidak perlu memperbaiki sel lain.");
     let call=next(&inbox);
     assert!(call.system().contains("Excel editing planner"),"{}",call.system());
     assert!(call.prompt().contains("Workbook file: input.xlsx"));
@@ -290,6 +295,13 @@ fn composer_attached_excel_edit_routes_to_plan_and_saves_verified_copy() {
     assert!(!dir.join("input_vestra_2.xlsx").exists());
     assert_eq!(std::fs::read(&target.path).unwrap(),before);
     nothing(&inbox);
+    // Unknown restriction must refuse before any model/document dispatch.
+    assistant_attach::add_paths(&mut app,&[target.path.clone()]);
+    submit(&mut app,"Update workbook Excel terlampir, jangan gunakan angka H1");
+    assert!(app.chat.error.is_some());
+    nothing(&inbox);
+    assert!(!dir.join("input_vestra_2.xlsx").exists());
+    app.chat.docs.clear();
     // Attach again: advice is ordinary conversation, not the edit planner.
     assistant_attach::add_paths(&mut app,&[target.path.clone()]);
     submit(&mut app,"Apa yang perlu ditambahkan di workbook Excel?");
