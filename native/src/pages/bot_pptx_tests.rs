@@ -1,0 +1,381 @@
+//! Behaviour tests for PPTX export and data charts (#369).
+//! The deck is opened as a zip and its slide XML / media are checked; every number
+//! is compared with the local calculation engine (#371).
+
+use super::bot_documents::word_output;
+use super::bot_pptx::*;
+use super::calc_engine::{Table, column, exact_totals, growth_yoy, holt_winters, sum};
+use std::io::{Cursor, Read};
+use std::path::Path;
+
+const SALES: &[u8] = include_bytes!("fixtures/company_sales_30m_forecast.xlsx");
+const HORIZON: usize = 6;
+
+fn sales() -> Table {
+    read_sales(SALES).expect("fixture penjualan 30 bulan terbaca")
+}
+
+fn omzet() -> Vec<f64> {
+    column(&sales(), "Omzet_IDR", None).unwrap()
+}
+
+fn forecast() -> Vec<f64> {
+    holt_winters(&omzet(), 12, HORIZON).values
+}
+
+fn deck() -> Deck {
+    build_deck(&sales(), "Penjualan 30 Bulan", &Brand::vestra()).expect("deck dibuat")
+}
+
+fn unzip(bytes: &[u8]) -> zip::ZipArchive<Cursor<Vec<u8>>> {
+    let zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec()));
+    assert!(zip.is_ok(), "file adalah zip OOXML");
+    zip.unwrap()
+}
+
+fn part(bytes: &[u8], name: &str) -> Vec<u8> {
+    let mut zip = unzip(bytes);
+    let mut out = Vec::new();
+    zip.by_name(name)
+        .unwrap_or_else(|_| panic!("bagian {name} tidak ada"))
+        .read_to_end(&mut out)
+        .unwrap();
+    out
+}
+
+fn text(bytes: &[u8], name: &str) -> String {
+    String::from_utf8(part(bytes, name)).unwrap()
+}
+
+fn names(bytes: &[u8]) -> Vec<String> {
+    unzip(bytes).file_names().map(str::to_owned).collect()
+}
+
+fn slide_count(bytes: &[u8]) -> usize {
+    names(bytes)
+        .iter()
+        .filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml"))
+        .count()
+}
+
+/// Visible text of a slide: the contents of every <a:t>.
+fn slide_text(bytes: &[u8], n: usize) -> String {
+    let xml = text(bytes, &format!("ppt/slides/slide{n}.xml"));
+    let mut out = String::new();
+    for piece in xml.split("<a:t>").skip(1) {
+        out.push_str(piece.split("</a:t>").next().unwrap_or(""));
+        out.push(' ');
+    }
+    out.replace("&amp;", "&")
+}
+
+fn all_slide_text(bytes: &[u8]) -> String {
+    (1..=slide_count(bytes))
+        .map(|n| slide_text(bytes, n))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn media(bytes: &[u8]) -> Vec<Vec<u8>> {
+    names(bytes)
+        .iter()
+        .filter(|n| n.starts_with("ppt/media/"))
+        .map(|n| part(bytes, n))
+        .collect()
+}
+
+fn png_size(png: &[u8]) -> (u32, u32) {
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "bukan PNG");
+    let u = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
+    (u(16), u(20))
+}
+
+fn is_rp(s: &str) -> bool {
+    // "Rp 1.234.567" or "Rp 1.234.567,50": dot thousands, comma decimals.
+    let Some(rest) = s.strip_prefix("Rp ") else {
+        return false;
+    };
+    let (int, frac) = rest.split_once(',').unwrap_or((rest, ""));
+    let groups: Vec<&str> = int.split('.').collect();
+    !groups[0].is_empty()
+        && groups[0].len() <= 3
+        && groups.iter().all(|g| g.chars().all(|c| c.is_ascii_digit()))
+        && groups[1..].iter().all(|g| g.len() == 3)
+        && (frac.is_empty() || frac.len() == 2 && frac.chars().all(|c| c.is_ascii_digit()))
+}
+
+#[test]
+fn indonesian_number_format() {
+    assert_eq!(format_rp(184_000_000.0), "Rp 184.000.000");
+    assert_eq!(format_rp(1_234.5), "Rp 1.234,50");
+    assert_eq!(format_rp(950.0), "Rp 950");
+    assert_eq!(format_pct(0.1234), "12,3%");
+}
+
+#[test]
+fn deck_from_30_month_fixture_has_required_slides() {
+    let d = deck();
+    assert!(d.slides.len() >= 6, "minimal 6 slide, dapat {}", d.slides.len());
+    assert_eq!(slide_count(&d.pptx), d.slides.len(), "jumlah slide di pptx sama dengan deck");
+    let kinds: Vec<SlideKind> = d.slides.iter().map(|s| s.kind).collect();
+    assert_eq!(kinds.first(), Some(&SlideKind::Cover), "slide pertama cover");
+    assert!(kinds.contains(&SlideKind::Summary), "ada ringkasan eksekutif");
+    assert!(
+        kinds.iter().any(|k| matches!(k, SlideKind::Chart(_))),
+        "ada slide grafik"
+    );
+    assert!(kinds.contains(&SlideKind::Table), "ada tabel ringkasan angka");
+    assert_eq!(kinds.last(), Some(&SlideKind::Recommendations), "slide terakhir rekomendasi");
+    assert_eq!(d.outline.len(), d.slides.len(), "outline satu baris per slide");
+
+    // Forecast chart: history + projection, both from the engine.
+    let history = omzet();
+    let fc = forecast();
+    let chart = d
+        .charts
+        .iter()
+        .find(|c| c.series.iter().any(|s| s.forecast))
+        .expect("ada grafik forecast");
+    let hist: Vec<f64> = chart.series[0].values.iter().flatten().copied().collect();
+    assert_eq!(hist, history, "grafik memakai data historis engine");
+    let proj: Vec<f64> = chart
+        .series
+        .iter()
+        .filter(|s| s.forecast)
+        .flat_map(|s| s.values.iter().flatten().copied())
+        .collect();
+    assert_eq!(proj, fc, "proyeksi di grafik = Holt-Winters engine");
+    assert_eq!(chart.labels.len(), history.len() + fc.len());
+
+    // Summary table in Indonesian format, numbers from the engine.
+    let table_at = kinds.iter().position(|k| *k == SlideKind::Table).unwrap() + 1;
+    let table = slide_text(&d.pptx, table_at);
+    let total = exact_totals(&sales(), "Omzet_IDR", None, None).unwrap().grand as f64;
+    assert!(
+        table.contains(&format_rp(total)),
+        "tabel memuat total omzet {}: {table}",
+        format_rp(total)
+    );
+    assert!(table.contains("Rp "), "tabel pakai Rp: {table}");
+    let rp_tokens: Vec<&str> = table
+        .match_indices("Rp ")
+        .map(|(i, _)| {
+            let rest = &table[i..];
+            let end = rest[3..]
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+                .map(|e| e + 3)
+                .unwrap_or(rest.len());
+            rest[..end].trim_end_matches([',', '.'])
+        })
+        .collect();
+    assert!(!rp_tokens.is_empty());
+    for token in rp_tokens {
+        assert!(is_rp(token), "format Indonesia salah: {token}");
+    }
+    assert!(!table.contains("184,000,000"), "tidak pakai format Inggris");
+
+    // Summary quotes engine numbers too.
+    let summary_at = kinds.iter().position(|k| *k == SlideKind::Summary).unwrap() + 1;
+    let summary = slide_text(&d.pptx, summary_at);
+    let avg = sum(&history).values[0] / history.len() as f64;
+    assert!(
+        summary.contains(&format_rp(total)) || summary.contains(&format_rp(avg.round())),
+        "ringkasan memuat angka engine: {summary}"
+    );
+    let _ = growth_yoy(&history, 12);
+}
+
+#[test]
+fn charts_render_to_svg_and_png_and_are_embedded() {
+    let d = deck();
+    let kinds: Vec<ChartKind> = d.charts.iter().filter_map(|c| c.kind).collect();
+    for k in [ChartKind::Line, ChartKind::Bar, ChartKind::Pie] {
+        assert!(kinds.contains(&k), "grafik {k:?} ada");
+    }
+    for c in &d.charts {
+        assert!(c.svg.starts_with("<svg"), "grafik berupa SVG");
+        assert!(c.svg.contains("Rp "), "label grafik pakai Rp: {}", c.kind.map(|_| "").unwrap_or(""));
+        let (w, h) = png_size(&c.png);
+        assert!(w >= 1600 && h >= 900, "PNG tajam, dapat {w}x{h}");
+    }
+    let embedded = media(&d.pptx);
+    assert!(!embedded.is_empty(), "pptx memuat gambar grafik");
+    for c in &d.charts {
+        assert!(embedded.contains(&c.png), "PNG grafik yang sama disematkan di pptx");
+    }
+    // Every chart slide shows a picture.
+    for (i, s) in d.slides.iter().enumerate() {
+        if matches!(s.kind, SlideKind::Chart(_)) {
+            let xml = text(&d.pptx, &format!("ppt/slides/slide{}.xml", i + 1));
+            assert!(xml.contains("<p:pic>"), "slide {} memuat gambar", i + 1);
+            let rels = text(&d.pptx, &format!("ppt/slides/_rels/slide{}.xml.rels", i + 1));
+            assert!(rels.contains("/image\""), "slide {} terhubung ke gambar", i + 1);
+        }
+    }
+    assert!(text(&d.pptx, "[Content_Types].xml").contains("image/png"));
+}
+
+#[test]
+fn pptx_package_is_complete_ooxml() {
+    let d = deck();
+    let all = names(&d.pptx);
+    for required in [
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "ppt/presentation.xml",
+        "ppt/_rels/presentation.xml.rels",
+        "ppt/slideMasters/slideMaster1.xml",
+        "ppt/slideLayouts/slideLayout1.xml",
+        "ppt/theme/theme1.xml",
+    ] {
+        assert!(all.iter().any(|n| n == required), "bagian {required} ada");
+    }
+    let pres = text(&d.pptx, "ppt/presentation.xml");
+    assert_eq!(pres.matches("<p:sldId ").count(), d.slides.len());
+    // Every XML part is well-formed.
+    for n in all.iter().filter(|n| n.ends_with(".xml") || n.ends_with(".rels")) {
+        let xml = text(&d.pptx, n);
+        resvg::usvg::roxmltree::Document::parse(&xml)
+            .unwrap_or_else(|e| panic!("{n} tidak well-formed: {e}"));
+    }
+    // Every relationship target exists.
+    for n in all.iter().filter(|n| n.ends_with(".rels")) {
+        let base = Path::new(n).parent().unwrap().parent().unwrap_or(Path::new(""));
+        let rels = text(&d.pptx, n);
+        for t in rels.split("Target=\"").skip(1) {
+            let target = t.split('"').next().unwrap();
+            if target.starts_with("http") {
+                continue;
+            }
+            let mut path = base.to_path_buf();
+            for seg in target.split('/') {
+                if seg == ".." {
+                    path.pop();
+                } else {
+                    path.push(seg);
+                }
+            }
+            let path = path.to_string_lossy().replace('\\', "/");
+            assert!(all.contains(&path), "{n} menunjuk {target} yang tidak ada");
+        }
+    }
+}
+
+#[test]
+fn libreoffice_opens_the_deck_without_repair() {
+    let d = deck();
+    assert!(d.slides.len() >= 6, "minimal 6 slide, dapat {}", d.slides.len());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("deck.pptx");
+    std::fs::write(&file, &d.pptx).unwrap();
+    let out = std::process::Command::new("soffice")
+        .arg(format!("-env:UserInstallation=file://{}", dir.path().join("lo").display()))
+        .args(["--headless", "--convert-to", "pdf", "--outdir"])
+        .arg(dir.path())
+        .arg(&file)
+        .output();
+    let Ok(out) = out else {
+        eprintln!("soffice tidak ada, lewati");
+        return;
+    };
+    let pdf = dir.path().join("deck.pdf");
+    assert!(pdf.is_file(), "LibreOffice gagal membuka deck: {}", String::from_utf8_lossy(&out.stderr));
+    let bytes = std::fs::read(&pdf).unwrap();
+    let pages = String::from_utf8_lossy(&bytes).matches("/Type /Page\n").count()
+        + String::from_utf8_lossy(&bytes).matches("/Type /Page/").count()
+        + String::from_utf8_lossy(&bytes).matches("/Type /Page ").count();
+    assert!(pages >= d.slides.len(), "PDF punya {pages} halaman untuk {} slide", d.slides.len());
+}
+
+#[test]
+fn same_chart_embeds_in_docx_without_cropping() {
+    let d = deck();
+    assert!(!d.charts.is_empty(), "ada grafik");
+    let chart = &d.charts[0];
+    let docx = docx_with_chart("Laporan", "Grafik penjualan.", chart).unwrap();
+    let all = names(&docx);
+    let image = all
+        .iter()
+        .find(|n| n.starts_with("word/media/"))
+        .expect("docx memuat gambar");
+    assert_eq!(&part(&docx, image), &chart.png, "gambar di docx = PNG grafik yang sama");
+    let doc = text(&docx, "word/document.xml");
+    assert!(doc.contains("<w:drawing>"), "docx memuat drawing");
+    let rels = text(&docx, "word/_rels/document.xml.rels");
+    assert!(rels.contains("/image\""));
+    // Extent fits the A4 text area (11906 - 2*1440 twips wide) and keeps the aspect ratio.
+    let ext = doc.split("<wp:extent ").nth(1).expect("ukuran gambar");
+    let attr = |s: &str, k: &str| -> f64 {
+        s.split(&format!("{k}=\"")).nth(1).unwrap().split('"').next().unwrap().parse().unwrap()
+    };
+    let (cx, cy) = (attr(ext, "cx"), attr(ext, "cy"));
+    let max_w = (11906.0 - 2880.0) * 635.0;
+    assert!(cx <= max_w, "gambar tidak lebih lebar dari area teks: {cx} > {max_w}");
+    let (w, h) = png_size(&chart.png);
+    let ratio = (cx / cy) / (w as f64 / h as f64);
+    assert!((ratio - 1.0).abs() < 0.01, "rasio gambar terjaga, tidak gepeng/terpotong: {ratio}");
+    resvg::usvg::roxmltree::Document::parse(&doc).expect("document.xml well-formed");
+}
+
+#[test]
+fn brand_theme_default_and_custom() {
+    let default = deck();
+    let theme = text(&default.pptx, "ppt/theme/theme1.xml");
+    let custom = Brand {
+        accent: "C2185B".into(),
+        palette: vec!["C2185B".into(), "00897B".into(), "F9A825".into()],
+        logo_png: Some(default.charts[0].png.clone()),
+    };
+    let d = build_deck(&sales(), "Penjualan 30 Bulan", &custom).unwrap();
+    let custom_theme = text(&d.pptx, "ppt/theme/theme1.xml");
+    assert_ne!(theme, custom_theme, "tema custom mengubah theme");
+    assert!(custom_theme.contains("C2185B"), "warna aksen custom dipakai");
+    assert!(d.charts.iter().any(|c| c.svg.contains("#C2185B") || c.svg.contains("#c2185b")), "grafik pakai palet custom");
+    assert!(
+        media(&d.pptx).contains(custom.logo_png.as_ref().unwrap()),
+        "logo custom disematkan"
+    );
+    let cover = text(&d.pptx, "ppt/slides/slide1.xml");
+    assert!(cover.contains("<p:pic>"), "logo di cover");
+}
+
+#[test]
+fn saved_only_after_accept_and_never_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Exports");
+    let d = deck();
+    let mut pending = propose(&folder, "Penjualan 30 Bulan", &d);
+    assert!(!folder.exists() || std::fs::read_dir(&folder).unwrap().next().is_none(), "belum Accept: tidak ada file");
+    assert_eq!(pending.slides, d.slides.len());
+    assert_eq!(pending.outline, d.outline);
+    assert!(pending.name.ends_with(".pptx"));
+
+    let first = accept(&folder, &mut pending, false).expect("Accept menyimpan");
+    assert_eq!(std::fs::read(&first).unwrap(), d.pptx);
+    let saved = std::fs::read(&first).unwrap();
+
+    // Same title again: a different file name, the old presentation stays.
+    let mut again = propose(&folder, "Penjualan 30 Bulan", &d);
+    let second = accept(&folder, &mut again, false).unwrap();
+    assert_ne!(first, second, "nama file berbeda");
+    assert_eq!(std::fs::read(&first).unwrap(), saved, "presentasi lama tidak ditimpa");
+
+    // Reject writes nothing.
+    let before = std::fs::read_dir(&folder).unwrap().count();
+    let mut rejected = propose(&folder, "Penjualan 30 Bulan", &d);
+    reject(&mut rejected);
+    assert!(accept(&folder, &mut rejected, false).is_err(), "setelah Reject tidak bisa disimpan");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), before);
+}
+
+#[test]
+fn pptx_requests_are_no_longer_refused() {
+    for p in ["buat PPT hasil forecasting", "buatkan presentasi PowerPoint penjualan", "export proposal .pptx"] {
+        assert!(presentation_output(p), "{p}");
+    }
+    assert!(!presentation_output("buat laporan Word"));
+    assert!(!presentation_output("bagaimana cara buat PPT?"));
+    assert!(word_output("buat laporan Word"), "Word tetap seperti sebelumnya");
+    assert!(!word_output("buat spreadsheet Excel"));
+    assert_eq!(progress(6), "Menyusun presentasi 6 slide...");
+}
