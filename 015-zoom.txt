@@ -1,1 +1,80 @@
 HIT ^Perbesar$|^Zoom in$ (Perbesar)
+@@IMG 015-a
+@@WORDS canvas
+Button: Pindah antara Vestra dan Vestra Bot
+Button: Ciutkan sidebar
+Button: Search
+Text: Ctrl K
+Button: Home
+Button: Notes
+Button: Hari ini
+Text: Halaman
+Button: Halaman baru
+Text: Kerja
+Button: Project
+Button: Tasks
+Button: Calendar
+Button: Canvas
+Button: Focus
+Text: Pustaka
+Button: Files
+Button: Archive & Trash
+Button: Templates
+Button: Settings
+Text: Canvas
+Button: Sembunyikan notch
+Button: Light mode
+Button: Baru
+Button: Kecilkan
+Button: Maksimalkan
+Button: Tutup
+Button: Pelanggan datang ke toko
+Button: Pelanggan chat WhatsApp
+Button: Catat order dan alamat
+Button: Stok ada?
+Button: Total di atas Rp5 juta?
+Button: Terima DP 50%
+Button: Buat nota dan ongkir
+Button: Sudah lunas?
+Button: Siapkan barang
+Button: Dikirim atau diambil?
+Button: Pesan ke supplier
+Button: Barang datang, stok ditambah
+Button: Muat dan kirim barang
+Button: Pelanggan ambil sendiri
+Button: Barang lengkap?
+Button: Order selesai
+Text: Ya
+Text: Tidak
+Text: Ada
+Text: Habis
+Text: Belum
+Text: Lunas
+Text: Dikirim
+Text: Diambil
+Text: Kurang
+Text: Lengkap
+Button: Pilih
+Button: Tambah sticky
+Button: Tambah frame
+Button: Tambah kartu task
+Button: Teks: klik canvas lalu ketik
+Button: Gambar bebas (pena)
+Button: Tambah bentuk
+Button: Penghapus: klik atau seret melewati item
+Button: Hubungkan
+Button: Urungkan
+Button: Ulangi
+Text: 16 item
+Button: Rapikan otomatis
+Button: Hapus item terpilih
+Group: Minimap canvas
+Button: Perkecil
+Text: 49%
+Button: Perbesar
+Button: Unduh PNG
+Button: Unduh SVG
+Button: Paskan ke layar
+Button: Ganti canvas
+Text: Alur: Pelanggan datang ke toko
+@@END
