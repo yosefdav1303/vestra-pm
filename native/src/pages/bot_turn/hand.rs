@@ -90,7 +90,7 @@ pub(super) fn order(s: &App) -> Option<String> {
 }
 
 /// Another bot that may be given a part, with everything it needs to start.
-pub(super) struct Seat {
+pub(in crate::pages) struct Seat {
     id: i64,
     name: String,
     /// Its request without the part itself, or why it cannot answer now.
