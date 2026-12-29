@@ -3,3 +3,4 @@
 HIT ^Jalankan sekarang$ (Jalankan sekarang)
 @@IMG 024-running
 answered after 3 s, busy False
+@@IMG 024-ran
