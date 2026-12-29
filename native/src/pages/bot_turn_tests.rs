@@ -4,7 +4,7 @@
 use super::*;
 use crate::bots::routine::When;
 use crate::pages::assistant_side::listed;
-use crate::pages::bot_do::{Kind, State};
+use crate::pages::bot_do::State;
 use crate::pages::bot_view::change;
 use crate::pages::migration_gate_tests::{ENV, fixture_workspace};
 use crate::pages::test_model::{Web, answer, last, next, nothing, open_with, receiver, settle, submit, talk};
@@ -53,9 +53,11 @@ fn a_whole_order_becomes_one_routine_with_every_part_of_it() {
     );
     answer(&mut app, &call, &reply);
     assert_eq!(last(&app), "Siap, tiap Kamis jam 08.00 gue siapin semuanya.");
-    assert_eq!(deeds(&app), [("Belanja Kamis", &State::Done)]);
-    let Kind::Routine(id, None) = app.chat.deeds[0].kind else { panic!("{:?}", app.chat.deeds) };
-    let job = app.bot_ui.fleet.jobs.iter().find(|job| job.id == id).unwrap();
+    // Nothing runs before the user agrees, here in words instead of on the button.
+    assert!(deeds(&app).is_empty() && app.bot_ui.fleet.jobs.is_empty());
+    submit(&mut app, "ya, aktifkan");
+    nothing(&inbox);
+    let job = app.bot_ui.fleet.jobs.first().unwrap();
     assert!(job.enabled && job.when() == Some(When::Days(0b1000, 8 * 60)));
     assert_eq!(job.request, words);
     let ask = job.ask().unwrap();

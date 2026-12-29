@@ -190,6 +190,17 @@ impl Job {
         Ok(())
     }
 
+    /// Takes over the time zone the user named. Without one the device's own zone counts, also
+    /// when the user travels.
+    pub fn keep_zone(&mut self, words: &str, when: When, now: DateTime<Local>) -> Result<(), String> {
+        let zone = super::language::zone_named(words);
+        if zone.is_some() {
+            self.zone = zone;
+            self.retime(when, now)?;
+        }
+        Ok(())
+    }
+
     pub fn when(&self) -> Option<When> {
         match self.trigger {
             Trigger::Regular(days, minute) => Some(When::Days(days, minute.unwrap_or(9 * 60))),
