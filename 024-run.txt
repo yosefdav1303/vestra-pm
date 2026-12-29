@@ -1,0 +1,2 @@
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 22 turns
+  21 BOT: Oke, jam 16.37 gue ingetin lo matiin kompor.
