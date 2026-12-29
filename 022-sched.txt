@@ -1,3 +1,7 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 022-a
 answered after 13 s, busy False
+@@IMG 022-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 20 turns
+  18 ME : eh jadinya jam 6 pagi aja, sama tambahin cuaca Jakarta
+  19 BOT: Oke, jadi jam 06.00 dan cuaca Jakarta ikut masuk. Tinggal aktifkan yang ini di bawah.
