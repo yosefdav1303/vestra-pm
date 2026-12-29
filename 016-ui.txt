@@ -6,3 +6,18 @@ HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 016-a
 answered after 11 s, busy False
+@@IMG 016-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 10 turns
+  8 ME : bikinin ui ux aplikasi kasir buat toko bangunan saya dong, yang simpel buat karyawan
+  9 BOT: Cukup empat layar, dan layar kasir jadi layar utama supaya karyawan jarang pindah halaman. Gambar layarnya sendiri tidak bisa kubuat di sini, jadi ini isi tiap layarnya.
+
+| Layar | Isi utama | Tombol besar |
+|---|---|---|
+| **Kasir** | Cari barang, daftar belanja, total | Bayar |
+| **Bayar** | Tunai, transfer, QRIS, DP | Selesai dan cetak nota |
+| **Stok** | Nama, sisa, satuan (sak, batang, kubik) | Tambah stok |
+| **Pengiriman** | Alamat, sopir, status | Tandai terkirim |
+
+- Kolom cari langsung aktif saat layar dibuka, jadi karyawan bisa langsung mengetik "semen".
+- Satuan dipilih lewat tombol, bukan diketik, supaya sak dan kilogram tidak tertukar.
+- Stok yang hampir habis berwarna merah di hasil pencarian, sebelum barang masuk nota.
