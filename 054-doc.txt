@@ -4,3 +4,31 @@ HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 054-a
 answered after 6 s, busy False
+@@IMG 054-b
+[native.chats] chat 2 'DP tukang mundurin ke tgl 12 jam 10 ya' of 2, 10 turns
+  8 ME : buatkan proposal penawaran renovasi gudang ke Pak Slamet dalam bentuk word, 1 halaman, budget 45 juta
+  9 BOT: # Penawaran Renovasi Gudang
+
+**Kepada:** Pak Slamet
+**Tanggal:** 29 Desember 2026
+
+## Ringkasan
+Kami mengundang Pak Slamet mengerjakan renovasi gudang pada Januari 2027 dengan anggaran Rp45.000.000.
+
+## Lingkup pekerjaan
+- Pengukuran dan pembersihan gudang
+- Perbaikan lantai dan dinding
+- Pengecatan abu muda, kode 7042
+
+## Rincian anggaran
+| Bagian | Biaya |
+|---|---|
+| Material | [diisi] |
+| Upah tukang | [diisi] |
+| **Total maksimal** | **Rp45.000.000** |
+
+## Jadwal
+Pengukuran 1 Januari 2027 pukul 09.00, penawaran paling lambat 5 Januari 2027.
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
