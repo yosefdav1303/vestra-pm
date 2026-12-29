@@ -1,2 +1,3 @@
 HIT ^Buka di Canvas$ NOT FOUND
 @@IMG 045-canvas
+HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
