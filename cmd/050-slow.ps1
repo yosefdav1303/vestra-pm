@@ -1,0 +1,1 @@
+Hit "^Coba lagi$" "Button"; Start-Sleep 3; Box; Put "sekalian: harga paku berapa?"; Keys "{ENTER}"; Start-Sleep 2; Shot "050-busy"; Words "busy" | Select-Object -Last 8; Wait-Answer 150; Shot "050-timeout"; Words "after" | Select-Object -Last 12
