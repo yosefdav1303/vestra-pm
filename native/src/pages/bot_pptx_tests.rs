@@ -280,10 +280,13 @@ fn libreoffice_opens_the_deck_without_repair() {
     };
     let pdf = dir.path().join("deck.pdf");
     assert!(pdf.is_file(), "LibreOffice gagal membuka deck: {}", String::from_utf8_lossy(&out.stderr));
-    let bytes = std::fs::read(&pdf).unwrap();
-    let pages = String::from_utf8_lossy(&bytes).matches("/Type /Page\n").count()
-        + String::from_utf8_lossy(&bytes).matches("/Type /Page/").count()
-        + String::from_utf8_lossy(&bytes).matches("/Type /Page ").count();
+    // LibreOffice writes compressed object streams, so count pages with pdfinfo.
+    let info = std::process::Command::new("pdfinfo").arg(&pdf).output().unwrap();
+    let pages = String::from_utf8_lossy(&info.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("Pages:"))
+        .and_then(|n| n.trim().parse::<usize>().ok())
+        .unwrap_or(0);
     assert!(pages >= d.slides.len(), "PDF punya {pages} halaman untuk {} slide", d.slides.len());
 }
 
