@@ -1,5 +1,6 @@
 //! "Start with Windows": Vestra runs at sign-in and shows only the Notch. It is an entry
-//! in the user's own Run key, so no admin rights are needed.
+//! in the user's own Run key, so no admin rights are needed. The Store (MSIX) build uses the
+//! package's startup task instead, because a packaged app cannot rely on the Run key.
 //!
 //! Windows starts the entries of that key one after another and can take more than a minute to
 //! reach Vestra. A sign-in task of the same user starts it right away. The Run entry stays: it
@@ -8,7 +9,7 @@
 /// The argument the startup entry passes; the main window stays closed.
 pub const FLAG: &str = "--autostart";
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "store")))]
 mod platform {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
@@ -136,6 +137,69 @@ mod platform {
             Err("Windows did not accept the startup entry.".to_owned())
         }
     }
+
+    pub fn launched_at_login() -> bool {
+        std::env::args().any(|arg| arg == super::FLAG)
+    }
+}
+
+/// The startup task declared in the MSIX manifest (desktop:StartupTask, TaskId below).
+#[cfg(all(windows, feature = "store"))]
+mod platform {
+    use windows::ApplicationModel::Activation::ActivationKind;
+    use windows::ApplicationModel::{AppInstance, StartupTask, StartupTaskState};
+    use windows::core::HSTRING;
+
+    const TASK: &str = "VestraStartup";
+
+    fn task() -> windows::core::Result<StartupTask> {
+        StartupTask::GetAsync(&HSTRING::from(TASK))?.get()
+    }
+
+    fn on(state: StartupTaskState) -> bool {
+        state == StartupTaskState::Enabled || state == StartupTaskState::EnabledByPolicy
+    }
+
+    pub fn enabled() -> bool {
+        task().and_then(|task| task.State()).is_ok_and(on)
+    }
+
+    pub fn set(enabled: bool) -> Result<(), String> {
+        let failed = |_| "Windows did not accept the startup entry.".to_owned();
+        let task = task().map_err(failed)?;
+        if !enabled {
+            return task.Disable().map_err(failed);
+        }
+        let state = task
+            .RequestEnableAsync()
+            .and_then(|op| op.get())
+            .map_err(failed)?;
+        if on(state) {
+            Ok(())
+        } else if state == StartupTaskState::DisabledByUser {
+            Err("Start with Windows was turned off in Task Manager. Turn it on there.".to_owned())
+        } else {
+            Err("Windows did not accept the startup entry.".to_owned())
+        }
+    }
+
+    /// A startup task passes no arguments, so the activation kind tells a sign-in launch.
+    pub fn launched_at_login() -> bool {
+        std::env::args().any(|arg| arg == super::FLAG)
+            || AppInstance::GetActivatedEventArgs()
+                .and_then(|args| args.Kind())
+                .is_ok_and(|kind| kind == ActivationKind::StartupTask)
+    }
+
+    /// Windows itself holds the startup task back while it is turned off.
+    pub fn allowed() -> bool {
+        true
+    }
+
+    pub fn keep() {}
+
+    /// Startup tasks run once the desktop is there.
+    pub fn wait_for_desktop() {}
 }
 
 #[cfg(not(windows))]
@@ -148,6 +212,10 @@ mod platform {
         Err("Start with Windows is only available on Windows.".to_owned())
     }
 
+    pub fn launched_at_login() -> bool {
+        std::env::args().any(|arg| arg == super::FLAG)
+    }
+
     pub fn allowed() -> bool {
         true
     }
@@ -157,21 +225,18 @@ mod platform {
     pub fn wait_for_desktop() {}
 }
 
-pub use platform::{allowed, enabled, set, wait_for_desktop};
+pub use platform::{allowed, enabled, launched_at_login, set, wait_for_desktop};
 
 pub fn supported() -> bool {
     cfg!(windows)
-}
-
-pub fn launched_at_login() -> bool {
-    std::env::args().any(|arg| arg == FLAG)
 }
 
 /// Turns "Start with Windows" on once, the first time Vestra runs, so the Notch
 /// appears at sign-in. After that the choice in Settings stays. The marker is the
 /// one the Tauri app wrote, in the same app data folder.
 pub fn enable_once() {
-    if cfg!(debug_assertions) || !cfg!(windows) || cfg!(feature = "dev-install") {
+    // The startup task of the Store build is declared as off, and the user turns it on.
+    if cfg!(debug_assertions) || !cfg!(windows) || cfg!(feature = "dev-install") || cfg!(feature = "store") {
         return;
     }
     let Some(folder) = crate::store::app_data_dir() else {
@@ -183,7 +248,7 @@ pub fn enable_once() {
 
 /// Whether `reg query` of StartupApproved says that the user turned the entry off in Task Manager
 /// or Settings: the first byte is odd then.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(all(windows, not(feature = "store")), test)), allow(dead_code))]
 fn turned_off(printed: &str) -> bool {
     printed
         .split_once("REG_BINARY")
@@ -192,7 +257,7 @@ fn turned_off(printed: &str) -> bool {
 }
 
 /// The task that starts `exe` as soon as `user` signs in, also on battery and without a time limit.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(all(windows, not(feature = "store")), test)), allow(dead_code))]
 fn task_xml(exe: &str, user: &str) -> String {
     let plain = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let (exe, user) = (plain(exe), plain(user));
@@ -217,7 +282,7 @@ fn task_xml(exe: &str, user: &str) -> String {
 
 /// Whether the entry that `reg query` printed starts `exe`. `reg` prints in the console's own
 /// code page, so a path with other letters than ASCII cannot be compared and counts as ours.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(all(windows, not(feature = "store")), test)), allow(dead_code))]
 fn starts(printed: &str, exe: &str) -> bool {
     !exe.is_ascii()
         || printed

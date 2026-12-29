@@ -115,6 +115,18 @@ impl Work {
         self.steps.iter().any(asked)
     }
 
+    /// Real steps that occurred so far, deduplicated in order, for the Notch thinking caption.
+    pub(super) fn status_steps(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for step in &self.steps {
+            let label = step.now();
+            if out.last().is_none_or(|prev: &String| prev != &label) {
+                out.push(label);
+            }
+        }
+        out
+    }
+
     /// The words of the user's own that no search for this answer took along.
     pub(super) fn kept(&self, turn: usize) -> Option<&str> {
         let mine = self.turn == Some(turn);

@@ -16,6 +16,12 @@ const DOWNLOAD_PREFIX: &str = "https://github.com/yosefdav1303/vestra-pm/release
 const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
 const LARGEST: u64 = 400 * 1024 * 1024;
 
+/// The Store build (`--features store`) is updated by the Microsoft Store, so it never asks
+/// GitHub for a newer release and never runs the NSIS installer.
+pub fn enabled() -> bool {
+    !cfg!(feature = "store")
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Info {
     pub latest: String,
@@ -88,6 +94,9 @@ fn next_check(state: &State, now: i64) -> i64 {
 /// Checks when it is time to, whichever window asks first, and says in how many seconds to
 /// ask again.
 pub fn keep_checking(changed: impl Fn() + Send + 'static) -> u64 {
+    if !enabled() {
+        return EVERY as u64;
+    }
     let (now, next) = (now(), NEXT.load(Ordering::Relaxed));
     if now < next {
         // A clock set back must not put the next check off for long.
@@ -285,7 +294,7 @@ fn from_api() -> Result<State, String> {
 
 /// Looks for a newer release because the user asked; `changed` is called when the answer is in.
 pub fn check(changed: impl Fn() + Send + 'static) {
-    if read().busy() {
+    if !enabled() || read().busy() {
         return;
     }
     set(State::Checking, &changed);
@@ -427,6 +436,9 @@ fn claim(state: &mut State) -> Option<Info> {
 /// Downloads the newer release and starts its installer. The state turns `Installing`
 /// once the installer runs, and the app closes then.
 pub fn install(changed: impl Fn() + Send + 'static) {
+    if !enabled() {
+        return;
+    }
     let Some(info) = STATE.lock().ok().and_then(|mut state| claim(&mut state)) else {
         return;
     };

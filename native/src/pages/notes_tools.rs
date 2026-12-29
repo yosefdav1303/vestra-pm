@@ -365,6 +365,7 @@ pub fn kind_name(part: &Part) -> &'static str {
         What::Callout => "Callout",
         What::Quote => "Quote",
         What::Table => "Table",
+        What::Flow => "Flow",
         What::Divider => "Divider",
         what if what.is_code() => "Code",
         _ => "Text",

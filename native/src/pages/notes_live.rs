@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use rune::{Color, El, LineFill, LineLayout, Phase, Span, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, TextArea};
 
 use super::notes::edited;
 use super::notes_inline::{BOLD, CODE, ITALIC, LINK, runs};
@@ -36,8 +36,9 @@ const PAD: f32 = 14.0;
 /// What the page keeps between frames that the note itself doesn't say.
 #[derive(Default)]
 pub struct Live {
-    /// Heights of tables, pictures and files, as layout last measured them.
+    /// Heights of objects, as layout last measured them.
     heights: HashMap<String, f32>,
+    flow_edit: Option<FlowEdit>,
     /// The block under the pointer, whose grip shows.
     pub hover: Option<usize>,
     /// A mouse button is held on the page, so a selection is still being made.
@@ -56,6 +57,12 @@ pub struct Live {
     near: Option<Range<usize>>,
     /// Where each chunk ends in the window, as last drawn.
     ends: RefCell<Vec<rune::Live<[f32; 4]>>>,
+}
+
+struct FlowEdit {
+    range: Range<usize>,
+    original: String,
+    draft: rune::TextEdit,
 }
 
 /// Blocks in a chunk. A long page draws only the chunks near the screen, and holds the room
@@ -109,7 +116,7 @@ fn room(what: What) -> [f32; 2] {
         What::Head(_) => [10.0, 1.0],
         What::Callout | What::Quote => [4.0, 4.0],
         What::Code | What::Fence | What::Query => [4.0, 4.0],
-        What::Table | What::Picture(_) | What::File(_) => [4.0, 4.0],
+        What::Table | What::Flow | What::Picture(_) | What::File(_) => [4.0, 4.0],
         _ => [2.0, 2.0],
     }
 }
@@ -464,17 +471,18 @@ fn link_at(s: &App, byte: usize) -> Option<i64> {
 }
 
 /// The name a block's measured height is kept under.
-fn measure_key(what: What, tables: usize) -> String {
+fn measure_key(what: What, tables: usize, index: usize) -> String {
     match what {
         What::Picture(id) => format!("picture-{id}"),
         What::File(id) => format!("file-{id}"),
         What::Table => format!("table-{tables}"),
+        What::Flow => format!("flow-{index}"),
         _ => "line".to_owned(),
     }
 }
 
-/// A table, a picture, a file or a dividing line, over the empty line its Markdown leaves.
-fn object(s: &App, part: &Part, line: usize, k: &Kit) -> El {
+/// An object over the empty line its Markdown leaves.
+fn object(s: &App, part: &Part, line: usize, index: usize, k: &Kit) -> El {
     let body = &s.note_body.text[part.range.clone()];
     match part.what {
         What::Table => {
@@ -483,6 +491,48 @@ fn object(s: &App, part: &Part, line: usize, k: &Kit) -> El {
                 table = table.child(super::notes_table::view(s, line + at, found, k));
             }
             table
+        }
+        What::Flow => {
+            let source = doc::flow_source(body).unwrap_or(body);
+            let stored = body.to_owned();
+            let original = body.to_owned();
+            let range = part.range.clone();
+            let shown = super::assistant_flow::picture(source, 700.0, k)
+                .map(|picture| {
+                    el().key(format!("note-flow-{index}"))
+                        .w_full()
+                        .role("figure")
+                        .label(t("Flow").to_owned())
+                        .description(source.to_owned())
+                        .child(picture)
+                })
+                .unwrap_or_else(|| {
+                    text(source.to_owned())
+                        .font(face(13.0, 400.0))
+                        .color(k.c.text_base)
+                        .wrap()
+                        .w_full()
+                });
+            col().w_full().gap(2.0)
+                .child(
+                    row().w_full().gap(2.0).child(rune::spacer()).child(
+                        super::assistant_view::tool(&ui::PENCIL, t("Edit"), k)
+                            .key(format!("note-flow-edit-{index}"))
+                            .on_press(move |s: &mut App| {
+                                s.nv.live.flow_edit = Some(FlowEdit {
+                                    draft: rune::TextEdit::new(original.clone()),
+                                    original: original.clone(),
+                                    range: range.clone(),
+                                });
+                            }),
+                    ).child(
+                        super::assistant_view::tool(&ui::COPY, t("Copy"), k)
+                            .key(format!("note-flow-copy-{index}"))
+                            .preserve_focus_on_press(true)
+                            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(stored.clone())),
+                    ),
+                )
+                .child(shown)
         }
         What::Picture(id) => super::notes_images::picture(s, body, k)
             .key(format!("note-picture-{id}"))
@@ -496,6 +546,57 @@ fn object(s: &App, part: &Part, line: usize, k: &Kit) -> El {
             .center_y()
             .child(el().w_full().h(1.0).fill(k.c.border_base)),
     }
+}
+
+pub(super) fn flow_editor(s: &App, k: &Kit, layer: &mut Vec<El>, width: f32) {
+    use super::parts::{Look, btn};
+
+    let Some(edit) = &s.nv.live.flow_edit else { return };
+    let panel = col()
+        .w((width - 32.0).clamp(240.0, 640.0))
+        .padding(20.0)
+        .gap(12.0)
+        .radius(12.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_muted)
+        .child(text(t("Flow")).font(face(16.0, 600.0)).color(k.c.text_base))
+        .child(
+            TextArea::new(&edit.draft)
+                .width(None)
+                .auto_grow(7, 14)
+                .return_inserts_newline(true)
+                .on_edit(|s: &mut App| &mut s.nv.live.flow_edit.as_mut().unwrap().draft)
+                .build(k)
+                .key("note-flow-source"),
+        )
+        .child(
+            row().w_full().gap(8.0).child(rune::spacer())
+                .child(btn(None, t("Cancel"), Look::Outline, false, k)
+                    .key("note-flow-cancel")
+                    .on_press(|s: &mut App| s.nv.live.flow_edit = None))
+                .child(btn(None, t("Save"), Look::Primary, false, k)
+                    .key("note-flow-save")
+                    .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                        let Some(edit) = s.nv.live.flow_edit.take() else { return };
+                        if s.note_body.text.get(edit.range.clone()) == Some(edit.original.as_str())
+                            && edit.original != edit.draft.text
+                        {
+                            let mut next = s.note_body.text.clone();
+                            next.replace_range(edit.range, &edit.draft.text);
+                            act(s, tx, |body| doc::rewrite(body, &next));
+                        }
+                    })),
+        );
+    rune_kit::headless::Dialog::new("note-flow-editor")
+        .open(true)
+        .modal(true)
+        .click_outside(false)
+        .label(t("Flow"))
+        .scrim(el().fill(super::quick_sheet::scrim()))
+        .layer_box(col().center())
+        .content(panel)
+        .on_close(|s: &mut App| s.nv.live.flow_edit = None)
+        .build(layer);
 }
 
 /// What stands in the margin of a block's first line: its bullet, number, box or sign.
@@ -641,7 +742,7 @@ pub fn body(s: &App, k: &Kit, window: f32) -> El {
         let next = all.get(index + 1).map(|next| next.what);
         let below = gap(Some(what), next);
 
-        let object_name = what.is_object().then(|| measure_key(what, tables));
+        let object_name = what.is_object().then(|| measure_key(what, tables, index));
         tables += usize::from(what == What::Table);
         let known = object_name
             .as_ref()
@@ -738,7 +839,7 @@ pub fn body(s: &App, k: &Kit, window: f32) -> El {
         if let Some(name) = object_name {
             let guess = match what {
                 What::Table => 34.0 * (line - first) as f32,
-                What::Picture(_) => 260.0,
+                What::Picture(_) | What::Flow => 260.0,
                 What::File(_) => 54.0,
                 _ => LINE,
             };
@@ -776,7 +877,7 @@ pub fn body(s: &App, k: &Kit, window: f32) -> El {
                     }
                 })
                 .children(chosen.then_some(ring))
-                .child(object(s, part, first, k));
+                .child(object(s, part, first, index, k));
             field = field.line_widget(part.range.end, (high - LINE).max(SLIVER), el().child(shown));
         }
 

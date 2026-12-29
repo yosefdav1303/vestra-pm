@@ -206,6 +206,9 @@ impl Prefs {
     }
 }
 
+/// Extra height below the pill when a thinking status caption is shown (T01/T02).
+pub const BOT_CAPTION_HEIGHT: f32 = 24.0;
+
 /// What the pill says, most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pill {
@@ -220,8 +223,8 @@ pub enum Pill {
         today: usize,
     },
     Focus,
-    /// Bots that think, are done or need the user, this many points wide.
-    Bot(u16),
+    /// Bots that think, are done or need the user, this many points wide, and whether a status caption hangs below.
+    Bot(u16, bool),
     Lyric,
     /// The clock with the weather beside it.
     Sky,
@@ -239,6 +242,8 @@ pub struct Told {
     pub level: bool,
     /// How wide the pill is with the bots there are to show.
     pub bot: Option<u16>,
+    /// True when a thinking bot has a real status caption to show below the pill.
+    pub bot_caption: bool,
     pub overdue: usize,
     pub today: usize,
     pub timing: bool,
@@ -255,7 +260,7 @@ impl Pill {
         } else if told.level {
             Pill::Level
         } else if let Some(wide) = told.bot {
-            Pill::Bot(wide)
+            Pill::Bot(wide, told.bot_caption)
         } else if prefs.overdue && told.overdue > 0 {
             Pill::Tasks {
                 overdue: told.overdue,
@@ -309,7 +314,7 @@ impl Pill {
             Pill::Tasks { .. } => 262.0,
             Pill::Level => 230.0,
             Pill::Focus => 248.0,
-            Pill::Bot(wide) => f32::from(wide),
+            Pill::Bot(wide, _) => f32::from(wide),
             Pill::Lyric => 312.0,
         }
     }
@@ -319,6 +324,14 @@ impl Pill {
             Pill::Alert(false) => CARD.1,
             Pill::Alert(true) => CARD.2,
             _ => PILL.1,
+        }
+    }
+
+    /// Extra window height below the pill for the thinking status caption (T01/T02).
+    pub(super) fn caption_height(self) -> f32 {
+        match self {
+            Pill::Bot(_, true) => BOT_CAPTION_HEIGHT,
+            _ => 0.0,
         }
     }
 }
@@ -515,7 +528,7 @@ impl Shell {
         if width == from {
             return;
         }
-        let grows = matches!(pill, Pill::Bot(_)) && from > 0.0 && width > from;
+        let grows = matches!(pill, Pill::Bot(..)) && from > 0.0 && width > from;
         let rests = self.mode == Mode::Pill && self.transition.is_none() && !self.minimized;
         self.growth = (grows && rests && !still).then(|| (from, Instant::now()));
     }
@@ -734,7 +747,7 @@ impl Shell {
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
             Mode::Pill => (
                 (pill.width(&self.prefs) + ears(0.0)) * zoom,
-                (pill.height() + gap) * zoom,
+                (pill.height() + pill.caption_height() + gap) * zoom,
             ),
         }
     }
@@ -852,6 +865,7 @@ fn told(s: &App) -> Told {
         alert: s.island.card.alert().map(super::notch_alert::Alert::long),
         level: desk.level.is_some(),
         bot: super::notch_bot::width(s),
+        bot_caption: super::notch_bot::status_caption(s).is_some(),
         overdue,
         today,
         timing: s.timer.running.is_some(),

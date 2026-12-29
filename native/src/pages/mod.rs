@@ -24,9 +24,12 @@ mod bot_color;
 mod bot_profile;
 #[cfg(test)]
 mod bot_color_tests;
+#[cfg(test)]
+mod mascot_picker_tests;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
+mod bot_routine_card;
 mod bot_routine_view;
 pub mod bot_view;
 mod bot_voice;
@@ -34,6 +37,7 @@ pub mod switcher;
 mod bot_web;
 mod bot_work;
 mod mascot;
+pub(crate) mod bot_avatar;
 mod assistant_act;
 #[cfg(test)]
 mod assistant_act_tests;

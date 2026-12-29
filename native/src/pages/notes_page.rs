@@ -1203,6 +1203,7 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), spots: &
     if let Some(open) = &s.nv.zoom {
         zoom(s, open, k, layer);
     }
+    live::flow_editor(s, k, layer, width);
     page
 }
 

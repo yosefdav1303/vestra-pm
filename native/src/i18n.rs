@@ -1267,6 +1267,9 @@ pub fn t(source: &str) -> &str {
         "Version" => "Versi",
         "is ready to install" => "siap dipasang",
         "Vestra is up to date" => "Vestra sudah versi terbaru",
+        "The Microsoft Store keeps this version of Vestra up to date." => {
+            "Microsoft Store menjaga versi Vestra ini tetap terbaru."
+        }
         "Not checked yet" => "Belum dicek",
         "Check for updates" => "Cek update",
         "Checking…" => "Mengecek…",
@@ -2635,6 +2638,7 @@ pub fn t(source: &str) -> &str {
         "Routine" => "Rutinitas",
         "Routines: {0}" => "Rutinitas: {0}",
         "Face" => "Wajah",
+        "Bot type" => "Jenis bot",
         "Orange" => "Oranye",
         "Silver" => "Perak",
         "Current color" => "Warna sekarang",
