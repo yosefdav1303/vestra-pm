@@ -31,3 +31,4 @@ answered after 17 s, busy False
   5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
 box: Tulis pertanyaan lanjutan…
 @@IMG 067-a
+answered after 132 s, busy False
