@@ -1,0 +1,25 @@
+@@IMG 100
+['id', 'bot', 'question', 'state', 'skill', 'at']
+(1, 1, 'Sudah 3 kali kamu mengoreksi pekerjaan seperti ini: �terlalu panjang, bikin poin singkat�, �terlalu panjang, bikin poin singkat�, �terlalu panjang, bikin poin singkat�. Mau aku selalu kerjakan begitu mulai sekarang?', 0, None, 1798539259)
+Text: Tutup rapat
+Text: Habis dalam 6 bulan
+Text: jelasin cara nyimpen paku di gudang
+Text: Simpan paku di wadah tertutup dengan silica gel dan jauhkan dari semen serta air. Cek tiap bulan dan pisahkan yang mulai berkarat.
+Text: Cek tiap bulan
+Text: Sudah 3 kali kamu mengoreksi pekerjaan seperti ini: “terlalu panjang, bikin poin singkat”, “terlalu panjang, bikin poin singkat”, “terlalu panjang, bikin poin singkat”. Mau aku selalu kerjakan begitu mulai sekarang?
+Button: Buat ulang
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Kirim
+Text: Tentang
+Text: Bantu saya menggambar alur dan rancangan toko. Jawab singkat.
+Text: Rutinitas
+Button: Rutinitas baru
+Text: Belum ada rutinitas.
+Button: Tambah rutinitas
+Text: Pengingat tugas
+Text: Nonaktif
+Button: Pengingat tugas
+Button: Pengaturan bot
+@@END
