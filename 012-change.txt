@@ -1,3 +1,55 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 012-a
 answered after 10 s, busy False
+@@IMG 012-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 6 turns
+  4 ME : tambahin langkah DP 50% kalau ordernya di atas 5 juta, terus ada pilihan barang diambil sendiri
+  5 BOT: Order di atas Rp5 juta sekarang wajib DP 50% dulu, dan setelah barang siap pelanggan memilih dikirim atau diambil sendiri. Aku berasumsi sisanya dilunasi sebelum barang keluar.
+
+```mermaid
+flowchart TD
+  subgraph S1["Order masuk"]
+    a["Pelanggan datang ke toko"]
+    b["Pelanggan chat WhatsApp"]
+    c["Catat order dan alamat"]
+  end
+  subgraph S2["Toko"]
+    d{"Stok ada?"}
+    m{"Total di atas Rp5 juta?"}
+    n["Terima DP 50%"]
+    e["Buat nota dan ongkir"]
+    f{"Sudah lunas?"}
+    g["Siapkan barang"]
+    o{"Dikirim atau diambil?"}
+  end
+  subgraph S3["Supplier"]
+    h["Pesan ke supplier"]
+    i["Barang datang, stok ditambah"]
+  end
+  subgraph S4["Serah terima"]
+    j["Muat dan kirim barang"]
+    p["Pelanggan ambil sendiri"]
+    k{"Barang lengkap?"}
+    l["Order selesai"]
+  end
+  a --> c
+  b --> c
+  c --> m
+  m -->|Ya| n
+  m -->|Tidak| d
+  n --> d
+  d -->|Ada| e
+  d -->|Habis| h
+  h --> i
+  i --> d
+  e --> f
+  f -->|Belum| e
+  f -->|Lunas| g
+  g --> o
+  o -->|Dikirim| j
+  o -->|Diambil| p
+  j --> k
+  p --> k
+  k -->|Kurang| g
+  k -->|Lengkap| l
+```
