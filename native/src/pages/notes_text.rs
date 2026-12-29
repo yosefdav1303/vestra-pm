@@ -28,6 +28,7 @@ pub enum What {
     Query,
     Divider,
     Table,
+    Flow,
     Picture(i64),
     File(i64),
     /// A line that is one link to a page.
@@ -39,7 +40,7 @@ impl What {
     pub fn is_object(self) -> bool {
         matches!(
             self,
-            Self::Divider | Self::Table | Self::Picture(_) | Self::File(_)
+            Self::Divider | Self::Table | Self::Flow | Self::Picture(_) | Self::File(_)
         )
     }
 
@@ -111,12 +112,14 @@ fn block(lines: &[&str], at: usize) -> (What, usize, usize, usize) {
         && let Some(more) = lines[next..].iter().position(|row| *row == ticks)
         && more > 0
     {
-        return (
-            What::Fence,
-            line.len() + 1,
-            ticks.len() + 1,
-            next + more + 1,
-        );
+        let end = next + more + 1;
+        if line[ticks.len()..].eq_ignore_ascii_case("mermaid")
+            && super::assistant_flow::draws(&lines[next..end - 1].join("\n"))
+        {
+            let len = lines[at..end].iter().map(|row| row.len() + 1).sum::<usize>() - 1;
+            return (What::Flow, len, 0, end);
+        }
+        return (What::Fence, line.len() + 1, ticks.len() + 1, end);
     }
     if let Some(end) = bare_query(lines, at) {
         return (What::Query, 0, 0, end);
@@ -169,6 +172,13 @@ fn block(lines: &[&str], at: usize) -> (What, usize, usize, usize) {
         _ => return (What::Text, 0, 0, next),
     };
     (what, head, 0, next)
+}
+
+pub fn flow_source(block: &str) -> Option<&str> {
+    let (first, rest) = block.split_once('\n')?;
+    let ticks = fence(first)?;
+    let (source, close) = rest.rsplit_once('\n')?;
+    (first[ticks.len()..].eq_ignore_ascii_case("mermaid") && close == ticks).then_some(source)
 }
 
 /// The block that holds `byte`.
@@ -376,7 +386,7 @@ pub fn enter(edit: &mut TextEdit) {
         let part = &all[at(&all, edit.focus)];
         let (words, caret) = (part.words(), edit.focus);
         match part.what {
-            What::Divider | What::Table | What::Picture(_) | What::File(_) => {
+            What::Divider | What::Table | What::Flow | What::Picture(_) | What::File(_) => {
                 put(edit, part.range.end..part.range.end, "\n");
             }
             What::Page(_) if caret == words.start => {

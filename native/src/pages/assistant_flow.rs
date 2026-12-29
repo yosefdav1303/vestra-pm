@@ -139,10 +139,20 @@ fn style(k: &Kit, width: f32, least: f32) -> DiagramStyle {
     style
 }
 
+pub(super) fn picture(source: &str, room: f32, k: &Kit) -> Option<El> {
+    mermaid::try_render_with_hover(
+        source,
+        &style(k, room.min(700.0), 0.0),
+        mermaid::Hover::Off,
+        k.c.text_base,
+    )
+    .ok()
+}
+
 /// One drawing in an answer, made small enough to stand there whole. A press opens it over the
 /// whole window.
 pub(super) fn card(source: &str, index: usize, n: usize, room: f32, k: &Kit) -> Option<El> {
-    let picture = mermaid::try_render_with_hover(source, &style(k, room.min(700.0), 0.0), mermaid::Hover::Off, k.c.text_base).ok()?;
+    let picture = picture(source, room, k)?;
     let (open, press, save) = (source.to_owned(), source.to_owned(), source.to_owned());
     // Shapes and lines can be moved there. A sequence or a table of data stays a picture.
     let movable = super::flow_canvas::read(source).is_some();
