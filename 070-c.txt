@@ -2,3 +2,4 @@
 (10, 'Sewa truk pindahan kantor', 'todo')
 (11, 'Pack dokumen', 'todo')
 []
+client 1264x792 at 48,30
