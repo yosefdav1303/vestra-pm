@@ -217,7 +217,7 @@ const H: f64 = 900.0;
 
 fn text(x: f64, y: f64, size: f64, anchor: &str, fill: &str, words: &str) -> String {
     format!(
-        r#"<text x="{x:.1}" y="{y:.1}" font-family="Arial, sans-serif" font-size="{size}" text-anchor="{anchor}" fill="{fill}">{}</text>"#,
+        r#"<text x="{x:.1}" y="{y:.1}" font-family="sans-serif" font-size="{size}" text-anchor="{anchor}" fill="{fill}">{}</text>"#,
         esc(words)
     )
 }
@@ -374,10 +374,46 @@ fn pie(svg: &mut String, labels: &[String], series: &[Series], brand: &Brand) {
     }
 }
 
+/// Fonts for chart labels. usvg maps "sans-serif" to "Arial" on Windows/macOS and to
+/// "FreeSans" on Linux, which is often not installed; then every label is dropped.
+/// Load the system fonts and point sans-serif at a family that is really there.
+fn chart_font_options() -> resvg::usvg::Options<'static> {
+    use resvg::usvg::fontdb::{Family, Query};
+    let mut options = resvg::usvg::Options::default();
+    let db = options.fontdb_mut();
+    db.load_system_fonts();
+    let has = |db: &resvg::usvg::fontdb::Database, name: &str| {
+        db.query(&Query { families: &[Family::Name(name)], ..Default::default() }).is_some()
+    };
+    let candidates = ["Arial", "Segoe UI", "Liberation Sans", "DejaVu Sans", "Noto Sans"];
+    let mut chosen = candidates.iter().find(|name| has(db, name)).map(|n| n.to_string());
+    if chosen.is_none() {
+        // Fall back to a font file that ships with the OS or common Linux installs.
+        let files = [
+            "C:\\Windows\\Fonts\\arial.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ];
+        for file in files {
+            if db.load_font_file(file).is_ok() {
+                chosen = candidates.iter().find(|name| has(db, name)).map(|n| n.to_string());
+                if chosen.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(name) = chosen {
+        db.set_sans_serif_family(name.clone());
+        options.font_family = name;
+    }
+    options
+}
+
 /// SVG to PNG at 2x with resvg (already a dependency).
 fn png(svg: &str) -> Result<Vec<u8>, String> {
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
+    let options = chart_font_options();
     let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
     let size = tree.size();
     let scale = 2.0;
