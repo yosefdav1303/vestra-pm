@@ -373,10 +373,24 @@ fn pick(s: &mut App, id: i64) {
         .canvas_items
         .iter()
         .find(|item| item.id == id)
-        .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
-    s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
+        .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text" | "connector"));
+    s.board.words = TextEdit::new(plain.map_or(String::new(), |item| {
+        if item.kind == "connector" { item.text.strip_prefix('→').unwrap_or(&item.text).to_owned() }
+        else { item.text.clone() }
+    }));
     s.board.pick = Some(id);
     s.board.selected.clear();
+}
+
+/// Select the native connector itself so its label can be edited or it can be deleted
+/// without removing either endpoint. Lines are not movable independently of their nodes.
+pub(super) fn pick_connector(s: &mut App, id: i64, tx: &mut Tx) {
+    if s.board.tools.tool != Tool::Select || s.board.erasing || !commit_editing(s) { return; }
+    if s.store.canvas_items.iter().any(|item| item.id == id && item.kind == "connector") {
+        pick(s, id);
+        s.board.tools.said = None;
+        tx.focus("board", false);
+    }
 }
 
 fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
@@ -478,7 +492,11 @@ fn save_words(s: &mut App, _: &mut Tx) {
         y: item.y,
         w: item.w,
         h: item.h,
-        text: s.board.words.text.clone(),
+        text: if item.kind == "connector" && item.text.starts_with('→') {
+            format!("→{}", s.board.words.text)
+        } else {
+            s.board.words.text.clone()
+        },
         color: item.color.clone(),
     };
     let id = item.id;
@@ -1106,7 +1124,8 @@ fn board(s: &App, k: &Kit) -> El {
         }
     }
     for route in routes {
-        surface = surface.children(route.view(s.board.pan, z, k));
+        surface = surface.children(route.view(s.board.pan, z, k, s.board.pick == Some(route.id),
+            s.board.tools.tool == Tool::Select && !s.board.erasing));
     }
     if let Some((from, to)) = s.board.marquee {
         surface = surface.child(el().key("canvas-marquee")
@@ -1494,7 +1513,7 @@ fn bottom(s: &App, k: &Kit) -> El {
         .px(8.0)
         .gap(6.0)
         .radius(9.0)
-        .child(text(note).font(face(12.0, 500.0)).color(k.c.text_faint));
+        .child(text(note).font(face(12.0, 500.0)).color(k.c.text_faint).max_w(300.0).wrap());
     let tinted =
         pick.filter(|item| matches!(item.kind.as_str(), "sticky" | "text" | "shape" | "stroke"));
     if tinted.is_some() || (pick.is_none() && pen) {
@@ -1525,16 +1544,17 @@ fn bottom(s: &App, k: &Kit) -> El {
             );
         }
     }
-    if pick.is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text")) {
+    if pick.is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text" | "connector")) {
+        let link = pick.is_some_and(|item| item.kind == "connector");
         bar = bar
             .child(
                 row().w(150.0).child(
                     TextInput::new(&s.board.words)
-                        .placeholder(t("Text of the selected item"))
+                        .placeholder(if link { t("Connector label") } else { t("Text of the selected item") })
                         .width(None)
                         .on_edit(|s: &mut App| &mut s.board.words)
                         .on_submit(save_words)
-                        .build(k),
+                        .build(k).key("canvas-selected-text"),
                 ),
             )
             .child(
@@ -1549,7 +1569,7 @@ fn bottom(s: &App, k: &Kit) -> El {
         Some(id) => bin.on_press(move |s: &mut App| tools::delete(s, id)),
         None => bin.opacity(0.4),
     };
-    bar.children((selected == 0 && count > 0).then(|| {
+    bar.children((selected == 0 && pick.is_none() && count > 0).then(|| {
         btn(None, t("Select all"), Look::Outline, true, k)
             .key("canvas-select-all").on_press_tx(select_all)
     })).child(

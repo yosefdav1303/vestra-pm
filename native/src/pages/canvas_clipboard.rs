@@ -310,8 +310,20 @@ pub(super) fn copy(s: &mut App, tx: &mut Tx) {
         s.board.tools.said = Some(t("This diagram could not be copied safely.").to_owned());
         return;
     };
+    let outside = s.store.canvas_items.iter().any(|item| {
+        item.kind == "connector"
+            && (item.from_id.is_some_and(|id| ids.contains(&id))
+                != item.to_id.is_some_and(|id| ids.contains(&id)))
+    });
     tx.copy(text);
-    s.board.tools.said = Some(t("Diagram copied. Paste into Notes or Canvas.").to_owned());
+    s.board.tools.said = Some(
+        t(if outside {
+            "Diagram copied. Connectors to unselected items were omitted."
+        } else {
+            "Diagram copied. Paste into Notes or Canvas."
+        })
+        .to_owned(),
+    );
 }
 
 fn receiving(s: &App) -> bool {
@@ -619,6 +631,40 @@ mod tests {
                 .color,
             "red"
         );
+        let edge_id = rt
+            .state
+            .store
+            .canvas_items
+            .iter()
+            .find(|item| item.kind == "connector" && item.text == "→Yes")
+            .unwrap()
+            .id;
+        rt.click(&format!("connector-label-{edge_id}"));
+        settle(&mut rt);
+        assert_eq!(rt.state.board.pick, Some(edge_id));
+        rt.click("canvas-selected-text");
+        settle(&mut rt);
+        key(&mut rt, 'a');
+        rt.key(KeyEvent {
+            key: Key::Text("Accepted".to_owned()),
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        rt.click("save-words");
+        settle(&mut rt);
+        assert_eq!(
+            rt.state
+                .store
+                .canvas_items
+                .iter()
+                .find(|item| item.id == edge_id)
+                .unwrap()
+                .text,
+            "→Accepted"
+        );
+        // Focus the board after finishing the connector text input.
+        rt.click(&format!("connector-label-{edge_id}"));
+        settle(&mut rt);
         key(&mut rt, 'a');
         assert_eq!(canvas::selected_ids(&rt.state).len(), 3);
         let copied = copy_from_ui(&mut rt, "canvas-copy-diagram");
@@ -631,7 +677,7 @@ mod tests {
                 .any(|node| node.color == "red" && node.label == "Reviewed request")
         );
         assert_eq!(packet.edges.len(), 2);
-        assert!(packet.edges.iter().any(|edge| edge.text == "→Yes"));
+        assert!(packet.edges.iter().any(|edge| edge.text == "→Accepted"));
 
         rt.state.page = Page::Notes;
         crate::pages::open_note(&mut rt.state, destination);
