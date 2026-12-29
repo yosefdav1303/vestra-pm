@@ -703,10 +703,20 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
     known
 }
 
+/// The SKILL.md of the open bot that this message calls with `/name`, as instructions only.
+fn file_skill(s: &App, prompt: &str) -> Option<String> {
+    let root = s.store.root.as_deref()?;
+    let skills = crate::bots::skill_files::load(root, s.bot_ui.active);
+    crate::bots::skill_files::called(&skills, prompt).map(crate::bots::skill_files::instructions)
+}
+
 /// Gives the message to the bot's model, which answers and may ask Vestra to do things.
 fn converse(s: &mut App, line: Line, prompt: String) {
     let docs = s.chat.docs.clone();
-    let system = bot_turn::system(s, &prompt);
+    let mut system = bot_turn::system(s, &prompt);
+    if let Some(skill) = file_skill(s, &prompt) {
+        system = format!("{system}\n\n{skill}");
+    }
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs);
     let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
@@ -766,6 +776,11 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     }
     let work = if want == Want::Design { bot_voice::Work::Design } else { bot_voice::Work::Words };
     system = bot_voice::with(system, &s.set.pack.skills, &asked, work, called_skill.as_deref());
+    if called_skill.is_none()
+        && let Some(skill) = file_skill(s, &asked)
+    {
+        system = format!("{system}\n\n{skill}");
+    }
     let known = super::assistant_side::context(s, &asked);
     let mut around = Vec::new();
     s.chat.used = Vec::new();
