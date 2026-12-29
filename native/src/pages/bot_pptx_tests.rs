@@ -382,3 +382,38 @@ fn pptx_requests_are_no_longer_refused() {
     assert!(!word_output("buat spreadsheet Excel"));
     assert_eq!(progress(6), "Menyusun presentasi 6 slide...");
 }
+
+#[test]
+fn chart_png_draws_text_labels() {
+    let d = deck();
+    for c in &d.charts {
+        let img = image::load_from_memory(&c.png).expect("PNG grafik terbaca").to_luma8();
+        let (w, h) = img.dimensions();
+        let dark = |x0: u32, y0: u32, x1: u32, y1: u32| {
+            let mut n = 0;
+            for y in y0..y1.min(h) {
+                for x in x0..x1.min(w) {
+                    if img.get_pixel(x, y)[0] < 200 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        // Title at the top left (SVG y 64, 2x scale).
+        let title = dark(100, 40, w * 3 / 4, 150);
+        assert!(title > 200, "{:?}: judul tidak tergambar di PNG ({title} piksel gelap)", c.kind);
+        if c.kind != Some(ChartKind::Pie) {
+            // Y axis labels on the left, e.g. "Rp 194,7 jt".
+            let axis = dark(0, 200, 370, h - 320);
+            assert!(axis > 200, "{:?}: label sumbu tidak tergambar di PNG ({axis} piksel gelap)", c.kind);
+            // Legend names at the bottom.
+            let legend = dark(440, h - 140, w / 2, h - 40);
+            assert!(legend > 100, "{:?}: legenda tidak tergambar di PNG ({legend} piksel gelap)", c.kind);
+        } else {
+            // Pie legend on the right with year, Rp amount and percent.
+            let legend = dark(2100, 380, w, 900);
+            assert!(legend > 200, "Pie: legenda tidak tergambar di PNG ({legend} piksel gelap)");
+        }
+    }
+}
