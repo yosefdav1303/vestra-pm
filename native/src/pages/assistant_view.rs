@@ -657,6 +657,8 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(if ui::theme().light { c.layer_01 } else { c.layer_02 })
         .children(super::assistant_attach::chips(s, k))
         .children(skill_hints(s, k))
+        .child(super::parts::btn(None, "Browser", super::parts::Look::Outline, false, k).key("vestra-browser").on_press(super::bot_browser::show))
+        .children(super::bot_browser::card(s, k))
         .children(project)
         .child(line);
     col().w_full().px(20.0).pb(20.0).child(card)

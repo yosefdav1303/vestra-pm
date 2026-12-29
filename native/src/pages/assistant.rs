@@ -56,6 +56,7 @@ struct Sent {
 }
 
 pub struct Chat {
+    pub(super) browser: super::bot_browser::State,
     pub(super) connector_waiting: Option<super::bot_connectors::Query>,
     pub(super) documents: super::bot_documents::Documents,
     pub(super) preview: Option<usize>,
@@ -127,6 +128,7 @@ pub struct Chat {
 impl Default for Chat {
     fn default() -> Self {
         Chat {
+            browser: Default::default(),
             documents: Default::default(),
             preview: None,
             sent: None,
@@ -454,6 +456,7 @@ impl Chat {
     /// Puts the open conversation away, so another one can take its place. A draft, a failed
     /// request and a question of the bot stay with the conversation they belong to.
     pub(super) fn close(&mut self) {
+        self.browser = Default::default();
         (self.thread, self.current) = (Vec::new(), None);
         (self.error, self.said, self.work, self.connect) = (None, None, None, false);
         self.acts.clear();
@@ -495,7 +498,7 @@ impl Chat {
                 .is_some_and(|sent| sent.chat == self.current && sent.turns == self.thread.len())
     }
     pub fn busy(&self) -> bool {
-        self.waiting.is_some() || self.local_search.is_some() || self.connector_waiting.is_some()
+        self.waiting.is_some() || self.local_search.is_some() || self.connector_waiting.is_some() || self.browser.busy()
     }
 }
 
@@ -542,6 +545,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    if super::bot_browser::ask(s, &prompt) { return; }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
     let bare = !design && s.chat.docs.is_empty();
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
@@ -879,6 +883,7 @@ fn quoted(s: &mut App, answer: &str) {
 }
 
 pub(super) fn stop(s: &mut App) {
+    if s.chat.browser.busy() { super::bot_browser::stop(s); return; }
     // Closing the request here cannot take back what the provider already started.
     let asked = s.chat.waiting.is_some()
         && match s.chat.web_cancel {
@@ -945,6 +950,7 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
+    if s.chat.browser.busy() { return super::bot_browser::poll(s, tx); }
     if s.chat.connector_waiting.is_some() { return super::bot_connectors::poll_query(s, tx); }
     if s.chat.local_search.is_some() {
         return bot_requests::poll_search(s, tx);

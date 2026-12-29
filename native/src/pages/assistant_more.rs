@@ -35,6 +35,7 @@ pub(super) fn reopen(s: &mut App, id: i64) -> bool {
     let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) else {
         return false;
     };
+    if s.chat.current != Some(id) { s.chat.browser = Default::default(); }
     s.chat.slots = chat.slots.clone();
     s.chat.drafts = chat.drafts.clone();
     s.chat.outcomes = chat.outcomes.clone();

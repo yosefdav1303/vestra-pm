@@ -24,6 +24,12 @@ jobs:
         working-directory: native
         run: cargo test --locked
 
+      - name: Dedicated browser synthetic smoke
+        working-directory: native
+        env:
+          VESTRA_BROWSER_SMOKE: "1"
+        run: cargo test --locked optional_chromium_fixture -- --nocapture
+
       - name: Build
         working-directory: native
         run: cargo build --release --locked
