@@ -586,6 +586,12 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    // Do not silently send part of a financial workbook or attachment bundle.
+    if !s.chat.docs.is_empty() && s.chat.error.as_deref().is_some_and(|error| error.starts_with(super::assistant_docs::XLSX_INCOMPLETE)) { return; }
+    if let Some(error) = attach::workbook_budget_error(&s.chat.docs) {
+        s.chat.error = Some(error);
+        return;
+    }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
     let bare = !design && s.chat.docs.is_empty();
     if bare && super::bot_connectors::ask(s, &prompt) { return; }

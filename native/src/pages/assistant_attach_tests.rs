@@ -103,3 +103,14 @@ fn spreadsheet_attachment_metadata_round_trips_through_saved_chats() {
         PathBuf::from("/tmp/budget.xlsx")
     );
 }
+
+#[test]
+fn multiple_finance_attachments_are_refused_before_clipping() {
+    let docs = [doc("a.xlsx", &"a".repeat(20_000)), doc("b.xlsx", &"b".repeat(10_000))];
+    let error = super::assistant_attach::workbook_budget_error(&docs).unwrap();
+    assert!(error.contains("a.xlsx") && error.contains("20000") && error.contains("12000"));
+    let sent = super::assistant_attach::documents(&docs);
+    assert!(sent.starts_with(super::assistant_docs::XLSX_INCOMPLETE));
+    assert!(!sent.contains(&"a".repeat(100)));
+    assert!(super::assistant_attach::workbook_budget_error(&[doc("small.xlsx", "complete")]).is_none());
+}

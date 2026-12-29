@@ -31,6 +31,9 @@ fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
     assert!(wants_edit("oke tambahkan di excelnya", true));
     assert!(wants_edit("masukin rekomendasinya ke sheet baru", true));
     assert!(wants_edit("update workbook ini dengan analisa", true));
+    assert!(wants_edit("Tolong analisis dan perbaiki file Excel", true));
+    assert!(wants_edit("Fix this Excel workbook", true));
+    assert!(!wants_edit("How should I fix this Excel workbook?", true));
     assert!(!wants_edit("apa yang perlu ditambahkan di excelnya?", true));
     assert!(!wants_edit("oke tambahkan di excelnya", false));
 }
@@ -134,4 +137,24 @@ fn a_formula_stays_inside_the_workbook() {
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn finance_saved_formulas_are_uncalculated_and_no_copy_overwritten() {
+    let (dir, target) = workbook();
+    let original = std::fs::read(&target.path).unwrap();
+    for index in 1..100 {
+        let suffix = if index == 1 { String::new() } else { format!("_{index}") };
+        std::fs::write(dir.join(format!("input_vestra{suffix}.xlsx")), "existing-copy").unwrap();
+    }
+    let answer = r#"{"summary":"Forecast verified 510000","operations":[{"type":"set_cell","sheet":"Data","cell":"C2","value":"=B2*2"}]}"#;
+    let result = finish(&target, answer).unwrap();
+    assert!(result.contains("NOT VERIFIED"));
+    assert!(!result.contains("Forecast verified 510000"));
+    let output = dir.join("input_vestra_100.xlsx");
+    let extract = super::assistant_docs::xlsx(std::fs::read(output).unwrap()).unwrap();
+    assert!(extract.contains("C2 FORMULA =B2*2; result NOT VERIFIED"), "{extract}");
+    assert_eq!(std::fs::read(dir.join("input_vestra.xlsx")).unwrap(), b"existing-copy");
+    assert_eq!(std::fs::read(&target.path).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -28,6 +28,7 @@ fn xlsx_rows_read_shared_strings_numbers_and_inline_text() {
             "xl/workbook.xml",
             r#"<workbook><sheets><sheet name="Stok" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
         ),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#),
         (
             "xl/sharedStrings.xml",
             r#"<sst><si><t>Barang</t></si><si><r><t>Jum</t></r><r><t>lah</t></r></si><si><t>Kopi</t></si></sst>"#,
@@ -37,7 +38,7 @@ fn xlsx_rows_read_shared_strings_numbers_and_inline_text() {
             r#"<worksheet><cols><col min="1"/></cols><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>12</v></c><c r="C2" t="inlineStr"><is><t>ok</t></is></c></row></sheetData></worksheet>"#,
         ),
     ]);
-    assert_eq!(xlsx(bytes).unwrap(), "# Stok\nBarang\tJumlah\nKopi\t12\tok");
+    assert_eq!(xlsx(bytes).unwrap(), "# Stok\nRow 1\tBarang\tJumlah\nRow 2\tKopi\t12\tok");
 }
 
 #[test]
@@ -45,4 +46,38 @@ fn other_files_must_be_text() {
     assert_eq!(text("a.CSV", b"x,y".to_vec()).unwrap(), "x,y");
     assert!(text("a.bin", vec![0xff, 0xfe]).is_err());
     assert!(text("a.xlsx", b"not a zip".to_vec()).is_err());
+}
+
+fn custom_book(sheet: &str) -> Vec<u8> {
+    packed(&[
+        ("xl/workbook.xml", r#"<workbook><sheets><sheet name="Finance" sheetId="7" r:id="rId19"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId19" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet7.xml"/></Relationships>"#),
+        ("xl/worksheets/sheet7.xml", sheet),
+    ])
+}
+#[test]
+fn finance_sparse_row_formula_and_reordered_relationship() {
+    let bytes = custom_book(r#"<worksheet><sheetData><row r="9"><c r="A9" t="inlineStr"><is><t>INV-04-02</t></is></c><c r="H9"><v>31200</v></c></row><row r="10"><c r="E10"><f>B10-D10</f><v>58000</v></c></row></sheetData></worksheet>"#);
+    let text = xlsx(bytes).unwrap();
+    assert!(text.contains("Row 9\tINV-04-02\t\t\t\t\t\t\t31200"), "{text}");
+    assert!(text.contains("E10 FORMULA =B10-D10; result NOT VERIFIED"));
+    assert!(!text.contains("58000"));
+}
+#[test]
+fn finance_large_ranges_fail_closed_with_exact_coverage() {
+    let mut xml = "<worksheet><sheetData>".to_owned();
+    for row in 1..=5449 { xml.push_str(&format!(r#"<row r="{row}"><c r="A{row}"><v>{row}</v></c></row>"#)); }
+    xml.push_str("</sheetData></worksheet>");
+    let error = xlsx(custom_book(&xml)).unwrap_err();
+    assert!(error.contains("5449 rows") && error.contains("400"));
+    let mut book = "<workbook><sheets>".to_owned();
+    for n in 1..=9 { book.push_str(&format!(r#"<sheet name="Sheet{n}" r:id="rId{n}"/>"#)); }
+    book.push_str("</sheets></workbook>");
+    let error = xlsx(packed(&[("xl/workbook.xml", &book), ("xl/_rels/workbook.xml.rels","<Relationships/>")])).unwrap_err();
+    assert!(error.contains("9 sheets") && error.contains("8"));
+}
+#[test]
+fn finance_oversize_text_is_not_returned_as_complete() {
+    let xml = format!(r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row></sheetData></worksheet>"#, "x".repeat(25_000));
+    assert!(xlsx(custom_book(&xml)).unwrap_err().contains("24,000"));
 }

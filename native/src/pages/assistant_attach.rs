@@ -224,7 +224,26 @@ pub fn shown(prompt: &str, docs: &[Doc]) -> String {
 }
 
 /// The text of the attached documents, long ones cut; empty when there are none.
+/// A finance workbook must reach the provider intact. Refuse an attachment bundle
+/// whose shared context budget would otherwise cut any of its reference material.
+pub fn workbook_budget_error(docs: &[Doc]) -> Option<String> {
+    let files: Vec<_> = docs.iter().filter(|doc| doc.image.is_none()).collect();
+    if !files.iter().any(|doc| super::assistant_excel::is_excel(&doc.name)) { return None; }
+    let each = (BUDGET / files.len()).max(4_000);
+    let mut left = BUDGET;
+    for doc in files {
+        let room = each.min(left);
+        let length = doc.text.chars().count();
+        if room < 300 || length > room {
+            return Some(format!("{} {} needs {length} characters; only {room} available in this attachment bundle. Attach smaller complete ranges separately.", super::assistant_docs::XLSX_INCOMPLETE, doc.name));
+        }
+        left -= length;
+    }
+    None
+}
+
 pub fn documents(docs: &[Doc]) -> String {
+    if let Some(error) = workbook_budget_error(docs) { return error; }
     let docs: Vec<&Doc> = docs.iter().filter(|doc| doc.image.is_none()).collect();
     if docs.is_empty() {
         return String::new();
@@ -306,6 +325,7 @@ pub fn chips(s: &App, k: &Kit) -> Option<El> {
                         .on_press(move |s: &mut App| {
                             if index < s.chat.docs.len() {
                                 s.chat.docs.remove(index);
+                                if s.chat.error.as_deref().is_some_and(|e| e.starts_with(super::assistant_docs::XLSX_INCOMPLETE)) { s.chat.error = None; }
                             }
                         })
                         .child(icon(&ui::CLOSE, 11.0).color(c.text_faint)),
