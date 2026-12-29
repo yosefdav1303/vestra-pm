@@ -195,7 +195,7 @@ fn commit(s: &mut App, next: Saved) -> bool {
 
 /// Establish a real saved chat ID even when the first answer is still in flight.
 fn target(s: &mut App) -> Option<i64> {
-    if s.chat.thread.is_empty() {
+    if s.chat.history_locked || s.chat.thread.is_empty() {
         return None;
     }
     assistant::save_chats(s);
@@ -334,7 +334,7 @@ fn asks(s: &App) -> bool {
 }
 
 fn blocked(s: &App) -> bool {
-    s.chat.busy() || s.chat.folding.is_some() || s.chat.learning.busy()
+    s.chat.history_locked || s.chat.busy() || s.chat.folding.is_some() || s.chat.learning.busy()
 }
 
 /// Only a known completed worker answer marks entries ready. Synchronous local commands
@@ -512,7 +512,9 @@ fn restore(s: &mut App, id: u64) {
             .archived
             .iter()
             .any(|c| c["id"].as_i64() == Some(message.chat));
-    if !same && !missing {
+    // A single timeline has no archive/conversation drawer. Explicitly copying a prior
+    // queue item to a draft preserves it without silently replaying or remapping it.
+    if !same && !missing && (s.chat.history_locked || s.chat.chats.len()>1) {
         return;
     }
     if commit(s, {
@@ -638,12 +640,8 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
         // A future history migration may replace old IDs. Recover explicitly, not by redirecting automatically.
         for message in queue.saved.messages.iter().filter(|m| {
             Some(m.chat) != s.chat.current
-                && !s.chat.chats.iter().any(|c| c.id == m.chat)
-                && !s
-                    .chat
-                    .archived
-                    .iter()
-                    .any(|c| c["id"].as_i64() == Some(m.chat))
+                && (s.chat.chats.len()<=1 || (!s.chat.chats.iter().any(|c| c.id == m.chat)
+                && !s.chat.archived.iter().any(|c| c["id"].as_i64() == Some(m.chat))))
         }) {
             let id = message.id;
             panel = panel.child(
@@ -890,8 +888,10 @@ mod tests {
         drop(s);
         let mut s = app(&dir);
         assert_eq!(states(&s), [State::Paused]);
-        assistant_more::open(&mut s, original);
-        assert_eq!(s.chat.current, Some(original));
+        assert_ne!(s.chat.current, Some(original));
+        assert_eq!(s.chat.chats.len(),1);
+        assert_eq!(s.chat.queue.saved.messages[0].chat, original);
+        assert_eq!(s.chat.queue.count(s.chat.current.unwrap()),0);
         restore(&mut s, 1);
         assert_eq!(s.chat.prompt.text, "attachment message");
         assert_eq!(s.chat.docs[0].text, "exact fixture");
@@ -900,6 +900,35 @@ mod tests {
         let s = app(&dir);
         assert_eq!(states(&s), [State::Claimed]);
         assert_eq!(s.chat.queue.saved.messages[0].docs[0].text, "exact fixture");
+    }
+
+    #[test]
+    fn an_archived_prerelease_queue_is_recoverable_as_review_only_draft() {
+        let dir=tempfile::tempdir().unwrap();
+        let mut s=app(&dir);
+        let _work=begin(&mut s);
+        put(&mut s,"queued before archive");
+        let original=s.chat.current.unwrap();
+        assistant::stop(&mut s);
+        let raw=s.store.setting(assistant::CHATS).unwrap();
+        let mut data:serde_json::Value=serde_json::from_str(&raw).unwrap();
+        let archived=data["chats"].as_array_mut().unwrap().remove(0);
+        assert_eq!(archived["id"].as_i64(),Some(original));
+        data["archived"]=serde_json::json!([archived]);
+        data["chats"]=serde_json::json!([{"id":original+1,"title":"Current","turns":[[true,"current question"],[false,"current answer"]]}]);
+        data["current"]=serde_json::json!(original+1);
+        s.store.write(|db|vestra_core::write_setting(db,assistant::CHATS,&data.to_string())).unwrap();
+        drop(s);
+        let mut s=app(&dir);
+        assert_eq!(states(&s),[State::Paused]);
+        assert_eq!(s.chat.current,Some(original+1));
+        assistant::poll_chat(&mut s,&mut Tx::default());
+        assert!(!s.chat.busy());
+        assert!(!s.chat.thread.iter().any(|(_,w)|w=="queued before archive"));
+        restore(&mut s,1);
+        assert_eq!(s.chat.prompt.text,"queued before archive");
+        assert_eq!(states(&s),[State::Claimed]);
+        assert_eq!(s.chat.archived[0]["id"].as_i64(),Some(original));
     }
 
     #[test]
