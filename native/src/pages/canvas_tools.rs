@@ -50,6 +50,8 @@ pub struct Saved {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Create(i64),
+    CreateMany(Vec<i64>),
+    Move(Vec<(i64, f64, f64)>),
     Delete(Vec<Saved>),
     Set(Vec<Saved>),
     Layout(Vec<CanvasBounds>),
@@ -121,6 +123,8 @@ pub fn remap(steps: &mut [Step], old: i64, new: i64) {
     for step in steps {
         match step {
             Step::Create(id) => swap(id),
+            Step::CreateMany(ids) => ids.iter_mut().for_each(swap),
+            Step::Move(positions) => positions.iter_mut().for_each(|(id, _, _)| swap(id)),
             Step::Layout(nodes) => {
                 for node in nodes {
                     swap(&mut node.id);
@@ -151,6 +155,9 @@ fn push(s: &mut App, step: Step) {
 pub fn made(s: &mut App, id: i64) {
     push(s, Step::Create(id));
 }
+pub(super) fn made_many(s: &mut App, ids: Vec<i64>) {
+    if !ids.is_empty() { push(s, Step::CreateMany(ids)); }
+}
 
 /// The item and the connectors that go with it when it is deleted.
 fn with_links(s: &App, id: i64) -> Vec<Saved> {
@@ -179,7 +186,7 @@ pub fn delete(s: &mut App, id: i64) {
         s.board.editing = None;
         s.board.draft.focused = false;
     }
-    s.board.pick = None;
+    super::canvas::clear_selection(s);
 }
 
 /// Call before writing new values to these items.
@@ -196,37 +203,73 @@ pub fn before_set(s: &mut App, ids: &[i64]) {
     }
 }
 
+/// Moving a selection touches positions only, including when undone after a caption
+/// or colour changed elsewhere. The bounds and text are never restored from stale snapshots.
+pub(super) fn before_move(s: &mut App, ids: &[i64]) {
+    let now: Vec<_> = s.store.canvas_items.iter().filter(|item| ids.contains(&item.id))
+        .map(|item| (item.id, item.x, item.y)).collect();
+    if !now.is_empty() { push(s, Step::Move(now)); }
+}
 /// Carries a step out and returns the step that reverses it.
 fn apply(s: &mut App, step: Step) -> Option<Step> {
     match step {
         Step::Layout(nodes) => restore_layout(s, &nodes),
+        Step::Move(positions) => {
+            s.store.reload();
+            let now: Vec<_> = positions.iter().filter_map(|(id, _, _)| s.store.canvas_items.iter()
+                .find(|item| item.id == *id).map(|item| (item.id, item.x, item.y))).collect();
+            if now.len() != positions.len() { return None; }
+            s.store.write(|db| vestra_core::move_canvas_items(db, &positions))?;
+            Some(Step::Move(now))
+        }
         Step::Create(id) => {
             let gone = with_links(s, id);
-            s.store
-                .write(|connection| vestra_core::delete_canvas_item(connection, id))?;
-            s.board.pick = None;
+            s.store.write(|connection| vestra_core::delete_canvas_item(connection, id))?;
+            super::canvas::clear_selection(s);
+            Some(Step::Delete(gone))
+        }
+        Step::CreateMany(ids) => {
+            let gone: Vec<_> = s.store.canvas_items.iter().filter(|item| ids.contains(&item.id)
+                || item.from_id.is_some_and(|id| ids.contains(&id)) || item.to_id.is_some_and(|id| ids.contains(&id)))
+                .map(saved).collect();
+            if gone.is_empty() { return None; }
+            s.store.write(|db| {
+                let db = db.transaction().map_err(|error| error.to_string())?;
+                for item in gone.iter().filter(|item| item.kind == "connector")
+                    .chain(gone.iter().filter(|item| item.kind != "connector")) {
+                    vestra_core::delete_canvas_item(&db, item.id)?;
+                }
+                db.commit().map_err(|error| error.to_string())
+            })?;
+            super::canvas::clear_selection(s);
             Some(Step::Delete(gone))
         }
         Step::Delete(items) => {
             let canvas = s.store.canvas;
-            let mut ids: HashMap<i64, i64> = HashMap::new();
             let first = items.first()?.id;
-            let (links, nodes): (Vec<Saved>, Vec<Saved>) =
-                items.into_iter().partition(|item| item.kind == "connector");
-            for item in nodes.iter().chain(&links) {
-                let end = |id: Option<i64>| id.map(|id| ids.get(&id).copied().unwrap_or(id));
-                let (from, to) = (end(item.from_id), end(item.to_id));
-                let (kind, place) = (item.kind.clone(), placement(item));
-                let new = s.store.write(|connection| {
-                    vestra_core::create_canvas_item(connection, canvas, kind, place, from, to)
-                })?;
-                ids.insert(item.id, new.id);
-            }
+            let count = items.iter().filter(|item| item.kind != "connector").count();
+            let ids = s.store.write(|db| {
+                let db = db.transaction().map_err(|error| error.to_string())?;
+                let mut ids: HashMap<i64, i64> = HashMap::new();
+                for item in items.iter().filter(|item| item.kind != "connector")
+                    .chain(items.iter().filter(|item| item.kind == "connector")) {
+                    let end = |id: Option<i64>| id.map(|id| ids.get(&id).copied().unwrap_or(id));
+                    let (from, to) = (end(item.from_id), end(item.to_id));
+                    let new = vestra_core::create_canvas_item(&db, canvas, item.kind.clone(), placement(item), from, to)?;
+                    ids.insert(item.id, new.id);
+                }
+                db.commit().map_err(|error| error.to_string())?;
+                Ok(ids)
+            })?;
             for (old, new) in &ids {
                 remap(&mut s.board.tools.undo, *old, *new);
                 remap(&mut s.board.tools.redo, *old, *new);
             }
-            ids.get(&first).copied().map(Step::Create)
+            if count > 1 || count == 0 && ids.len() > 1 {
+                Some(Step::CreateMany(ids.values().copied().collect()))
+            } else {
+                ids.get(&first).copied().map(Step::Create)
+            }
         }
         Step::Set(items) => {
             let ids: Vec<i64> = items.iter().map(|item| item.id).collect();
@@ -248,22 +291,21 @@ fn apply(s: &mut App, step: Step) -> Option<Step> {
 }
 
 pub fn undo(s: &mut App) {
-    if let Some(step) = s.board.tools.undo.pop()
-        && let Some(back) = apply(s, step)
-    {
-        s.board.tools.redo.push(back);
+    if let Some(step) = s.board.tools.undo.pop() {
+        if let Some(back) = apply(s, step.clone()) { s.board.tools.redo.push(back); }
+        else { s.board.tools.undo.push(step); }
     }
 }
 
 pub fn redo(s: &mut App) {
-    if let Some(step) = s.board.tools.redo.pop()
-        && let Some(back) = apply(s, step)
-    {
-        s.board.tools.undo.push(back);
+    if let Some(step) = s.board.tools.redo.pop() {
+        if let Some(back) = apply(s, step.clone()) { s.board.tools.undo.push(back); }
+        else { s.board.tools.redo.push(step); }
     }
 }
 
 pub fn pick_tool(s: &mut App, tool: Tool) {
+    if tool != Tool::Select && !s.board.selected.is_empty() { super::canvas::clear_selection(s); }
     let tools = &mut s.board.tools;
     tools.tool = if tools.tool == tool {
         Tool::Select
@@ -277,6 +319,7 @@ pub fn pick_tool(s: &mut App, tool: Tool) {
 
 /// The first press picks where the connector starts, the second where it ends.
 pub fn link(s: &mut App, id: i64) {
+    s.board.selected.clear();
     let kind = |id: i64| s.store.canvas_items.iter().find(|item| item.id == id).map(|item| item.kind.as_str());
     // A pen stroke has no edge to tie a line to.
     if matches!(kind(id), Some("stroke" | "connector")) {
