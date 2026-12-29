@@ -1,1 +1,2 @@
 HIT ^Rapikan otomatis$ (Rapikan otomatis)
+HIT ^Paskan ke layar$ (Paskan ke layar)
