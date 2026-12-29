@@ -1,1 +1,68 @@
 box: Tulis pertanyaan lanjutan…
+@@IMG 013-sent
+@@WORDS sent
+Button: Pindah antara Vestra dan Vestra Bot
+Button: Cari bot
+Button: Tambah bot
+Button: Vestra
+Text: Sudah masuk ke Canvas baru, Alur: Pelanggan datang ke toko. Kotaknya bisa kamu g
+Button: Pekerjaan saya
+Button: Settings
+Button: Profil bot
+Text: Vestra
+Button: Percakapan
+Button: Rutinitas dan aktivitas
+Button: Kecilkan
+Button: Maksimalkan
+Button: Tutup
+Text: tambahin langkah DP 50% kalau ordernya di atas 5 juta, terus ada pilihan barang diambil sendiri
+Text: Order di atas Rp5 juta sekarang wajib DP 50% dulu, dan setelah barang siap pelanggan memilih dikirim atau diambil sendiri. Aku berasumsi sisanya dilunasi sebelum barang keluar.
+Button: Buka di Canvas
+Button: Buka layar penuh
+Button: Simpan sebagai gambar
+Group: Alur
+Text: Order masuk
+Text: Toko
+Text: Supplier
+Text: Serah terima
+Text: Ya
+Text: Tidak
+Text: Ada
+Text: Habis
+Text: Belum
+Text: Lunas
+Text: Dikirim
+Text: Diambil
+Text: Kurang
+Text: Lengkap
+Text: Pelanggan datang ke toko
+Text: Pelanggan chat WhatsApp
+Text: Catat order dan alamat
+Text: Stok ada?
+Text: Total di atas Rp5 juta?
+Text: Terima DP 50%
+Text: Buat nota dan ongkir
+Text: Sudah lunas?
+Text: Siapkan barang
+Text: Dikirim atau diambil?
+Text: Pesan ke supplier
+Text: Barang datang, stok ditambah
+Text: Muat dan kirim barang
+Text: Pelanggan ambil sendiri
+Text: Barang lengkap?
+Text: Order selesai
+Button: Salin jawaban
+Button: DOCX
+Button: Salin pesan
+Text: masukin flow ini ke canvas dong
+Text: Sudah masuk ke Canvas baru, Alur: Pelanggan datang ke toko. Kotaknya bisa kamu geser di sana.
+Button: Canvas: Alur: Pelanggan datang ke toko
+Button: Urungkan
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Kirim
+@@END
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 8 turns
+  6 ME : masukin flow ini ke canvas dong
+  7 BOT: Sudah masuk ke Canvas baru, **Alur: Pelanggan datang ke toko**. Kotaknya bisa kamu geser di sana.
