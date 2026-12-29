@@ -33,6 +33,4 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shots" && export SHOTS="$RUNNER_TEMP/shots"
           cat ../../diag/check/shots.rs >> src/pages/chat_page_tests.rs
           xvfb-run -a cargo test --color never --locked -- --ignored shots::take 2>&1 | tail -40
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: shots, path: "${{ runner.temp }}/shots", if-no-files-found: ignore, retention-days: 3 }
+          for f in "$SHOTS"/*.png; do echo "PNG $(basename $f) $(base64 -w0 $f)"; done
