@@ -54,6 +54,11 @@ pub(super) struct Plan {
     edit: Option<(usize, TextEdit)>,
 }
 
+/// The queue must not answer a review card with a previously typed message.
+pub(super) fn awaits_review(held: &Plan) -> bool {
+    matches!(held.state, State::Review)
+}
+
 fn changed() -> String {
     t("Tasks or Calendar changed. Check again before scheduling.").into()
 }

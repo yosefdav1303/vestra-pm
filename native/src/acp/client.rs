@@ -646,7 +646,7 @@ pub(crate) fn prompt_tokens(result: &Value) -> Option<u64> {
     })
 }
 
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiImageInput {
     pub mime_type: String,
