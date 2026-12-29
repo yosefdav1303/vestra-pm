@@ -6,3 +6,4 @@ HIT ^Urungkan$ (Urungkan)
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 @@IMG 018-chat
+box: Tulis pertanyaan lanjutan…
