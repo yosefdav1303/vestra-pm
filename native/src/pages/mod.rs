@@ -35,6 +35,7 @@ mod bot_routine_card;
 mod bot_routine_view;
 pub mod bot_view;
 mod bot_connectors;
+mod bot_oauth;
 mod bot_voice;
 pub mod switcher;
 mod bot_web;
