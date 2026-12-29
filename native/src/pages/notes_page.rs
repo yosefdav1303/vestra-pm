@@ -985,6 +985,45 @@ pub(super) fn paper(k: &Kit) -> Color {
     }
 }
 
+/// The Contents control belongs to the panel, not the window toolbar. Keep the
+/// same button at the right edge when the panel is collapsed.
+fn details_toggle(hidden: bool, k: &Kit) -> El {
+    let (glyph, label) = if hidden {
+        (&ui::PANEL_RIGHT_OPEN, t("Show page details"))
+    } else {
+        (&ui::PANEL_RIGHT_CLOSE, t("Hide page details"))
+    };
+    tool(glyph, label, k)
+        .key("note-rail")
+        .on_press(|s: &mut App| s.nv.rail_hidden = !s.nv.rail_hidden)
+}
+
+fn details_frame(width: f32, k: &Kit) -> El {
+    col()
+        .w(width)
+        .h_full()
+        .fill(ui::side())
+        .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted)
+}
+
+fn details_header(hidden: bool, k: &Kit) -> El {
+    row()
+        .w_full()
+        .h(42.0)
+        .pl(if hidden { 8.0 } else { 14.0 })
+        .pr(8.0)
+        .center_y()
+        .children((!hidden).then(|| ui::eyebrow(t("Contents"), k)))
+        .child(rune::spacer())
+        .child(details_toggle(hidden, k))
+}
+
+fn collapsed_details(k: &Kit) -> El {
+    details_frame(44.0, k)
+        .key("note-details-collapsed")
+        .child(details_header(true, k))
+}
+
 fn rail(s: &App, note: &Note, k: &Kit) -> El {
     let c = &k.c;
     let note_text = |words: String| {
@@ -999,15 +1038,16 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
     } else {
         s.note_title.text.trim().to_owned()
     };
+    // Scroll only the outline, keeping its header and collapse control visible.
     let mut side = col()
-        .w(236.0)
-        .h_full()
+        .key("note-contents-scroll")
+        .w_full()
+        .h(0.0)
+        .grow(1.0)
+        .min_h(0.0)
         .px(14.0)
-        .py(16.0)
-        .fill(ui::side())
-        .border_sides([0.0, 0.0, 0.0, 1.0], c.border_muted)
+        .pb(16.0)
         .scroll(rune::ScrollSpec::default())
-        .child(el().pb(8.0).child(ui::eyebrow(t("Contents"), k)))
         .child(
             row()
                 .w_full()
@@ -1121,9 +1161,11 @@ fn rail(s: &App, note: &Note, k: &Kit) -> El {
             )
             .child(ui::bar(done, todos, k));
     }
-    side.child(el().grow(1.0).min_h(12.0)).child(note_text(
-        t("Click anywhere and type. Press / for blocks and fonts.").to_owned(),
-    ))
+    details_frame(236.0, k)
+        .child(details_header(false, k))
+        .child(side.child(el().grow(1.0).min_h(12.0)).child(note_text(
+            t("Click anywhere and type. Press / for blocks and fonts.").to_owned(),
+        )))
 }
 
 fn compact_document(s: &App, width: f32) -> bool {
@@ -1200,7 +1242,9 @@ pub fn notes(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), spots: &
     }
     if let Some(panel) = review.or_else(|| super::checklist::panel(s, k, layer)) {
         page = page.child(panel);
-    } else if !s.nv.rail_hidden {
+    } else if s.nv.rail_hidden {
+        page = page.child(collapsed_details(k));
+    } else {
         page = page.child(rail(s, note, k).key("note-details"));
     }
     if let Some(open) = &s.nv.zoom {
@@ -1527,11 +1571,6 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
             }.key("note-export-word")
                 .preserve_focus_on_press(true)
                 .on_press_tx(export_docx)
-        )
-        .child(
-            tool(&ui::PANEL, t("Toggle page details"), k)
-                .key("note-rail")
-                .on_press(|s: &mut App| s.nv.rail_hidden = !s.nv.rail_hidden),
         )
         .child(
             el().child(icon(&ui::STAR, 14.0).color(if favorite {
