@@ -68,8 +68,12 @@ pub(super) struct Trip {
     around: String,
     web: bool,
     reach: Reach,
-    /// Files came with the message or were read since.
+    /// Files came with the message or were read since, or a connected service wrote into this chat.
     read: bool,
+    /// A routine told in this chat what stands on web pages.
+    reported: bool,
+    /// What connected services wrote into this chat. No address in it counts as given.
+    posted: String,
     /// Notes, tasks, a way of working or an earlier answer from the web go along. Any of them can
     /// hold text that someone else wrote.
     mixed: bool,
@@ -143,11 +147,13 @@ impl Trip {
         let public = web::need(asked) == web::Need::Web && !super::bot_requests::private(s, asked);
         let plain = !words.is_empty() && !tells(asked) && s.chat.docs.is_empty();
         let at_once = web && plain && (public || web::wants(asked) || web::reads(asked));
+        let posted = super::bot_connectors::results(s);
+        let reported = (0..s.chat.thread.len()).any(|turn| web_report(s, turn));
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
             system,
-            own: brief::own_words(s, asked),
+            own: format!("{} {}", brief::own_words(s, asked), web::spelled(&posted)),
             around: web::spelled(&prompt),
             prompt,
             images: Vec::new(),
@@ -156,8 +162,10 @@ impl Trip {
             names: super::bot_requests::workspace_names(s).iter().map(|name| web::spelled(name)).collect(),
             web,
             reach: reach(s, bot),
-            read: false,
-            mixed: !s.chat.used.is_empty() || from_pages(s) || super::bot_learn::words(s, asked).is_some(),
+            read: !posted.is_empty(),
+            posted,
+            reported,
+            mixed: reported || !s.chat.used.is_empty() || from_pages(s) || super::bot_learn::words(s, asked).is_some(),
             looked: false,
             shelf: Shelf::default(),
             found: Vec::new(),
@@ -184,7 +192,7 @@ impl Trip {
 
     pub(super) fn with_files(mut self, docs: &[super::assistant_attach::Doc]) -> Self {
         self.images = super::assistant_attach::images(docs);
-        self.read = !docs.is_empty();
+        self.read |= !docs.is_empty();
         self.own = format!("{} {}", self.own, web::spelled(&super::assistant_attach::documents(docs)));
         self
     }
@@ -379,7 +387,7 @@ impl Trip {
 
     /// Whether something was read that may hold instructions of someone else.
     fn outside(&self) -> bool {
-        !self.shelf.is_empty() || self.read
+        !self.shelf.is_empty() || self.read || self.reported
     }
 
     /// Whether an address the model writes may have been put into its mouth by someone else.
@@ -393,7 +401,7 @@ impl Trip {
     fn given(&self, address: &str) -> bool {
         web::stands(address, &self.typed)
             || web::stands(address, &self.shelf.prompt())
-            || self.mixed && web::stands(address, &self.prompt)
+            || self.mixed && web::stands(address, &self.prompt) && !web::stands(address, &self.posted)
     }
 
     /// Whether these words may tell a site something the user did not type.
@@ -757,6 +765,13 @@ fn sites(text: &str) -> String {
     let sites = parts.filter_map(|part| url::Url::parse(part.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_'])).ok());
     let bare = sites.filter(|url| matches!(url.scheme(), "https" | "http") && url.path() == "/" && url.query().is_none() && url.fragment().is_none());
     bare.map(|url| url.to_string()).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether this answer is the report of a routine that read web pages. Its words are partly
+/// those of the pages, also when no list of them stands at its end.
+pub(super) fn web_report(s: &App, turn: usize) -> bool {
+    let linked = |(mine, words): &(bool, String)| !mine && words.contains("](https://");
+    s.chat.outcomes.iter().any(|out| out.turn == turn && out.run.is_some()) && s.chat.thread.get(turn).is_some_and(linked)
 }
 
 /// Whether an answer in this chat was written from web pages.

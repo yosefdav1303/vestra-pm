@@ -191,7 +191,7 @@ pub(super) fn startup(s: &App, k: &Kit) -> Option<El> {
 
 /// Takes in what the update check or download found. True when the page should be redrawn.
 pub fn tick_update(s: &mut App, tx: &mut Tx) -> bool {
-    if cfg!(feature = "dev-install") {
+    if cfg!(feature = "dev-install") || !crate::update::enabled() {
         return false;
     }
     // Every window asks, so a new version is also found while only the Notch is open.
@@ -229,6 +229,12 @@ pub(super) fn open_page(s: &mut App) {
 pub(super) fn updates(s: &App, k: &Kit) -> El {
     if cfg!(feature = "dev-install") {
         return muted(t("Updates are disabled in Vestra Dev.").into(), k);
+    }
+    if !crate::update::enabled() {
+        return muted(
+            t("The Microsoft Store keeps this version of Vestra up to date.").into(),
+            k,
+        );
     }
     let state = &s.set.update;
     let info = state.info();

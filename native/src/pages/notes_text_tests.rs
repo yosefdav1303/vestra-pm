@@ -512,3 +512,25 @@ fn random_editing_never_breaks_a_note() {
         assert_eq!(edit.text, EVERYTHING);
     }
 }
+
+#[test]
+fn supported_mermaid_fences_are_flow_objects_and_other_code_stays_code() {
+    let first = "flowchart TD\n A[User] --> B[Workspace]\n B --> C{Ready?}\n C -->|Yes| A";
+    let second = "flowchart LR\n a[\"Rapat\"] --> b[\"Tugas\"]";
+    let invalid = "```mermaid\nzzz ini bukan diagram\n```";
+    let sql = "```sql\nSELECT id FROM tasks;\n```";
+    let body = format!("## Main flow\n```mermaid\n{first}\n```\nThen\n````MERMAID\n{second}\n````\n{invalid}\n{sql}");
+    let all = parts(&body);
+    assert_eq!(
+        all.iter().map(|part| part.what).collect::<Vec<_>>(),
+        [What::Head(2), What::Flow, What::Text, What::Flow, What::Fence, What::Fence],
+    );
+    assert_eq!(flow_source(&body[all[1].range.clone()]), Some(first));
+    assert_eq!(flow_source(&body[all[3].range.clone()]), Some(second));
+    assert!(all[1].words().is_empty() && all[3].words().is_empty());
+    assert_eq!(
+        all.iter().map(|part| &body[part.range.clone()]).collect::<Vec<_>>().join("\n"),
+        body,
+    );
+    assert!(parts("```mermaid\nflowchart TD\nA --> B").iter().all(|part| part.what != What::Flow));
+}

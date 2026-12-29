@@ -63,6 +63,14 @@ const WEB: &[&str] = &[
     "articles", "harga", "price", "prices", "saham", "stocks",
 ];
 const SEARCH: &[&str] = &["cari", "carikan", "cariin", "search", "find", "look up", "google"];
+/// Asks to be told, which every routine does with its report.
+const TELL: &[&str] = &[
+    "kabari", "kabarin", "kabarkan", "notify", "alert", "beri tahu", "beritahu", "let me know", "tell me",
+];
+/// Makes being told depend on something, which is more than a report at a set time.
+const PROVIDED: &[&str] = &[
+    "kalau", "kalo", "jika", "bila", "apabila", "hanya", "cuma", "if", "when", "whenever", "once", "only", "unless",
+];
 const OWN: &[&str] = &[
     "tugas", "tugasku", "task", "tasks", "catatan", "catatanku", "note", "notes", "proyek",
     "project", "projek", "projects", "pekerjaan", "pekerjaanku", "standup", "stand-up", "progres",
@@ -226,7 +234,7 @@ pub fn terms(what: &str) -> String {
     .filter_map(|cut| {
         let at = lower.find(cut)?;
         let after = clean(lower[at + cut.len()..].split_whitespace().next().unwrap_or(""));
-        let next = MAYBE.contains(&after.as_str()) || MODEL.contains(&after.as_str());
+        let next = [MAYBE, MODEL, TELL, &["beri", "let", "tell", "hanya"]].iter().any(|list| list.contains(&after.as_str()));
         (next || cut.starts_with(" untuk") || cut.starts_with(" for")).then_some(at)
     })
     .min()
@@ -331,9 +339,9 @@ pub fn wanted(words: &str, names: &[&str]) -> Option<Result<Wanted, String>> {
     let reminds = has(&["ingatkan", "ingetin", "ingatin", "ingetkan", "remind"]);
     if !recurs(&text)
         || has(&["setiap kali", "tiap kali", "every time", "each time"])
+        || has(TELL) && (has(PROVIDED) || !has(SEARCH) || has(OWN))
         || has(&[
-            "pantau", "monitor", "awasi", "watch",
-            "kabari", "kabarin", "notify", "alert", "beri tahu", "tell me when", "let me know",
+            "pantau", "monitor", "awasi", "watch", "tell me when",
             "stop", "pause", "jeda", "hentikan", "berhenti", "hapus", "delete", "buat bot",
             "create bot", "bot baru",
         ])

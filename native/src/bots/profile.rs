@@ -28,7 +28,7 @@ impl Animal {
     ];
 
     /// Vestra is the fox; other bots take turns until the user picks.
-    fn default_for(id: i64) -> Self {
+    pub(crate) fn default_for(id: i64) -> Self {
         match id {
             0 => Self::Fox,
             _ => Self::ALL[1 + (id - 1).rem_euclid(5) as usize].0,

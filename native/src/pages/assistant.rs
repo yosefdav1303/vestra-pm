@@ -56,6 +56,7 @@ struct Sent {
 }
 
 pub struct Chat {
+    pub(super) connector_waiting: Option<super::bot_connectors::Query>,
     pub(super) documents: super::bot_documents::Documents,
     pub(super) preview: Option<usize>,
     sent: Option<Sent>,
@@ -130,6 +131,7 @@ impl Default for Chat {
             preview: None,
             sent: None,
             slots: Vec::new(),
+            connector_waiting: None,
             local_search: None,
             drafts: Vec::new(),
             outcomes: Vec::new(),
@@ -492,7 +494,7 @@ impl Chat {
                 .is_some_and(|sent| sent.chat == self.current && sent.turns == self.thread.len())
     }
     pub fn busy(&self) -> bool {
-        self.waiting.is_some() || self.local_search.is_some()
+        self.waiting.is_some() || self.local_search.is_some() || self.connector_waiting.is_some()
     }
 }
 
@@ -541,6 +543,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
     let bare = !design && s.chat.docs.is_empty();
+    if bare && super::bot_connectors::ask(s, &prompt) { return; }
     if bare && super::bot_documents::follow_up(s, &prompt) {
         return;
     }
@@ -883,6 +886,7 @@ pub(super) fn stop(s: &mut App) {
         };
     s.chat.quotes = false;
     s.chat.local_search = None;
+    s.chat.connector_waiting = None;
     if let Some(cancel) = s.chat.web_cancel.take() {
         cancel.store(true, Ordering::Relaxed);
     }
@@ -939,6 +943,7 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
+    if s.chat.connector_waiting.is_some() { return super::bot_connectors::poll_query(s, tx); }
     if s.chat.local_search.is_some() {
         return bot_requests::poll_search(s, tx);
     }

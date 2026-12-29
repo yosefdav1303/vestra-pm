@@ -15,9 +15,11 @@ enum Mode {
     Work,
     Add,
     Profile,
+    Settings,
 }
 
 pub struct BotUi {
+    pub(super) connectors: super::bot_connectors::State,
     pub fleet: Fleet,
     pub active: i64,
     pub parked: HashMap<i64, super::assistant::Chat>,
@@ -85,6 +87,7 @@ pub struct BotUi {
 impl Default for BotUi {
     fn default() -> Self {
         BotUi {
+            connectors: Default::default(),
             fleet: Fleet::default(),
             active: 0,
             parked: HashMap::new(),
@@ -269,7 +272,7 @@ pub fn load(s: &mut App) {
 
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
-    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx);
+    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx);
     super::bot_remind::announce(s);
     changed || moved
 }
@@ -334,6 +337,7 @@ pub fn open_chat(s: &mut App, bot: i64) {
 }
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
+    s.bot_ui.connectors.close();
     s.bot_ui.menu = false;
     s.bot_ui.history = false;
     s.bot_ui.row_menu = None;
@@ -395,7 +399,8 @@ pub(super) fn keep_buttons(r: &crate::bots::Run, k: &Kit) -> Vec<El> {
 }
 
 pub fn escape(s: &mut App) -> bool {
-    if s.bot_ui.deleting.is_some() {
+    if s.bot_ui.connectors.escape() {
+    } else if s.bot_ui.deleting.is_some() {
         s.bot_ui.deleting = None;
     } else if s.bot_ui.msg_menu.is_some() {
         s.bot_ui.msg_menu = None;
@@ -501,6 +506,8 @@ pub(super) fn add(s: &mut App, name: &str, role: &str) {
     ui.instructions = TextEdit::new(role);
     ui.project = None;
     ui.projects_open = false;
+    let next_id = ui.fleet.bots.iter().map(|b| b.id).max().unwrap_or(0) + 1;
+    ui.look = (crate::bots::Animal::default_for(next_id), crate::bots::Motion::default());
     ui.color = Default::default();
     ui.saved_color = Default::default();
     ui.name.focused = true;
@@ -556,19 +563,23 @@ pub(super) fn create(s: &mut App) {
         if saved.is_some() {
             show_chat(s);
         }
-    } else if let Some(id) = change(s, |f, db| {
-        let id = f.add_scoped(db, name, role.clone(), scope)?;
-        if color.is_some() {
-            f.set_color(db, id, color)?;
+    } else {
+        let (animal, motion) = s.bot_ui.look;
+        if let Some(id) = change(s, |f, db| {
+            let id = f.add_scoped(db, name, role.clone(), scope)?;
+            f.set_look(db, id, animal, motion)?;
+            if color.is_some() {
+                f.set_color(db, id, color)?;
+            }
+            Ok(id)
+        }) {
+            if s.bot_ui.from_prompt {
+                s.chat.prompt = super::assistant::cleared_prompt();
+            }
+            super::assistant::switch_bot(s, id);
+            show_chat(s);
+            super::bot_requests::initial_job(s, &role);
         }
-        Ok(id)
-    }) {
-        if s.bot_ui.from_prompt {
-            s.chat.prompt = super::assistant::cleared_prompt();
-        }
-        super::assistant::switch_bot(s, id);
-        show_chat(s);
-        super::bot_requests::initial_job(s, &role);
     }
 }
 
@@ -749,11 +760,23 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .child(list)
         // The sidebar that shows this card is not on the bot page.
         .children(super::update_card(s, k).map(|card| el().w_full().px(10.).pt(8.).pb(2.).child(card)))
+        .child(el().w_full().px(10.).py(8.).child({
+            let mut settings = btn(Some(&ui::SETTINGS), t("Settings"), Look::Ghost, false, k).key("bot-settings");
+            if s.bot_ui.mode == Mode::Settings { settings = settings.fill(k.c.layer_02); }
+            settings.on_press(|s: &mut App| {
+                show_chat(s);
+                s.chat.prompt.focused = false;
+                s.bot_ui.mode = Mode::Settings;
+                s.bot_ui.connectors.load();
+            })
+        }))
 }
 
 /// What the conversation is written on: a step lighter than the bot list beside it.
 fn paper(k: &Kit) -> rune::Color {
-    k.c.layer_01
+    // The bot list stands on the side panel and the chat a step lighter; both follow the
+    // theme, unlike layer_01, which stays dark in the light theme (#316 J10).
+    k.c.page
 }
 
 const HEAD: f32 = 44.;
@@ -761,7 +784,7 @@ const RAIL: f32 = 290.;
 
 /// The bar above the chat: which bot is open, its conversations and the window's buttons.
 fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El)) -> El {
-    let chat = !matches!(s.bot_ui.mode, Mode::Work | Mode::Add);
+    let chat = !matches!(s.bot_ui.mode, Mode::Work | Mode::Add | Mode::Settings);
     let mut bar = row()
         .key("assistant-toolbar")
         .w_full()
@@ -1040,6 +1063,7 @@ fn setup(s: &App, k: &Kit) -> El {
                 .build(k)
                 .key("bot-instructions"),
         )
+        .child(col().w_full().gap(7.0).child(label(t("Bot type"), k)).child(super::bot_profile::faces(s, k)))
         .child(super::bot_color::section(s, k))
         .child(label(t("Workspace access"), k))
         .child(
@@ -1490,6 +1514,7 @@ pub fn assistant(
             .scroll(ScrollSpec::default())
             .child(match mode {
                 Mode::Work => work(s, k),
+                Mode::Settings => super::bot_connectors::pane(s, k),
                 _ => setup(s, k),
             }),
     };
@@ -1513,6 +1538,7 @@ pub fn assistant(
     page = page.child(content);
     row_menu(s, k, layer);
     deletion(s, k, layer);
+    super::bot_connectors::dialog(s, k, layer);
     super::assistant_more::message_menu(s, k, layer);
     super::bot_routine_view::view(s, k, layer);
     if profile {

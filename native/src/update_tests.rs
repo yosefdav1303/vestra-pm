@@ -162,6 +162,19 @@ fn the_app_asks_again_after_hours_and_sooner_after_a_failure() {
     assert_eq!(next_check(&State::Limited(700), 100), 700);
 }
 
+#[test]
+fn the_store_build_never_checks_for_or_installs_updates() {
+    assert_eq!(enabled(), !cfg!(feature = "store"));
+    if cfg!(feature = "store") {
+        // None of these starts a request or a download, so the state stays unchecked.
+        keep_checking(|| {});
+        check(|| {});
+        install(|| {});
+        assert_eq!(read(), State::Unchecked);
+        assert_eq!(last_check(), None);
+    }
+}
+
 fn release(bytes: &[u8]) -> Info {
     Info {
         available: true,
