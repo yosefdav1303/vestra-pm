@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.1
+
+- A routine's report joins the conversation you have with that bot. Until now it opened a chat of its own, so the conversation seemed to be gone. It was still saved, and it comes back in front after this update. (#332)
+- Saving a chat can never drop an earlier conversation. (#332)
+- Messages to the AI carry about 7,300 characters of instructions instead of 126,000, so they use fewer tokens. Writing guides go along only with the work they were made for, and Indonesian messages get a guide to everyday Indonesian. (#299)
+- Vestra asks before it deletes a task, template, picture, reminder, planning session or saved view. (#323)
+- Vestra Bot is stricter with web addresses, folders and Excel formulas. (#329, #330)
+- A bot's colour is picked from the palette. The field for a colour code is gone. (#328)
+
 ## 0.10.0
 
 Everything below landed after v0.9.2. v0.9.3 and v0.9.4 were never released, so 0.10.0 also carries what was written up for 0.9.3.
@@ -31,14 +40,12 @@ Everything below landed after v0.9.2. v0.9.3 and v0.9.4 were never released, so 
 - Notch Today wiring tests. (#271)
 - Single-row Vestra Bot composer. (#274)
 
-## 0.10.1 (planned)
+## Planned
 
-Not in 0.10.0.
+Not in 0.10.1.
 
 - Thinking-only motion for the bot avatar in the Notch. (#317)
-- Confirmation before deleting, on every delete path. (#323)
 - New bot type mascots, and a type and colour picker in Add bot and the bot profile. (#325)
-- A writing pack is sent only with the work it was written for. (#299)
 - Make and change routines in plain words, seen on a card first. (#296)
 - Job research that speaks only when something changed. (#298)
 - Right-click Copy on Vestra Bot chat messages. (#272)

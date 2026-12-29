@@ -806,6 +806,14 @@ pub fn project_page(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) ->
         .filter(|note| note.project_id == Some(id) && note.folder != "Archive")
         .count();
     let tab = s.projects.page.tab;
+    let work = matches!(tab, Tab::Tasks | Tab::Board);
+    let mut tabs = tabs(s, &sum, files, notes, k);
+    if work {
+        let place = super::task_excel::Place::Project(id);
+        tabs = tabs
+            .child(el().grow(1.0))
+            .child(el().pb(4.0).child(super::task_excel::button(s, k, layer, place)));
+    }
     let body = match tab {
         Tab::Overview => overview(s, project, &sum, k, layer),
         Tab::Tasks => super::project_tabs::tasks_tab(s, &sum, k, layer),
@@ -838,6 +846,7 @@ pub fn project_page(s: &App, project: &Project, k: &Kit, layer: &mut Vec<El>) ->
         .py(22.0)
         .gap(14.0)
         .child(head(s, project, k, layer))
-        .child(tabs(s, &sum, files, notes, k))
+        .child(tabs)
+        .children(work.then(|| super::task_excel::notice(s, k)).flatten())
         .child(body)
 }

@@ -373,3 +373,52 @@ fn an_address_counts_without_its_https() {
         assert!(need(words) != Need::Web || sensitive(words), "{words}");
     }
 }
+
+#[test]
+fn a_question_about_openings_is_public_and_searched_in_clean_words() {
+    for (asked, words) in [
+        ("ada lowongna untuk Treasury Banking ga ya", "lowongan untuk Treasury Banking"),
+        ("ada lowongan kasir gak?", "lowongan kasir"),
+        ("Ada loker analis di Bandung?", "loker analis di Bandung"),
+        ("loker bandung", "loker bandung"),
+        ("beasiswa S2 2027", "beasiswa S2 2027"),
+        ("any job openings for data analyst in Singapore?", "any job openings for data analyst in Singapore"),
+    ] {
+        assert_eq!(need(asked), Need::Web, "{asked}");
+        assert!(seeks_opening(asked) && !sensitive(asked), "{asked}");
+        assert_eq!(query(asked), words);
+    }
+    for own in [
+        "buat task cari lowongan",
+        "bikin notes soal lowongan",
+        "lowongan di proyek saya apa aja",
+        "tolong rekap lowongan yang sudah aku simpan",
+        "ringkas lowongan ini",
+        "ada rapat ga ya hari ini",
+        "ingetin gue tiap pagi cek lowongan",
+    ] {
+        assert!(!seeks_opening(own), "{own}");
+        assert_eq!(need(own), Need::No, "{own}");
+    }
+}
+
+#[test]
+fn private_words_leave_a_search_and_the_rest_stays() {
+    let phrases = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+    for (words, private, kept, left) in [
+        ("lowongan Business Analyst OPICS-Upgrade Jakarta", vec!["opics upgrade"], "lowongan Business Analyst Jakarta", vec!["OPICS-Upgrade"]),
+        ("harga sewa kantor untuk klien Harapan Jaya", vec!["harapan jaya"], "harga sewa kantor", vec!["Harapan Jaya"]),
+        ("OPICS (opics) treasury", vec!["opics"], "treasury", vec!["OPICS opics"]),
+        ("harga emas", vec!["perak"], "harga emas", vec![]),
+        ("Harapan Jaya", vec!["harapan jaya"], "", vec!["Harapan Jaya"]),
+    ] {
+        let shorter = without(words, &phrases(&private));
+        assert_eq!(shorter, kept, "{words}");
+        assert_eq!(left_out(words, &shorter), left, "{words}");
+    }
+    assert_eq!(beside("cari info klien Harapan Jaya terbaru dong"), ["harapan jaya"]);
+    assert!(beside("harga semen buat klien").is_empty());
+    assert!(!says_what("info terbaru", "cari info klien Harapan Jaya terbaru dong"));
+    assert!(says_what("harga sewa kantor", "berapa harga sewa kantor buat klien X"));
+    assert!(plain_fact("analyst") && plain_fact("lumpur") && plain_fact("2027") && !plain_fact("opics"));
+}

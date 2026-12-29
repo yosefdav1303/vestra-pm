@@ -7,7 +7,7 @@ use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 use vestra_core::Task;
 
-use super::notch::{add_reminder_at, reminders, remove_reminder};
+use super::notch::{add_reminder_at, reminders};
 use super::parts::{Look, btn};
 use crate::App;
 use crate::i18n::{self, t};
@@ -885,7 +885,12 @@ fn side(s: &App, map: &HashMap<NaiveDate, Vec<Entry>>, k: &Kit) -> El {
                             .key(format!("cal-reminder-delete-{id}"))
                             .role("button")
                             .label(format!("{} {words}", t("Delete reminder")))
-                            .on_press(move |s: &mut App| remove_reminder(s, id))
+                            .on_press(move |s: &mut App| {
+                                super::notes_tools::ask_delete(
+                                    s,
+                                    super::notes_tools::PendingDelete::Reminder(id),
+                                )
+                            })
                             .child(icon(&ui::TRASH, 13.0).color(c.text_muted)),
                     ),
             ),

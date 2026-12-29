@@ -1,6 +1,7 @@
 //! The reminder about tasks left behind: its card, its settings in My work, and opening
 //! a report from a notification or a list.
 
+use super::assistant::SavedChat;
 use super::bot_requests::{self, Outcome};
 use super::bot_view::{self, change, hint, label};
 use super::parts::{Look, btn, face};
@@ -447,7 +448,8 @@ pub(super) fn dot(k: &Kit) -> El {
         .label(t("Unread").to_owned())
 }
 
-/// Opens a report as a conversation, so its questions and answers stay together.
+/// Shows a report in the conversation the user has with the bot, so it can be asked about there.
+/// It never takes the place of that conversation.
 pub(super) fn open(s: &mut App, id: i64) {
     let Some(run) = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, id)) else {
         return;
@@ -463,24 +465,58 @@ pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return bot_view::show_work(s, Some(id));
     }
-    let held = s
-        .chat
-        .chats
-        .iter()
-        .find(|chat| chat.outcomes.iter().any(|out| out.run == Some(id)))
-        .map(|chat| chat.id);
-    if let Some(chat) = held {
-        return super::assistant_more::open(s, chat);
+    let talks = |chat: &SavedChat| chat.turns.iter().any(|(mine, _)| *mine);
+    let place = |chat: &SavedChat| {
+        let turn = chat.outcomes.iter().find(|out| out.run == Some(id))?.turn;
+        Some((chat.id, turn))
+    };
+    // Older versions made a chat of the report alone, which says nothing of the conversation.
+    let held = s.chat.chats.iter().filter(|chat| talks(chat)).find_map(place);
+    if let Some((chat, turn)) = held {
+        return reveal(s, Some(chat), turn);
     }
-    super::assistant_view::new_chat(s);
-    s.chat.outcomes.push(Outcome::report(id, run.extra == Extra::Answer));
-    s.chat.thread.push((false, run.body.clone()));
-    super::assistant::save_chats(s);
-    let made = s.chat.current;
-    if let Some(chat) = s.chat.chats.iter_mut().find(|chat| Some(chat.id) == made) {
-        chat.title = run.title.chars().take(80).collect();
+    if !s.chat.thread.is_empty() && !s.chat.thread.iter().any(|(mine, _)| *mine) {
+        let latest = s.chat.chats.iter().find(|chat| talks(chat)).map(|chat| chat.id);
+        if let Some(chat) = latest {
+            super::assistant_more::open(s, chat);
+        }
     }
-    super::assistant::save_chats(s);
+    if !s.chat.thread.iter().any(|(mine, _)| *mine)
+        && let Some((chat, turn)) = s.chat.chats.iter().find_map(place)
+    {
+        return reveal(s, Some(chat), turn);
+    }
+    // A question that waits for the user stays the last one of its conversation.
+    let turn = s.chat.thread.len();
+    let waits = s.chat.thread.last().is_some_and(|(mine, _)| {
+        *mine || bot_requests::asks(s, turn - 1) || s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, turn - 1))
+    });
+    if waits || s.chat.error.is_some() {
+        return bot_view::show_work(s, Some(id));
+    }
+    let title: String = run.title.chars().take(80).collect();
+    let body = match run.body.trim_start().starts_with('#') || turn == 0 {
+        true => run.body.clone(),
+        false => format!("**{title}**\n\n{}", run.body),
+    };
+    bot_requests::answer(s, "", body, Outcome::report(id, run.extra == Extra::Answer));
+    if turn == 0 {
+        let made = s.chat.current;
+        if let Some(chat) = s.chat.chats.iter_mut().find(|chat| Some(chat.id) == made) {
+            chat.title = title;
+        }
+        super::assistant::save_chats(s);
+    }
+    reveal(s, None, turn);
+}
+
+/// Shows this answer of a conversation, from its first line.
+fn reveal(s: &mut App, chat: Option<i64>, turn: usize) {
+    if let Some(chat) = chat.filter(|chat| s.chat.current != Some(*chat)) {
+        super::assistant_more::open(s, chat);
+    }
+    bot_view::show_chat(s);
+    s.chat.reveal = Some(turn);
 }
 
 /// Where the card about a new report in the Notch leads.

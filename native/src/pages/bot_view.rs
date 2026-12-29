@@ -22,6 +22,8 @@ pub struct BotUi {
     pub active: i64,
     pub parked: HashMap<i64, super::assistant::Chat>,
     pub tools: bool,
+    /// The search behind the + of the composer.
+    pub(super) plus: super::assistant_plus::Plus,
     previous: Option<Page>,
     mode: Mode,
     pub(super) name: TextEdit,
@@ -40,7 +42,10 @@ pub struct BotUi {
     pub(super) look: (crate::bots::Animal, crate::bots::Motion),
     /// The colour picked in the open form, saved with Save or Create.
     pub(super) color: super::bot_color::Pick,
-    pub(super) hex: TextEdit,
+    /// The colour the open profile was saved with.
+    pub(super) saved_color: super::bot_color::Pick,
+    /// The way of working that is open in the profile.
+    pub(super) learn: super::bot_learn::Panel,
     pub(super) pose: super::mascot::Pose,
     /// The lit dot beside a working face.
     pub(super) beat: Option<usize>,
@@ -82,6 +87,7 @@ impl Default for BotUi {
             active: 0,
             parked: HashMap::new(),
             tools: false,
+            plus: Default::default(),
             previous: None,
             mode: Mode::Chat,
             name: TextEdit::new(""),
@@ -96,7 +102,8 @@ impl Default for BotUi {
             previews: HashMap::new(),
             look: (crate::bots::Animal::Fox, crate::bots::Motion::Blink),
             color: Default::default(),
-            hex: TextEdit::new(""),
+            saved_color: Default::default(),
+            learn: Default::default(),
             pose: Default::default(),
             beat: None,
             process: false,
@@ -121,7 +128,7 @@ impl Default for BotUi {
     }
 }
 
-/// Reads the last words of every bot whose conversations are still only stored.
+/// Reads the last answer of every bot whose conversations are still only stored.
 fn read_previews(s: &mut App) {
     for id in s.bot_ui.fleet.bots.iter().map(|b| b.id).collect::<Vec<_>>() {
         let key = super::assistant::bot_key(super::assistant::CHATS, id);
@@ -130,17 +137,30 @@ fn read_previews(s: &mut App) {
             .setting(&key)
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .and_then(|saved| super::assistant::read_chats(&saved).into_iter().next())
-            .and_then(|chat| chat.turns.last().map(|(_, words)| opening(words)));
+            .and_then(|chat| answered(&chat.turns));
         if let Some(last) = last {
             s.bot_ui.previews.insert(id, last);
         }
     }
 }
 
-/// The first line with words in it, without its Markdown marks.
+/// How the last answer of a conversation begins. The list shows what the bot said, never the
+/// user's own message.
+fn answered(turns: &[(bool, String)]) -> Option<String> {
+    let said = turns.iter().rev().filter(|(mine, _)| !mine).map(|(_, words)| opening(words));
+    said.into_iter().find(|words| !words.is_empty())
+}
+
+/// The first line with words in it, without its Markdown marks. The code of a drawing is none.
 fn opening(words: &str) -> String {
+    let mut fenced = false;
     words
         .lines()
+        .filter(|line| {
+            let fence = line.trim_start().starts_with("```");
+            fenced ^= fence;
+            !fence && !fenced
+        })
         .map(unlinked)
         .map(|line| {
             line.trim_matches(|c: char| c.is_whitespace() || "#*->|`".contains(c)).to_owned()
@@ -183,6 +203,43 @@ fn the_list_shows_words_and_no_marks() {
     let line = r"Tinggi **Monas** 132 meter [\[1\]](https://a.example/x), lihat [Tugu](https://b.example).";
     assert_eq!(opening(line), "Tinggi Monas 132 meter, lihat Tugu.");
     assert_eq!(opening("## Ringkasan [draf]"), "Ringkasan [draf]");
+    // Under a bot's name stands its last answer, not the user's message or the code of a flow.
+    let turns = |list: &[(bool, &str)]| list.iter().map(|(mine, words)| (*mine, (*words).to_owned())).collect::<Vec<_>>();
+    let asked = turns(&[(true, "alur rilis"), (false, "```mermaid\nflowchart LR\n a --> b\n```\nTiap push dites dulu."), (true, "makasih")]);
+    assert_eq!(answered(&asked).as_deref(), Some("Tiap push dites dulu."));
+    assert_eq!(answered(&turns(&[(true, "halo")])), None);
+}
+
+#[cfg(test)]
+#[test]
+fn a_new_chat_starts_from_the_conversations_and_leaves_the_old_ones_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(dir.path());
+    load(&mut app);
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    enter(&mut app, true);
+    app.chat.thread = vec![(true, "berapa tinggi monas?".into()), (false, "132 meter.".into())];
+    super::assistant::save_chats(&mut app);
+    let mut rt = rune::Runtime::new(app, crate::view, (1280., 860.), rune::Env::new(true, 1.0));
+    let press = |rt: &mut rune::Runtime<App>, key: &str| {
+        (0..6).for_each(|_| drop(rt.frame(1.0 / 60.0)));
+        let el = rt.elements().into_iter().find(|el| el.key.as_deref() == Some(key));
+        let [x, y, w, h] = el.unwrap_or_else(|| panic!("{key} is drawn")).rect;
+        rt.pointer_move(x + w / 2., y + h / 2.);
+        rt.pointer_down(x + w / 2., y + h / 2.);
+        rt.pointer_up(x + w / 2., y + h / 2.);
+        (0..6).for_each(|_| drop(rt.frame(1.0 / 60.0)));
+    };
+    let shows = |rt: &rune::Runtime<App>, key: &str| rt.elements().iter().any(|el| el.key.as_deref() == Some(key) && !el.exiting);
+    (0..6).for_each(|_| drop(rt.frame(1.0 / 60.0)));
+    assert!(!shows(&rt, "chat-new"), "no button in the title bar that makes a conversation seem gone");
+    press(&mut rt, "chat-history");
+    press(&mut rt, "chat-new");
+    assert!(rt.state.chat.thread.is_empty() && !rt.state.bot_ui.history);
+    assert_eq!(rt.state.chat.chats.len(), 1, "the old conversation is still there");
+    press(&mut rt, "chat-history");
+    press(&mut rt, "chat-open-1");
+    assert_eq!(rt.state.chat.thread.len(), 2);
 }
 
 pub fn load(s: &mut App) {
@@ -342,6 +399,8 @@ pub fn escape(s: &mut App) -> bool {
         s.bot_ui.remind.close();
     } else if s.bot_ui.removing.is_some() {
         s.bot_ui.removing = None;
+    } else if profile_open(s) && s.bot_ui.learn.open.is_some() {
+        s.bot_ui.learn = Default::default();
     } else if s.bot_ui.mode != Mode::Chat {
         show_chat(s);
     } else if s.chat.preview.is_some() {
@@ -349,7 +408,7 @@ pub fn escape(s: &mut App) -> bool {
     } else if s.bot_ui.search.is_some() {
         s.bot_ui.search = None;
     } else if s.bot_ui.tools {
-        s.bot_ui.tools = false;
+        super::assistant_plus::close(s);
     } else {
         return false;
     }
@@ -426,7 +485,7 @@ pub(super) fn add(s: &mut App, name: &str, role: &str) {
     ui.project = None;
     ui.projects_open = false;
     ui.color = Default::default();
-    ui.hex = TextEdit::new("");
+    ui.saved_color = Default::default();
     ui.name.focused = true;
     let lower = role.to_lowercase();
     let mut matches = s
@@ -446,9 +505,9 @@ pub(super) fn profile(s: &mut App) {
     add(s, &b.name, &b.instructions);
     s.bot_ui.project = b.project;
     s.bot_ui.look = (b.animal, b.motion);
-    let (pick, hex) = super::bot_color::pick_of(b.color);
-    s.bot_ui.color = pick;
-    s.bot_ui.hex = TextEdit::new(&hex);
+    s.bot_ui.saved_color = super::bot_color::pick_of(b.color);
+    s.bot_ui.color = s.bot_ui.saved_color;
+    s.bot_ui.learn = Default::default();
     s.bot_ui.history = false;
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;
@@ -468,13 +527,7 @@ pub(super) fn create(s: &mut App) {
         s.bot_ui.error = Some(t("Enter a bot name.").into());
         return;
     }
-    let color = match super::bot_color::chosen(s.bot_ui.color, &s.bot_ui.hex.text) {
-        Ok(color) => color,
-        Err(problem) => {
-            s.bot_ui.error = Some(problem);
-            return;
-        }
-    };
+    let color = super::bot_color::chosen(s.bot_ui.color);
     if s.bot_ui.mode == Mode::Profile {
         let id = s.bot_ui.active;
         let (animal, motion) = s.bot_ui.look;
@@ -525,7 +578,7 @@ fn has_work(s: &App) -> bool {
     s.bot_ui.fleet.runs.iter().any(|r| r.bot == s.bot_ui.active)
         || s.bot_ui.fleet.jobs.iter().any(|j| j.bot == s.bot_ui.active)
 }
-/// One line about a bot: what it is doing or its last words. New reports stand beside it.
+/// One line about a bot: what it is doing or its last answer. New reports stand beside it.
 fn preview(s: &App, bot: &Bot) -> String {
     let chat = if bot.id == s.bot_ui.active {
         Some(&s.chat)
@@ -538,9 +591,10 @@ fn preview(s: &App, bot: &Bot) -> String {
     let last = match chat {
         Some(chat) => chat
             .thread
-            .last()
-            .or_else(|| chat.chats.first().and_then(|c| c.turns.last()))
-            .map(|(_, words)| opening(words)),
+            .iter()
+            .any(|(mine, _)| !mine)
+            .then(|| answered(&chat.thread))
+            .unwrap_or_else(|| chat.chats.first().and_then(|c| answered(&c.turns))),
         None => s.bot_ui.previews.get(&bot.id).cloned(),
     };
     last.filter(|words| !words.is_empty())
@@ -751,11 +805,6 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
                         s.bot_ui.find = TextEdit::new("");
                     }),
             )
-            .child(
-                tool(&ui::PENCIL, t("New chat"), false, k)
-                    .key("chat-new")
-                    .on_press(super::assistant_view::new_chat),
-            )
             .child(super::bot_panel::button(s, width - if docked { RAIL } else { 0. }, k));
     }
     bar.child(controls)
@@ -817,7 +866,14 @@ fn conversations(s: &App, wide: f32, k: &Kit) -> El {
                 .build(k)
                 .key("chat-find"),
         )
-        .child(el().h(12.))
+        .child(el().h(8.))
+        // A fresh start stands with the conversations it leaves behind, so none of them seems gone.
+        .child(
+            btn(Some(&ui::PLUS), t("New chat"), Look::Outline, true, k)
+                .key("chat-new")
+                .on_press(super::assistant_view::new_chat),
+        )
+        .child(el().h(8.))
         .children(super::bot_remind::unread(s, "chat-report", k));
     drawer(
         "chat-history-panel",
@@ -1286,7 +1342,7 @@ fn activity(s: &App, k: &Kit) -> El {
         let reminder = super::bot_remind::is_reminder(r);
         let said = super::assistant_side::listed(&r.body);
         if !reminder {
-            body = body.child(super::assistant_view::article(&said.text, k));
+            body = body.child(super::assistant_view::article(&said.shown(), k));
         }
         body = body.children(super::bot_remind::live(s, r, k));
         let failed = matches!(r.extra, crate::bots::Extra::Failed(_));

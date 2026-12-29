@@ -54,9 +54,16 @@ impl Destination {
     }
 }
 
-pub fn local_file(path: &Path) -> bool {
+/// Whether the path leads to another computer. Windows takes either slash in either place, and
+/// only checking such a path already makes it try to sign in there.
+pub fn on_network(path: &Path) -> bool {
     let text = path.to_string_lossy();
-    path.is_absolute() && !text.starts_with("//") && !text.starts_with(r"\\") && path.is_file()
+    let mut start = text.chars().map(|c| c == '/' || c == '\\');
+    start.next() == Some(true) && start.next() == Some(true)
+}
+
+pub fn local_file(path: &Path) -> bool {
+    path.is_absolute() && !on_network(path) && path.is_file()
 }
 
 pub fn task_file_links(db: &Connection) -> Result<Vec<(i64, i64)>, String> {

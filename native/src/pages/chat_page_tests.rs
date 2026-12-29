@@ -61,7 +61,7 @@ fn a_short_report_of_tasks_offers_no_word_file() {
     crate::pages::bot_remind::open_report(&mut rt.state, run);
     rt.set_viewport((1281.0, 860.0), 1.0);
     frames(&mut rt);
-    assert!(rect(&rt, "chat-copy-0").is_some() && rect(&rt, "chat-docx-0").is_none());
+    assert!(rect(&rt, "chat-copy-2").is_some() && rect(&rt, "chat-docx-2").is_none());
 }
 
 fn two_reports(rt: &mut Runtime<crate::App>) {
@@ -555,4 +555,176 @@ fn a_reminder_in_my_work_has_no_open_in_chat() {
     rt.set_viewport((1280.0, 860.0), 1.0);
     frames(&mut rt);
     assert!(rect(&rt, "bot-open-chat").is_some(), "a report still offers Open in chat");
+}
+
+/// Runs the page like the app does: what a press left for the next poll happens too.
+fn settle(rt: &mut Runtime<crate::App>) {
+    rt.update(|s, tx| {
+        crate::pages::poll_chat(s, tx);
+    });
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// A finished run of a routine of `bot`, not opened yet.
+fn finished(rt: &mut Runtime<crate::App>, bot: i64, title: &str, body: &str) -> i64 {
+    let id = rt
+        .state
+        .store
+        .with_bots(|db| {
+            db.execute(
+                "INSERT INTO bot_runs(bot,title,body,at,sources,status,extra) VALUES(?1,?2,?3,?4,'[]','pending','\"Answer\"')",
+                rusqlite::params![bot, title, body, chrono::Local::now().timestamp_millis()],
+            )
+            .unwrap();
+            db.last_insert_rowid()
+        })
+        .unwrap();
+    crate::pages::bot_view::load(&mut rt.state);
+    id
+}
+
+const JOBS: &str = "## Lowongan Treasury Terbaru\n\nBank BTN sudah tutup.";
+
+/// Opening the result of a routine used to put a chat of the report alone on the page, so the
+/// conversation the user was in seemed to be gone.
+#[test]
+fn a_report_joins_the_conversation_and_never_takes_its_place() {
+    let talk = [(true, "berapa kisaran gaji treasury"), (false, "Sekitar Rp15 juta."), (true, "ingatkan lowongan tiap pagi"), (false, "Siap, tiap jam 9.")];
+    let (dir, mut rt) = page(&talk);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    press(&mut rt, &format!("chat-news-{run}"));
+    settle(&mut rt);
+    let words = |app: &crate::App| app.chat.thread.iter().map(|(_, words)| words.clone()).collect::<Vec<_>>();
+    let all = [talk[0].1, talk[1].1, talk[2].1, talk[3].1, JOBS];
+    assert_eq!(words(&rt.state), all);
+    assert!(rect(&rt, "chat-turn-1").is_some() && rect(&rt, "chat-turn-4").is_some());
+    // Opened again it is shown where it stands, also after more was said.
+    rt.state.chat.thread.extend([(true, "yang lain?".to_owned()), (false, "Belum ada.".to_owned())]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    settle(&mut rt);
+    assert_eq!((rt.state.chat.thread.len(), rt.state.chat.chats.len()), (7, 1));
+    // A second report has its title above it when it brings none.
+    let rates = finished(&mut rt, 0, "Kurs pagi", "Rp16.250");
+    crate::pages::bot_remind::open_report(&mut rt.state, rates);
+    assert_eq!(rt.state.chat.thread[7].1, "**Kurs pagi**\n\nRp16.250");
+    drop(rt);
+    let mut app = crate::test_app(dir.path());
+    crate::pages::load_chats(&mut app);
+    assert_eq!((app.chat.thread.len(), app.chat.chats.len()), (8, 1), "all of it is there after a restart");
+}
+
+/// Vestra 0.9.0 to 0.10.0 left chats that hold a report alone. The conversation comes back in
+/// front of them, and nothing of either is lost.
+#[test]
+fn a_conversation_that_a_report_covered_comes_back() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    crate::pages::assistant_view::new_chat(&mut rt.state);
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    // In a chat the user just started the report stands alone, under its own title.
+    assert_eq!((rt.state.chat.thread.len(), rt.state.chat.chats[0].title.as_str()), (1, "Lowongan"));
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    settle(&mut rt);
+    assert_eq!(rt.state.chat.thread, [(true, "halo".to_owned()), (false, "Halo.".to_owned()), (false, JOBS.to_owned())]);
+    assert_eq!(rt.state.chat.chats.len(), 2);
+}
+
+/// Another bot's report opens in that bot's conversation, and the one it was opened from stays.
+#[test]
+fn a_report_of_another_bot_keeps_both_conversations() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let app = &mut rt.state;
+    let ui = &mut app.bot_ui;
+    let bot = app.store.with_bots(|db| ui.fleet.add_scoped(db, "Research Bot".into(), String::new(), None)).unwrap().unwrap();
+    crate::pages::assistant::switch_bot(app, bot);
+    app.chat.thread = vec![(true, "cari lowongan".into()), (false, "Ada satu.".into())];
+    crate::pages::assistant::save_chats(app);
+    crate::pages::assistant::switch_bot(app, 0);
+    let run = finished(&mut rt, bot, "Lowongan", JOBS);
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    assert_eq!((rt.state.bot_ui.active, rt.state.chat.thread.len()), (bot, 3));
+    crate::pages::assistant::switch_bot(&mut rt.state, 0);
+    assert_eq!(rt.state.chat.thread.len(), 2);
+}
+
+/// A question of the bot can only be answered while it is the last thing said.
+#[test]
+fn a_report_waits_in_my_work_while_the_bot_asks_something() {
+    let (_dir, mut rt) = page(&[(true, "halo")]);
+    crate::pages::bot_requests::answer(&mut rt.state, "", "Kota mana?", crate::pages::bot_requests::Outcome::asking("cuaca {}".into()));
+    let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    assert_eq!(rt.state.chat.thread.len(), 2);
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "bot-open-chat").is_some(), "the report is open in My work");
+}
+
+/// A long report is shown from its first line, not from its end.
+#[test]
+fn a_long_report_starts_at_its_top() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, &"Baris jawaban.\n\n".repeat(60))]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let run = finished(&mut rt, 0, "Lowongan", &format!("## Lowongan\n\n{}", "- Satu lowongan lagi\n".repeat(80)));
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    settle(&mut rt);
+    let y = rect(&rt, "chat-turn-2").unwrap()[1];
+    assert!((0.0..500.0).contains(&y), "the report starts at {y}");
+}
+
+/// New chat puts the conversation away and drops nothing: every one of them stays in the list,
+/// also after many of them and a restart.
+#[test]
+fn a_new_chat_keeps_every_earlier_conversation() {
+    use crate::pages::bot_requests::{Outcome, answer};
+    let (dir, mut rt) = page(&[(true, "Obrolan 0"), (false, "Siap.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    for n in 1..60 {
+        press(&mut rt, "chat-history");
+        press(&mut rt, "chat-new");
+        assert!(rt.state.chat.thread.is_empty());
+        answer(&mut rt.state, &format!("Obrolan {n}"), "Siap.", Outcome::default());
+        rt.set_viewport((1280.0 + (n % 2) as f32, 860.0), 1.0);
+        frames(&mut rt);
+    }
+    press(&mut rt, "chat-history");
+    press(&mut rt, "chat-new");
+    press(&mut rt, "chat-history");
+    let titles = |app: &crate::App| app.chat.chats.iter().map(|chat| chat.title.clone()).collect::<Vec<_>>();
+    let all: Vec<_> = (0..60).rev().map(|n| format!("Obrolan {n}")).collect();
+    assert_eq!(titles(&rt.state), all);
+    assert!(rect(&rt, "chat-open-60").is_some(), "the latest one stands in the list");
+    drop(rt);
+    let mut app = crate::test_app(dir.path());
+    crate::pages::load_chats(&mut app);
+    assert_eq!((titles(&app), app.chat.thread[0].1.as_str()), (all, "Obrolan 59"));
+}
+
+/// Chats that could not be read at the start come back with the next save instead of being
+/// written over by it.
+#[test]
+fn a_save_never_drops_a_conversation_that_is_stored() {
+    use crate::pages::bot_requests::{Outcome, answer};
+    let (dir, mut rt) = page(&[(true, "Lama"), (false, "Siap.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    drop(rt);
+    let mut app = crate::test_app(dir.path());
+    assert!(app.chat.chats.is_empty(), "nothing was read");
+    answer(&mut app, "Baru", "Siap.", Outcome::default());
+    let titles: Vec<_> = app.chat.chats.iter().map(|chat| (chat.id, chat.title.as_str())).collect();
+    assert_eq!(titles, [(2, "Baru"), (1, "Lama")]);
+    app.store.write(|db| vestra_core::write_setting(db, "native.chats", "{rusak")).unwrap();
+    answer(&mut app, "Lagi", "Siap.", Outcome::default());
+    assert_eq!(app.store.setting("native.chats.unreadable").as_deref(), Some("{rusak"));
+    assert_eq!(app.chat.chats.len(), 2);
 }

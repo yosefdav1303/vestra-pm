@@ -1,32 +1,433 @@
-//! Ways of working a bot learned in an earlier version. A fitting one still goes along with the
-//! request; new wishes are kept as plain facts.
+//! Ways of working a bot learns from its user. A correction typed under an answer is noted.
+//! When the same kind of work is corrected again and again, the bot asks once, in plain words,
+//! whether to always do it that way. Only what the user types counts: pages, files, reports and
+//! the answers of the model never teach it anything.
 
+use super::assistant::{bot_key, cleared_prompt, save_chats};
+use super::bot_do::{self, Kind};
+use super::{assistant_side as memory, bot_model, bot_turn, bot_view};
 use crate::App;
-use crate::bots::Skill;
-use crate::bots::learn::{self, Match};
+use crate::bots::learn::{self, Match, Said};
+use crate::bots::{Correction, Origin, Procedure, Skill};
+use crate::i18n::{speaking, spoken, t};
+use rune::TextEdit;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-/// The saved ways of working of the open bot that are in force.
+const MODE: &str = "bot.learns";
+/// The bot asks at most once in this many seconds, whatever it noticed.
+const APART: i64 = 20 * 3600;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Mode {
+    /// Asks before a repeated correction becomes a way of working.
+    Ask,
+    /// Keeps it at once, and says so under the answer.
+    Auto,
+    Off,
+}
+
+impl Mode {
+    pub(super) const ALL: [(Mode, &'static str); 3] = [(Mode::Ask, "ask"), (Mode::Auto, "auto"), (Mode::Off, "off")];
+}
+
+pub(super) fn mode(s: &App) -> Mode {
+    let saved = s.store.setting(&bot_key(MODE, s.bot_ui.active)).unwrap_or_default();
+    Mode::ALL.iter().find(|(_, name)| *name == saved).map_or(Mode::Ask, |(mode, _)| *mode)
+}
+
+/// Turning it off also drops what was noted and led to nothing.
+pub(super) fn set_mode(s: &mut App, mode: Mode) {
+    let bot = s.bot_ui.active;
+    let key = bot_key(MODE, bot);
+    let name = Mode::ALL.iter().find(|(each, _)| *each == mode).map_or("ask", |(_, name)| *name);
+    bot_view::change(s, |fleet, db| {
+        vestra_core::write_setting(db, &key, name)?;
+        if mode == Mode::Off { fleet.clear_corrections(db, bot) } else { Ok(()) }
+    });
+}
+
+/// A model is wording a way of working that already runs in the user's own words.
+pub(super) struct Wording {
+    skill: i64,
+    from: Procedure,
+    said: Vec<Said>,
+    chat: Option<i64>,
+    turn: usize,
+    inbox: Receiver<Result<String, String>>,
+}
+
+/// What the open chat holds of this.
+#[derive(Default)]
+pub(super) struct Learning {
+    wording: Option<Wording>,
+    /// The way of working that went along with the latest request: its chat, its answer, its
+    /// number and its name.
+    used: Option<(Option<i64>, usize, i64, String)>,
+    /// What was pasted into the message box since Vestra started. It is somebody's text, and
+    /// not what the user typed.
+    pasted: Vec<String>,
+}
+
+impl Learning {
+    pub(super) fn busy(&self) -> bool {
+        self.wording.is_some()
+    }
+}
+
+/// Most pastes kept in mind.
+const PASTES: usize = 30;
+/// Words in a row that make a message the same as something pasted, or as an answer. An answer
+/// often repeats a few words of the user, a paste does not.
+const PASTED: usize = 3;
+const ANSWERED: usize = 5;
+
+/// Text came into the message box without being typed there.
+pub(super) fn pasted(s: &mut App, words: &str) {
+    let held = &mut s.chat.learning.pasted;
+    if words.trim().is_empty() {
+        return;
+    }
+    if held.len() >= PASTES {
+        held.remove(0);
+    }
+    held.push(words.to_owned());
+}
+
+/// The saved ways of working of the open bot, also the ones that are paused.
 pub(super) fn kept(s: &App) -> Vec<Skill> {
     let bot = s.bot_ui.active;
     let all = s.store.read(|db| s.bot_ui.fleet.skills(db, bot)).unwrap_or_default();
-    all.into_iter().filter(|skill| skill.in_force().is_some()).collect()
+    all.into_iter().filter(|skill| skill.active.is_some()).collect()
+}
+
+/// The name of a saved way of working, paused or not.
+pub(super) fn name(skill: &Skill) -> &str {
+    skill.active.and_then(|number| skill.version(number)).map_or("", |version| version.body.name.as_str())
+}
+
+/// The one that fits a request.
+fn fitting(s: &App, request: &str) -> Option<Skill> {
+    let (bot, project) = (s.bot_ui.active, memory::project(s));
+    let skills = s.store.read(|db| s.bot_ui.fleet.usable_skills(db, bot, project)).ok()?;
+    match learn::matching(&skills, request) {
+        Match::One(skill) => Some(skill.clone()),
+        Match::Several(skills) => skills.first().map(|skill| (*skill).clone()),
+        Match::Unsure(_) | Match::None => None,
+    }
+}
+
+/// The request that the answer before turn `end` was for. Corrections in between change it and
+/// are no request of their own.
+fn request(s: &App, end: usize) -> Option<&str> {
+    const BACK: usize = 12;
+    let before = s.chat.thread.get(..end)?;
+    let mine = before.iter().rev().take(BACK).filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
+    let mut mine = mine.filter(|words| learn::agreed(words).is_none());
+    mine.find(|words| !learn::corrects(words))
+}
+
+/// The way of working for a message: the one that fits it, or the one of the work it corrects.
+fn way(s: &App, asked: &str, turn: usize) -> Option<Skill> {
+    fitting(s, asked).or_else(|| fitting(s, request(s, turn).filter(|_| learn::corrects(asked))?))
 }
 
 /// What the model is told when one of them fits this message.
 pub(super) fn rule(s: &App, asked: &str) -> Option<String> {
-    let (bot, project) = (s.bot_ui.active, super::assistant_side::project(s));
-    let skills = s.store.read(|db| s.bot_ui.fleet.usable_skills(db, bot, project)).ok()?;
-    let skill = match learn::matching(&skills, asked) {
-        Match::One(skill) => skill,
-        Match::Several(skills) => *skills.first()?,
-        Match::Unsure(_) | Match::None => return None,
-    };
+    let skill = way(s, asked, s.chat.thread.len())?;
     Some(learn::instructions(&skill.in_force()?.body))
 }
 
-pub(super) fn forget(s: &mut App, skill: i64) {
+/// The words of the way of working that goes along with this message. They are the user's own,
+/// so a search must not carry them away.
+pub(super) fn words(s: &App, asked: &str) -> Option<String> {
+    let skill = way(s, asked, s.chat.thread.len())?;
+    let body = &skill.in_force()?.body;
+    let lines = [&body.steps, &body.limits, &body.stops].into_iter().flatten();
+    Some(lines.fold(body.name.clone(), |all, line| format!("{all}\n{line}")))
+}
+
+/// The way of working behind an answer, for the line under it.
+pub(super) fn used(s: &App, turn: usize) -> Option<(i64, &str)> {
+    let (chat, at, id, name) = s.chat.learning.used.as_ref()?;
+    (*chat == s.chat.current && *at == turn).then_some((*id, name.as_str()))
+}
+
+/// The user's message as something to learn from. `None` when it is anything else, or when its
+/// words were pasted or stand in an answer already.
+fn correction(s: &App, typed: &str, turn: usize) -> Option<Said> {
+    // The corrected answer stands right under a message of the user. A report of a routine does
+    // not, so what is said about it belongs to no request.
+    let answered = turn >= 3 && !s.chat.thread[turn - 2].0 && s.chat.thread[turn - 3].0;
+    if !answered || !learn::corrects(typed) || bot_turn::for_vestra(typed) {
+        return None;
+    }
+    let request = learn::about(request(s, turn - 1)?)?;
+    let pasted = |words: &str| s.chat.learning.pasted.iter().any(|held| learn::copied(words, held, PASTED));
+    let answers = s.chat.thread[..turn].iter().filter(|(mine, _)| !mine);
+    let copied = answers.into_iter().any(|(_, words)| learn::copied(typed, words, ANSWERED));
+    (!copied && !pasted(typed) && !pasted(&request)).then(|| Said { request, words: typed.trim().to_owned() })
+}
+
+/// An answer has landed. `typed` is what the user wrote for it, and `None` when a file came
+/// along or the answer has a format of its own.
+pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
+    let Some(typed) = typed else { return };
+    let way = way(s, typed, turn.saturating_sub(1));
+    s.chat.learning.used = way.as_ref().map(|way| (s.chat.current, turn, way.id, name(way).to_owned()));
+    // The message made or changed something, so it was an order. Remembering it is no reason to
+    // ask any less often about the way of working.
+    let acted = s.chat.deeds.iter().any(|deed| deed.turn == turn && !matches!(deed.kind, Kind::Fact(_)));
+    let mode = mode(s);
+    if mode == Mode::Off || acted {
+        return;
+    }
+    let Some(said) = correction(s, typed, turn) else { return };
+    if let Some(way) = way.filter(|_| learn::lasting(typed)) {
+        if revise(s, &way, &[said], turn) {
+            save_chats(s);
+        }
+        return;
+    }
+    let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
+    let noted = bot_view::change(s, |fleet, db| fleet.note_correction(db, bot, project, &said, now));
+    let noted = noted.unwrap_or_default();
+    if !learn::repeated(&noted.iter().map(|held| held.said.clone()).collect::<Vec<_>>()) {
+        return;
+    }
+    if mode == Mode::Auto {
+        let lesson = bot_view::change(s, |fleet, db| fleet.open_lesson(db, bot, &noted, "", now));
+        if let Some(lesson) = lesson {
+            learned(s, lesson, &noted, turn);
+            save_chats(s);
+        }
+        return;
+    }
+    // Pages stand at the end of an answer from the web, and the question would hide them.
+    let answer = &s.chat.thread[turn].1;
+    let asked = s.store.read(|db| s.bot_ui.fleet.asked_since(db, bot, now - APART)).unwrap_or(true);
+    if asked || s.chat.halt.is_some() || s.chat.said.is_some() || !memory::listed(answer).pages.is_empty() {
+        return;
+    }
+    let question = speaking(spoken(&format!("{} {}", said.request, said.words)), || question(&noted));
+    if bot_view::change(s, |fleet, db| fleet.open_lesson(db, bot, &noted, &question, now)).is_some() {
+        s.chat.thread[turn].1.push_str(&format!("\n\n{question}"));
+        save_chats(s);
+    }
+}
+
+/// One plain question with the user's own words in it, and no buttons.
+fn question(noted: &[Correction]) -> String {
+    let short = |words: &str| {
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cut: String = words.chars().take(70).collect();
+        if cut.len() < words.len() { format!("“{}…”", cut.trim_end()) } else { format!("“{words}”") }
+    };
+    let newest = &noted[noted.len() - learn::OFTEN..];
+    let words: Vec<_> = newest.iter().map(|held| short(&held.said.words)).collect();
+    t("You have corrected work like this {0} times: {1}. Shall I always do it that way from now on?")
+        .replace("{0}", &noted.len().to_string())
+        .replace("{1}", &words.join(", "))
+}
+
+/// "Iya" and "ga usah" typed under that question decide it. Any other message goes past it.
+pub(super) fn replied(s: &mut App, prompt: &str) -> bool {
+    let Some(yes) = learn::agreed(prompt) else { return false };
+    let Some((false, last)) = s.chat.thread.last().cloned() else { return false };
     let bot = s.bot_ui.active;
-    super::bot_view::change(s, |fleet, db| fleet.delete_skill(db, bot, skill));
+    let held = s.store.read(|db| s.bot_ui.fleet.asked_lesson(db, bot, &last)).ok().flatten();
+    let Some((lesson, noted)) = held else { return false };
+    s.chat.thread.push((true, prompt.to_owned()));
+    s.chat.prompt = cleared_prompt();
+    let turn = s.chat.thread.len();
+    speaking(spoken(&last), || {
+        let words = match yes {
+            true => t("Okay, I will work this way from now on."),
+            false => t("Okay, I will not make it a habit, and I will not ask about this again."),
+        };
+        s.chat.thread.push((false, words.to_owned()));
+        if yes {
+            learned(s, lesson, &noted, turn);
+        } else {
+            bot_view::change(s, |fleet, db| fleet.refuse_lesson(db, lesson));
+        }
+    });
+    save_chats(s);
+    true
+}
+
+/// These corrections hold from now on: as new steps of the way of working that fits already, or
+/// as a new one in the user's own words, which a model then words better in the background.
+fn learned(s: &mut App, lesson: i64, noted: &[Correction], turn: usize) {
+    let said: Vec<Said> = noted.iter().map(|held| held.said.clone()).collect();
+    if let Some(way) = said.last().and_then(|newest| fitting(s, &newest.request)) {
+        revise(s, &way, &said, turn);
+        bot_view::change(s, |fleet, db| fleet.lesson_learned(db, lesson, way.id));
+        return;
+    }
+    let Some(body) = learn::plainly(&said) else { return };
+    let (bot, project) = (s.bot_ui.active, bot_view::scope(s));
+    let origin = Origin { chat: s.chat.current, turn: Some(turn), manual: false };
+    let id = bot_view::change(s, |fleet, db| {
+        let id = fleet.add_skill(db, bot, project, &body, &origin)?;
+        fleet.lesson_learned(db, lesson, id)?;
+        Ok(id)
+    });
+    let Some(id) = id else { return };
+    bot_do::record_skill(s, turn, body.name.clone(), Kind::Skill { id, was: None, now: Some(1) }, None);
+    word(s, id, body, said, turn);
+}
+
+/// Adds what the user said to a way of working, as a version that Undo takes back.
+fn revise(s: &mut App, way: &Skill, said: &[Said], turn: usize) -> bool {
+    let Some(held) = way.in_force() else { return false };
+    let next = said.iter().fold(held.body.clone(), |body, said| learn::taught(&body, &said.words).unwrap_or(body));
+    if next == held.body {
+        return false;
+    }
+    let step = next.steps.last().cloned().unwrap_or_default();
+    let (bot, id, was) = (s.bot_ui.active, way.id, way.active);
+    let origin = Origin { chat: s.chat.current, turn: Some(turn), manual: false };
+    let Some(now) = bot_view::change(s, |fleet, db| fleet.revise_skill(db, bot, id, &next, &origin)) else {
+        return false;
+    };
+    bot_do::record_skill(s, turn, step, Kind::Skill { id, was, now: Some(now) }, Some(next.name));
+    true
+}
+
+/// Asks the bot's model for better words. It is given the user's own words and nothing else.
+fn word(s: &mut App, skill: i64, from: Procedure, said: Vec<Said>, turn: usize) {
+    let Ok(line) = bot_model::line(s, s.bot_ui.active) else { return };
+    let prompt = learn::material(&said);
+    let (reply, inbox) = channel();
+    let work = move || {
+        let answer = line.ask(learn::WORDING, &prompt, &[], "off", None).map(|answer| answer.text);
+        reply.send(answer).ok();
+        super::focus::wake_windows();
+    };
+    if std::thread::Builder::new().name("wording".into()).spawn(work).is_ok() {
+        let chat = s.chat.current;
+        s.chat.learning.wording = Some(Wording { skill, from, said, chat, turn, inbox });
+    }
+}
+
+/// Takes in the better words. Without them the user's own stay.
+pub(super) fn poll(s: &mut App) {
+    let Some(wording) = &s.chat.learning.wording else { return };
+    let reply = match wording.inbox.try_recv() {
+        Ok(reply) => reply.ok(),
+        Err(TryRecvError::Empty) => return,
+        Err(TryRecvError::Disconnected) => None,
+    };
+    let Some(Wording { skill, from, said, chat, turn, .. }) = s.chat.learning.wording.take() else { return };
+    let Some(body) = reply.and_then(|reply| learn::worded(&reply, &said)) else { return };
+    if bot_view::change(s, |fleet, db| fleet.reword_skill(db, skill, &from, &body)) != Some(true) {
+        return;
+    }
+    let open = s.chat.current == chat || chat.is_none();
+    let deeds = match s.chat.chats.iter_mut().find(|held| Some(held.id) == chat) {
+        Some(held) if !open => &mut held.deeds,
+        _ if open => &mut s.chat.deeds,
+        _ => return,
+    };
+    let row = |deed: &&mut bot_do::Deed| deed.turn == turn && matches!(deed.kind, Kind::Skill { id, .. } if id == skill);
+    if let Some(deed) = deeds.iter_mut().find(row) {
+        deed.title = body.name;
+    }
+    save_chats(s);
+}
+
+/// Goes back to how it was before a row under an answer.
+pub(super) fn take_back(s: &mut App, id: i64, was: Option<i64>, now: Option<i64>) -> bool {
+    let bot = s.bot_ui.active;
+    let all = s.store.read(|db| s.bot_ui.fleet.skills(db, bot)).unwrap_or_default();
+    let Some(skill) = all.iter().find(|skill| skill.id == id) else {
+        // Deleted in the profile since, which leaves nothing to take back.
+        return was.is_none();
+    };
+    // The user has chosen another version since, and that choice stands.
+    if skill.active != now {
+        return false;
+    }
+    let done = bot_view::change(s, |fleet, db| match was {
+        Some(_) => fleet.use_version(db, bot, id, was),
+        None => {
+            fleet.refuse_skill(db, bot, id)?;
+            fleet.delete_skill(db, bot, id)
+        }
+    });
+    done.is_some()
+}
+
+/// "Lupain cara query itu" typed in the chat. Gives back its name and what Undo needs.
+pub(super) fn drop_like(s: &mut App, words: &str) -> Option<(String, Kind)> {
+    let split = |text: &str| -> Vec<String> {
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).map(str::to_owned).collect()
+    };
+    let wanted = split(words);
+    let kept = kept(s);
+    let shared = |skill: &&Skill| split(name(skill)).iter().filter(|word| wanted.contains(word)).count();
+    let skill = kept.iter().max_by_key(shared).filter(|skill| shared(skill) * 2 > split(name(skill)).len())?;
+    let (bot, id, was, name) = (s.bot_ui.active, skill.id, skill.active, name(skill).to_owned());
+    bot_view::change(s, |fleet, db| fleet.use_version(db, bot, id, None))?;
+    Some((name, Kind::Skill { id, was, now: None }))
+}
+
+/// What the profile shows of all this.
+#[derive(Default)]
+pub(super) struct Panel {
+    /// The way of working that is open.
+    pub(super) open: Option<i64>,
+    /// Its steps, one on each line, while the user changes them.
+    pub(super) steps: Option<TextEdit>,
+    pub(super) deleting: bool,
+}
+
+/// Opens one in the bot's profile.
+pub(super) fn show(s: &mut App, id: i64) {
+    bot_view::profile(s);
+    if kept(s).iter().any(|skill| skill.id == id) {
+        s.bot_ui.learn.open = Some(id);
+        (s.bot_ui.name.focused, s.bot_ui.instructions.focused) = (false, false);
+    }
+}
+
+pub(super) fn forget(s: &mut App, id: i64) {
+    let bot = s.bot_ui.active;
+    if bot_view::change(s, |fleet, db| fleet.delete_skill(db, bot, id)).is_some() {
+        s.bot_ui.learn = Panel::default();
+    }
+}
+
+pub(super) fn pause(s: &mut App, id: i64, paused: bool) {
+    let bot = s.bot_ui.active;
+    bot_view::change(s, |fleet, db| fleet.pause_skill(db, bot, id, paused));
+}
+
+pub(super) fn switch(s: &mut App, id: i64, number: i64) {
+    let bot = s.bot_ui.active;
+    bot_view::change(s, |fleet, db| fleet.use_version(db, bot, id, Some(number)));
+}
+
+/// Keeps the steps the user typed as a version of its own.
+pub(super) fn save_steps(s: &mut App) {
+    let Some(id) = s.bot_ui.learn.open else { return };
+    let Some(lines) = s.bot_ui.learn.steps.as_ref().map(|steps| steps.text.clone()) else { return };
+    let kept = kept(s);
+    let Some(skill) = kept.iter().find(|skill| skill.id == id) else { return };
+    let Some(held) = skill.active.and_then(|number| skill.version(number)) else { return };
+    let same = held.body.steps.join("\n").trim() == lines.trim();
+    let next = learn::rewritten(&held.body, &lines);
+    let bot = s.bot_ui.active;
+    let origin = Origin { manual: true, ..Origin::default() };
+    match next {
+        Some(next) => {
+            if bot_view::change(s, |fleet, db| fleet.revise_skill(db, bot, id, &next, &origin)).is_some() {
+                s.bot_ui.learn.steps = None;
+            }
+        }
+        None if same => s.bot_ui.learn.steps = None,
+        None => s.bot_ui.error = Some(t("Write 1 to 12 short steps, one on each line.").to_owned()),
+    }
 }
 
 #[cfg(test)]
