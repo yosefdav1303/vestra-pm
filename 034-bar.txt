@@ -2,3 +2,4 @@ HIT ^Batal$ ()
 @@IMG 034-cancel
 box: Tulis pertanyaan lanjutan…
 @@IMG 034-a
+answered after 4 s, busy False
