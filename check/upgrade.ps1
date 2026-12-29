@@ -95,6 +95,7 @@ function Open([string]$page) {
   $out="$PWD\open-$($script:openCount)-$page.txt"; $err="$PWD\open-$($script:openCount)-$page-error.txt"
   $when=Get-Date
   $p=Start-Process $script:app -ArgumentList $page -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  $script:openedProcess=$p; $script:openOut=$out; $script:openErr=$err; $script:openWhen=$when
   Start-Sleep -Seconds 3
   try {
     # A legitimate single-instance handoff may close the launcher but leave the real main
@@ -112,6 +113,53 @@ function Open([string]$page) {
   }
 }
 
+# Exercise the normal on-screen navigation path; the direct Canvas CLI cold-start
+# access violation is separately recorded on both old and candidate builds.
+function Find-VisibleName([string[]]$names) {
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  $ae=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+  foreach($name in $names) {
+    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+    $all=$ae.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
+    foreach($node in $all) {
+      $q=$node.Current; $rect=$q.BoundingRectangle
+      if(-not $q.IsOffscreen -and $rect.Width -gt 0 -and $rect.Height -gt 0) { return $node }
+    }
+  }
+  return $null
+}
+function Click-Observed($node) {
+  $q=$node.Current; $r=$q.BoundingRectangle
+  "Click observed '$($q.Name)' at $r"
+  [W]::SetCursorPos([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)) | Out-Null
+  Start-Sleep -Milliseconds 350
+  [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 90; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+  Start-Sleep -Seconds 3
+}
+function Navigate-Canvas {
+  $canvas=Find-VisibleName @("Canvas","Kanvas")
+  if(-not $canvas) {
+    $work=Find-VisibleName @("Kerja","Work")
+    if($work){Click-Observed $work}
+    $canvas=Find-VisibleName @("Canvas","Kanvas")
+  }
+  if(-not $canvas) {
+    $ae=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+    $ae.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 80
+    throw "Canvas navigation control not found"
+  }
+  Click-Observed $canvas
+  Start-Sleep -Seconds 5
+  if([W]::Main() -eq [IntPtr]::Zero) {
+    if($script:openedProcess.HasExited){"Navigation exit code=$($script:openedProcess.ExitCode)"}
+    Get-Content $script:openOut,$script:openErr -ErrorAction SilentlyContinue | Select-Object -First 80
+    Get-WinEvent -FilterHashtable @{LogName="Application";StartTime=$script:openWhen;Level=2} -ErrorAction SilentlyContinue | Select-Object -First 12 TimeCreated,ProviderName,Id,Message | Format-List
+    throw "Actual Canvas navigation closed main window"
+  }
+  $ae=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+  $names=@($ae.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.Name}|Where-Object {$_})
+  "Canvas navigation visible labels: "+(($names|Select-Object -First 50)-join " | ")
+}
 function Notch([string]$name) {
   $w = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
   $b = New-Object System.Drawing.Bitmap 700, 120; $g = [System.Drawing.Graphics]::FromImage($b)
@@ -169,7 +217,7 @@ if($oldVersion -notmatch '^0\.11\.0'){throw "Wrong old version"}
 Start-Process $app; Start-Sleep -Seconds 12; Stop-Vestra
 Check "seed"
 Open "assistant"; Stop-Vestra
-Open "canvas"; Shot "upgrade-old-canvas"; Stop-Vestra
+Open "home"; Navigate-Canvas; Shot "upgrade-old-canvas"; Stop-Vestra
 Open "notes"; Shot "upgrade-old-notes"; Stop-Vestra
 Check "before"
 Install $NewSetup
@@ -177,11 +225,11 @@ $newVersion=(Get-Item $app).VersionInfo.ProductVersion
 if($newVersion -notmatch '^0\.11\.1'){throw "Wrong candidate version"}
 Open "assistant"; Check "after"; Stop-Vestra
 Open "notes"; Shot "upgrade-new-notes"; Stop-Vestra; Check "notes_smoke"
-Open "canvas"; Shot "upgrade-new-canvas"; Stop-Vestra; Check "canvas_smoke"
+Open "home"; Navigate-Canvas; Shot "upgrade-new-canvas"; Stop-Vestra; Check "canvas_smoke"
 $workspace=Split-Path (Split-Path $db -Parent) -Parent
 Move-Item $workspace "$PWD\upgrade-candidate-workspace"
 Copy-Item "$PWD\upgrade-backup" $workspace -Recurse
 Install $OldSetup
 Open "assistant"; Stop-Vestra; Check "restored"
-Open "canvas"; Shot "upgrade-restored-canvas"; Stop-Vestra; Check "restored"
-"INSTALLED_CANVAS_UPGRADE_RESTORE_PASS original note/image/board and active/archived histories restored"
+Open "home"; Navigate-Canvas; Shot "upgrade-restored-canvas"; Stop-Vestra; Check "restored"
+"INSTALLED_CANVAS_NORMAL_NAVIGATION_UPGRADE_RESTORE_PASS original note/image/board and active/archived histories restored"
