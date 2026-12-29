@@ -1,3 +1,4 @@
 HIT ^Buka di Canvas$ ()
 @@IMG 047-canvas
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
+HIT ^Vestra Bot ()
