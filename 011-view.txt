@@ -1,2 +1,35 @@
 @@IMG 011-top
 HIT Buka layar penuh|Buka satu layar|full screen|layar penuh ()
+@@IMG 011-full
+@@WORDS full
+Window: Alur
+Group: Alur
+Text: Order masuk
+Text: Toko
+Text: Supplier
+Text: Pengiriman
+Text: Ada
+Text: Habis
+Text: Belum
+Text: Lunas
+Text: Kurang
+Text: Lengkap
+Text: Pelanggan datang ke toko
+Text: Pelanggan chat WhatsApp
+Text: Catat order dan alamat
+Text: Stok ada?
+Text: Buat nota dan ongkir
+Text: Sudah dibayar?
+Text: Siapkan barang
+Text: Pesan ke supplier
+Text: Barang datang, stok ditambah
+Text: Muat dan kirim barang
+Text: Barang diterima lengkap?
+Text: Order selesai
+Button: Tutup
+Button: Perkecil
+Text: 56%
+Button: Perbesar
+Button: Paskan ke jendela
+Button: Simpan sebagai gambar
+@@END
