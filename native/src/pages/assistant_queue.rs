@@ -337,8 +337,8 @@ fn blocked(s: &App) -> bool {
     s.chat.busy() || s.chat.folding.is_some() || s.chat.learning.busy()
 }
 
-/// Only a known completed model answer marks entries ready. Local/search/connector workers
-/// that cannot expose an explicit success status use manual Resume rather than guessing.
+/// Only a known completed worker answer marks entries ready. Synchronous local commands
+/// do not expose an explicit success result, so their claims require manual review.
 pub(super) fn finished(s: &mut App, success: bool) {
     if !s.chat.queue.any() {
         return;
@@ -435,7 +435,9 @@ fn dispatch(s: &mut App, tx: &mut Tx, message: Message) -> bool {
     s.chat.docs = docs;
     if accepted {
         if !s.chat.busy() {
-            finished(s, s.chat.error.is_none());
+            // Synchronous commands may report an error as ordinary text. Preserve the claim
+            // and pause the queue rather than guessing that an external action succeeded.
+            finished(s, false);
         }
         tx.scroll_to_bottom("chat-thread-scroll");
         // A local synchronous command may finish before another frame.
@@ -789,17 +791,38 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_resume_after_stop_dispatches_the_saved_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = app(&dir);
+        let (base, inbox) = model::receiver();
+        local_model(&mut s, &base);
+        let _work = begin(&mut s);
+        put(&mut s, "Hello after stop");
+        assistant::stop(&mut s);
+        assert_eq!(states(&s), [State::Paused]);
+        model::nothing(&inbox);
+        resume(&mut s, &mut Tx::default());
+        let sent = model::next(&inbox);
+        assert!(sent.prompt().contains("Hello after stop"));
+        model::answer(&mut s, &sent, "Resumed.");
+        assert!(!s.chat.queue.any());
+    }
+
+    #[test]
     fn prequeued_yes_cannot_approve_a_real_routine_card() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = app(&dir);
         let (base, inbox) = model::receiver();
         local_model(&mut s, &base);
-        model::submit(&mut s, "ingetin gue tiap kamis jam 8 soal belanja");
+        model::submit(
+            &mut s,
+            "ingetin gue tiap kamis jam 8 soal bahan yang harus dibeli hari itu, info cuaca, harga cabai, harga beras dll ya",
+        );
         let first = model::next(&inbox);
         put(&mut s, "iya");
         first.reply.send(concat!("Siap, gue bisa siapkan pengingat.\n\n",
             "```vestra\n",
-            r#"{"do":"routine","title":"Belanja Kamis","topics":["Belanja"],"days":["thu"],"time":"08:00","workspace":true}"#,
+            r#"{"do":"routine","title":"Belanja Kamis","topics":["Bahan yang perlu dibeli hari itu","Cuaca","Harga cabai","Harga beras"],"days":["thu"],"time":"08:00","search":["cuaca Malang hari ini","harga cabai","harga beras"],"workspace":true}"#,
             "\n```").into()).unwrap();
         model::settle(&mut s, |s| !s.chat.busy());
         assert!(bot_requests::asks(&s, s.chat.thread.len() - 1));

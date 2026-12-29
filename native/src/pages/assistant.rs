@@ -951,18 +951,10 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     if s.chat.connector_waiting.is_some() {
-        let changed = super::bot_connectors::poll_query(s, tx);
-        if !s.chat.busy() {
-            super::assistant_queue::finished(s, false);
-        }
-        return changed;
+        return super::bot_connectors::poll_query(s, tx);
     }
     if s.chat.local_search.is_some() {
-        let changed = bot_requests::poll_search(s, tx);
-        if !s.chat.busy() {
-            super::assistant_queue::finished(s, false);
-        }
-        return changed;
+        return bot_requests::poll_search(s, tx);
     }
     let Some((inbox, want)) = &s.chat.waiting else {
         return false;
