@@ -1,3 +1,10 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 079-a
 answered after 7 s, busy False
+@@IMG 079-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 17 turns
+  15 ME : sewa truknya geser ke senin jam 8 ya
+  16 BOT: Sewa truk pindahan kantor pindah ke Senin, 4 Januari 2027 jam 08.00.
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 14 turns
+  12 ME : jelasin cara nyimpen cat biar awet
+  13 BOT: Tutup kaleng rapat, simpan terbalik di tempat teduh, dan jauhkan dari lantai basah. Cat yang sudah dibuka sebaiknya habis dalam 6 bulan, dan aduk dulu sebelum dipakai lagi.
