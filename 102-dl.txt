@@ -1,0 +1,5 @@
+
+Algorithm : SHA256
+Hash      : 4E641033CB46BAB7AC2A5DD675B61926B2A9992E497219D1544A7B96F4854AC1
+Path      : D:\a\vestra-pm\vestra-pm\next\vestra-rune-windows-x64\Vestra_0.11.0_x64-setup.exe
+
