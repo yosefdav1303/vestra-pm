@@ -1,3 +1,9 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 032-a
 answered after 4 s, busy False
+@@IMG 032-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 27 turns
+  25 ME : yang ini udah kebeli. terus DP tukang mundurin ke tgl 12 jam 10
+
+Terlampir: Beli semen dan besi
+  26 BOT: Beli semen dan besi sudah gue tandai selesai, dan Bayar DP tukang mundur ke 12 Januari jam 10.00.
