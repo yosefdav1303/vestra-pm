@@ -9,3 +9,7 @@ HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 018-a
 answered after 12 s, busy False
+@@IMG 018-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 14 turns
+  12 ME : tombol bayarnya ganti hijau, terus tambahin kolom diskon di tabelnya
+  13 BOT: Desain di Canvas tidak bisa kuubah dari chat ini, karena isi gambarnya tidak sampai ke aku. Klik tombol dan tabelnya di Canvas untuk mengubahnya, atau minta aku membuat desain baru dengan tombol bayar hijau dan kolom diskon.
