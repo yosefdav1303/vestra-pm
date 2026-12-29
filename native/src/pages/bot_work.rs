@@ -137,6 +137,11 @@ impl Work {
         out
     }
 
+    /// Whether this bot works on a part of the answer now.
+    pub(super) fn helps(&self, bot: i64) -> bool {
+        self.helped.iter().any(|help| help.bot == bot && help.works())
+    }
+
     #[cfg(test)]
     pub(super) fn names(&self) -> Vec<&str> {
         self.helped.iter().map(|help| help.name.as_str()).collect()

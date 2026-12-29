@@ -47,7 +47,7 @@ pub(in crate::pages) enum Mode {
 impl Mode {
     pub const ALL: [Self; 3] = [Self::Auto, Self::Ask, Self::Off];
 
-    fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Ask => "ask",

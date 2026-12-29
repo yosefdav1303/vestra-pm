@@ -497,7 +497,7 @@ pub(super) fn open(s: &mut App, id: i64) {
 /// Shows this answer of the open conversation, from its first line.
 fn reveal(s: &mut App, turn: usize) {
     bot_view::show_chat(s);
-    s.chat.reveal = Some(turn);
+    super::assistant_view::go_to(s, turn);
 }
 
 /// Where the card about a new report in the Notch leads.

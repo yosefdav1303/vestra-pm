@@ -123,6 +123,8 @@ pub struct Chat {
     pub context_size: Option<u64>,
     /// The flow that is open over the whole window.
     pub(super) flow: super::assistant_flow::Viewer,
+    /// Older messages the user asked to see, above the latest ones.
+    pub(super) older: usize,
     /// The answer to scroll to once it is on the page.
     pub(super) reveal: Option<usize>,
     /// The request in flight, and whether its answer is a screen to draw.
@@ -158,6 +160,7 @@ impl Default for Chat {
             unsent: Default::default(),
             error: None,
             thread: Vec::new(),
+            older: 0,
             reveal: None,
             chats: Vec::new(),
             history_locked: false,
@@ -262,6 +265,7 @@ pub fn switch_bot(s: &mut App, id: i64) {
     let current = std::mem::take(&mut s.chat);
     s.bot_ui.parked.insert(old, current);
     s.bot_ui.active = id;
+    s.bot_ui.find = TextEdit::new("");
     match next {
         Some(chat) => s.chat = chat,
         None => load_chats(s),

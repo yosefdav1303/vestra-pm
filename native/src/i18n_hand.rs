@@ -17,6 +17,17 @@ pub(super) fn words(source: &str) -> &str {
         "Do it alone" => "Kerjakan sendiri",
         "I want to ask your other bots for help with this." => "Aku mau minta bantuan bot lain untuk ini.",
         "Vestra could not write one answer out of these, so here is what each bot found." => "Vestra belum bisa merangkumnya, jadi ini hasil dari tiap bot.",
+        "Helps with everything, and shares the work" => "Bantu semua hal, dan membagi kerjaan",
+        "Helps with anything" => "Bantu apa saja",
+        "About {0}" => "Tentang {0}",
+        "About this bot" => "Tentang bot ini",
+        "Share work with other bots" => "Bagi kerjaan ke bot lain",
+        "Vestra gives a part to the bot that is good at it, and puts the answers together. Each bot uses its own AI." => "Vestra menitip bagian ke bot yang ahlinya, lalu merangkum jawabannya. Tiap bot memakai AI-nya sendiri.",
+        "Vestra asks you before a part goes to another bot." => "Vestra tanya kamu dulu sebelum menitip ke bot lain.",
+        "Vestra does everything by itself." => "Vestra mengerjakan semuanya sendiri.",
+        "Search this chat" => "Cari di chat ini",
+        "Nothing in this chat holds these words." => "Kata ini tidak ada di chat ini.",
+        "Show earlier messages" => "Tampilkan pesan sebelumnya",
         other => other,
     }
 }
