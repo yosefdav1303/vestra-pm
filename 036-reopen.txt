@@ -1,0 +1,15 @@
+
+  Id StartTime             MainWindowTitle
+  -- ---------             ---------------
+2560 12/29/2026 4:27:00 PM Vestra Notch
+
+
+@@IMG 036-closed 1600x900
+Vestra Notch True 120,0,904,359
+ False 0,0,16,16
+ True 0,0,16,16
+VestraTrayWindow False 0,0,136,39
+MSCTFIME UI False 0,0,0,0
+Default IME False 0,0,0,0
+Default IME False 0,0,0,0
+
