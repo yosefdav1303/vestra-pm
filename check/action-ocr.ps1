@@ -1,7 +1,7 @@
 param([string]$Path,[string]$Pattern)
 $ErrorActionPreference="Stop"
 # Windows PowerShell (Desktop) can await local WinRT OCR without network access.
-Add-Type -AssemblyName System.WindowsRuntime
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
 [Windows.Storage.FileAccessMode, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
 [Windows.Storage.Streams.IRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime] | Out-Null
