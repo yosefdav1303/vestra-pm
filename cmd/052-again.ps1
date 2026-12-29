@@ -1,0 +1,1 @@
+Hit "^Vestra$" "Button"; Start-Sleep 1; Hit "^Rutinitas dan aktivitas$" "Button"; Start-Sleep 1; Hit "^Ringkasan pagi$" "Button"; Start-Sleep 1; Shot "052-detail"; Hit "^Jalankan sekarang$" "Button"; Start-Sleep 25; Shot "052-run"
