@@ -3,3 +3,4 @@ HIT Opsional. Ceritakan (Opsional. Ceritakan pekerjaannya dengan bahasamu sendir
 HIT ^Kucing$ (Kucing)
 HIT ^Buat bot$ NOT FOUND
 @@IMG 044-made
+box: Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.
