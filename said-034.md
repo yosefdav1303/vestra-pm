@@ -1,0 +1,1 @@
+Yap, tugas *Sewa truk pindahan kantor* sudah selesai ditandai. Mau aku ubah statusnya lagi atau cek ada tugas lain yang belum dikerjakan?
