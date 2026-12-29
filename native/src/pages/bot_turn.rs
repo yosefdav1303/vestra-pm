@@ -70,8 +70,8 @@ pub(super) struct Trip {
     reach: Reach,
     /// Files came with the message or were read since.
     read: bool,
-    /// Notes, tasks or an earlier answer from the web go along. Any of them can hold text that
-    /// someone else wrote.
+    /// Notes, tasks, a way of working or an earlier answer from the web go along. Any of them can
+    /// hold text that someone else wrote.
     mixed: bool,
     /// The model asked to read something, whatever came of it.
     looked: bool,
@@ -157,7 +157,7 @@ impl Trip {
             web,
             reach: reach(s, bot),
             read: false,
-            mixed: !s.chat.used.is_empty() || from_pages(s),
+            mixed: !s.chat.used.is_empty() || from_pages(s) || super::bot_learn::words(s, asked).is_some(),
             looked: false,
             shelf: Shelf::default(),
             found: Vec::new(),

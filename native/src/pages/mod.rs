@@ -15,6 +15,7 @@ mod bot_do;
 mod bot_fold;
 mod bot_turn;
 mod bot_learn;
+mod bot_learn_view;
 mod bot_form;
 mod bot_model;
 mod bot_panel;

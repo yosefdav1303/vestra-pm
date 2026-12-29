@@ -10,6 +10,7 @@ mod jobs;
 mod language;
 pub mod learn;
 pub mod left_behind;
+mod lessons;
 mod news;
 pub mod orders;
 pub(crate) mod color;
@@ -26,12 +27,13 @@ pub use language::parse_at;
 pub use language::parse;
 #[cfg(test)]
 pub use skills::tests::stored as stored_skill;
+pub use lessons::Correction;
 pub use left_behind::{Reason, Reminder, Wish, wish};
 pub use news::{Extra, Fix, close_waiting, waiting};
 pub use profile::{Animal, Builtin, ModelRef, Motion};
 pub use reports::Report;
 pub use routine_words::{needs, points_back, retimed, terms, wanted};
-pub use skills::Skill;
+pub use skills::{Origin, Procedure, Skill};
 pub use web::web_watch;
 #[cfg(test)]
 #[path = "bots/tests.rs"]
@@ -145,6 +147,7 @@ impl Fleet {
         }
         profile::migrate(db)?;
         skills::migrate(db)?;
+        lessons::migrate(db)?;
         let migrated: bool = db
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='sources')",
@@ -379,6 +382,8 @@ impl Fleet {
             "DELETE FROM bot_skill_versions WHERE skill IN (SELECT id FROM bot_skills WHERE bot=?1)",
             "DELETE FROM bot_skill_rejections WHERE bot=?1",
             "DELETE FROM bot_skills WHERE bot=?1",
+            "DELETE FROM bot_corrections WHERE bot=?1",
+            "DELETE FROM bot_lessons WHERE bot=?1",
             // The number is given to a later bot, which must not find the old chats.
             "DELETE FROM settings WHERE key GLOB '*.bot.' || ?1",
             "DELETE FROM bots WHERE id=?1",

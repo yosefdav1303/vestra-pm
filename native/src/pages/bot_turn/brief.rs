@@ -190,7 +190,7 @@ pub(in crate::pages) fn prompt(s: &mut App, asked: &str, docs: &[Doc], now: Date
 }
 
 /// Bare words of everything of the user's own that goes along with a message: the names of their
-/// work, what the notes and tasks say, what the bot remembers and how it is set up. Earlier
+/// work, what the notes and tasks say, what the bot remembers or learned and how it is set up. Earlier
 /// answers are left out, so a question about one of them can still be looked up.
 pub(super) fn own_words(s: &App, asked: &str) -> String {
     let names = bot_requests::workspace_names(s).join("\n");
@@ -198,5 +198,6 @@ pub(super) fn own_words(s: &App, asked: &str) -> String {
     let used = s.chat.used.iter().map(|source| format!("{}\n{}", source.title, source.snippet)).collect::<Vec<_>>().join("\n");
     let recalled = assistant_ctx::recall(s, asked);
     let said: Vec<&str> = recalled.lines().filter(|line| line.starts_with("User: ")).collect();
-    web::spelled(&[names, told, used, said.join("\n"), assistant_side::context(s, asked)].join("\n"))
+    let taught = super::super::bot_learn::words(s, asked).unwrap_or_default();
+    web::spelled(&[names, told, used, said.join("\n"), taught, assistant_side::context(s, asked)].join("\n"))
 }

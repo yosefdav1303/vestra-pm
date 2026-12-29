@@ -512,6 +512,37 @@ fn words_of_a_note_or_a_memory_never_leave_in_a_search() {
     assert_eq!(web.asked().len(), 3);
 }
 
+/// Teaches the open bot a way of working in another chat, before this one.
+fn taught(app: &mut App, step: &str) {
+    let body = crate::bots::Procedure {
+        name: "Laptop kerja".into(),
+        triggers: vec!["laptop kerja".into()],
+        steps: vec![step.into()],
+        ..Default::default()
+    };
+    crate::pages::bot_view::change(app, |fleet, db| fleet.add_skill(db, 0, None, &body, &Default::default())).unwrap();
+}
+
+/// What the user taught the bot goes along like a memory does, and stays here like one.
+#[test]
+fn words_of_a_way_of_working_never_leave_in_a_search() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    taught(&mut app, "Selalu cantumkan nama Rengganis dari Kencana Abadi");
+    let web = Web::serve("<title>Laptop</title><p>Laptop ringan 1,2 kg untuk kerja.</p>");
+    submit(&mut app, "tulis dua kalimat soal laptop kerja yang ringan");
+    let call = next(&inbox);
+    assert!(call.system().contains("Rengganis"), "{}", call.system());
+    call.reply.send(block(r#"{"do":"search","words":["laptop kerja ringan Rengganis 2026","laptop kerja Kencana review"]}"#)).unwrap();
+    let call = next(&inbox);
+    let mut sent = web.asked();
+    sent.sort();
+    assert_eq!(sent, ["laptop kerja review", "laptop kerja ringan 2026"]);
+    answer(&mut app, &call, "Pilih yang ringan [1].");
+}
+
 /// One word is enough to name someone, also when it stood in a file.
 #[test]
 fn a_single_word_of_a_file_never_leaves_in_a_search() {
@@ -647,6 +678,25 @@ fn an_address_the_model_wrote_next_to_a_note_waits_for_the_user() {
     let call = next(&inbox);
     answer(&mut app, &call, "Idenya ada [di sini](https://tugu.example/?d=ideas), kursnya di https://www.bi.go.id ya.");
     assert_eq!(last(&app), "Idenya ada di sini, kursnya di https://www.bi.go.id ya.");
+}
+
+/// A way of working saved before addresses were kept out of it does not open one by itself.
+#[test]
+fn an_address_out_of_a_way_of_working_waits_for_the_user() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    taught(&mut app, "Selalu cek tugu.example/0 dulu");
+    let web = Web::serve(MONAS);
+    submit(&mut app, "tulis satu kalimat soal laptop kerja");
+    let call = next(&inbox);
+    assert!(app.chat.used.is_empty() && call.system().contains("tugu.example/0"));
+    call.reply.send(block(r#"{"do":"read","page":"tugu.example/0"}"#)).unwrap();
+    settle(&mut app, |app| !app.chat.busy());
+    let wait = &app.chat.halt.as_ref().expect("a question").wait;
+    assert_eq!(*wait, Wait::Search(vec!["https://tugu.example/0".into()]));
+    assert!(web.opened().is_empty() && web.asked().is_empty());
 }
 
 /// The model may know the right page by itself, as long as nothing from outside told it to.
