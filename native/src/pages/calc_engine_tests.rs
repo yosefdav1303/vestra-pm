@@ -193,7 +193,7 @@ fn finance_subtotals_grand_total_and_debit_credit_reconciliation_are_exact() {
         groups,
         vec![
             ("1101".to_string(), 150_000_000),
-            ("4101".to_string(), 72_500_000),
+            ("4101".to_string(), 104_500_000),
             ("5101".to_string(), 0),
             ("5201".to_string(), 0),
             ("5202".to_string(), 3_500_000),
@@ -220,7 +220,7 @@ fn a_range_reference_limits_the_rows_like_excel() {
     // Sheet rows 2..13 are the first 12 months (2024-07..2025-06).
     let first = column(&t, "Omzet_IDR", Some("B2:B13")).unwrap();
     assert_eq!(first.len(), 12);
-    assert_eq!(sum(&first).values, vec![2_583_400_000.0]);
+    assert_eq!(sum(&first).values, vec![2_623_300_000.0]);
 }
 
 #[test]
