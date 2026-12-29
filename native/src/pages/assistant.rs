@@ -56,6 +56,7 @@ struct Sent {
 }
 
 pub struct Chat {
+    pub(super) browser: super::bot_browser::State,
     pub(super) connector_waiting: Option<super::bot_connectors::Query>,
     pub(super) documents: super::bot_documents::Documents,
     pub(super) preview: Option<usize>,
@@ -127,6 +128,7 @@ pub struct Chat {
 impl Default for Chat {
     fn default() -> Self {
         Chat {
+            browser: Default::default(),
             documents: Default::default(),
             preview: None,
             sent: None,
@@ -249,6 +251,7 @@ pub fn switch_bot(s: &mut App, id: i64) {
     }
     let old = s.bot_ui.active;
     let next = s.bot_ui.parked.remove(&id);
+    super::bot_browser::clear_unsent_command(&mut s.chat);
     let current = std::mem::take(&mut s.chat);
     s.bot_ui.parked.insert(old, current);
     s.bot_ui.active = id;
@@ -454,6 +457,7 @@ impl Chat {
     /// Puts the open conversation away, so another one can take its place. A draft, a failed
     /// request and a question of the bot stay with the conversation they belong to.
     pub(super) fn close(&mut self) {
+        self.browser = Default::default();
         (self.thread, self.current) = (Vec::new(), None);
         (self.error, self.said, self.work, self.connect) = (None, None, None, false);
         self.acts.clear();
@@ -474,6 +478,7 @@ impl Chat {
         if self.current == next {
             return;
         }
+        super::bot_browser::clear_unsent_command(self);
         if !self.prompt.text.trim().is_empty() || !self.docs.is_empty() {
             self.unsent.insert(
                 self.current,
@@ -495,7 +500,7 @@ impl Chat {
                 .is_some_and(|sent| sent.chat == self.current && sent.turns == self.thread.len())
     }
     pub fn busy(&self) -> bool {
-        self.waiting.is_some() || self.local_search.is_some() || self.connector_waiting.is_some()
+        self.waiting.is_some() || self.local_search.is_some() || self.connector_waiting.is_some() || self.browser.busy()
     }
 }
 
@@ -542,6 +547,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    if super::bot_browser::ask(s, &prompt) { return; }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
     let bare = !design && s.chat.docs.is_empty();
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
@@ -879,6 +885,7 @@ fn quoted(s: &mut App, answer: &str) {
 }
 
 pub(super) fn stop(s: &mut App) {
+    if s.chat.browser.busy() { super::bot_browser::stop(s); return; }
     // Closing the request here cannot take back what the provider already started.
     let asked = s.chat.waiting.is_some()
         && match s.chat.web_cancel {
@@ -926,19 +933,21 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         // Bringing a report that is longer than the page into view would show its end instead.
         tx.scroll_center_in_instant("chat-thread-scroll", format!("chat-from-{turn}"));
     }
-    let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy();
+    let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy() || chat.browser.needs_poll();
     let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
     let background: Vec<_> = parked.collect();
     let mut changed = false;
     for id in background {
         let old = std::mem::replace(&mut s.bot_ui.active, id);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
+        changed |= super::bot_browser::poll(s, tx);
         changed |= poll_reply(s, tx);
         bot_fold::poll(s);
         bot_learn::poll(s);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         s.bot_ui.active = old;
     }
+    changed |= super::bot_browser::poll(s, tx);
     bot_fold::poll(s);
     bot_learn::poll(s);
     poll_reply(s, tx) || changed
