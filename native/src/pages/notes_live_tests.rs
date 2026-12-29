@@ -16,6 +16,10 @@ struct Window {
 
 impl Window {
     fn open(body: &str) -> Self {
+        Self::open_sized(body, (1440.0, 2400.0))
+    }
+
+    fn open_sized(body: &str, size: (f32, f32)) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut app = crate::test_app(root.path());
         assert_eq!(app.store.error, None);
@@ -41,7 +45,7 @@ impl Window {
         app.page = Page::Notes;
         crate::pages::open_note(&mut app, id);
         let env = Env::new(true, 1.0);
-        let rt = Runtime::new(app, crate::view, (1440.0, 2400.0), env);
+        let rt = Runtime::new(app, crate::view, size, env);
         let mut window = Self {
             rt,
             _root: root,
@@ -448,4 +452,73 @@ fn a_rendered_flow_can_still_be_edited_as_its_original_markdown() {
     window.click(x, y);
     assert_eq!(window.saved(), body.replace("After", "Done"));
     assert!(window.rt.find("note-flow-1").is_some());
+}
+
+#[test]
+fn contents_toggle_stays_at_the_right_edge_open_or_closed_even_in_a_narrow_window() {
+    let body = "## First heading\nKeep these bytes intact.\n## Second heading";
+    for size in [(1440.0, 860.0), (800.0, 600.0), (640.0, 600.0)] {
+        let mut window = Window::open_sized(body, size);
+        let rect = |window: &Window, key: &str| {
+            window.rt.elements().iter()
+                .find(|el| el.key.as_deref() == Some(key) && !el.exiting)
+                .map(|el| el.rect)
+                .unwrap_or_else(|| panic!("missing {key} at {size:?}"))
+        };
+        let exists = |window: &Window, key: &str| {
+            window.rt.elements().iter().any(|el| el.key.as_deref() == Some(key) && !el.exiting)
+        };
+        let [px, py, pw, _] = rect(&window, "note-details");
+        let [bx, by, bw, bh] = rect(&window, "note-rail");
+        assert!(bx >= px && bx + bw <= px + pw + 1.0, "button outside panel: {size:?}");
+        assert!(by >= py && by + bh <= py + 42.0, "button belongs in panel header, below window toolbar");
+        assert!((px + pw - size.0).abs() < 2.0, "panel stays at window's right edge");
+        assert_eq!(window.rt.elements().iter().filter(|el| !el.exiting && el.key.as_deref() == Some("note-rail")).count(), 1);
+        let editor_width = rect(&window, "notes-main")[2];
+
+        window.click(bx + bw / 2.0, by + bh / 2.0);
+        assert!(window.rt.state.nv.rail_hidden, "click hides Contents");
+        assert!(!exists(&window, "note-details"));
+        assert!(!exists(&window, "toc-0"), "outline headings are hidden");
+        let [cx, cy, cw, _] = rect(&window, "note-details-collapsed");
+        let [rx, ry, rw, rh] = rect(&window, "note-rail");
+        assert!(cw <= 44.0 + 1.0 && rx >= cx && rx + rw <= cx + cw + 1.0);
+        assert!(ry >= cy && (ry - by).abs() < 2.0 && (rx - bx).abs() < 2.0, "reopen at the same edge");
+        assert!(rect(&window, "notes-main")[2] > editor_width, "editor regains width");
+
+        window.click(rx + rw / 2.0, ry + rh / 2.0);
+        assert!(!window.rt.state.nv.rail_hidden);
+        assert!(exists(&window, "note-details") && exists(&window, "toc-0"));
+        assert!(!exists(&window, "note-details-collapsed"));
+        assert_eq!(rect(&window, "notes-main")[2], editor_width);
+        assert_eq!(window.body(), body);
+        assert!(window.rt.state.note_dirty.is_none(), "layout toggles do not edit the note");
+        assert_eq!(window.saved(), body);
+    }
+}
+
+#[test]
+fn contents_header_does_not_scroll_out_of_sight_with_long_outline() {
+    let body = (0..120).map(|i| format!("## Heading {i}\nDetails")).collect::<Vec<_>>().join("\n");
+    let mut window = Window::open_sized(&body, (1440.0, 600.0));
+    let rect = |window: &Window, key: &str| {
+        window.rt.elements().iter()
+            .find(|el| el.key.as_deref() == Some(key) && !el.exiting)
+            .map(|el| el.rect)
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let button = rect(&window, "note-rail");
+    let first = rect(&window, "toc-0");
+    let [x, y, w, h] = rect(&window, "note-contents-scroll");
+    assert!(h > 200.0, "the outline has a usable viewport");
+    window.rt.wheel(x + w / 2.0, y + h / 2.0, -1800.0);
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    let shown = window.rt.elements().iter().find(|el| el.key.as_deref() == Some("toc-0") && !el.exiting);
+    assert!(shown.is_none_or(|el| el.rect[1] < first[1] - 20.0), "the outline itself scrolled");
+    assert_eq!(rect(&window, "note-rail"), button, "header stays fixed when scrolling");
+    window.click(button[0] + button[2] / 2.0, button[1] + button[3] / 2.0);
+    assert!(window.rt.state.nv.rail_hidden);
+    assert_eq!(window.body(), body);
 }
