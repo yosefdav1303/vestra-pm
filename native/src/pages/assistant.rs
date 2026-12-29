@@ -740,7 +740,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         false => super::assistant_make::wanted(&asked),
     };
     let excel_target = Some(())
-        .filter(|()| !design && want != Want::Diagram && super::assistant_excel::wants_edit(&asked, true))
+        .filter(|()| !design && want != Want::Diagram && !super::bot_documents::presentation_output(&asked) && super::assistant_excel::wants_edit(&asked, true))
         .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
     if excel_target.is_some() {
         want = Want::Chat;
@@ -752,6 +752,9 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         None if want == Want::Design => design_prompt(design_preset(&s.preset)),
         None => bot_turn::told(s, &asked),
     };
+    if want == Want::Document && super::bot_documents::presentation_output(&asked) {
+        system = super::bot_documents::presentation_prompt();
+    }
     if want == Want::Document
         && let Some(rule) = bot_learn::rule(s, &asked)
     {
@@ -1065,7 +1068,7 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
             s.chat.thread.push((false, text));
             s.chat.said = answer.note;
             hand::landed(s, turn, answer.helped);
-            if want == Want::Document && super::bot_documents::word_output(&asked) {
+            if want == Want::Document && (super::bot_documents::word_output(&asked) || super::bot_documents::presentation_output(&asked)) {
                 super::bot_documents::deliver(s, turn);
             }
             halt = answer.halt;

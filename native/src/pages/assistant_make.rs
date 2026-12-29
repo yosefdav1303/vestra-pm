@@ -194,6 +194,10 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
         .filter(|verb| !DRAW_ONLY.contains(verb))
         .copied()
         .collect();
+    let presentation = super::bot_documents::presentation_output(&text)
+        && (asks(&text.replace(".pptx", " pptx"), &writes, &["ppt", "pptx", "powerpoint", "presentasi", "presentation", "slide", "slides"])
+            || asks(&text.replace(".pptx", " pptx"), &["kirim", "kirimkan", "send", "export", "ekspor", "jadikan", "convert", "unduh", "download", "buat", "buatkan", "bikinin", "buatin", "kasih"], &["ppt", "pptx", "powerpoint", "presentasi", "presentation", "slide", "slides"]));
+    if presentation && !how_to && !task_order { return (Want::Document, trimmed); }
     let document = asks(&text, &writes, &DOCUMENTS);
     // A bare "alur" gives way to a named document: "buat laporan alur kas" is a report.
     let shown = asks(&plain.replace("cash flow", "").replace("flow kas", ""), &SHOW, &DIAGRAMS);
