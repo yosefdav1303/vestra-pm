@@ -300,7 +300,9 @@ pub fn recall(s: &App, question: &str) -> String {
     for chat in s.chat.chats.iter().filter(|chat| Some(chat.id) != s.chat.current) {
         let best = chat.turns.iter().enumerate().filter(|(_, (mine, _))| *mine).map(|(at, (_, said))| (score(&words, said, ""), at)).max();
         let Some((hit, at)) = best.filter(|(hit, _)| *hit >= 4) else { continue };
-        let answer = chat.turns.get(at + 1).map(|(_, said)| super::assistant_side::listed(said).text).unwrap_or_default();
+        // What a connected service wrote stays in the chat it was asked for.
+        let answer = chat.turns.get(at + 1).filter(|(_, said)| !said.starts_with(super::bot_connectors::DATA_MARK));
+        let answer = answer.map(|(_, said)| super::assistant_side::listed(said).text).unwrap_or_default();
         found.push((hit, chat.id, format!("User: {}\nYou: {}", cut(&chat.turns[at].1, 200), cut(&answer, 400))));
     }
     found.sort_by_key(|(hit, id, _)| std::cmp::Reverse((*hit, *id)));
