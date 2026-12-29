@@ -18,13 +18,13 @@ mod shots {
     #[test]
     #[ignore]
     fn take() {
-        crate::i18n::set_indonesian(true);
         let (_dir, mut rt) = page(&[
             (true, "halo"),
             (false, "Halo! Mau dibantu apa hari ini?"),
             (true, "Siapkan promosi kopi gula aren: riset trennya, hitung harga jualnya, dan tulis satu caption"),
             (false, "Kopi gula aren lagi naik, jadi ini waktu yang pas buat promosi.\n\n- **Tren:** pencarian naik 40% di Jakarta tahun ini.\n- **Harga jual:** Rp22.000 per gelas, untungnya sekitar 45%.\n\n**Caption:** Manisnya pas, kopinya nendang. Cobain gula aren kami hari ini!"),
         ]);
+        crate::i18n::set_indonesian(true);
         let ids: Vec<i64> = [("Riset", "Cari fakta, tren, dan harga di web"), ("Penulis", "Tulis caption, email, dan promosi"), ("Keuangan", "Hitung harga, untung, dan anggaran")]
             .iter().map(|(name, job)| change(&mut rt.state, |f, db| f.add_scoped(db, (*name).into(), (*job).into(), None)).unwrap()).collect();
         let all = vec![
@@ -54,5 +54,9 @@ mod shots {
         save(&mut rt, "4-kerja");
         rt.set_viewport((560.0, 760.0), 1.0);
         save(&mut rt, "5-kecil");
+        rt.state.store.write(|db| vestra_core::write_setting(db, "native.theme", "light"));
+        rt.set_viewport((1100.0, 760.0), 1.0);
+        press(&mut rt, "bot-panel-toggle");
+        save(&mut rt, "6-terang");
     }
 }
