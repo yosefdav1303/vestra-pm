@@ -1,0 +1,11 @@
+name: AI reach
+on: { push: { branches: ["diag/ai-check"] } }
+permissions: { contents: read, models: read }
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    env: { TOKEN: "${{ github.token }}" }
+    steps:
+      - run: |
+          curl -sS -m 20 -H "Authorization: Bearer $TOKEN" https://models.github.ai/catalog/models | head -c 3000; echo
+          for m in openai/gpt-4o-mini openai/gpt-4.1 openai/gpt-4.1-mini; do curl -sS -m 40 -w '\n%{http_code}\n' -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' https://models.github.ai/inference/chat/completions -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"Balas satu kata: siap\"}]}" | head -c 900; done
