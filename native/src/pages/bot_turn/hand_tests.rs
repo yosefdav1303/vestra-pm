@@ -463,7 +463,7 @@ fn approval_is_for_one_batch_and_an_additional_recipient_requires_another_card()
 #[test]
 fn off_or_a_changed_recipient_while_waiting_does_not_share() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    for change_mode in [true, false] {
+    for changed in [0, 1, 2] {
         let dir = fixture_workspace();
         let (base, inbox) = receiver();
         let mut app = open_with(&dir, &base, "one");
@@ -472,11 +472,13 @@ fn off_or_a_changed_recipient_while_waiting_does_not_share() {
         submit(&mut app, "Write two creative sentences based on the attached material");
         give(&inbox, "Reviewer");
         waiting(&mut app, &inbox);
-        if change_mode {
-            set_mode(&mut app, Mode::Off);
-        } else {
-            let gone = crate::bots::ModelRef { provider: "openai".into(), via: "key".into(), model: "changed".into(), base: None };
-            change(&mut app, |fleet, db| fleet.set_model(db, id, Some(&gone))).unwrap();
+        match changed {
+            0 => set_mode(&mut app, Mode::Off),
+            1 => {
+                let gone = crate::bots::ModelRef { provider: "openai".into(), via: "key".into(), model: "changed".into(), base: None };
+                change(&mut app, |fleet, db| fleet.set_model(db, id, Some(&gone))).unwrap();
+            }
+            _ => { change(&mut app, |fleet, db| fleet.set_builtins(db, 0, &[Builtin::Workspace])).unwrap(); }
         }
         submit(&mut app, "ya");
         let main = next(&inbox);

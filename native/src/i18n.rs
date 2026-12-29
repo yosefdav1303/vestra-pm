@@ -2807,6 +2807,10 @@ pub fn t(source: &str) -> &str {
         "Vestra can share simple requests automatically. Attachments, private or workspace context, and additional recipients require your approval first." => "Vestra dapat membagikan permintaan sederhana secara otomatis. Lampiran, konteks privat atau workspace, dan penerima tambahan memerlukan izinmu terlebih dahulu.",
         "Vestra asks before each new group of recipients and shows the model and files that would be shared." => "Vestra meminta izin sebelum setiap kelompok penerima baru serta menampilkan model dan file yang akan dibagikan.",
         "Vestra does everything by itself." => "Vestra mengerjakan semuanya sendiri.",
+        "Recipient workspace retrieval is disabled." => "Akses workspace bot penerima dinonaktifkan.",
+        "Recipient workspace scope: {0}" => "Cakupan workspace bot penerima: {0}",
+        "Recipient workspace scope: allowed projects, notes and tasks." => "Cakupan workspace bot penerima: project, catatan, dan tugas yang diizinkan.",
+        "No data will be sent to this model." => "Tidak ada data yang akan dikirim ke model ini.",
         other => crate::i18n_excel::words(other),
     }
 }

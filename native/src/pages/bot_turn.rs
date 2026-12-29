@@ -119,6 +119,8 @@ pub(super) struct Trip {
     asks: bool,
     /// Context which needs explicit permission to cross into another bot's model.
     share_context: bool,
+    share_origin_off: Vec<Builtin>,
+    share_origin_project: Option<i64>,
     share_files: Vec<String>,
     share_reads: Vec<String>,
     /// Consent applies to exactly one immutable request, never the entire turn.
@@ -183,6 +185,7 @@ impl Trip {
             && (s.store.tasks.iter().any(|task| task.deleted_at.is_none())
                 || s.store.projects.iter().any(|project| project.status != "archived"));
         let share_context = workspace
+            || s.bot_ui.active == 0 && super::bot_view::active(s).is_some_and(|bot| !bot.instructions.trim().is_empty())
             || web::sensitive(asked) || web::secret(asked) || super::bot_requests::private(s, asked)
             || !s.chat.thread.is_empty() || !s.chat.summary.is_empty()
             || !s.chat.attachments.is_empty() || !s.chat.documents.is_empty()
@@ -233,6 +236,8 @@ impl Trip {
             helped: Vec::new(),
             asks: false,
             share_context,
+            share_origin_off: super::bot_view::active(s).map(|bot| bot.off.clone()).unwrap_or_default(),
+            share_origin_project: super::assistant_side::project(s),
             share_files: Vec::new(),
             share_reads: Vec::new(),
             share_allowed: None,

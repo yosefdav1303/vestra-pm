@@ -96,6 +96,11 @@ pub(in crate::pages) struct Seat {
     name: String,
     /// The exact captured model route, described without credentials.
     route: String,
+    context: String,
+    instructions: String,
+    project: Option<i64>,
+    selected_project: Option<String>,
+    off: Vec<Builtin>,
     /// Its request without the part itself, or why it cannot answer now.
     trip: Result<Box<Trip>, String>,
 }
@@ -111,6 +116,7 @@ struct Recipient {
     id: i64,
     name: String,
     route: String,
+    context: String,
     task: String,
 }
 
@@ -130,6 +136,7 @@ impl Consent {
         let mut lines = Vec::new();
         for recipient in &self.recipients {
             lines.push(format!("•  {} — {}", recipient.name, recipient.route));
+            lines.push(recipient.context.clone());
             if !self.protected {
                 lines.push(recipient.task.clone());
             }
@@ -184,7 +191,19 @@ pub(in crate::pages) fn seats(s: &mut App, asked: &str, docs: &[Doc]) -> Vec<Sea
     let seats = others.into_iter().map(|(id, name)| {
         let trip = alone(s, id, |s| ready(s, asked, docs));
         let route = trip.as_ref().map(|trip| destination(s, trip)).unwrap_or_else(|_| t("Unavailable — no model request").to_owned());
-        Seat { id, name, route, trip }
+        let context = trip.as_ref().map(|trip| {
+            if trip.share_origin_off.contains(&Builtin::Workspace) {
+                t("Recipient workspace retrieval is disabled.").to_owned()
+            } else if let Some(project) = trip.share_origin_project {
+                let project = s.store.project_name(Some(project)).map(str::to_owned).unwrap_or_else(|| format!("#{project}"));
+                t("Recipient workspace scope: {0}").replace("{0}", &project)
+            } else {
+                t("Recipient workspace scope: allowed projects, notes and tasks.").to_owned()
+            }
+        }).unwrap_or_else(|_| t("No data will be sent to this model.").to_owned());
+        // Compare the original settings, not the temporary inherited restrictions.
+        let profile = held.iter().find(|bot| bot.id == id).expect("existing helper");
+        Seat { id, name, route, context, instructions: profile.instructions.clone(), project: profile.project, selected_project: s.store.setting(&assistant::bot_key("assistant.memory_project", id)), off: profile.off.clone(), trip }
     }).collect();
     s.bot_ui.fleet.bots = held;
     seats
@@ -320,6 +339,7 @@ impl Trip {
                 id: part.seat.id,
                 name: part.seat.name.clone(),
                 route: part.seat.route.clone(),
+                context: part.seat.context.clone(),
                 task: part.task.clone(),
             }).collect(),
             files: self.share_files.clone(),
@@ -331,13 +351,18 @@ impl Trip {
     /// If Settings or the recipients changed while waiting, do not silently use a
     /// different provider or send the old request to an outdated selection.
     pub(super) fn same_recipients(&self, s: &App, scope: &Consent) -> bool {
-        self.handing() == *scope && self.parts.iter().all(|part| {
-            let seat = &part.seat;
-            s.bot_ui.fleet.bots.iter().any(|bot| bot.id == seat.id && bot.name == seat.name)
-                && seat.trip.as_ref().map_or(true, |trip| {
-                    super::super::bot_model::of(s, seat.id).as_ref() == Some(&trip.line.to)
-                })
-        })
+        self.handing() == *scope
+            && self.share_origin_off == bot_view::active(s).map(|bot| bot.off.clone()).unwrap_or_default()
+            && self.share_origin_project == assistant_side::project(s)
+            && self.parts.iter().all(|part| {
+                let seat = &part.seat;
+                s.bot_ui.fleet.bots.iter().any(|bot| bot.id == seat.id && bot.name == seat.name
+                    && bot.instructions == seat.instructions && bot.project == seat.project && bot.off == seat.off)
+                    && s.store.setting(&assistant::bot_key("assistant.memory_project", seat.id)) == seat.selected_project
+                    && seat.trip.as_ref().map_or(true, |trip| {
+                        super::super::bot_model::of(s, seat.id).as_ref() == Some(&trip.line.to)
+                    })
+            })
     }
 
     /// Whether the user named this bot in the message.
