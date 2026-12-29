@@ -1,0 +1,14 @@
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 22 turns
+  19 BOT: Oke, jadi jam 06.00 dan cuaca Jakarta ikut masuk. Tinggal aktifkan yang ini di bawah.
+
+�Ringkasan pagi� sudah aktif.
+  20 ME : ingetin gue 3 menit lagi matiin kompor
+  21 BOT: Oke, jam 16.37 gue ingetin lo matiin kompor.
+@@IMG 025-a
+
+Tuesday, December 29, 2026 4:35:27 PM
+['id', 'bot', 'title', 'body', 'at', 'status', 'sources', 'job', 'note', 'follow_up', 'project', 'mark', 'extra', 'card']
+(1, 0, 'Ringkasan pagi � Selasa 29 Des, 16:35', '## Tugas yang belum selesai\n- **Ukur gudang**: 1 Januari 2027. Tiga langkahnya, siapkan meteran, foto kondisi gudang, dan catat ukuran, belum ada yang selesai.\n- **Minta penawaran ke 3 tukang**: 5 Januari 2027.\n- **Beli semen dan besi**: 8 Januari 2027. [\\[1\\]](https://kontraktor.pro/artikel/harga-semen-per-sak-2026)\n- **Bayar DP tukang**: 9 Januari 2027, prioritas tinggi.\n- **Urus izin ke RT**: belum ada tanggal.\n\n## Harga semen terbaru\nSemen portland 50 kg sekitar Rp78.000 per sak secara nasional, dan sekitar Rp87.400 di Jabodetabek, edisi 21 Desember 2026 [\\[2\\]](https://bangun.com/harga/semen). Per 1 Desember 2026, Semen Gresik dan Tiga Roda tercatat Rp70.000, Holcim Rp68.000, dan Semen Padang Rp63.000 per sak 50 kg [\\[3\\]](https://www.sejasa.com/blog/daftar-harga-semen-terbaru/).\n\n## Cuaca Jakarta hari ini\nBerawan sebagian, 31�C dan terasa seperti 37�C. Suhu 26 sampai 31�C dengan peluang hujan sekitar 80% sore ini [\\[4\\]](https://cuacabesok.co/cuaca/jakarta).\n\nSumber\n\n1. [Harga Semen 2026 per Sak: Merek & Cara Hitung Kebutuhan � kontraktor.pro](https://kontraktor.pro/artikel/harga-semen-per-sak-2026) � 2026-07-18\n2. [Harga Semen Hari Ini per Sak 50 kg dan per Kg, Desember 2026 \\| bangun.com � bangun.com](https://bangun.com/harga/semen) � 2026-12-21\n3. [Daftar Harga Semen Terbaru Desember 2026, Semua Merek! - Sejasa.com � www.sejasa.com](https://www.sejasa.com/blog/daftar-harga-semen-terbaru/) � 2026-12-01\n4. [Cuaca Jakarta Hari Ini & Besok \\| Cuaca Besok � cuacabesok.co](https://cuacabesok.co/cuaca/jakarta) � 2026-12-29', 1798536916557, 'pending', '[1,5,6,7,2,3,4,8]', 1, None, None, None, 1, '"Answer"', 0)
+['key', 'value']
+('notch.reminders', '[{"at":1798592400,"id":1798536809702,"once":true,"text":"Telepon Pak Slamet"},{"at":1798537020,"id":1798536889717,"once":true,"text":"Matiin kompor"}]')
+
