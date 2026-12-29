@@ -37,6 +37,13 @@ fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
     assert!(!wants_edit("How should I fix this Excel workbook?", true));
     assert!(!wants_edit("apa yang perlu ditambahkan di excelnya?", true));
     assert!(!wants_edit("oke tambahkan di excelnya", false));
+    assert!(wants_edit("Update workbook Excel terlampir dan tambahkan sheet QA", true));
+    assert!(wants_edit("Please add a new sheet to the attached workbook", true));
+    assert!(!wants_edit("Jangan update workbook Excel terlampir", true));
+    assert!(!wants_edit("Do not edit the workbook; give advice only", true));
+    assert!(!wants_edit("Tolong beri saran untuk update workbook Excel", true));
+    assert!(!wants_edit("Update PPTX presentation from the attached workbook", true));
+    assert!(!wants_edit("Tambahkan task review workbook Excel", true));
 }
 
 #[test]
@@ -243,4 +250,51 @@ fn finance_company_workbook_native_attachment_planner_and_edited_copy() {
     assert!(copy.text.contains("E5 FORMULA =B5-C5; result NOT VERIFIED"));
     assert!(copy.text.contains("F7 FORMULA =E7-D7; result NOT VERIFIED"));
     assert!(copy.text.contains("A2 FORMULA =160000; result NOT VERIFIED"));
+}
+
+#[test]
+fn composer_attached_excel_edit_routes_to_plan_and_saves_verified_copy() {
+    use crate::pages::{assistant_attach, migration_gate_tests::{ENV, fixture_workspace}, test_model::{receiver, open_with, submit, next, answer, settle, last, nothing}};
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let workspace = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&workspace, &base, "one");
+    let (dir,target)=workbook();
+    let before=std::fs::read(&target.path).unwrap();
+    let task_count=app.store.tasks.len();
+    assistant_attach::add_paths(&mut app,&[target.path.clone()]);
+    assert_eq!(app.chat.docs.len(),1);
+    submit(&mut app,"Update workbook Excel terlampir dan tambahkan sheet QA");
+    let call=next(&inbox);
+    assert!(call.system().contains("Excel editing planner"),"{}",call.system());
+    assert!(call.prompt().contains("Workbook file: input.xlsx"));
+    answer(&mut app,&call,r#"{"summary":"done","operations":[{"type":"create_sheet","name":"QA"},{"type":"set_cell","sheet":"QA","cell":"A1","value":"checked"}]}"#);
+    let copy=dir.join("input_vestra.xlsx");
+    assert!(copy.exists());
+    assert_eq!(std::fs::read(&target.path).unwrap(),before);
+    assert_eq!(umya_spreadsheet::reader::xlsx::read(&copy).unwrap().sheet_by_name("QA").unwrap().value("A1"),"checked");
+    assert!(last(&app).contains("input_vestra.xlsx"));
+    assert_eq!(app.store.tasks.len(),task_count);
+    nothing(&inbox);
+    // Prose-only claimed success is an error, not a fallback or a second written copy.
+    assistant_attach::add_paths(&mut app,&[target.path.clone()]);
+    submit(&mut app,"Please update the attached workbook and add a new sheet");
+    let call=next(&inbox);
+    assert!(call.system().contains("Excel editing planner"));
+    call.reply.send("I updated your workbook.".into()).unwrap();
+    settle(&mut app,|app| !app.chat.busy());
+    assert!(app.chat.error.is_some());
+    assert!(!dir.join("input_vestra_2.xlsx").exists());
+    assert_eq!(std::fs::read(&target.path).unwrap(),before);
+    nothing(&inbox);
+    // Attach again: advice is ordinary conversation, not the edit planner.
+    assistant_attach::add_paths(&mut app,&[target.path.clone()]);
+    submit(&mut app,"Apa yang perlu ditambahkan di workbook Excel?");
+    let call=next(&inbox);
+    assert!(!call.system().contains("Excel editing planner"));
+    answer(&mut app,&call,"Saran: tambahkan validasi data.");
+    assert!(!dir.join("input_vestra_2.xlsx").exists());
+    assert_eq!(app.store.tasks.len(),task_count);
+    assert_eq!(std::fs::read(&target.path).unwrap(),before);
+    std::fs::remove_dir_all(dir).ok();
 }

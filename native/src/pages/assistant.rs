@@ -613,7 +613,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     // The request keeps this route even when the bot's model changes before it is answered.
     let line = match bot_model::line(s, s.bot_ui.active) {
         Ok(line) => line,
-        Err(Shut::NoModel) if !design => return without_model(s, &prompt),
+        Err(Shut::NoModel) if !design && !excel_edit(s, &prompt) => return without_model(s, &prompt),
         Err(shut) => {
             if !exact(s) {
                 s.chat.connect = true;
@@ -630,7 +630,16 @@ pub(super) fn ask(s: &mut App, design: bool) {
 
 /// Whether the answer has a format of its own: a design, a diagram, a document, a skill the
 /// user called or a change to a workbook. "Bikin task: susun laporan" is none of these.
+fn excel_edit(s: &App, prompt: &str) -> bool {
+    let sheet = |name: &str| super::assistant_excel::is_excel(name);
+    let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
+        || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
+    super::assistant_excel::wants_edit(prompt, has_sheet)
+}
+
 fn shaped(s: &App, prompt: &str) -> bool {
+    // A bounded attached-workbook edit is native file work, not a generic workspace action.
+    if excel_edit(s, prompt) { return true; }
     let called = super::skills::called(&s.set.pack.skills, prompt).is_some();
     // A flow stands in the answer itself, so the bot answers as it always does.
     if !called && super::assistant_flow::asked(prompt) {
@@ -639,12 +648,7 @@ fn shaped(s: &App, prompt: &str) -> bool {
     if called || prompt.starts_with('/') && super::assistant_make::wanted(prompt).0 != Want::Chat {
         return true;
     }
-    let sheet = |name: &str| super::assistant_excel::is_excel(name);
-    let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
-        || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
-    !bot_turn::for_vestra(prompt)
-        && (super::assistant_make::wanted(prompt).0 != Want::Chat
-            || super::assistant_excel::wants_edit(prompt, has_sheet))
+    !bot_turn::for_vestra(prompt) && super::assistant_make::wanted(prompt).0 != Want::Chat
 }
 
 /// Without an AI Vestra does what it understands by itself, and says what the rest needs.
@@ -740,23 +744,34 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             (*user, if public { format!("{PUBLIC}\n{words}") } else { words.clone() })
         })
         .collect();
-    let remembered = docs.iter().rev()
-        .find(|doc| super::assistant_excel::is_excel(&doc.name))
-        .and_then(DocRef::of)
-        .or_else(|| s.chat.attachments.iter().rev()
-            .find(|doc| super::assistant_excel::is_excel(&doc.name)).cloned())
-        .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
-        .filter(|target| target.path.is_file());
+    let attached: Vec<_> = docs.iter().filter(|doc| super::assistant_excel::is_excel(&doc.name)).collect();
+    let remembered = if attached.is_empty() {
+        s.chat.attachments.iter().rev().find(|doc| super::assistant_excel::is_excel(&doc.name)).cloned()
+    } else if attached.len() == 1 {
+        DocRef::of(attached[0])
+    } else { None }
+    .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
+    .filter(|target| target.path.is_file());
     let anywhere = bot_view::scope(s).is_none() && bot_view::allows(s, Builtin::Workspace);
     let (mut want, task) = match design {
         true => (Want::Design, asked.as_str()),
         false => super::assistant_make::wanted(&asked),
     };
-    let excel_target = Some(())
-        .filter(|()| !design && want != Want::Diagram && super::assistant_excel::wants_edit(&asked, true))
-        .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
+    let explicit_edit = !design && excel_edit(s, &asked);
+    let excel_target = if explicit_edit {
+        // Never substitute a historical/workspace file when the current attachment is missing
+        // or ambiguous; never silently send this request to the generic model route.
+        let Some(target) = remembered else {
+            s.chat.error = Some("Excel edit refused: attach exactly one accessible workbook. No workbook was changed.".into());
+            return;
+        };
+        Some(target)
+    } else if !design && want != Want::Diagram && attached.is_empty()
+        && super::assistant_excel::wants_edit(&asked, true) && anywhere {
+        super::assistant_excel::workspace_target(s)
+    } else { None };
     if excel_target.is_some() {
-        want = Want::Chat;
+        want = Want::Workbook;
     }
     let mut system = match super::assistant_make::system(want) {
         Some(system) => system,
@@ -838,7 +853,14 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         }
         let answer = answer.and_then(|mut answer| {
             answer.text = match excel_target.as_ref() {
-                Some(target) => super::assistant_excel::finish(target, &answer.text)?,
+                Some(target) => {
+                    if !answer.orders.is_empty() || answer.halt.is_some() {
+                        return Err("Excel planner returned unrelated workspace actions; no workbook was changed.".into());
+                    }
+                    answer.note = None;
+                    answer.helped.clear();
+                    super::assistant_excel::finish(target, &answer.text)?
+                },
                 None => answer.text,
             };
             Ok(answer)
