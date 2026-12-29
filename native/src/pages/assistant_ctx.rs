@@ -305,6 +305,16 @@ pub fn recall(s: &App, question: &str) -> String {
         let answer = answer.map(|(_, said)| super::assistant_side::listed(said).text).unwrap_or_default();
         found.push((hit, chat.id, format!("User: {}\nYou: {}", cut(&chat.turns[at].1, 200), cut(&answer, 400))));
     }
+    // The part of the open chat that is only a summary by now counts as an older one.
+    let old = s.chat.thread.iter().take(s.chat.folded).enumerate();
+    let mut near: Vec<(usize, usize)> = old.filter(|(_, (mine, _))| *mine).map(|(at, (_, said))| (score(&words, said, ""), at)).filter(|(hit, _)| *hit >= 4).collect();
+    near.sort_unstable_by(|a, b| b.cmp(a));
+    for (hit, at) in near.into_iter().take(3) {
+        let foreign = |said: &str| said.starts_with(super::bot_connectors::DATA_MARK) || super::bot_turn::hand::outside(s, at + 1);
+        let answer = s.chat.thread.get(at + 1).filter(|(mine, said)| !mine && !foreign(said));
+        let answer = answer.map(|(_, said)| super::assistant_side::listed(said).text).unwrap_or_default();
+        found.push((hit, at as i64, format!("User: {}\nYou: {}", cut(&s.chat.thread[at].1, 200), cut(&answer, 400))));
+    }
     found.sort_by_key(|(hit, id, _)| std::cmp::Reverse((*hit, *id)));
     let kept: Vec<String> = found.into_iter().take(3).map(|(_, _, text)| text).collect();
     if kept.is_empty() { String::new() } else { format!("From older chats with this user:\n{}", kept.join("\n---\n")) }

@@ -70,6 +70,7 @@ pub fn t(source: &str) -> &str {
         return source;
     }
     match source {
+        "Chat history could not be safely combined. Original history is unchanged." => "Riwayat chat tidak dapat digabungkan dengan aman. Riwayat asli tidak diubah.",
         "Disconnect removes the token from this computer. Revoke it at the provider separately." => "Putuskan koneksi untuk menghapus token dari komputer ini. Cabut token di penyedia secara terpisah.",
         "Connectors" => "Konektor",
         "Back to chat" => "Kembali ke chat",

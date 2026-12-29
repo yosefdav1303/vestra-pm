@@ -391,6 +391,43 @@ fn attributed(text: &str, papers: &[Paper]) -> String {
     out.join("\n")
 }
 
+/// The reply without links of its own, and the numbers of the pages it stands on.
+pub(super) fn cited(reply: &str, papers: &[Paper]) -> (String, Vec<usize>) {
+    let text = attributed(&bare(reply), papers);
+    let seen = std::cell::RefCell::new(Vec::new());
+    renumbered(&text, &|number| {
+        let fits = (1..=papers.len()).contains(&number);
+        if fits && !seen.borrow().contains(&number) {
+            seen.borrow_mut().push(number);
+        }
+        fits.then_some(number)
+    });
+    (text, seen.into_inner())
+}
+
+/// The text with other page numbers. One that `place` does not know is left out.
+pub(super) fn renumbered(text: &str, place: &dyn Fn(usize) -> Option<usize>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('[') {
+        let end = rest[at..].find(']').map(|end| at + end);
+        let Some((end, held)) = end.and_then(|end| Some((end, numbers(&rest[at + 1..end])?))) else {
+            out.push_str(&rest[..=at]);
+            rest = &rest[at + 1..];
+            continue;
+        };
+        out.push_str(&rest[..at]);
+        let now: Vec<String> = held.into_iter().filter_map(place).map(|number| number.to_string()).collect();
+        if now.is_empty() {
+            out.truncate(out.trim_end_matches(' ').len());
+        } else {
+            out.push_str(&format!("[{}]", now.join(", ")));
+        }
+        rest = &rest[end + 1..];
+    }
+    out + rest
+}
+
 /// The reply as it is kept: checked citations as links, then the pages it used. `known` is what
 /// else the model could take a number from.
 pub(super) fn finish(text: &str, known: &str, papers: &[Paper], found: &Found) -> String {

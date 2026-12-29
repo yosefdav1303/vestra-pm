@@ -1,30 +1,26 @@
-//! The panel beside the chat: who the bot is, its routines and what they did lately. Closing it
-//! gives the chat its width back.
+//! The card behind the name of a bot: what it is for, a search in its chat, its routines and
+//! what they did lately, and its AI model. It stands beside the chat and is closed until the
+//! user presses the name, so the chat itself stays free of buttons.
 
 use super::bot_routine_view as detail;
 use super::bot_view::{self, change, hint, label};
-use super::parts::{Look, btn, face, tool};
+use super::bot_turn::hand::{self, Mode};
+use super::parts::{Look, btn, face, segment, segments, tool};
 use crate::bots::history::{Came, Execution};
 use crate::bots::{Builtin, Job};
 use crate::i18n::t;
 use crate::{App, ui};
 use rune::{El, Icon, ScrollSpec, col, el, icon, row, spacer, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, TextInput};
 
 pub(super) const WIDE: f32 = 316.;
 /// The chat keeps at least this much beside the panel. With less room the panel lies over it.
 const CHAT: f32 = 520.;
-/// With this much left for the chat the panel of a bot with routines is there from the start.
-const ROOMY: f32 = 640.;
-const SETTING: &str = "bot.panel";
+const SETTING: &str = "bot.card";
 /// Runs listed before the rest are asked for.
 const LATEST: usize = 4;
-
-static PANEL_RIGHT: Icon = Icon {
-    name: "vestra-panel-right",
-    view: 24.,
-    body: r#"<rect width="18" height="18" x="3" y="3" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M15 3v18" fill="none" stroke="currentColor" stroke-width="1.75"/>"#,
-};
+/// Places of the chat a search shows, at most.
+const HITS: usize = 8;
 
 #[derive(Default)]
 pub struct State {
@@ -52,29 +48,30 @@ pub(super) fn fits(space: f32) -> bool {
 }
 
 pub(super) fn beside(s: &App, space: f32) -> bool {
-    let used = || s.bot_ui.fleet.jobs.iter().any(|job| job.bot == s.bot_ui.active);
-    fits(space) && s.bot_ui.panel.open.unwrap_or_else(|| space >= ROOMY + WIDE && used())
+    fits(space) && s.bot_ui.panel.open == Some(true)
 }
 
 pub(super) fn over(s: &App, space: f32) -> bool {
     !fits(space) && s.bot_ui.panel.over
 }
 
-/// The button above the chat that opens and closes the panel.
-pub(super) fn button(s: &App, space: f32, k: &Kit) -> El {
-    let wide = fits(space);
-    tool(&PANEL_RIGHT, t("Routines and activity"), beside(s, space) || over(s, space), k)
-        .key("bot-panel-toggle")
-        .on_press(move |s: &mut App| {
-            if !wide {
-                s.bot_ui.panel.over = !s.bot_ui.panel.over;
-                return;
-            }
-            let open = !beside(s, space);
-            s.bot_ui.panel.open = Some(open);
-            let value = if open { "open" } else { "closed" };
-            s.store.write(|db| vestra_core::write_setting(db, SETTING, value));
-        })
+pub(super) fn shown(s: &App, space: f32) -> bool {
+    beside(s, space) || over(s, space)
+}
+
+/// The press on the name of the bot. Over a list or a form it leads back to the chat first.
+pub(super) fn toggle(s: &mut App, space: f32) {
+    let open = !(bot_view::chatting(s) && shown(s, space));
+    if !bot_view::chatting(s) {
+        bot_view::show_chat(s);
+    }
+    if fits(space) { keep(s, open) } else { s.bot_ui.panel.over = open }
+}
+
+fn keep(s: &mut App, open: bool) {
+    s.bot_ui.panel.open = Some(open);
+    let value = if open { "open" } else { "closed" };
+    s.store.write(|db| vestra_core::write_setting(db, SETTING, value));
 }
 
 pub(super) fn close(s: &mut App) {
@@ -115,7 +112,7 @@ fn section(name: &str, side: Option<El>, k: &Kit) -> El {
 }
 
 /// A press on its name opens the routine; the switch only pauses it.
-fn routine(job: &Job, k: &Kit) -> El {
+fn routine(s: &App, job: &Job, k: &Kit) -> El {
     let now = chrono::Local::now();
     let (id, on, done) = (job.id, job.enabled, job.completed_once());
     let under = match (done, on) {
@@ -123,6 +120,9 @@ fn routine(job: &Job, k: &Kit) -> El {
         (_, true) => job.plan(now),
         _ => format!("{} · {}", t("Paused"), job.plan(now)),
     };
+    // Vestra lists the routines of every bot, so there each says whose it is.
+    let whose = s.bot_ui.fleet.bots.iter().find(|bot| bot.id == job.bot && bot.id != s.bot_ui.active);
+    let under = whose.map_or_else(|| under.clone(), |bot| format!("{} · {under}", bot.name));
     let name = col()
         .grow(1.)
         .w(0.)
@@ -183,9 +183,9 @@ fn routines(s: &App, k: &Kit) -> El {
         body = body.child(hint(t("Schedules are turned off for this bot, so saved jobs do not run."), k));
     }
     let mut any = false;
-    for job in s.bot_ui.fleet.jobs.iter().filter(|job| job.bot == bot) {
+    for job in s.bot_ui.fleet.jobs.iter().filter(|job| bot == 0 || job.bot == bot) {
         any = true;
-        body = body.child(routine(job, k));
+        body = body.child(routine(s, job, k));
     }
     if !any {
         body = body.child(
@@ -213,7 +213,7 @@ fn activity(s: &App, k: &Kit) -> Option<El> {
     let now = chrono::Local::now();
     let mut any = false;
     let mut list = col().w_full();
-    for one in s.bot_ui.fleet.executions.iter().filter(|one| one.bot == bot).take(LATEST) {
+    for one in s.bot_ui.fleet.executions.iter().filter(|one| bot == 0 || one.bot == bot).take(LATEST) {
         // A job that is gone took its history along, so this is only a moment between two reads.
         let Some(job) = s.bot_ui.fleet.jobs.iter().find(|job| job.id == one.job) else { continue };
         any = true;
@@ -266,8 +266,107 @@ fn activity(s: &App, k: &Kit) -> Option<El> {
     })
 }
 
-/// What the panel shows, whether it stands beside the chat or lies over it.
-pub(super) fn body(s: &App, k: &Kit) -> El {
+/// Words of this chat that hold what is searched for, newest first. A press goes there.
+fn found(s: &App, k: &Kit) -> Vec<El> {
+    let find = s.bot_ui.find.text.trim().to_lowercase();
+    if find.chars().count() < 2 {
+        return Vec::new();
+    }
+    let hits = s.chat.thread.iter().enumerate().rev().filter_map(|(turn, (_, words))| Some((turn, around(words, &find)?)));
+    let rows: Vec<El> = hits
+        .take(HITS)
+        .map(|(turn, words)| {
+            row()
+                .key(format!("panel-found-{turn}"))
+                .w_full()
+                .px(10.)
+                .py(7.)
+                .radius(8.)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .label(words.clone())
+                .focusable(true)
+                .press_on_return()
+                .child(text(words).font(face(12., 400.).lh(17.)).color(k.c.text_muted).max_lines(2).w_full())
+                .on_press(move |s: &mut App| {
+                    close(s);
+                    super::assistant_view::go_to(s, turn);
+                })
+        })
+        .collect();
+    match rows.is_empty() {
+        true => vec![hint(t("Nothing in this chat holds these words."), k)],
+        false => rows,
+    }
+}
+
+/// The words around the first place that holds `find`, without the marks of the answer.
+fn around(words: &str, find: &str) -> Option<String> {
+    let plain = words.replace(['*', '#', '`', '\n'], " ");
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let at = plain.to_lowercase().find(find)?;
+    let before = plain.char_indices().take_while(|(place, _)| *place < at).count();
+    let from = before.saturating_sub(30);
+    let piece: String = plain.chars().skip(from).take(120).collect();
+    let (lead, tail) = (if from > 0 { "…" } else { "" }, if plain.chars().count() > from + 120 { "…" } else { "" });
+    Some(format!("{lead}{piece}{tail}"))
+}
+
+/// Whether Vestra gives parts of the work to the other bots.
+fn sharing(s: &App, k: &Kit) -> Option<El> {
+    let others = s.bot_ui.fleet.bots.iter().any(|bot| bot.id != 0);
+    if s.bot_ui.active != 0 || !others {
+        return None;
+    }
+    let now = hand::mode(s);
+    let choices = Mode::ALL.map(|mode| {
+        segment(mode.name(), mode == now, k)
+            .key(format!("panel-share-{}", mode.id()))
+            .on_press(move |s: &mut App| hand::set_mode(s, mode))
+    });
+    let about = match now {
+        Mode::Auto => "Vestra gives a part to the bot that is good at it, and puts the answers together. Each bot uses its own AI, and gets the files you attach.",
+        Mode::Ask => "Vestra asks you before a part goes to another bot.",
+        Mode::Off => "Vestra does everything by itself.",
+    };
+    Some(
+        col()
+            .w_full()
+            .gap(8.)
+            .child(section(t("Share work with other bots"), None, k))
+            .child(row().w_full().child(segments(k).children(choices)))
+            .child(hint(t(about), k)),
+    )
+}
+
+/// Chats that were put away in an older version, each a press away from the conversation.
+fn archived(s: &App, k: &Kit) -> Option<El> {
+    if s.chat.archived.is_empty() {
+        return None;
+    }
+    let rows = s.chat.archived.iter().map(|chat| {
+        let id = chat["id"].as_i64().unwrap_or_default();
+        let title = chat["title"].as_str().filter(|title| !title.trim().is_empty()).unwrap_or(t("Untitled")).to_owned();
+        row()
+            .w_full()
+            .h(36.)
+            .gap(10.)
+            .center_y()
+            .child(text(title).font(face(13., 400.)).color(k.c.text_muted).truncate().grow(1.).w(0.))
+            .child(
+                btn(None, t("Restore"), Look::Outline, true, k)
+                    .key(format!("panel-restore-{id}"))
+                    .on_press(move |s: &mut App| {
+                        close(s);
+                        super::assistant_more::rejoin(s, id);
+                    }),
+            )
+    });
+    Some(col().w_full().gap(4.).child(section(t("Archived chats"), None, k)).children(rows))
+}
+
+/// What the card shows, whether it stands beside the chat or lies over it.
+pub(super) fn body(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let about = bot_view::active(s).map(|bot| bot.instructions.trim().to_owned()).unwrap_or_default();
     let about = match about.is_empty() {
         true if s.bot_ui.active == 0 => t("Your assistant for tasks, notes, files and routines.").to_owned(),
@@ -296,17 +395,28 @@ pub(super) fn body(s: &App, k: &Kit) -> El {
         .gap(20.)
         .scroll(ScrollSpec::default())
         .child(who)
-        .child(
-            col().w_full().gap(4.).child(section(t("About"), None, k)).child(
-                text(about)
-                    .font(face(13., 400.).lh(19.))
-                    .color(k.c.text_muted)
-                    .max_lines(4)
-                    .w_full(),
-            ),
-        )
+        .child(text(about).font(face(13., 400.).lh(19.)).color(k.c.text_muted).max_lines(4).w_full())
+        .children((!s.chat.thread.is_empty()).then(|| {
+            col()
+                .w_full()
+                .gap(4.)
+                .child(
+                    TextInput::new(&s.bot_ui.find)
+                        .width(None)
+                        .placeholder(t("Search this chat"))
+                        .on_edit(|s: &mut App| &mut s.bot_ui.find)
+                        .build(k)
+                        .key("panel-find"),
+                )
+                .children(found(s, k))
+        }))
+        .children(sharing(s, k))
         .child(routines(s, k))
-        .children(activity(s, k));
+        .children(super::assistant_view::model_picker(s, k, layer).map(|picker| {
+            col().w_full().gap(4.).child(section(t("AI model"), None, k)).child(row().w_full().child(picker))
+        }))
+        .children(activity(s, k))
+        .children(archived(s, k));
     col().w_full().grow(1.).min_h(0.).child(list).child(
         row()
             .key("panel-settings")
@@ -332,14 +442,19 @@ pub(super) fn body(s: &App, k: &Kit) -> El {
     )
 }
 
-/// The panel standing beside the chat.
-pub(super) fn aside(s: &App, k: &Kit) -> El {
+/// The card standing beside the chat.
+pub(super) fn aside(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     el().key("bot-panel")
         .w(WIDE)
         .h_full()
         .fill(ui::side())
         .border_sides([0., 0., 0., 1.], k.c.border_muted)
-        .child(body(s, k).h_full())
+        .child(body(s, k, layer).h_full())
+        .child(
+            el().pin(None, Some(10.), Some(10.), None).child(
+                tool(&ui::CLOSE, t("Close"), false, k).key("bot-panel-close").on_press(|s: &mut App| keep(s, false)),
+            ),
+        )
 }
 
 #[cfg(test)]

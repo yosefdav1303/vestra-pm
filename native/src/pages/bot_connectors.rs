@@ -767,7 +767,6 @@ mod tests {
             rt.frame(1. / 60.);
         }
         assert!(rt.find("bot-settings").is_some());
-        assert!(rt.find("bot-work").is_some());
         rt.click("bot-settings");
         for _ in 0..20 {
             rt.frame(1. / 60.);
@@ -776,7 +775,7 @@ mod tests {
             assert!(rt.find(&format!("connector-row-{}", p.id())).is_some());
         }
         assert!(rt.find("connector-mcp").is_none());
-        assert!(rt.find("bot-work").is_some());
+        assert!(rt.find("bot-0").is_some());
         rt.click("connector-github");
         for _ in 0..20 {
             rt.frame(1. / 60.);

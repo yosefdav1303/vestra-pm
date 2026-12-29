@@ -165,7 +165,7 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
     for order in first {
         let title = order.title();
         let made = match order {
-            Order::Search(_) | Order::Look(_) => continue,
+            Order::Search(_) | Order::Look(_) | Order::Hand { .. } => continue,
             Order::Barred(_) => {
                 Err(t("Not done, because it came from a page Vestra read. Ask for it in a new message.").to_owned())
             }

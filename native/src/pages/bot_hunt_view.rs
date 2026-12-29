@@ -40,17 +40,23 @@ pub(super) fn deliver(s: &mut App) -> bool {
             continue;
         }
         let Some(report) = s.store.reader().and_then(|db| s.bot_ui.fleet.report(db, run)) else { continue };
-        if s.chat.current == Some(home) {
-            let turn = s.chat.thread.len();
-            s.chat.outcomes.push(Outcome::report_at(turn, run));
-            s.chat.thread.push((false, report.body));
-        } else if let Some(chat) = s.chat.chats.iter_mut().find(|chat| chat.id == home) {
-            let turn = chat.turns.len();
-            chat.outcomes.push(Outcome::report_at(turn, run));
-            chat.turns.push((false, report.body));
-        } else {
-            // The conversation was deleted, so opening the report makes a new one.
+        if s.chat.archived.iter().any(|chat| chat["id"].as_i64() == Some(home)) {
+            // The user put that conversation away, so the report waits in the list.
             continue;
+        }
+        // A bot has one conversation. The one this was made in is part of it, whatever number
+        // it had before.
+        match s.chat.chats.iter_mut().find(|chat| chat.id == home && s.chat.current != Some(home)) {
+            Some(chat) => {
+                let turn = chat.turns.len();
+                chat.outcomes.push(Outcome::report_at(turn, run));
+                chat.turns.push((false, report.body));
+            }
+            None => {
+                let turn = s.chat.thread.len();
+                s.chat.outcomes.push(Outcome::report_at(turn, run));
+                s.chat.thread.push((false, report.body));
+            }
         }
         super::assistant::save_chats(s);
         changed = true;

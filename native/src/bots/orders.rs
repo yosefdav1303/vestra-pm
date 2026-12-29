@@ -19,6 +19,8 @@ pub enum Order {
     Routine(Routine),
     Remember(String),
     Forget(String),
+    /// One part of the request for another bot of the user, which answers it for Vestra.
+    Hand { bot: String, task: String },
     Search(Vec<String>),
     /// Something outside Vestra that the answer needs.
     Look(Look),
@@ -32,7 +34,7 @@ impl Order {
     /// The name of the thing it is about.
     pub fn title(&self) -> String {
         match self {
-            Order::Bot { name, .. } | Order::Project { name, .. } => name.clone(),
+            Order::Bot { name, .. } | Order::Project { name, .. } | Order::Hand { bot: name, .. } => name.clone(),
             Order::Task(task) => task.title.clone(),
             Order::Note { title, .. } | Order::Remind { title, .. } => title.clone(),
             Order::Change { task, to } => match task {
@@ -291,6 +293,13 @@ fn order(value: &Value) -> Order {
             Some(name) => Order::Bot { name, job: word(value, &["job", "about", "instructions", "what"]).unwrap_or_default() },
             None => unread(),
         },
+        "hand" | "hand_over" | "hand_off" | "handoff" | "delegate" | "ask_bot" => {
+            let bot = word(value, &["bot", "to", "name", "title"]);
+            match bot.zip(word(value, &["task", "what", "words", "job", "question", "about", "text"])) {
+                Some((bot, task)) => Order::Hand { bot, task },
+                None => unread(),
+            }
+        }
         "project" => match title {
             Some(name) => Order::Project { name, about: word(value, ABOUT).unwrap_or_default() },
             None => unread(),

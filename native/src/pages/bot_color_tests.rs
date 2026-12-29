@@ -149,7 +149,10 @@ impl Window {
         if self.rt.state.bot_ui.active != id {
             self.click(&format!("bot-{id}"));
         }
-        self.click("bot-profile");
+        if self.rt.find("panel-settings").is_none() {
+            self.click("bot-panel-toggle");
+        }
+        self.click("panel-settings");
     }
 
     /// The Notch pill drawn for one bot of this workspace.

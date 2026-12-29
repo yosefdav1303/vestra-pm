@@ -460,26 +460,14 @@ pub(super) fn open(s: &mut App, id: i64) {
     if run.unread() {
         change(s, |f, db| f.seen(db, id));
     }
-    // An answer on its way keeps its conversation open, and so do words that are not sent yet.
+    // An answer on its way keeps its place, and so do words that are not sent yet.
     let typed = !s.chat.prompt.text.trim().is_empty() || !s.chat.docs.is_empty();
-    if s.chat.busy() || s.chat.thread.is_empty() && typed {
+    if s.chat.history_locked || s.chat.busy() || s.chat.thread.is_empty() && typed {
         return bot_view::peek(s, id);
     }
     // A job research answers in the conversation it was made in.
     super::bot_hunt_view::deliver(s);
-    let mine = |turns: &[(bool, String)]| turns.iter().any(|(mine, _)| *mine);
-    let place = |outcomes: &[Outcome]| outcomes.iter().find(|out| out.run == Some(id)).map(|out| out.turn);
-    if !mine(&s.chat.thread) {
-        // Nothing was said here yet, or older versions made a chat of a report alone. The
-        // conversation the user knows comes back, and the report joins it.
-        let latest = s.chat.chats.iter().find(|chat| mine(&chat.turns)).map(|chat| chat.id);
-        let alone = || s.chat.chats.iter().find(|chat| place(&chat.outcomes).is_some()).map(|chat| chat.id);
-        let known = latest.or_else(alone).filter(|chat| s.chat.current != Some(*chat));
-        if let Some(chat) = known {
-            super::assistant_more::open(s, chat);
-        }
-    }
-    if let Some(turn) = place(&s.chat.outcomes) {
+    if let Some(turn) = s.chat.outcomes.iter().find(|out| out.run == Some(id)).map(|out| out.turn) {
         return reveal(s, turn);
     }
     // A question that waits for the user stays the last one of its conversation.
@@ -509,7 +497,7 @@ pub(super) fn open(s: &mut App, id: i64) {
 /// Shows this answer of the open conversation, from its first line.
 fn reveal(s: &mut App, turn: usize) {
     bot_view::show_chat(s);
-    s.chat.reveal = Some(turn);
+    super::assistant_view::go_to(s, turn);
 }
 
 /// Where the card about a new report in the Notch leads.

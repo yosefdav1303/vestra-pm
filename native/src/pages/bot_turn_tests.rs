@@ -585,6 +585,31 @@ fn a_search_that_is_nothing_but_a_client_waits_for_the_user() {
     nothing(&inbox);
 }
 
+/// The chat of a bot never ends. Names typed long ago are no leave to search for them today, and
+/// what was said then is still found again.
+#[test]
+fn names_typed_long_ago_stay_out_of_a_search() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let web = Web::serve("<title>Laptop</title><p>Laptop ringan 1,2 kg untuk kerja.</p>");
+    app.chat.thread = vec![
+        (true, "laptop kerja ringan buat Rengganis dari Kencana Abadi".into()),
+        (false, "Siap, aku catat.".into()),
+        (true, "makasih".into()),
+        (false, "Sama-sama.".into()),
+    ];
+    (app.chat.folded, app.chat.summary) = (2, "Laptop kerja untuk Rengganis dari Kencana Abadi.".into());
+    submit(&mut app, "tulis dua kalimat soal laptop kerja yang ringan");
+    let call = next(&inbox);
+    assert!(call.prompt().contains("From older chats") && call.prompt().contains("Siap, aku catat."), "{}", call.prompt());
+    call.reply.send(block(r#"{"do":"search","words":["laptop ringan Rengganis Kencana Abadi"]}"#)).unwrap();
+    let call = next(&inbox);
+    assert_eq!(web.asked(), ["laptop ringan"]);
+    answer(&mut app, &call, "Pilih yang ringan [1].");
+}
+
 /// An address can carry words away to its site, so the model opens only those that were there
 /// before it: typed by the user or standing in what was read.
 #[test]

@@ -148,6 +148,6 @@ pub(super) fn words(source: &str) -> &str {
         "The last day to apply was {0}." => "Batas lamarannya {0}.",
         "Answered" => "Terbaca",
         "None connected. It works without one, only without the bot’s advice." => "Belum ada. Risetnya tetap jalan, hanya tanpa saran bot.",
-        other => other,
+        other => crate::i18n_hand::words(other),
     }
 }

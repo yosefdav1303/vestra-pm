@@ -385,13 +385,12 @@ fn what_was_done_is_still_there_after_a_restart() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _dir = fixture_workspace();
     let mut app = start();
-    crate::pages::assistant_view::new_chat(&mut app);
     let turn = done(&mut app, "bikin task beli cat", r#"{"do":"task","title":"Beli cat"}"#);
     crate::pages::assistant::save_chats(&mut app);
     let chat = app.chat.current.unwrap();
     let id = titled(&app, "Beli cat").id;
     let mut app = start();
-    crate::pages::assistant_more::open(&mut app, chat);
+    assert_eq!(app.chat.current, Some(chat));
     assert_eq!(of(&app, turn)[0].kind, Kind::Task(vec![id]));
     undo(&mut app, turn);
     assert!(!app.store.tasks.iter().any(|task| task.id == id));

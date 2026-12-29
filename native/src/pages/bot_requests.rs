@@ -1294,8 +1294,17 @@ mod tests {
         assert!(app.store.error.is_none(), "{:?}", app.store.error);
         crate::pages::bot_view::load(&mut app);
         crate::pages::load_chats(&mut app);
-        app.chat.close();
         app
+    }
+
+    // Independent wording cases are independent workspaces, not separate chats of the same bot.
+    fn fresh_start() -> (tempfile::TempDir, App) {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        crate::pages::bot_view::load(&mut app);
+        app.store.write(|db| vestra_core::create_project(db, "Toko".into(), String::new(), None)).unwrap();
+        crate::pages::load_chats(&mut app);
+        (root, app)
     }
 
     fn active(app: &App) -> usize {
@@ -1332,7 +1341,7 @@ mod tests {
                 true,
             ),
         ] {
-            let mut app = start();
+            let (_root, mut app) = fresh_start();
             assert!(handle(&mut app, words), "{words}");
             assert_eq!(app.chat.drafts.is_empty(), scheduled, "{words}");
             assert_eq!(pending(&app).is_some(), scheduled, "{words}");
@@ -1346,7 +1355,7 @@ mod tests {
             return;
         }
         for reply in ["Toko", "proyek toko."] {
-            let mut app = start();
+            let (_root, mut app) = fresh_start();
             assert!(handle(
                 &mut app,
                 "Setiap Senin jam 08.45 buat laporan mingguan"
@@ -1373,9 +1382,9 @@ mod tests {
             return;
         }
         let talked = || {
-            let mut app = start();
+            let (root, mut app) = fresh_start();
             app.chat.thread = vec![(true, "Hai".into()), (false, "Halo".into())];
-            app
+            (root, app)
         };
         for words in [
             "Buat bot Kasir yang selalu mencocokkan nomor referensi dulu",
@@ -1404,7 +1413,8 @@ mod tests {
         ] {
             // A web request would leave this computer.
             if !words.contains("web") {
-                assert!(handle(&mut talked(), words), "{words}");
+                let (_root, mut app) = talked();
+                assert!(handle(&mut app, words), "{words}");
             }
         }
         for words in [
@@ -1426,7 +1436,8 @@ mod tests {
             "Tampilkan tugas pakai tabel, jangan daftar",
         ] {
             // With an AI connected these reach it, because they are no request for a list.
-            assert!(!exact(&mut talked(), words), "{words}");
+            let (_root, mut app) = talked();
+            assert!(!exact(&mut app, words), "{words}");
         }
     }
 
@@ -1452,9 +1463,26 @@ mod tests {
         assert_eq!((active(&app), active(&start())), (1, 1));
 
         let mut app = start();
+        let original_job = app.bot_ui.fleet.jobs.iter().find(|job| job.enabled).unwrap().clone();
+        let original = original_job.id;
+        let schedule = original_job.when();
+        let before_approval = serde_json::to_value(&original_job).unwrap();
         assert!(handle(&mut app, words));
-        assert!(pending(&app).is_none());
+        assert_eq!(serde_json::to_value(app.bot_ui.fleet.jobs.iter().find(|job| job.id == original).unwrap()).unwrap(), before_approval, "request alone must not change a saved routine");
+        // The continuous conversation retains the previous routine card. Repeating its exact
+        // request may be treated as an edit, but confirmation must target the same saved job.
+        if let Some(turn) = pending(&app) {
+            assert_eq!(held_job(&app).unwrap().id, original);
+            confirm(&mut app, turn);
+            confirm(&mut app, turn);
+        }
         assert_eq!(active(&app), 1);
+        assert_eq!(app.bot_ui.fleet.jobs.iter().find(|job| job.enabled).unwrap().id, original);
+        let reopened = start();
+        assert_eq!(active(&reopened), 1);
+        let held = reopened.bot_ui.fleet.jobs.iter().find(|job| job.enabled).unwrap();
+        assert_eq!(held.id, original);
+        assert_eq!(held.when(), schedule);
     }
 
     #[test]
@@ -1471,7 +1499,7 @@ mod tests {
             ),
             ("Every week at 08:45 show my tasks", "Thursday", "Thursday"),
         ] {
-            let mut app = start();
+            let (_root, mut app) = fresh_start();
             assert!(handle(&mut app, words));
             assert!(pending(&app).is_none(), "{words}");
             assert!(handle(&mut app, reply), "{words} / {reply}");

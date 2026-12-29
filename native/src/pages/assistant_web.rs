@@ -183,6 +183,7 @@ fn pages(terms: &str, papers: &[Paper], share: usize) -> Vec<Page> {
         url: paper.url.to_string(),
         published: paper.text.date().map(str::to_owned),
         text: text::focus(&paper.text, &subjects, share),
+        known: false,
     };
     papers.iter().map(page).collect()
 }
@@ -254,14 +255,51 @@ impl Shelf {
         missed
     }
 
-    /// The pages as numbered data for the model, with how to work with them.
+    /// Every page that was read, as numbered data with how to work with them.
     pub fn prompt(&self) -> String {
+        self.with(&self.found.prompt())
+    }
+
+    /// The same for the model, which gets only the start of a page another bot told it about.
+    pub fn told(&self) -> String {
+        self.with(&self.found.told())
+    }
+
+    fn with(&self, pages: &str) -> String {
         let shut: String = self
             .closed
             .iter()
             .map(|(host, _)| format!("\n- {host} could not be opened. The pages below are other sources. Vestra tells the user so itself, so never write as if you read {host}."))
             .collect();
-        format!("{}{shut}\n\n{}", answer::RULES, self.found.prompt())
+        format!("{}{shut}\n\n{pages}", answer::RULES)
+    }
+
+    /// Takes over the pages that the answer of another bot stands on. Gives back that answer
+    /// with the numbers these pages have here.
+    pub fn absorb(&mut self, other: Shelf, reply: &str) -> String {
+        let (text, mut cited) = answer::cited(reply, &other.papers);
+        if cited.is_empty() {
+            cited = (1..=other.papers.len().min(FEW)).collect();
+        }
+        for shut in other.closed {
+            if !self.closed.iter().any(|(host, _)| *host == shut.0) {
+                self.closed.push(shut);
+            }
+        }
+        let mut places = std::collections::HashMap::new();
+        for (at, (paper, page)) in other.papers.into_iter().zip(other.found.pages).enumerate() {
+            if !cited.contains(&(at + 1)) {
+                continue;
+            }
+            let held = self.papers.iter().position(|held| held.url == paper.url);
+            let place = held.unwrap_or_else(|| {
+                self.papers.push(paper);
+                self.found.pages.push(super::bot_web::Page { known: true, ..page });
+                self.papers.len() - 1
+            });
+            places.insert(at + 1, place + 1);
+        }
+        answer::renumbered(&text, &|number| places.get(&number).copied())
     }
 
     /// The model's reply with checked page numbers, then the pages it used.

@@ -30,11 +30,13 @@ impl Window {
         bot_view::load(&mut app);
         change(&mut app, |f, db| {
             vestra_core::write_setting(db, "native.onboarded", "1")?;
+            vestra_core::write_setting(db, SETTING, "open")?;
             let bot = f.add(db, "Research Analyst".into(), "Watches jobs in banking.".into())?;
             f.save_job(db, &job(bot, LONG, Some("Morning scan")))?;
             f.save_job(db, &job(0, "Tell me about birds", None))
         })
         .unwrap();
+        app.bot_ui.panel = State::read(&app.store);
         app.page = Page::Assistant;
         Self::show(app, root, size)
     }
@@ -107,7 +109,8 @@ const WIDE_WINDOW: (f32, f32) = (1440., 900.);
 fn the_list_follows_the_open_bot() {
     let mut window = Window::open(WIDE_WINDOW);
     let (scan, birds) = (window.job("Morning scan").id, window.job("Tell me about birds").id);
-    assert!(window.has(&format!("panel-routine-{birds}")) && !window.has(&format!("panel-routine-{scan}")));
+    // Vestra lists the routines of every bot, any other bot only its own.
+    assert!(window.has(&format!("panel-routine-{birds}")) && window.has(&format!("panel-routine-{scan}")));
     window.click("bot-1");
     assert!(window.has(&format!("panel-routine-{scan}")) && !window.has(&format!("panel-routine-{birds}")));
 }
@@ -251,4 +254,77 @@ fn a_change_is_written_in_words_and_shown_before_it_is_saved() {
     window.click("routine-edit");
     window.click("routine-form-open");
     assert!(window.has("routine-form"));
+}
+
+/// Nothing but the name stands above the chat until the user presses it.
+#[test]
+fn the_card_is_closed_until_the_name_is_pressed() {
+    let mut window = Window::open(WIDE_WINDOW);
+    window.click("bot-panel-close");
+    for gone in ["bot-panel", "chat-model", "bot-work", "chat-history", "bot-profile"] {
+        assert!(!window.has(gone), "{gone}");
+    }
+    window.click("bot-panel-toggle");
+    assert!(window.has("panel-settings"));
+    // From a page over the chat the name leads back to the chat with the card.
+    window.click("bot-settings");
+    window.click("bot-panel-toggle");
+    assert!(window.has("bot-panel") && window.has("chat-input"));
+}
+
+/// Vestra stands on top of the list in a row of its own, larger than the others.
+#[test]
+fn vestra_has_a_row_of_its_own() {
+    let window = Window::open(WIDE_WINDOW);
+    let rect = |key: &str| window.rt.presented(key).unwrap_or_else(|| panic!("{key}")).0;
+    let (first, line, next) = (rect("bot-0"), rect("bot-line"), rect("bot-1"));
+    assert!(first[1] + first[3] <= line[1] && line[1] + line[3] <= next[1]);
+    assert!(first[3] > next[3] && rect("bot-face-0")[2] > rect("bot-face-1")[2]);
+}
+
+#[test]
+fn a_search_goes_to_a_message_however_old_it_is() {
+    let mut window = Window::open(WIDE_WINDOW);
+    let turns = (0..200).map(|n| (n % 2 == 0, format!("pesan nomor {n}")));
+    window.app().chat.thread = turns.collect();
+    window.app().chat.thread[21].1 = "Harga **beras** medium Rp13.500".into();
+    window.rt.invalidate();
+    window.settle();
+    assert!(window.has("chat-older") && !window.has("chat-turn-21"), "only the latest messages are drawn");
+    window.app().bot_ui.find = rune::TextEdit::new("harga beras");
+    window.rt.invalidate();
+    window.settle();
+    window.click("panel-found-21");
+    window.rt.update(|s, tx| {
+        crate::pages::poll_chat(s, tx);
+    });
+    window.settle();
+    assert!(window.has("chat-turn-21"));
+    let y = window.rt.presented("chat-turn-21").unwrap().0[1];
+    assert!((44.0..900.0).contains(&y), "{y}");
+}
+
+#[test]
+fn sharing_work_is_set_in_the_card_of_vestra_alone() {
+    let mut window = Window::open(WIDE_WINDOW);
+    assert_eq!(hand::mode(window.app()), Mode::Auto);
+    window.click("panel-share-ask");
+    assert_eq!(hand::mode(window.app()), Mode::Ask);
+    let mut window = window.again(WIDE_WINDOW);
+    assert_eq!(hand::mode(window.app()), Mode::Ask);
+    window.click("bot-1");
+    assert!(!window.has("panel-share-ask"));
+}
+
+#[test]
+fn an_archived_chat_is_one_press_away() {
+    let mut window = Window::open(WIDE_WINDOW);
+    window.app().chat.thread = vec![(true, "baru".into()), (false, "Oke.".into())];
+    crate::pages::assistant::save_chats(window.app());
+    window.app().chat.archived = vec![serde_json::json!({"id":0,"title":"Resep","turns":[[true,"resep soto"],[false,"Kunyit."]]})];
+    window.rt.invalidate();
+    window.settle();
+    window.click("panel-restore-0");
+    assert_eq!(window.rt.state.chat.thread.len(), 4);
+    assert!(!window.has("panel-restore-0") && window.has("chat-mine-0"));
 }

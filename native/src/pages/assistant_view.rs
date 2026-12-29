@@ -5,7 +5,9 @@ use rune_kit::{Kit, Markdown, SelectOption, TextArea, TextInput};
 
 use super::ai::MAKERS;
 use super::assistant::{ask, save_chats};
-use super::assistant_more::{answer_tools, archived, chat_row};
+use super::assistant_more::answer_tools;
+#[cfg(test)]
+use super::assistant_more::{archived, chat_row};
 use super::parts::{Look, btn, face};
 use crate::i18n::t;
 use crate::ui::{self, Finish};
@@ -22,6 +24,7 @@ pub(super) fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 15.0).color(k.c.text_faint))
 }
 
+#[cfg(test)]
 pub(super) fn new_chat(s: &mut App) {
     // An answer on its way belongs to the open conversation, so it stays open until then.
     if s.chat.busy() {
@@ -33,6 +36,7 @@ pub(super) fn new_chat(s: &mut App) {
     super::bot_view::show_chat(s);
 }
 
+#[cfg(test)]
 fn add_folder(s: &mut App, _: &mut Tx) {
     let name = s.chat.folder.text.trim().to_owned();
     if name.is_empty() || s.chat.folders.contains(&name) {
@@ -44,6 +48,7 @@ fn add_folder(s: &mut App, _: &mut Tx) {
 }
 
 /// The open bot's conversations whose title or words contain `find`.
+#[cfg(test)]
 pub(super) fn history(s: &App, k: &Kit, find: &str, mut list: El) -> El {
     let c = &k.c;
     let find = find.trim().to_lowercase();
@@ -201,20 +206,55 @@ const FACE_GAP: f32 = 12.0;
 /// How much of the conversation above a report shows when the page scrolls to it.
 const ABOVE: f32 = 110.0;
 
+/// How wide the conversation and its field get. Longer lines are hard to follow.
+const READABLE: f32 = 780.0;
+/// Messages on the page before older ones are asked for. The chat of a bot never ends, and
+/// drawing all of it would make every keystroke slow.
+const RECENT: usize = 60;
+
+/// The first message on the page.
+fn first(chat: &super::assistant::Chat) -> usize {
+    chat.thread.len().saturating_sub(RECENT + chat.older)
+}
+
+/// Brings a message of the open chat into sight, however old it is.
+pub(super) fn go_to(s: &mut App, turn: usize) {
+    let hidden = first(&s.chat).saturating_sub(turn);
+    if hidden > 0 {
+        s.chat.older += hidden + RECENT / 2;
+    }
+    s.chat.reveal = Some(turn);
+}
+
 fn thread(s: &App, k: &Kit, space: f32) -> El {
-    let room = space - 2.0 * SIDE - FACE - FACE_GAP;
+    let room = (space - 2.0 * SIDE).min(READABLE) - FACE - FACE_GAP;
     let c = &k.c;
     let (fill, ink) = super::bot_view::bubble(s, k);
-    let mut list = col().w_full().py(26.0).gap(18.0);
-    for (index, (mine, words)) in s.chat.thread.iter().enumerate() {
+    let mut list = col().w_full().max_w(READABLE).py(26.0).gap(24.0);
+    let from = first(&s.chat);
+    if from > 0 {
+        list = list.child(
+            row().key("chat-older-row").w_full().justify_center().child(
+                btn(Some(&ui::CHEVRON_UP), t("Show earlier messages"), Look::Ghost, true, k)
+                    .key("chat-older")
+                    .on_press(move |s: &mut App| {
+                        s.chat.older += RECENT;
+                        s.chat.reveal = Some(from);
+                    }),
+            ),
+        );
+    }
+    for (index, (mine, words)) in s.chat.thread.iter().enumerate().skip(from) {
         if *mine {
+            // Beside it stands the button that copies it.
+            let bubble = (space - 2.0 * SIDE - 34.0).clamp(120.0, 578.0);
             let bubble = el()
                 .key(format!("chat-mine-{index}"))
                 .on_secondary_press(move |s: &mut App, at, _| {
                     s.bot_ui.msg_menu = super::assistant_more::message_copy_text(&s.chat.thread, index)
                         .map(|words| (words, at.x, at.y));
                 })
-                .max_w(578.0)
+                .max_w(bubble)
                 .shrink()
                 .min_w(0.0)
                 .px(14.0)
@@ -226,14 +266,16 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                         .font(face(14.0, 400.0).lh(20.0))
                         .color(ink)
                         .wrap()
-                        .max_w(550.0)
+                        .max_w(bubble - 28.0)
                         .min_w(0.0),
                 );
             list = list.child(
                 row()
+                    .key(format!("chat-asked-{index}"))
                     .w_full()
                     .gap(4.0)
                     .center_y()
+                    .child(el().key(format!("chat-from-{index}")).pin(Some(0.0), Some(-ABOVE), None, Some(0.0)).w(1.0))
                     .child(spacer())
                     .child(super::assistant_more::copy_mine(index, words, k))
                     .child(bubble),
@@ -261,6 +303,7 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
+                        .children(super::bot_turn::hand::card(s, index, k))
                         .child(super::assistant_tables::reply(&said.shown(), index, room, k))
                         .children(super::bot_do::card(s, index, k))
                         .children(super::bot_turn::card(s, index, k))
@@ -544,10 +587,12 @@ fn think(s: &mut App, level: &str) {
     s.store.write(|db| vestra_core::write_setting(db, super::assistant::REASONING, level));
 }
 
-fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    let c = &k.c;
+/// The AI model the open bot answers with, and how long it thinks. None when no AI is connected.
+pub(super) fn model_picker(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let (models, model_choice) = model_picks(s);
-    let connected = !models.is_empty();
+    if models.is_empty() {
+        return None;
+    }
     let chosen = match super::assistant::model(s) {
         Some(to) => Some(maker_and_model(s, &to)),
         None => models
@@ -573,15 +618,33 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .map(|option| option.group(t("AI model")));
     let model_options = levels.chain(model_options).collect();
+    let picker = select(
+        s,
+        "chat-model",
+        model_options,
+        Some(&model_choice),
+        |s: &mut App, value: &str| match value.strip_prefix(THINKS) {
+            Some(level) => think(s, level),
+            None => pick_model(s, value),
+        },
+    );
+    // The popup shows long model names in full. The button gives way instead.
+    let picker = picker.current_label(chosen).label(t("AI model")).menu_width(360.0);
+    Some(picker.build(k, layer).shrink().min_w(0.0))
+}
+
+fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    let c = &k.c;
+    let connected = !model_picks(s).0.is_empty();
     // Shown while a project is picked, so it is clear whose notes and tasks the bot reads.
     let limited = super::bot_view::scope(s).is_some();
     let picking = !limited && super::assistant_side::project(s).is_some();
     let project = picking.then(|| {
         super::assistant_side::project_picker(s, "chat-project", t("No project"), k, layer)
     });
-    // One row like a chat bar: + , the text field, the model picker, Send. The field takes
-    // the space between + and the model, and grows upward when the text has several lines,
-    // so the controls stay on its last line.
+    // One row like a chat bar: + , the text field, Send. The field grows upward when the text
+    // has several lines, so the controls stay on its last line. The AI model is in the card
+    // behind the name of the bot.
     let line = row()
         .key("composer-line")
         .w_full()
@@ -618,28 +681,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(if connected {
-            select(
-                s,
-                "chat-model",
-                model_options,
-                Some(&model_choice),
-                |s: &mut App, value: &str| match value.strip_prefix(THINKS) {
-                    Some(level) => think(s, level),
-                    None => pick_model(s, value),
-                },
-            )
-            .current_label(chosen)
-            .label(t("AI model"))
-            // The popup shows long model names in full. The button gives way instead, so Send
-            // stays in a narrow window.
-            .menu_width(360.0)
-            .build(k, layer)
-            .shrink()
-            .min_w(0.0)
-        } else {
-            connect("chat-connect", k)
-        })
+        .children((!connected).then(|| connect("chat-connect", k)))
         .child(send(s, k));
     // Its own line, so a long project name never pushes Send out of a narrow window.
     let project = project.map(|picker| row().w_full().child(picker));
@@ -659,7 +701,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(skill_hints(s, k))
         .children(project)
         .child(line);
-    col().w_full().px(20.0).pb(20.0).child(card)
+    col().w_full().max_w(READABLE + 2.0 * SIDE).px(SIDE).pb(20.0).child(card)
 }
 
 /// The round button that sends the message, and stops the bot while it works.
@@ -778,6 +820,20 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
 
 /// The conversation in `space` points of width.
 pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, space: f32) -> El {
+    if s.chat.history_locked {
+        // Read-only recovery: never expose action cards or a composer if the migration could not
+        // be committed. The original stored histories and archive remain untouched.
+        let mut history = col().w_full().grow(1.).min_h(0.).gap(12.).px(20.).py(18.).scroll(rune::ScrollSpec::default());
+        history = history.child(text(t("Chat history could not be safely combined. Original history is unchanged.")).wrap().color(k.c.danger.fg));
+        for chat in s.chat.chats.iter().rev() {
+            for (mine, words) in &chat.turns {
+                let copy = words.clone();
+                history = history.child(text(words.clone()).wrap().color(if *mine { k.c.text_base } else { k.c.text_muted })
+                    .on_secondary_press(move |s: &mut App, at, _| { s.bot_ui.msg_menu = Some((copy.clone(), at.x, at.y)); }));
+            }
+        }
+        return history.key("chat-history-read-only");
+    }
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
     let page = col().key("assistant").w_full().grow(1.).min_h(0.);
     if empty {

@@ -39,6 +39,7 @@ pub(super) fn reopen(s: &mut App, id: i64) -> bool {
     s.chat.drafts = chat.drafts.clone();
     s.chat.outcomes = chat.outcomes.clone();
     s.chat.deeds = chat.deeds.clone();
+    s.chat.helped = chat.helped.clone();
     s.chat.documents = chat.documents.clone();
     (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
     s.chat.web_terms = TextEdit::new(
@@ -66,6 +67,7 @@ pub(super) fn reopen(s: &mut App, id: i64) -> bool {
     true
 }
 
+#[cfg(test)]
 pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
@@ -80,6 +82,7 @@ pub(super) fn open(s: &mut App, id: i64) {
     }
 }
 
+#[cfg(test)]
 fn rename(s: &mut App, _: &mut Tx) {
     let Edit::Rename(id, name) = std::mem::take(&mut s.chat.edit) else {
         return;
@@ -94,6 +97,7 @@ fn rename(s: &mut App, _: &mut Tx) {
     save_chats(s);
 }
 
+#[cfg(test)]
 fn archive(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
@@ -105,6 +109,21 @@ fn archive(s: &mut App, id: i64) {
     s.chat.switch_draft(None);
     s.chat.close();
     save_chats(s);
+}
+
+/// Brings an archived chat back into the conversation of the bot, where its words stood in time.
+pub(super) fn rejoin(s: &mut App, id: i64) {
+    if s.chat.busy() || s.chat.history_locked {
+        return;
+    }
+    let before = s.chat.chats.iter().filter(|chat| chat.id < id).map(|chat| chat.turns.len()).sum();
+    if !restore(s, id) {
+        return;
+    }
+    let unsent = (std::mem::take(&mut s.chat.prompt), std::mem::take(&mut s.chat.docs));
+    super::assistant::load_chats(s);
+    (s.chat.prompt, s.chat.docs) = unsent;
+    super::assistant_view::go_to(s, before);
 }
 
 /// Puts an archived chat back at the top of the list. False when it is not in the archive.
@@ -127,6 +146,7 @@ pub fn restore(s: &mut App, id: i64) -> bool {
     true
 }
 
+#[cfg(test)]
 pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
     let c = &k.c;
     let on = s.chat.current == Some(id);
@@ -277,6 +297,7 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
 }
 
 /// The archived chats under the list, each with a restore button.
+#[cfg(test)]
 pub fn archived(s: &App, k: &Kit) -> Option<El> {
     if s.chat.archived.is_empty() {
         return None;
