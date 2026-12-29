@@ -2811,6 +2811,7 @@ pub fn t(source: &str) -> &str {
         "Recipient workspace scope: {0}" => "Cakupan workspace bot penerima: {0}",
         "Recipient workspace scope: allowed projects, notes and tasks." => "Cakupan workspace bot penerima: project, catatan, dan tugas yang diizinkan.",
         "No data will be sent to this model." => "Tidak ada data yang akan dikirim ke model ini.",
+        "The listed attachments' contents (text or images) will be sent to each listed model if you approve." => "Isi lampiran yang tercantum (teks atau gambar) akan dikirim ke setiap model penerima jika kamu mengizinkan.",
         other => crate::i18n_excel::words(other),
     }
 }

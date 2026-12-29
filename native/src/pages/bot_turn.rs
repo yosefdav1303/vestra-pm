@@ -499,6 +499,11 @@ impl Trip {
 
     /// Whether these words may tell a site something the user did not type.
     fn telling(&self, words: &str) -> bool {
+        // File sharing permission is not permission for a helper to open an address
+        // copied out of that file, a private note or prior conversation.
+        if self.part.is_some() && addresses(words).next().is_some() {
+            return !addresses(words).all(|address| web::stands(address, &self.asked) || web::stands(address, &self.shelf.prompt()));
+        }
         if self.steered() && addresses(words).next().is_some() {
             return !addresses(words).all(|address| self.given(address));
         }
@@ -556,6 +561,17 @@ impl Trip {
         };
         let unseen = odd.iter().filter(|word| !web::holds(&pages, word));
         hidden.extend(unseen.filter(|word| own(word) || self.read && odd.len() > 1).map(|word| (*word).to_owned()));
+        if self.part.is_some() {
+            // A separate model can turn a file's contents into new web queries. Keep
+            // private context (including short numeric quantities) out unless the
+            // words were in the current user request or came from an actual public page.
+            let asked = web::spelled(&self.asked);
+            hidden.extend(lower.split_whitespace().filter(|word| {
+                (word.chars().count() > 2 || word.chars().all(|ch| ch.is_ascii_digit()))
+                    && !web::holds(&asked, word) && !web::holds(&pages, word)
+                    && (web::holds(&self.own, word) || web::holds(&files, word) || web::holds(&self.around, word))
+            }).map(str::to_owned));
+        }
         hidden.retain(|phrase| web::holds(&lower, phrase));
         let mut kept = web::without(words, &hidden);
         if web::sensitive(&kept) {

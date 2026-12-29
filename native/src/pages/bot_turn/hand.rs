@@ -145,6 +145,9 @@ impl Consent {
         for file in &self.files {
             lines.push(t("Attached file: {0}").replace("{0}", file));
         }
+        if !self.files.is_empty() {
+            lines.push(t("The listed attachments' contents (text or images) will be sent to each listed model if you approve.").to_owned());
+        }
         for read in &self.reads {
             lines.push(t("Data read for this request: {0}").replace("{0}", read));
         }
