@@ -42,3 +42,4 @@ Ada bagian yang tidak bisa digambar dalam alur ini: waktu estimasi kirim ke pela
   5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
 box: Tulis pertanyaan lanjutan…
 @@IMG 062-a
+answered after 40 s, busy False
