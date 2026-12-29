@@ -23,3 +23,28 @@ Button: Hubungkan AI
 Button: Kirim
 @@END
 box: Tulis pekerjaan untuk Vestra
+@@IMG 004-noai
+@@WORDS noai
+Button: Pindah antara Vestra dan Vestra Bot
+Button: Cari bot
+Button: Tambah bot
+Button: Vestra
+Text: Tidak ada sumber yang cocok di Vestra. Coba nama atau kata kunci lain.
+Button: Pekerjaan saya
+Button: Settings
+Button: Profil bot
+Text: Vestra
+Button: Percakapan
+Button: Rutinitas dan aktivitas
+Button: Kecilkan
+Button: Maksimalkan
+Button: Tutup
+Button: Salin pesan
+Text: tolong bikinin flow proses order di toko bangunan saya
+Button: Salin jawaban
+Text: Belum ada AI yang terhubung, jadi jawabannya hanya dari ruang kerjamu. Hubungkan Claude, ChatGPT, atau API di Settings untuk pertanyaan lain.
+Button: Hubungkan AI
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+Button: Kirim
+@@END
