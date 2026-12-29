@@ -33,3 +33,6 @@ Button: Perbesar
 Button: Paskan ke jendela
 Button: Simpan sebagai gambar
 @@END
+HIT ^Tutup$ ()
+closed?
+@@IMG 011-closed
