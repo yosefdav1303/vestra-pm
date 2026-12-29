@@ -3,3 +3,4 @@ HIT ^Indonesia$ (Indonesia)
 @@IMG 003-id
 HIT ^(Mulai|Start using|Gunakan) (Mulai pakai Vestra)
 @@IMG 003-home
+HIT ^Vestra Bot$ (Vestra Bot)
