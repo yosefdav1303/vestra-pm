@@ -133,11 +133,39 @@ fn skills_dir(root: &Path, bot: i64) -> PathBuf {
     root.join("bots").join(bot.to_string()).join("skills")
 }
 
-/// The active skills of one bot, read from disk now.
-pub fn load(root: &Path, bot: i64) -> Vec<FileSkill> {
-    let mut found = Vec::new();
+/// A skill file that was not loaded, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rejected {
+    pub folder: String,
+    pub reason: String,
+}
+
+/// The active skills of one bot and the ones that were rejected.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    pub skills: Vec<FileSkill>,
+    pub rejected: Vec<Rejected>,
+}
+
+fn log_rejection(root: &Path, bot: i64, rejected: &Rejected) {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    static LOGGED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let line = format!(
+        "Skill /{} of bot {} rejected: {}",
+        rejected.folder, bot, rejected.reason
+    );
+    let key = format!("{}\n{line}", root.display());
+    if LOGGED.lock().map_or(true, |mut logged| logged.insert(key)) {
+        eprintln!("{line}");
+    }
+}
+
+/// The skills of one bot, read from disk now.
+pub fn load(root: &Path, bot: i64) -> Loaded {
+    let mut loaded = Loaded::default();
     let Ok(entries) = std::fs::read_dir(skills_dir(root, bot)) else {
-        return found;
+        return loaded;
     };
     let mut folders: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     folders.sort();
@@ -148,17 +176,32 @@ pub fn load(root: &Path, bot: i64) -> Vec<FileSkill> {
         let Some(name) = folder.file_name().map(|name| name.to_string_lossy().into_owned()) else {
             continue;
         };
-        let Ok(raw) = std::fs::read_to_string(folder.join("SKILL.md")) else {
-            continue;
+        let file = folder.join("SKILL.md");
+        let read = match std::fs::read_to_string(&file) {
+            Ok(raw) => validate(&raw, &name),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => Err("The skill file could not be read".to_owned()),
         };
-        if let Ok(mut skill) = validate(&raw, &name)
-            && active(&skill)
-        {
-            skill.folder = folder;
-            found.push(skill);
+        let read = read.and_then(|skill| {
+            if active(&skill) {
+                Ok(skill)
+            } else {
+                Err("It asks for sensitive permissions and is not active".to_owned())
+            }
+        });
+        match read {
+            Ok(mut skill) => {
+                skill.folder = folder;
+                loaded.skills.push(skill);
+            }
+            Err(reason) => {
+                let rejected = Rejected { folder: name, reason };
+                log_rejection(root, bot, &rejected);
+                loaded.rejected.push(rejected);
+            }
         }
     }
-    found
+    loaded
 }
 
 /// The skill a message calls with `/name`, by folder name or by its own name.

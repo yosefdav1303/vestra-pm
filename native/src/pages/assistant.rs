@@ -706,7 +706,7 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
 /// The SKILL.md of the open bot that this message calls with `/name`, as instructions only.
 fn file_skill(s: &App, prompt: &str) -> Option<String> {
     let root = s.store.root.as_deref()?;
-    let skills = crate::bots::skill_files::load(root, s.bot_ui.active);
+    let skills = crate::bots::skill_files::load(root, s.bot_ui.active).skills;
     crate::bots::skill_files::called(&skills, prompt).map(crate::bots::skill_files::instructions)
 }
 

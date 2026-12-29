@@ -734,11 +734,13 @@ fn a11_rejected_skills_return_their_reason_and_show_it_in_the_bot_profile() {
     let dir = fixture_workspace();
     rejected_fixtures(dir.path(), 0);
     let loaded = crate::bots::skill_files::load(dir.path(), 0);
-    let returned = format!("{loaded:?}");
     for (folder, reason) in REJECTIONS {
-        let found = returned.contains(&format!("/{folder}"));
-        assert!(found && returned.to_lowercase().contains(reason), "{folder}: {returned}");
+        assert!(
+            loaded.rejected.iter().any(|skill| skill.folder == folder && skill.reason.to_lowercase().contains(reason)),
+            "{folder}: {:?}", loaded.rejected
+        );
     }
+    assert_eq!(loaded.rejected.len(), REJECTIONS.len());
 
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");

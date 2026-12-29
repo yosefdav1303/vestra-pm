@@ -63,10 +63,24 @@ pub(super) fn list(s: &App, k: &Kit) -> El {
         })
         .collect();
     let list = section(t("Skills"), k);
+    let rejected: Vec<El> = s
+        .store
+        .root
+        .as_deref()
+        .map(|root| crate::bots::skill_files::load(root, s.bot_ui.active).rejected)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|skill| {
+            hint(&format!("/{}: {}", skill.folder, t(&skill.reason)), k)
+                .color(k.c.danger.fg)
+                .key(format!("bot-skill-rejected-{}", skill.folder))
+        })
+        .collect();
     if rows.is_empty() {
-        return list.child(hint(t("Nothing yet. A way of working you correct a few times can become a skill."), k));
+        let empty = rejected.is_empty().then(|| hint(t("Nothing yet. A way of working you correct a few times can become a skill."), k));
+        return list.children(empty).children(rejected);
     }
-    list.child(col().w_full().children(rows))
+    list.child(col().w_full().children(rows).children(rejected))
 }
 
 /// The open way of working. It takes the place of the profile until the user goes back.
