@@ -4,3 +4,4 @@ HIT ^Vestra Bot ()
 HIT ^Gambar$ (Gambar)
 HIT ^Percakapan$ ()
 HIT ^Chat baru$ ()
+@@IMG 092
