@@ -2794,7 +2794,7 @@ pub fn t(source: &str) -> &str {
         "Each listed bot uses its own AI. This approval is only for these recipients and this data scope. Helpers cannot read additional local files or private pages." => "Setiap bot yang tercantum memakai AI-nya sendiri. Izin ini hanya untuk penerima dan cakupan data ini. Bot pembantu tidak dapat membaca file lokal atau halaman privat tambahan.",
         "Custom provider" => "Provider kustom",
         "Provider default model" => "Model bawaan provider",
-        "Unavailable — no model request" => "Tidak tersedia — tidak ada permintaan ke model",
+        "Unavailable: no model request" => "Tidak tersedia: tidak ada permintaan ke model",
         "Local file search results" => "Hasil pencarian file lokal",
         "Page content read in this request" => "Isi halaman yang dibaca untuk permintaan ini",
         "I want to ask your other bots for help with this." => "Aku ingin meminta bantuan bot lain untuk permintaan ini.",

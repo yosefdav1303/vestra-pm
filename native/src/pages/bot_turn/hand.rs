@@ -135,7 +135,7 @@ impl Consent {
     pub(super) fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         for recipient in &self.recipients {
-            lines.push(format!("•  {} — {}", recipient.name, recipient.route));
+            lines.push(format!("•  {} · {}", recipient.name, recipient.route));
             lines.push(recipient.context.clone());
             if !self.protected {
                 lines.push(recipient.task.clone());
@@ -193,7 +193,7 @@ pub(in crate::pages) fn seats(s: &mut App, asked: &str, docs: &[Doc]) -> Vec<Sea
     }
     let seats = others.into_iter().map(|(id, name)| {
         let trip = alone(s, id, |s| ready(s, asked, docs));
-        let route = trip.as_ref().map(|trip| destination(s, trip)).unwrap_or_else(|_| t("Unavailable — no model request").to_owned());
+        let route = trip.as_ref().map(|trip| destination(s, trip)).unwrap_or_else(|_| t("Unavailable: no model request").to_owned());
         let context = trip.as_ref().map(|trip| {
             if trip.share_origin_off.contains(&Builtin::Workspace) {
                 t("Recipient workspace retrieval is disabled.").to_owned()
