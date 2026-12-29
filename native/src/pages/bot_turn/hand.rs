@@ -26,6 +26,7 @@ const PART: &str = "HOW YOU ANSWER
 - Vestra reads your answer and puts it together with other parts. Give the result itself, with names, numbers and dates, and nothing about how you got it.
 - Do only the part you were given. No greeting, no question back and no offer of more help.
 - When something could not be found or needs the user's permission, say what in one short sentence.
+- You may use the material that Vestra was allowed to share and public web searches. Do not request more local files, private pages or computer data; Vestra must ask the user separately.
 - You only look things up and write. You make, change and plan nothing in Vestra.
 - Use the language of the user's message.";
 
@@ -38,8 +39,8 @@ Vestra looks something up for you when your reply is only this block, one JSON o
 /// Whether Vestra gives work to other bots by itself, after a question, or not at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::pages) enum Mode {
-    #[default]
     Auto,
+    #[default]
     Ask,
     Off,
 }
@@ -93,6 +94,8 @@ pub(super) fn order(s: &App) -> Option<String> {
 pub(in crate::pages) struct Seat {
     id: i64,
     name: String,
+    /// The exact captured model route, described without credentials.
+    route: String,
     /// Its request without the part itself, or why it cannot answer now.
     trip: Result<Box<Trip>, String>,
 }
@@ -101,6 +104,68 @@ pub(in crate::pages) struct Seat {
 pub(super) struct Part {
     seat: Seat,
     task: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Recipient {
+    id: i64,
+    name: String,
+    route: String,
+    task: String,
+}
+
+/// This is held only in the running request, not a reusable permission or a history field.
+/// The private task text is included for equality, but not rendered if it could contain
+/// sensitive data; the card names the files and scope instead of displaying their contents.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Consent {
+    recipients: Vec<Recipient>,
+    files: Vec<String>,
+    reads: Vec<String>,
+    pub(super) protected: bool,
+}
+
+impl Consent {
+    pub(super) fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for recipient in &self.recipients {
+            lines.push(format!("•  {} — {}", recipient.name, recipient.route));
+            if !self.protected {
+                lines.push(recipient.task.clone());
+            }
+        }
+        lines.push(t("Data to share: your current message and the assigned part.").to_owned());
+        for file in &self.files {
+            lines.push(t("Attached file: {0}").replace("{0}", file));
+        }
+        for read in &self.reads {
+            lines.push(t("Data read for this request: {0}").replace("{0}", read));
+        }
+        if self.protected {
+            lines.push(t("The assigned part may include relevant workspace, memory or earlier chat data. File contents and private text are not displayed here.").to_owned());
+        }
+        lines.push(t("Each listed bot uses its own AI. This approval is only for these recipients and this data scope. Helpers cannot read additional local files or private pages.").to_owned());
+        lines
+    }
+}
+
+/// The route in the card must be the one actually captured for this recipient, not whatever
+/// the main bot or a future Settings selection happens to use.
+fn destination(s: &App, trip: &Trip) -> String {
+    let to = &trip.line.to;
+    let provider = if to.provider == "custom" {
+        let name = s.store.setting("provider.name").filter(|name| !name.trim().is_empty()).unwrap_or_else(|| t("Custom provider").to_owned());
+        format!("{name} [custom]")
+    } else {
+        to.provider.clone()
+    };
+    let model = if to.model.trim().is_empty() { t("Provider default model").to_owned() } else { to.model.clone() };
+    let route = format!("{provider} · {model} · {}", to.via);
+    let host = to.base.as_deref().and_then(|base| url::Url::parse(base).ok()).and_then(|url| {
+        let host = url.host_str()?.to_owned();
+        Some(match url.port() { Some(port) => format!("{host}:{port}"), None => host })
+    });
+    host.map_or(route.clone(), |host| format!("{route} ({host})"))
 }
 
 /// The user's other bots, ready to help with this message. None when the message is only a
@@ -116,7 +181,11 @@ pub(in crate::pages) fn seats(s: &mut App, asked: &str, docs: &[Doc]) -> Vec<Sea
     for bot in &mut s.bot_ui.fleet.bots {
         bot.off.extend(off.iter().copied().filter(|what| !held.iter().any(|same| same.id == bot.id && same.off.contains(what))));
     }
-    let seats = others.into_iter().map(|(id, name)| Seat { id, name, trip: alone(s, id, |s| ready(s, asked, docs)) }).collect();
+    let seats = others.into_iter().map(|(id, name)| {
+        let trip = alone(s, id, |s| ready(s, asked, docs));
+        let route = trip.as_ref().map(|trip| destination(s, trip)).unwrap_or_else(|_| t("Unavailable — no model request").to_owned());
+        Seat { id, name, route, trip }
+    }).collect();
     s.bot_ui.fleet.bots = held;
     seats
 }
@@ -147,7 +216,7 @@ fn system(s: &App, asked: &str) -> String {
     parts.extend(job.map(|job| format!("YOUR JOB, IN THE USER'S WORDS\n{job}")));
     parts.push(PART.to_owned());
     let web = bot_view::allows(s, Builtin::Web).then_some(brief::SEARCH);
-    parts.push([SEEKS].into_iter().chain(web).chain([brief::READ]).collect::<Vec<_>>().join("\n"));
+    parts.push([SEEKS].into_iter().chain(web).collect::<Vec<_>>().join("\n"));
     parts.extend(crate::pages::bot_learn::rule(s, asked));
     parts.join("\n\n")
 }
@@ -206,7 +275,7 @@ pub(in crate::pages) fn seen(held: &mut Vec<Help>, now: Help) -> bool {
 
 impl Trip {
     pub(in crate::pages) fn with_seats(mut self, seats: Vec<Seat>, mode: Mode) -> Self {
-        (self.seats, self.asks) = (seats, mode == Mode::Ask);
+        (self.seats, self.asks) = (seats, mode != Mode::Auto);
         self
     }
 
@@ -234,9 +303,41 @@ impl Trip {
         true
     }
 
-    /// What the user reads before they allow it: each bot with its part.
-    pub(super) fn handing(&self) -> Vec<(String, String)> {
-        self.parts.iter().map(|part| (part.seat.name.clone(), part.task.clone())).collect()
+    fn sharing_context(&self) -> bool {
+        self.share_context || self.read || self.mixed || !self.share_files.is_empty()
+            || !self.share_reads.is_empty() || !self.texts.is_empty() || !self.helped.is_empty()
+    }
+
+    /// A fresh scope for the exact proposed recipients. Auto never bypasses this check
+    /// when there is attached, private, historical or workspace context.
+    pub(super) fn handing(&self) -> Consent {
+        let protected = self.sharing_context() || self.parts.iter().any(|part| {
+            part.seat.trip.as_ref().is_ok_and(|trip| trip.sharing_context())
+                || web::sensitive(&part.task) || web::secret(&part.task) || self.telling(&part.task)
+        });
+        Consent {
+            recipients: self.parts.iter().map(|part| Recipient {
+                id: part.seat.id,
+                name: part.seat.name.clone(),
+                route: part.seat.route.clone(),
+                task: part.task.clone(),
+            }).collect(),
+            files: self.share_files.clone(),
+            reads: self.share_reads.clone(),
+            protected,
+        }
+    }
+
+    /// If Settings or the recipients changed while waiting, do not silently use a
+    /// different provider or send the old request to an outdated selection.
+    pub(super) fn same_recipients(&self, s: &App, scope: &Consent) -> bool {
+        self.handing() == *scope && self.parts.iter().all(|part| {
+            let seat = &part.seat;
+            s.bot_ui.fleet.bots.iter().any(|bot| bot.id == seat.id && bot.name == seat.name)
+                && seat.trip.as_ref().map_or(true, |trip| {
+                    super::super::bot_model::of(s, seat.id).as_ref() == Some(&trip.line.to)
+                })
+        })
     }
 
     /// Whether the user named this bot in the message.
