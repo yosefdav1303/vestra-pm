@@ -307,7 +307,7 @@ fn a_stopped_excel_edit_writes_no_copy() {
     let count = || std::fs::read_dir(work.path()).unwrap().count();
     for (stopped, files) in [(true, 1), (false, 2)] {
         app.chat.attachments = vec![workbook(work.path())];
-        submit(&mut app, "tambahkan Box di excelnya");
+        submit(&mut app, "Edit Excel ini. Pada sheet Data ubah A2 menjadi Box.");
         let call = next(&inbox);
         if stopped {
             assistant::stop(&mut app);

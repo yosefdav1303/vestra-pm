@@ -586,8 +586,17 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    // Do not silently send part of a financial workbook or attachment bundle.
+    if let Some(error) = attach::workbook_budget_error(&s.chat.docs) {
+        s.chat.error = Some(error);
+        return;
+    }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
-    let bare = !design && s.chat.docs.is_empty();
+    if !design && excel_intent(s, &prompt) == super::assistant_excel::EditIntent::Ambiguous {
+        s.chat.error = Some("Excel edit request has unclear restrictions. Please specify the exact cells or sheets to change in a copy. No workbook was changed.".into());
+        return;
+    }
+    let bare = !design && s.chat.docs.is_empty() && !excel_edit(s, &prompt);
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
     if bare && super::bot_documents::follow_up(s, &prompt) {
         return;
@@ -608,7 +617,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     // The request keeps this route even when the bot's model changes before it is answered.
     let line = match bot_model::line(s, s.bot_ui.active) {
         Ok(line) => line,
-        Err(Shut::NoModel) if !design => return without_model(s, &prompt),
+        Err(Shut::NoModel) if !design && !excel_edit(s, &prompt) => return without_model(s, &prompt),
         Err(shut) => {
             if !exact(s) {
                 s.chat.connect = true;
@@ -625,7 +634,23 @@ pub(super) fn ask(s: &mut App, design: bool) {
 
 /// Whether the answer has a format of its own: a design, a diagram, a document, a skill the
 /// user called or a change to a workbook. "Bikin task: susun laporan" is none of these.
+fn excel_intent(s: &App, prompt: &str) -> super::assistant_excel::EditIntent {
+    let sheet = |name: &str| super::assistant_excel::is_excel(name);
+    let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
+        || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
+    super::assistant_excel::edit_intent(prompt, has_sheet)
+}
+fn excel_edit(s: &App, prompt: &str) -> bool {
+    excel_intent(s, prompt) == super::assistant_excel::EditIntent::Edit
+}
+
 fn shaped(s: &App, prompt: &str) -> bool {
+    // A bounded attached-workbook edit is native file work, not a generic workspace action.
+    match excel_intent(s, prompt) {
+        super::assistant_excel::EditIntent::Edit => return true,
+        super::assistant_excel::EditIntent::Discuss | super::assistant_excel::EditIntent::Ambiguous => return false,
+        super::assistant_excel::EditIntent::Other => {}
+    }
     let called = super::skills::called(&s.set.pack.skills, prompt).is_some();
     // A flow stands in the answer itself, so the bot answers as it always does.
     if !called && super::assistant_flow::asked(prompt) {
@@ -634,12 +659,7 @@ fn shaped(s: &App, prompt: &str) -> bool {
     if called || prompt.starts_with('/') && super::assistant_make::wanted(prompt).0 != Want::Chat {
         return true;
     }
-    let sheet = |name: &str| super::assistant_excel::is_excel(name);
-    let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
-        || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
-    !bot_turn::for_vestra(prompt)
-        && (super::assistant_make::wanted(prompt).0 != Want::Chat
-            || super::assistant_excel::wants_edit(prompt, has_sheet))
+    !bot_turn::for_vestra(prompt) && super::assistant_make::wanted(prompt).0 != Want::Chat
 }
 
 /// Without an AI Vestra does what it understands by itself, and says what the rest needs.
@@ -704,9 +724,17 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
 }
 
 /// Gives the message to the bot's model, which answers and may ask Vestra to do things.
+fn finance_caution(s: &App, system: &mut String) {
+    let excel = |name: &str| super::assistant_excel::is_excel(name);
+    if s.chat.docs.iter().any(|d| excel(&d.name)) || s.chat.attachments.iter().any(|d| excel(&d.name)) {
+        system.push_str("\n\nFinancial integrity: earlier chat excerpts, legacy workbook extracts, and prior assistant answers are unverified, not current financial evidence. Never claim a forecast, total, or workbook formula is independently verified. Do not treat missing or NOT VERIFIED formula values as zero. Ask the user to reattach the original complete workbook if the current question needs data that is not present; distinguish assumptions and estimates from facts.");
+    }
+}
+
 fn converse(s: &mut App, line: Line, prompt: String) {
     let docs = s.chat.docs.clone();
-    let system = bot_turn::system(s, &prompt);
+    let mut system = bot_turn::system(s, &prompt);
+    finance_caution(s, &mut system);
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs);
     let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
@@ -727,23 +755,34 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             (*user, if public { format!("{PUBLIC}\n{words}") } else { words.clone() })
         })
         .collect();
-    let remembered = docs.iter().rev()
-        .find(|doc| super::assistant_excel::is_excel(&doc.name))
-        .and_then(DocRef::of)
-        .or_else(|| s.chat.attachments.iter().rev()
-            .find(|doc| super::assistant_excel::is_excel(&doc.name)).cloned())
-        .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
-        .filter(|target| target.path.is_file());
+    let attached: Vec<_> = docs.iter().filter(|doc| super::assistant_excel::is_excel(&doc.name)).collect();
+    let remembered = if attached.is_empty() {
+        s.chat.attachments.iter().rev().find(|doc| super::assistant_excel::is_excel(&doc.name)).cloned()
+    } else if attached.len() == 1 {
+        DocRef::of(attached[0])
+    } else { None }
+    .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
+    .filter(|target| target.path.is_file());
     let anywhere = bot_view::scope(s).is_none() && bot_view::allows(s, Builtin::Workspace);
     let (mut want, task) = match design {
         true => (Want::Design, asked.as_str()),
         false => super::assistant_make::wanted(&asked),
     };
-    let excel_target = Some(())
-        .filter(|()| !design && want != Want::Diagram && super::assistant_excel::wants_edit(&asked, true))
-        .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
+    let explicit_edit = !design && excel_edit(s, &asked);
+    let excel_target = if explicit_edit {
+        // Never substitute a historical/workspace file when the current attachment is missing
+        // or ambiguous; never silently send this request to the generic model route.
+        let Some(target) = remembered else {
+            s.chat.error = Some("Excel edit refused: attach exactly one accessible workbook. No workbook was changed.".into());
+            return;
+        };
+        Some(target)
+    } else if !design && want != Want::Diagram && attached.is_empty()
+        && super::assistant_excel::wants_edit(&asked, true) && anywhere {
+        super::assistant_excel::workspace_target(s)
+    } else { None };
     if excel_target.is_some() {
-        want = Want::Chat;
+        want = Want::Workbook;
     }
     let mut system = match super::assistant_make::system(want) {
         Some(system) => system,
@@ -752,6 +791,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         None if want == Want::Design => design_prompt(design_preset(&s.preset)),
         None => bot_turn::told(s, &asked),
     };
+    finance_caution(s, &mut system);
     if want == Want::Document
         && let Some(rule) = bot_learn::rule(s, &asked)
     {
@@ -785,6 +825,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     {
         s.chat.attachments.push(DocRef { name: target.name.clone(), path: target.path.clone() });
     }
+    let excel_request = asked.clone();
     let mut known = begin(s, asked, docs, design);
     if !line.account() {
         known.push(Step::Waiting(line.to.model.clone()));
@@ -800,9 +841,10 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     let waiting_for = line.to.model.clone();
     let work = move || {
         if let Some(target) = excel_target.as_ref() {
-            match super::assistant_excel::planner_input(target, &prompt) {
-                Ok(input) => {
-                    system = super::assistant_excel::PROMPT.to_owned();
+            match super::assistant_excel::planner_scope(target, &excel_request)
+                .and_then(|scope| super::assistant_excel::planner_input(target, &prompt).map(|input|(scope,input))) {
+                Ok((scope,input)) => {
+                    system = format!("{}{scope}", super::assistant_excel::PROMPT);
                     prompt = input;
                 }
                 Err(error) => {
@@ -824,7 +866,14 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         }
         let answer = answer.and_then(|mut answer| {
             answer.text = match excel_target.as_ref() {
-                Some(target) => super::assistant_excel::finish(target, &answer.text)?,
+                Some(target) => {
+                    if !answer.orders.is_empty() || answer.halt.is_some() {
+                        return Err("Excel planner returned unrelated workspace actions; no workbook was changed.".into());
+                    }
+                    answer.note = None;
+                    answer.helped.clear();
+                    super::assistant_excel::finish(target, &excel_request, &answer.text)?
+                },
                 None => answer.text,
             };
             Ok(answer)
@@ -1224,4 +1273,26 @@ mod tests {
         assert_eq!(app.chat.thread.len(), 5);
         assert_eq!(app.chat.thread.last().unwrap().1, "Lanjut");
     }
+    #[test]
+    fn legacy_excel_retry_preserves_history_and_does_not_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        app.chat.current = Some(3);
+        app.chat.thread = vec![(true, "Analyze workbook".into())];
+        app.chat.sent = Some(Sent {
+            chat: Some(3), turns: 1, prompt: "Analyze workbook".into(), design: false,
+            docs: vec![super::super::assistant_attach::Doc {
+                name: "old.xlsx".into(), text: "# Old\nINV-04-02\t31200".into(), image: None, source: None
+            }],
+        });
+        app.chat.prompt.text = "New unsent draft".into();
+        assert!(app.chat.can_retry());
+        retry(&mut app);
+        assert!(!app.chat.busy());
+        assert_eq!(app.chat.thread, vec![(true,"Analyze workbook".into())]);
+        assert_eq!(app.chat.prompt.text, "New unsent draft");
+        assert!(app.chat.sent.is_some());
+        assert!(app.chat.error.as_deref().unwrap_or("").contains("reattach"));
+    }
+
 }
