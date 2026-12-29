@@ -22,3 +22,4 @@ Edit: Tulis pekerjaan untuk Vestra
 Button: Hubungkan AI
 Button: Kirim
 @@END
+box: Tulis pekerjaan untuk Vestra
