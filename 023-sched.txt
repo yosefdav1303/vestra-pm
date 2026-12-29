@@ -5,3 +5,8 @@ HIT ^Aktifkan rutinitas$ ()
 (1, 0, '{"id":0,"bot":0,"enabled":true,"request":"eh jadinya jam 6 pagi aja, sama tambahin cuaca Jakarta","project":null,"task":null,"reference":null,"last":null,"web_postponed":false,"english":false,"priority":null,"role":false,"original":"Ringkasan pagi\\n- Tugas yang belum selesai\\n- Harga semen terbaru\\n- Cuaca Jakarta hari ini","project_name":"","task_name":"","trigger":{"Regular":[31,360]},"output":{"Ask":{"what":"Ringkasan pagi\\n- Tugas yang belum selesai\\n- Harga semen terbaru\\n- Cuaca Jakarta hari ini","web":"harga semen 50 kg terbaru\\ncuaca Jakarta hari ini","reads":true,"all":true}},"filter":"","draft":false,"start":"2026-12-30","zone":null,"legacy":false,"period":null}', '[{"Regular":[31,360]},{"Ask":{"what":"Ringkasan pagi\\n- Tugas yang belum selesai\\n- Harga semen terbaru\\n- Cuaca Jakarta hari ini","web":"harga semen 50 kg terbaru\\ncuaca Jakarta hari ini","reads":true,"all":true}},null,null,"",false,false,null,false,null]', 1, None, None)
 ['job', 'period', 'tries', 'lease', 'started', 'next', 'trouble']
 box: Tulis pertanyaan lanjutan…
+@@IMG 023-remind
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 20 turns
+  19 BOT: Oke, jadi jam 06.00 dan cuaca Jakarta ikut masuk. Tinggal aktifkan yang ini di bawah.
+
+�Ringkasan pagi� sudah aktif.
