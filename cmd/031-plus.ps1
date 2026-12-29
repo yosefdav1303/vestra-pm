@@ -1,0 +1,1 @@
+Hit "^Rutinitas dan aktivitas$" "Button"; Hit "^File dan alat$" "Button"; Start-Sleep 1; Shot "031-plus"; Put "semen"; Start-Sleep 2; Shot "031-search"; Words "plus" | Select-Object -Last 25; Keys "{ENTER}"; Start-Sleep 1; Shot "031-pick"
