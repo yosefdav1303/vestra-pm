@@ -16,3 +16,18 @@ Default IME False 0,0,0,0
 client 1264x792 at 48,30
 @@IMG 036-open
 HIT ^Percakapan$ NOT FOUND
+@@IMG 036-list
+Text: 16:37
+Text: Matiin kompor
+Text: 30 Des
+Text: Telepon Pak Slamet
+Text: Ukur gudang
+Text: Minta penawaran ke 3 tukang
+Text: Vestra Bot
+Hyperlink: Buka
+Button: Rangkum sprint aktif
+Button: Apa yang perlu ditinjau?
+Button: Buat draf retro
+Edit: Tanya tentang workspace…
+Button: Minta bantuan Vestra
+@@END
