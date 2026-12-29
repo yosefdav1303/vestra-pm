@@ -71,6 +71,8 @@ pub struct Zoom {
     pub id: i64,
     full: Option<Image>,
     ready: bool,
+    /// View-only: opening a picture starts fitted and does not change the note or file.
+    pub(super) view: rune_kit::ZoomPan,
 }
 
 impl Zoom {
@@ -83,6 +85,7 @@ impl Zoom {
             id,
             full,
             ready: false,
+            view: rune_kit::ZoomPan::new(),
         }
     }
 
@@ -91,12 +94,27 @@ impl Zoom {
         self.full.as_ref().filter(|_| self.ready)
     }
 
+    pub(super) fn loading(&self) -> bool {
+        self.full.is_some() && !self.ready
+    }
+
     /// True once, when the full picture has decoded.
     pub fn tick(&mut self) -> bool {
         let landed = !self.ready && self.full.as_ref().is_some_and(Image::is_ready);
         self.ready |= landed;
         landed
     }
+}
+
+/// The canvas uses a fixed longest side regardless of whether it is drawing the small
+/// page preview or full image. Loading the full pixels therefore does not reset magnification.
+pub(super) fn view_size(image: &Image) -> Option<[f32; 2]> {
+    let [w, h] = image.intrinsic_size()?;
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let ratio = 1024.0 / w.max(h);
+    Some([(w * ratio).max(1.0), (h * ratio).max(1.0)])
 }
 
 /// Lands the full picture of an open preview, in a note or in a task.
