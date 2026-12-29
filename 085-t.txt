@@ -1,3 +1,10 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 085-a
 answered after 6 s, busy False
+@@IMG 085-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 17 turns
+  15 ME : sewa truknya geser ke senin jam 8 ya
+  16 BOT: Sewa truk pindahan kantor pindah ke Senin, 4 Januari 2027 jam 08.00.
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 22 turns
+  20 ME : jelasin cara nyetok semen biar tahan lama
+  21 BOT: Simpan semen di atas palet, jauh dari dinding, dan tutup plastik saat lembap. Pakai stok lama lebih dulu dan tumpuk paling banyak 10 sak supaya yang bawah tidak mengeras.
