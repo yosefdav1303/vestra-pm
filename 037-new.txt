@@ -1,1 +1,2 @@
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
+HIT ^Vestra Bot ()
