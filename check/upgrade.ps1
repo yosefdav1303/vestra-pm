@@ -123,6 +123,16 @@ function Check([string]$phase) {
   python check/upgrade.py $db $phase
   if ($LASTEXITCODE -ne 0) { throw "assertion failed: $phase" }
 }
+# Installed queue UAT: wait for a deterministic synthetic model reply, never a network service.
+function Wait-Turn([string]$needle, [int]$most) {
+  $from = Get-Date
+  while (((Get-Date) - $from).TotalSeconds -lt $most) {
+    [int]$found = python -c "import json,sqlite3,sys; d=json.loads(sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone()[0]); print(int(any(not mine and sys.argv[2] in words for c in d['chats'] for mine,words in c['turns'])))" $db $needle
+    if ($found -eq 1) { Start-Sleep -Seconds 3; return }
+    Start-Sleep -Seconds 2
+  }
+  throw "Timed out waiting for synthetic reply: $needle"
+}
 $env:VESTRA_LANG = "id"
 Install $OldSetup
 $oldHash = (Get-FileHash $app).Hash
@@ -148,14 +158,28 @@ try {
   Wait-Report 1 240
   Notch "upgrade-notice"; Press-Notch; Place; Check "report"; Shot "upgrade-report"
   Stop-Vestra; Open "assistant"; Check "restart"; Shot "upgrade-restart"
-  Stop-Vestra; Check "closed"
+  # Real installed composer, fake local model delays the first reply so later messages must queue.
+  Ask "Jawab singkat uat queue first pelan pelan"
+  Ask "Jawab singkat uat queue second"
+  Ask "Jawab singkat uat queue third"
+  Check "queue_wait"; Shot "upgrade-queue-wait"
+  Wait-Turn "UAT_QUEUE_THIRD_OK" 150
+  Check "queue_drained"; Shot "upgrade-queue-drained"
+  Ask "Jawab singkat uat queue approval pelan pelan"
+  Ask "iya"
+  Check "queue_approval_wait"; Shot "upgrade-approval-wait"
+  Wait-Turn "UAT_APPROVAL" 100
+  Check "queue_approval"; Shot "upgrade-approval-paused"
+  Stop-Vestra; Open "assistant"; Check "queue_restart"; Shot "upgrade-queue-restart"
+  Stop-Vestra; Check "queue_restart"
+  # The report phase was already asserted before the additional queue messages.
   # Restore the exact disposable pre-upgrade backup, then verify with the previous installer.
   $workspace = Split-Path (Split-Path $db -Parent) -Parent
   Move-Item $workspace "$PWD\upgrade-candidate-workspace"
   Copy-Item "$PWD\upgrade-backup" $workspace -Recurse
   Install $OldSetup
   Open "assistant"; Stop-Vestra; Check "restored"
-  "UPGRADE_SMOKE_PASS old=$oldVersion new=$newVersion original chat IDs, messages, managed asset and routine report verified"
+  "UPGRADE_UAT_PASS old=$oldVersion new=$newVersion original chat IDs, messages, managed asset, routine report, installed queue FIFO/approval/restart and backup restoration verified"
 } finally {
   Stop-Vestra
   if ($model -and -not $model.HasExited) { Stop-Process -Id $model.Id -Force }

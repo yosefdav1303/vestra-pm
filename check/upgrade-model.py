@@ -15,9 +15,12 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         turns = json.loads(self.rfile.read(int(self.headers["content-length"])))["messages"]
         last = turns[-1]["content"].strip()
-        kind = "schedule" if last.endswith("atur tiga hal itu untukku") else "slow" if last.endswith("pelan pelan") else "report"
-        time.sleep(40 if kind == "slow" else 2)
-        said = {"schedule": orders, "slow": lambda: "Toko pertamamu buka tahun 1998, dan pelanggan pertamanya masih datang sampai sekarang.", "report": lambda: REPORT}[kind]()
+        suffixes={"uat queue first pelan pelan":"queue_first","uat queue second":"queue_second","uat queue third":"queue_third","uat queue approval pelan pelan":"queue_approval"}
+        kind=next((value for suffix,value in suffixes.items() if last.endswith(suffix)),None)
+        if kind is None:
+            kind="schedule" if last.endswith("atur tiga hal itu untukku") else "slow" if last.endswith("pelan pelan") else "report"
+        time.sleep({"queue_first":65,"queue_approval":40,"slow":40}.get(kind,2))
+        said={"schedule":orders,"slow":lambda:"Toko pertamamu buka tahun 1998, dan pelanggan pertamanya masih datang sampai sekarang.","report":lambda:REPORT,"queue_first":lambda:"UAT_QUEUE_FIRST_OK","queue_second":lambda:"UAT_QUEUE_SECOND_OK","queue_third":lambda:"UAT_QUEUE_THIRD_OK","queue_approval":lambda:"UAT_APPROVAL Apakah kamu setuju?"}[kind]()
         print(time.strftime("%H:%M:%S"), kind, repr(last[-90:]), flush=True)
         self.say(200, {"choices": [{"message": {"content": said}}], "usage": {"total_tokens": 9}})
     def log_message(self, *a): pass

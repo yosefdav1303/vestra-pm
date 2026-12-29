@@ -114,6 +114,36 @@ def check():
         assert "Laporan toko" in first["turns"][outcomes[0]["turn"]][1]
         assert len(first["turns"])==len(main_turns)+3,first["turns"]
         assert db.execute("SELECT count(*) FROM bot_jobs WHERE bot=77").fetchone()[0]==0
+    if phase.startswith("queue_"):
+        queue=get("native.chat.queue")
+        prompts=["Jawab singkat uat queue first pelan pelan","Jawab singkat uat queue second","Jawab singkat uat queue third"]
+        replies=["UAT_QUEUE_FIRST_OK","UAT_QUEUE_SECOND_OK","UAT_QUEUE_THIRD_OK"]
+        approval_prompt="Jawab singkat uat queue approval pelan pelan"
+        turns=first["turns"]
+        off=next(i for i,(mine,words) in enumerate(turns) if mine and words==prompts[0])
+        expected=[turn for prompt,reply in zip(prompts,replies) for turn in [[True,prompt],[False,reply]]]
+        messages=queue["messages"]
+        assert len(db.execute("SELECT id FROM bot_jobs WHERE bot=0").fetchall())==1
+        assert len(db.execute("SELECT id FROM bot_runs WHERE bot=0").fetchall())==1
+        if phase=="queue_wait":
+            assert turns[off:]==[[True,prompts[0]]],turns[off:]
+            assert [(m["prompt"],m["state"],m["chat"]) for m in messages]==[(prompts[1],"Waiting",1),(prompts[2],"Waiting",1)],messages
+        elif phase=="queue_drained":
+            assert turns[off:]==expected,turns[off:]
+            assert messages==[],messages
+        elif phase=="queue_approval_wait":
+            assert turns[off:]==expected+[[True,approval_prompt]],turns[off:]
+            assert [(m["prompt"],m["state"],m["chat"]) for m in messages]==[("iya","Waiting",1)],messages
+        elif phase in ("queue_approval","queue_restart"):
+            assert turns[off:]==expected+[[True,approval_prompt],[False,"UAT_APPROVAL Apakah kamu setuju?"]],turns[off:]
+            assert [(m["prompt"],m["state"],m["chat"]) for m in messages]==[("iya","Paused",1)],messages
+            if phase=="queue_approval":
+                pathlib.Path("paused-queue.json").write_text(json.dumps(queue),encoding="utf-8")
+            else:
+                assert queue==json.loads(pathlib.Path("paused-queue.json").read_text(encoding="utf-8"))
+        else:
+            raise AssertionError(phase)
+        print("PASS installed queue",phase,"states",[m["state"] for m in messages])
     print("PASS",phase,"original IDs 1/19 and original message prefixes, bot isolation, managed asset id/hash",base["assets"][0]["id"],base["file_sha"],"turns",len(first["turns"]))
 if phase=="seed": seed()
 elif phase=="before": baseline()
