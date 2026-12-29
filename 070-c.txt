@@ -7,3 +7,4 @@ HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 070-a
+answered after 8 s, busy False
