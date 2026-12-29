@@ -73,6 +73,7 @@ pub struct BotUi {
     pages: Option<i64>,
     removing: Option<i64>,
     pub(super) error: Option<String>,
+    pub(super) routine_notice: Option<super::bot_routine::RunningNotice>,
     pub(super) checked: Option<Instant>,
     pub(super) remind: super::bot_remind::State,
     pub(super) form: Option<super::bot_form::Form>,
@@ -124,6 +125,7 @@ impl Default for BotUi {
             pages: None,
             removing: None,
             error: None,
+            routine_notice: None,
             checked: None,
             remind: Default::default(),
             form: None,
@@ -1493,6 +1495,12 @@ pub fn assistant(
         .h_full()
         .fill(paper(k))
         .child(header(s, k, docked, width, frame));
+    if let Some(notice) = s.bot_ui.routine_notice.as_ref().filter(|_| !profile) {
+        content = content.child(
+            el().key("routine-running-notice").px(18.).py(8.)
+                .child(text(notice.words(s.bot_ui.active)).color(k.c.text_muted).font(k.ty.ui).wrap()),
+        );
+    }
     // The profile shows a problem where it is fixed.
     if let Some(err) = s.bot_ui.error.as_ref().filter(|_| !profile) {
         content = content.child(

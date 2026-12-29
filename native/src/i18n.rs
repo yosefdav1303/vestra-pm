@@ -220,6 +220,7 @@ pub fn t(source: &str) -> &str {
         "Your workspace could not be read, so the routine did not run. Try again." => "Ruang kerja tidak bisa dibaca, jadi rutinitas tidak berjalan. Coba lagi.",
         "The web could not be reached. Check the internet connection, then try again." => "Web tidak bisa dihubungi. Periksa koneksi internet, lalu coba lagi.",
         "Sources" => "Sumber",
+        "“{0}” is running. Wait for it to finish before retrying." => "“{0}” sedang berjalan. Tunggu hingga selesai sebelum mencoba lagi.",
         "Another routine is running. Try again when it is done." => "Rutinitas lain sedang berjalan. Coba lagi setelah selesai.",
         "When" => "Waktu",
         "Next run" => "Berikutnya",
