@@ -1,3 +1,4 @@
 HIT ^Ringkasan pagi$ ()
 HIT ^Jalankan sekarang$ (Sedang berjalan)
 @@IMG 074-a
+@@IMG 074-b
