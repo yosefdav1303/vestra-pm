@@ -1,0 +1,208 @@
+//! How a bot learns and the ways of working it has, in its profile.
+
+use super::bot_learn::{self as learning, Mode};
+use super::bot_view::{hint, label};
+use super::parts::{Look, btn, face, segment, segments, tool};
+use crate::bots::Skill;
+use crate::i18n::t;
+use crate::{App, ui};
+use chrono::{Local, TimeZone};
+use rune::{El, TextEdit, col, icon, row, spacer, text};
+use rune_kit::{Kit, TextArea};
+
+fn section(title: &str, k: &Kit) -> El {
+    col().w_full().gap(7.0).child(label(title, k))
+}
+
+/// Whether the bot asks before it keeps a way of working, keeps it by itself or learns none.
+pub(super) fn mode(s: &App, k: &Kit) -> El {
+    let now = learning::mode(s);
+    let words = |mode: Mode| match mode {
+        Mode::Ask => "Ask first",
+        Mode::Auto => "Automatic",
+        Mode::Off => "Off",
+    };
+    let choices = Mode::ALL.map(|(mode, id)| {
+        segment(t(words(mode)), mode == now, k)
+            .key(format!("bot-learns-{id}"))
+            .on_press(move |s: &mut App| learning::set_mode(s, mode))
+    });
+    let about = match now {
+        Mode::Ask => "It notes what you correct in chat, and asks once before a repeated way of working becomes a skill.",
+        Mode::Auto => "It saves skills by itself and says so under the answer, with Undo.",
+        Mode::Off => "It only keeps what you tell it to remember.",
+    };
+    section(t("How it learns"), k)
+        .child(row().w_full().child(segments(k).children(choices)))
+        .child(hint(t(about), k))
+}
+
+/// Every way of working, each a press away from its steps.
+pub(super) fn list(s: &App, k: &Kit) -> El {
+    let rows: Vec<El> = learning::kept(s)
+        .iter()
+        .map(|skill| {
+            let id = skill.id;
+            let name = learning::name(skill).to_owned();
+            let version = t("Version {0}").replace("{0}", &skill.active.unwrap_or_default().to_string());
+            let under = if skill.paused { format!("{} · {version}", t("Paused")) } else { version };
+            super::assistant_side::kept_row(&name, Some(&under), k)
+                .key(format!("bot-skill-{id}"))
+                .px(8.0)
+                .ml(-8.0)
+                .radius(8.0)
+                .hover_fill(k.c.hover)
+                .role("button")
+                .label(format!("{}: {name}", t("Skill")))
+                .focusable(true)
+                .press_on_return()
+                .child(icon(&ui::CHEVRON_RIGHT, 14.0).color(k.c.text_faint))
+                .on_press(move |s: &mut App| {
+                    s.bot_ui.learn = learning::Panel { open: Some(id), ..Default::default() };
+                })
+        })
+        .collect();
+    let list = section(t("Skills"), k);
+    if rows.is_empty() {
+        return list.child(hint(t("Nothing yet. A way of working you correct a few times can become a skill."), k));
+    }
+    list.child(col().w_full().children(rows))
+}
+
+/// The open way of working. It takes the place of the profile until the user goes back.
+pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
+    let id = s.bot_ui.learn.open?;
+    let kept = learning::kept(s);
+    let skill = kept.iter().find(|skill| skill.id == id)?;
+    let held = skill.active.and_then(|number| skill.version(number))?;
+    let back = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            tool(&ui::ARROW_LEFT, t("Back to Bot profile"), false, k)
+                .key("bot-skill-back")
+                .on_press(|s: &mut App| s.bot_ui.learn = Default::default()),
+        )
+        .child(text(held.body.name.clone()).font(ui::display(18.0, 750.0)).color(k.c.text_base).wrap().grow(1.0).w(0.0));
+    let mut parts = vec![back];
+    if skill.paused {
+        parts.push(hint(t("Paused. It does not go along with your messages until you resume it."), k));
+    }
+    if !held.body.purpose.is_empty() {
+        parts.push(section(t("When it is used"), k).child(hint(&held.body.purpose, k)));
+    }
+    parts.push(section(t("Steps"), k).child(steps(s, &held.body.steps, k)));
+    let more = held.body.limits.iter().chain(&held.body.stops);
+    let more: Vec<El> = more.map(|line| hint(line, k)).collect();
+    if !more.is_empty() {
+        parts.push(section(t("It asks you when"), k).children(more));
+    }
+    parts.push(section(t("Versions"), k).child(versions(skill, k)));
+    parts.push(buttons(s, skill, &held.body.steps, k));
+    Some(col().key("bot-skill-open").w_full().gap(22.0).children(parts))
+}
+
+fn steps(s: &App, steps: &[String], k: &Kit) -> El {
+    if let Some(edit) = &s.bot_ui.learn.steps {
+        return col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                TextArea::new(edit)
+                    .width(None)
+                    .auto_grow(4, 260)
+                    .placeholder(t("One step on each line"))
+                    .on_edit(|s: &mut App| s.bot_ui.learn.steps.get_or_insert_with(|| TextEdit::new("")))
+                    .build(k)
+                    .key("bot-skill-steps"),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(btn(None, t("Save"), Look::Primary, true, k).key("bot-skill-save").on_press(learning::save_steps))
+                    .child(btn(None, t("Cancel"), Look::Ghost, true, k).key("bot-skill-cancel").on_press(|s: &mut App| {
+                        (s.bot_ui.learn.steps, s.bot_ui.error) = (None, None);
+                    })),
+            );
+    }
+    let line = |(at, step): (usize, &String)| {
+        let words = |words: String| text(words).font(face(13.0, 400.0).lh(19.0)).color(k.c.text_base);
+        row()
+            .w_full()
+            .gap(8.0)
+            .child(words(format!("{}.", at + 1)).color(k.c.text_muted))
+            .child(words(step.clone()).wrap().grow(1.0).w(0.0))
+    };
+    col().w_full().gap(6.0).children(steps.iter().enumerate().map(line).collect::<Vec<_>>())
+}
+
+/// Where a version came from, in the user's words for it.
+fn why(origin: &crate::bots::Origin, base: Option<i64>) -> &'static str {
+    match (origin.manual, base) {
+        (true, _) => "You edited it",
+        (false, None) => "From your corrections",
+        (false, Some(_)) => "From a later correction",
+    }
+}
+
+fn versions(skill: &Skill, k: &Kit) -> El {
+    let id = skill.id;
+    let rows = skill.versions.iter().rev().filter(|version| version.approved).map(|version| {
+        let number = version.number;
+        let day = Local.timestamp_opt(version.at, 0).single().filter(|_| version.at > 0);
+        let day = day.map(|at| crate::bots::day_words(at.date_naive(), Local::now().date_naive()));
+        let name = t("Version {0}").replace("{0}", &number.to_string());
+        let title = day.map_or(name.clone(), |day| format!("{name} · {day}"));
+        let end = if skill.active == Some(number) {
+            hint(t("In use"), k)
+        } else {
+            btn(None, t("Use this"), Look::Outline, true, k)
+                .key(format!("bot-skill-use-{number}"))
+                .on_press(move |s: &mut App| {
+                    s.bot_ui.learn.steps = None;
+                    learning::switch(s, id, number);
+                })
+        };
+        super::assistant_side::kept_row(&title, Some(t(why(&version.origin, version.base))), k).child(end)
+    });
+    col().w_full().children(rows.collect::<Vec<_>>())
+}
+
+fn buttons(s: &App, skill: &Skill, steps: &[String], k: &Kit) -> El {
+    let (id, paused) = (skill.id, skill.paused);
+    let line = row().w_full().gap(8.0).center_y().flex_wrap();
+    if s.bot_ui.learn.deleting {
+        return line
+            .child(hint(t("Delete this skill with all its versions?"), k))
+            .child(spacer())
+            .child(btn(None, t("Cancel"), Look::Ghost, true, k).key("bot-skill-keep").on_press(|s: &mut App| {
+                s.bot_ui.learn.deleting = false;
+            }))
+            .child(
+                btn(None, t("Delete"), Look::Danger, true, k)
+                    .key("bot-skill-delete-now")
+                    .on_press(move |s: &mut App| learning::forget(s, id)),
+            );
+    }
+    let words = steps.join("\n");
+    let edit = s.bot_ui.learn.steps.is_none().then(|| {
+        btn(Some(&ui::PENCIL), t("Edit steps"), Look::Outline, true, k).key("bot-skill-edit").on_press(move |s: &mut App| {
+            let mut edit = TextEdit::new(&words);
+            edit.focused = true;
+            s.bot_ui.learn.steps = Some(edit);
+        })
+    });
+    let (glyph, name) = if paused { (&ui::PLAY, "Resume") } else { (&ui::PAUSE, "Pause") };
+    line.children(edit)
+        .child(
+            btn(Some(glyph), t(name), Look::Outline, true, k)
+                .key("bot-skill-pause")
+                .on_press(move |s: &mut App| learning::pause(s, id, !paused)),
+        )
+        .child(
+            btn(Some(&ui::TRASH), t("Delete skill"), Look::Danger, true, k)
+                .key("bot-skill-delete")
+                .on_press(|s: &mut App| s.bot_ui.learn.deleting = true),
+        )
+}

@@ -27,8 +27,8 @@ mod text;
 mod watch;
 pub(super) use answer::{requested, stands, vetted};
 pub(super) use intent::{
-    Need, alone, common, drive_path, folder_named, followup, holds, inner, local_only, need, on_device, public_half, query, reads, secret,
-    sensitive, spelled, wants, wants_current, without_private,
+    Need, alone, beside, common, drive_path, folder_named, followup, holds, inner, left_out, local_only, names_opening, need, on_device, plain_fact, public_half, query,
+    reads, says_what, secret, seeks_opening, sensitive, spelled, wants, wants_current, without, without_private,
 };
 #[cfg(test)]
 use reading::Body;

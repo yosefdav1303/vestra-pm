@@ -9,7 +9,7 @@ use chrono::Local;
 /// How the model works with pages, next to the pages themselves.
 pub(super) const RULES: &str = "Vestra just read these public web pages for this request.
 - Take public facts only from these pages, never from your own memory. Copy numbers, names and dates exactly.
-- Put the number of the page behind every fact, like [1] or [2].
+- Put the number of the page behind every fact, like [1] or [2]. A finding with a name of its own, such as an opening, a product or an event, always has one, because Vestra puts a link to that page there.
 - For something current, prefer the newest page and say which date the fact is from.
 - If pages disagree, give both versions with their dates.
 - When a part is not on any page, say so in a few words. Never fill it with a guess.
@@ -233,6 +233,19 @@ fn worth(written: &str, next: &str) -> Option<(u128, u128)> {
     Some((format!("{whole}{decimals}").parse::<u128>().ok()?.checked_mul(step)?, step))
 }
 
+/// How far the number at the start of the text goes: "1.500.000", "7,5", "09:30".
+fn written(text: &str) -> usize {
+    let mut end = 0;
+    for (at, c) in text.char_indices() {
+        let next = text[at + c.len_utf8()..].starts_with(|c: char| c.is_ascii_digit());
+        if !(c.is_ascii_digit() || matches!(c, '.' | ',' | ':' | '\u{a0}') && next) {
+            break;
+        }
+        end = at + c.len_utf8();
+    }
+    end
+}
+
 /// Every number of a text. The number of a list item counts for nothing.
 fn numbers_in(text: &str) -> Vec<Number> {
     let mut found = Vec::new();
@@ -242,15 +255,7 @@ fn numbers_in(text: &str) -> Vec<Number> {
         let mut rest = if item.starts_with(". ") || item.starts_with(") ") { item } else { line };
         while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
             rest = &rest[at..];
-            let mut end = 0;
-            for (at, c) in rest.char_indices() {
-                let next = rest[at + c.len_utf8()..].starts_with(|c: char| c.is_ascii_digit());
-                if !(c.is_ascii_digit() || matches!(c, '.' | ',' | ':' | '\u{a0}') && next) {
-                    break;
-                }
-                end = at + c.len_utf8();
-            }
-            let (written, after) = rest.split_at(end);
+            let (written, after) = rest.split_at(written(rest));
             let next: String = after.strip_prefix([' ', '\u{a0}']).unwrap_or(after).chars().take_while(|c| c.is_alphabetic()).collect();
             let next = next.to_lowercase();
             found.push(Number {
@@ -316,10 +321,80 @@ fn unsupported(answer: &str, question: &str, papers: &str) -> Vec<String> {
     odd
 }
 
+/// Stands in front of a number that no page holds, right where the answer uses it.
+const ABOUT: char = '≈';
+const ESTIMATES: &str = "A number with ≈ is an estimate by the bot. None of the pages Vestra read holds it.";
+
+/// The answer with a mark on each of these numbers. The addresses behind its links stay whole.
+fn marked(text: &str, odd: &[String]) -> String {
+    if odd.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut rest = text;
+    while !rest.is_empty() {
+        if rest.starts_with("](") {
+            let end = rest.find(')').map_or(rest.len(), |end| end + 1);
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        let first = rest.chars().next().unwrap_or_default();
+        if !first.is_ascii_digit() {
+            out.push(first);
+            rest = &rest[first.len_utf8()..];
+            continue;
+        }
+        let end = written(rest);
+        let apart = !out.ends_with(|c: char| c.is_ascii_digit() || c == ABOUT);
+        if apart && odd.iter().any(|number| *number == rest[..end]) {
+            out.push(ABOUT);
+        }
+        out.push_str(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// The answer with a page number behind every finding that the model left without one, when the
+/// page can be told from the finding's own name: "**Bank BTN, Fixed Income Specialist**" belongs
+/// to the page that holds all of these words.
+fn attributed(text: &str, papers: &[Paper]) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let cites = |line: &str| line.split('[').skip(1).any(|part| part.split(']').next().is_some_and(|inner| numbers(inner).is_some()));
+    // The name in bold that a finding opens with, or that is its whole title.
+    let name = |line: &str| {
+        let line = line.trim_start();
+        let item = ["- ", "* ", "• "].iter().find_map(|mark| line.strip_prefix(mark)).unwrap_or(line);
+        let item = item.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ' '));
+        item.strip_prefix("**").and_then(|rest| rest.split_once("**")).map(|(name, _)| name.to_owned())
+    };
+    let pages: Vec<String> = papers.iter().map(|paper| super::spelled(&format!("{} {}", paper.text.title, paper.text.lines.join(" ")))).collect();
+    let mut out = Vec::with_capacity(lines.len());
+    for (at, line) in lines.iter().enumerate() {
+        let part = lines[at + 1..].iter().take_while(|next| name(next).is_none() && !next.trim_start().starts_with('#'));
+        let cited = cites(line) || part.clone().any(|next| cites(next));
+        let named = name(line).filter(|_| !cited && !line.trim_start().starts_with('|'));
+        let page = named.and_then(|name| {
+            let words = super::spelled(&name);
+            let words: Vec<&str> = words.split(' ').filter(|word| word.chars().count() > 2).collect();
+            let holds = |page: &&String| words.iter().all(|word| super::holds(page, word));
+            let mut fits = pages.iter().enumerate().filter(|(_, page)| words.len() > 1 && holds(page)).map(|(at, _)| at + 1);
+            // Two pages with the same words leave it open, and a guess would send the user astray.
+            fits.next().filter(|_| fits.next().is_none())
+        });
+        out.push(match page {
+            Some(page) => format!("{} [{page}]", line.trim_end()),
+            None => (*line).to_owned(),
+        });
+    }
+    out.join("\n")
+}
+
 /// The reply as it is kept: checked citations as links, then the pages it used. `known` is what
 /// else the model could take a number from.
 pub(super) fn finish(text: &str, known: &str, papers: &[Paper], found: &Found) -> String {
-    let clean = bare(text);
+    let clean = attributed(&bare(text), papers);
     let mut order: Vec<usize> = Vec::new();
     let mut shown = String::with_capacity(clean.len());
     let mut bare = String::new();
@@ -354,12 +429,10 @@ pub(super) fn finish(text: &str, known: &str, papers: &[Paper], found: &Found) -
     }
     shown.push_str(rest);
     bare.push_str(rest);
-    let mut out = vec![shown.trim().to_owned()];
     let odd = unsupported(&bare, known, &found.prompt());
+    let mut out = vec![marked(shown.trim(), &odd)];
     if !odd.is_empty() {
-        out.push(
-            t("Check this first: {0} is not on the pages Vestra read.").replace("{0}", &odd.join(", ")),
-        );
+        out.push(t(ESTIMATES).to_owned());
     }
     if order.is_empty() {
         order = (1..=papers.len()).collect();

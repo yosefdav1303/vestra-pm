@@ -221,7 +221,10 @@ fn places_that_are_never_read_are_refused_before_anything_is_asked() {
         assert_eq!(missing(&look, &reach, ""), None);
         assert_eq!(refused(&look, &reach, ""), t(KEPT));
     }
-    for path in [r"\\server\bagi\file.txt", "//server/bagi/file.txt"] {
+    for path in [r"\\server\bagi\file.txt", "//server/bagi/file.txt", r"\/server/bagi/file.txt", r"/\server\bagi\file.txt"] {
+        // Windows takes every one of them for a folder on another computer.
+        #[cfg(windows)]
+        assert!(std::path::Path::new(path).is_absolute() && vestra_core::on_network(std::path::Path::new(path)), "{path}");
         assert_eq!(refused(&Look::File(path.into()), &reach, ""), t("Folders on another computer cannot be read yet."));
     }
     let none = refused(&Look::File(said(&here.join("tidak ada.txt"))), &reach, "");
@@ -266,6 +269,13 @@ fn only_pages_on_the_own_network_are_opened_here() {
     assert_eq!(public(&Look::Page("router".into())), None);
     assert_eq!(public(&Look::Page("192.168.1.1".into())), None);
     assert_eq!(public(&Look::Computer), None);
+    // The name of a web page is known from its words alone.
+    let named = |said: &str| named(&Look::Page(said.into()));
+    assert_eq!(named("tugu.example/a").as_deref(), Some("https://tugu.example/a"));
+    assert_eq!(named("http://tugu.example/a").as_deref(), Some("https://tugu.example/a"));
+    for said in ["router", "192.168.1.1", "nas", "nas.local", "http://nas.local:5000/", "wiki.corp."] {
+        assert_eq!(named(said), None, "{said}");
+    }
 }
 
 type Pages = Vec<(&'static str, &'static str)>;

@@ -96,15 +96,6 @@ fn a_prompt_calls_a_skill_by_its_slash_name() {
 }
 
 #[test]
-fn writing_style_packs_apply_to_every_answer() {
-    assert!(always_on("antislop"));
-    assert!(always_on("antislop-copywriting"));
-    assert!(always_on("naskah-id"));
-    assert!(always_on("naskah-id-nothinx"));
-    assert!(!always_on("tidy"));
-}
-
-#[test]
 fn a_root_skill_file_uses_its_front_matter_name() {
     let made = gather(
         "nothinx/naskah-id",
@@ -116,4 +107,21 @@ fn a_root_skill_file_uses_its_front_matter_name() {
     );
     assert_eq!(made[0].id, "naskah-id");
     assert_eq!(made[0].source, "nothinx/naskah-id/SKILL.md");
+}
+
+/// A pack goes into the Bot's instructions, so Vestra never brings one in by itself.
+#[test]
+fn a_pack_comes_in_only_after_a_press_on_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(dir.path());
+    load_skills(&mut app);
+    let pack = || Ok(("owner/repo".to_owned(), vec![file("skills/tidy/SKILL.md", "Tidy it.")]));
+    assert!(!land(&mut app, pack()));
+    assert!(app.set.pack.skills.is_empty() && app.store.setting(SETTING).is_none());
+
+    app.set.pack.busy = true;
+    assert!(land(&mut app, pack()));
+    assert_eq!(app.set.pack.skills.iter().map(|skill| skill.id.as_str()).collect::<Vec<_>>(), ["tidy"]);
+    // One pack never brings another along.
+    assert!(!app.set.pack.busy);
 }
