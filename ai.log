@@ -67,3 +67,4 @@
 16:57:00 answered 34 after 18 s
 16:57:06 ask 35 model qwen3.5:4b sizes [7771, 3845]
 16:57:24 answered 35 after 19 s
+16:57:34 ask 36 model qwen3.5:4b sizes [7771, 20418]
