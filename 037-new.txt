@@ -7,3 +7,4 @@ HIT ^Chat baru$|^Percakapan baru$ ()
 @@IMG 037-new
 box: Tulis pekerjaan untuk Vestra
 @@IMG 037-a
+answered after 5 s, busy False
