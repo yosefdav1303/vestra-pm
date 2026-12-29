@@ -197,11 +197,14 @@ fn a_part_that_needs_permission_is_told_and_not_waited_for() {
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");
     bot(&mut app, "Arsip", "Baca file.");
+    let files = tempfile::Builder::new().prefix("look").tempdir().unwrap();
+    std::fs::write(files.path().join("kontrak.txt"), "Bunga pinjaman 6%").unwrap();
+    let file = files.path().join("kontrak.txt").to_string_lossy().replace('\\', "/");
     submit(&mut app, "rangkum pekerjaan minggu ini");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Arsip","task":"Baca folder Downloads"}"#)).unwrap();
-    next(&inbox).reply.send(block(r#"{"do":"read","folder":"Downloads"}"#)).unwrap();
+    next(&inbox).reply.send(block(&format!(r#"{{"do":"read","file":"{file}"}}"#))).unwrap();
     let call = next(&inbox);
-    assert!(call.prompt().contains(PERMIT), "{}", call.prompt());
+    assert!(call.prompt().contains(PERMIT) && !call.prompt().contains("6%"), "{}", call.prompt());
     call.reply.send("Folder itu butuh izinmu di chat Arsip.".into()).unwrap();
     let whole = next(&inbox);
     answer(&mut app, &whole, "Izinkan dulu di chat Arsip.");

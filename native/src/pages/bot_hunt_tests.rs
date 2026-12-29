@@ -472,9 +472,10 @@ fn the_tray_looks_and_the_window_brings_the_message_home() {
     // The window opens later on, finds the message in the conversation, and nothing runs twice.
     let mut app = start();
     load_chats(&mut app);
-    let held = app.chat.chats.iter().find(|chat| chat.id == home).unwrap();
-    assert_eq!(held.outcomes.iter().filter(|out| out.run.is_some()).count(), 1);
-    assert!(held.turns.last().unwrap().1.contains("BA-104"));
+    // The conversation it was made in joined the one timeline of the bot meanwhile.
+    assert!(app.chat.chats.len() == 1 && app.chat.current != Some(home));
+    assert_eq!(app.chat.outcomes.iter().filter(|out| out.run.is_some()).count(), 1);
+    assert!(app.chat.thread.last().unwrap().1.contains("BA-104"));
     bot_routine::poll(&mut app, &mut rune::Tx::default());
     assert!(!busy() && news(&app).len() == 1);
 }

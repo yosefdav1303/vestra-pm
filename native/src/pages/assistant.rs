@@ -297,6 +297,11 @@ pub fn load_chats(s: &mut App) {
     let saved = history(id, raw.clone(), || super::assistant_old::read(s.store.root.as_deref()?));
     let saved = match super::chat_migration::persist(s, &key, raw.as_deref(), &saved) {
         Ok(merged) => merged,
+        // The Notch or another window was faster, so what stands there now is the timeline.
+        Err(_) if s.store.setting(&key) != raw => {
+            s.store.error = None;
+            return load_chats(s);
+        }
         Err(e) => { s.chat.history_locked = true; s.chat.error = Some(t(&e).to_owned()); saved }
     };
     s.chat.folders = saved["folders"]

@@ -295,6 +295,10 @@ fn a_search_goes_to_a_message_however_old_it_is() {
     window.rt.invalidate();
     window.settle();
     window.click("panel-found-21");
+    window.rt.update(|s, tx| {
+        crate::pages::poll_chat(s, tx);
+    });
+    window.settle();
     assert!(window.has("chat-turn-21"));
     let y = window.rt.presented("chat-turn-21").unwrap().0[1];
     assert!((44.0..900.0).contains(&y), "{y}");

@@ -3,6 +3,8 @@ use super::assistant::read_chats;
 use serde_json::{Value, json};
 
 const INDEXED: [&str; 6] = ["slots", "drafts", "outcomes", "deeds", "acts", "helped"];
+/// How often the original of a bot is kept beside its timeline.
+const TIMES: usize = 20;
 const ERROR: &str = "Chat history could not be safely combined. Original history is unchanged.";
 
 // A serialization round-trip must retain every original field (including nested metadata).
@@ -207,18 +209,29 @@ pub(super) fn persist(
         return Ok(saved.clone());
     };
     let original = raw.map(str::to_owned).unwrap_or_else(|| saved.to_string());
-    let backup = super::assistant::bot_key("native.chats.before-single-timeline", s.bot_ui.active);
-    let map = super::assistant::bot_key("native.chats.single-timeline-map", s.bot_ui.active);
+    let bot = s.bot_ui.active;
+    // An older Vestra can make a second conversation again after this ran once. The original of
+    // each time stays, so the later ones get a number.
+    let places = |time: usize| {
+        let named = |name: &str| if time == 1 { name.to_owned() } else { format!("{name}-{time}") };
+        let key = |name: &str| super::assistant::bot_key(&named(name), bot);
+        (key("native.chats.before-single-timeline"), key("native.chats.single-timeline-map"))
+    };
     let data = merged.to_string();
     let wrote = s.store.write(|db| {
         vestra_core::immediate_write(db, |db| {
             // Do not overwrite concurrent changes or replace an earlier original backup.
-            if vestra_core::read_setting(db, key)?.as_deref() != raw
-                || vestra_core::read_setting(db, &backup)?.is_some()
-                || vestra_core::read_setting(db, &map)?.is_some()
-            {
+            if vestra_core::read_setting(db, key)?.as_deref() != raw {
                 return Err(ERROR.into());
             }
+            let mut free = None;
+            for (backup, map) in (1..=TIMES).map(&places) {
+                if vestra_core::read_setting(db, &backup)?.is_none() && vestra_core::read_setting(db, &map)?.is_none() {
+                    free = Some((backup, map));
+                    break;
+                }
+            }
+            let (backup, map) = free.ok_or(ERROR)?;
             vestra_core::write_setting(db, &backup, &original)?;
             vestra_core::write_setting(db, &map, &mapping.to_string())?;
             vestra_core::write_setting(db, key, &data)
@@ -427,44 +440,43 @@ mod tests {
         );
     }
 
+    /// Going back to an older Vestra and forward again makes a second conversation. It joins too,
+    /// and the original of the first time stays as it was.
     #[test]
-    fn an_existing_backup_prevents_partial_or_second_migration_overwrite() {
+    fn a_later_time_keeps_the_original_of_the_first() {
         let root = tempfile::tempdir().unwrap();
         let mut app = crate::test_app(root.path());
         let raw = fixture().to_string();
-        let previous_backup = "original backup from a prior migration";
+        let first = "original backup from a prior migration";
         app.store
             .write(|db| {
                 vestra_core::write_setting(db, assistant::CHATS, &raw)?;
-                vestra_core::write_setting(
-                    db,
-                    "native.chats.before-single-timeline",
-                    previous_backup,
-                )
+                vestra_core::write_setting(db, "native.chats.before-single-timeline", first)
             })
             .unwrap();
         assistant::load_chats(&mut app);
-        assert!(app.chat.history_locked);
-        assert_eq!(
-            app.store.setting(assistant::CHATS).as_deref(),
-            Some(raw.as_str())
-        );
-        assert_eq!(
-            app.store
-                .setting("native.chats.before-single-timeline")
-                .as_deref(),
-            Some(previous_backup)
-        );
-        assert!(
-            app.store
-                .setting("native.chats.single-timeline-map")
-                .is_none()
-        );
-        assistant::save_chats(&mut app);
-        assert_eq!(
-            app.store.setting(assistant::CHATS).as_deref(),
-            Some(raw.as_str())
-        );
+        assert!(!app.chat.history_locked, "{:?}", app.chat.error);
+        assert_eq!((app.chat.thread.len(), app.chat.chats.len()), (5, 1));
+        let kept = |key: &str| app.store.setting(key);
+        assert_eq!(kept("native.chats.before-single-timeline").as_deref(), Some(first));
+        assert_eq!(kept("native.chats.before-single-timeline-2").as_deref(), Some(raw.as_str()));
+        assert!(kept("native.chats.single-timeline-map-2").is_some());
+    }
+
+    /// The window and the Notch start together, and both find the old conversations.
+    #[test]
+    fn two_that_start_together_end_with_the_same_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let mut one = crate::test_app(root.path());
+        let raw = fixture().to_string();
+        one.store.write(|db| vestra_core::write_setting(db, assistant::CHATS, &raw)).unwrap();
+        let mut two = crate::test_app(root.path());
+        assistant::load_chats(&mut one);
+        // The other one read before the first one wrote.
+        assert!(persist(&mut two, assistant::CHATS, Some(&raw), &fixture()).is_err());
+        assistant::load_chats(&mut two);
+        assert!(!two.chat.history_locked);
+        assert_eq!(two.chat.thread, one.chat.thread);
     }
 
     #[test]

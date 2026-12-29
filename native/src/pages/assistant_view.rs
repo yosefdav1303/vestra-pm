@@ -234,7 +234,7 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
     let from = first(&s.chat);
     if from > 0 {
         list = list.child(
-            row().w_full().justify_center().child(
+            row().key("chat-older-row").w_full().justify_center().child(
                 btn(Some(&ui::CHEVRON_UP), t("Show earlier messages"), Look::Ghost, true, k)
                     .key("chat-older")
                     .on_press(move |s: &mut App| {
@@ -269,6 +269,7 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                 );
             list = list.child(
                 row()
+                    .key(format!("chat-asked-{index}"))
                     .w_full()
                     .gap(4.0)
                     .center_y()

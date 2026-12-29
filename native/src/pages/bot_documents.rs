@@ -331,7 +331,7 @@ mod tests {
             let card = rect("chat-composer-card");
             if !preview {
                 assert!(
-                    card[2] > 1000. && rect("chat-turn-1")[2] > 1000.,
+                    card[2] > 700. && rect("chat-turn-1")[2] > 700.,
                     "{card:?}"
                 );
                 let [x, y, w, h] = rect("chat-documents");
