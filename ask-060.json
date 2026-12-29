@@ -1,0 +1,13 @@
+{
+ "messages": [
+  {
+   "content": "A user corrected the answers of their assistant several times. Below stand their requests and their corrections, in their own words. Turn the corrections into one way of working that the assistant follows for such requests from now on.\nReply with only this JSON object:\n{\"name\":\"\",\"purpose\":\"\",\"triggers\":[\"\"],\"steps\":[\"\"],\"stops\":[\"\"]}\n- Write in the language of the user.\n- name: two to five words for this kind of work.\n- purpose: one short sentence that says for which requests it is used.\n- steps: at most six short sentences that say what to do. Take them only from the corrections and add nothing of your own. Leave out names, amounts and dates that belong to one request.\n- triggers: four to eight, each two or three words that such a request would hold. Start each with the word these requests have in common, and leave out the names of single things.\n- stops: at most one, when the assistant cannot go on without asking the user. Otherwise leave the list empty.",
+   "role": "system"
+  },
+  {
+   "content": "Request: jelasin cara nyimpen semen di gudang\nCorrection: terlalu panjang, bikin poin singkat\n\nRequest: jelasin cara nyimpen cat di gudang\nCorrection: terlalu panjang, bikin poin singkat\n\nRequest: jelasin cara nyimpen paku di gudang\nCorrection: terlalu panjang, bikin poin singkat",
+   "role": "user"
+  }
+ ],
+ "model": "claude-tester"
+}
