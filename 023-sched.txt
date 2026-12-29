@@ -1,1 +1,2 @@
 @@IMG 023-up
+HIT ^Aktifkan rutinitas$ ()
