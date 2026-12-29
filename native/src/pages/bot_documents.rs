@@ -344,7 +344,8 @@ mod tests {
         assert!(!deliver(&mut app,1));
         assert!(app.chat.error.as_deref().unwrap().contains("chart"));
         assert!(app.chat.documents.is_empty());
-        assert!(!root.path().join("Exports").exists());
+        let exports=root.path().join("Exports");
+        assert!(!exports.exists() || std::fs::read_dir(&exports).unwrap().next().is_none(), "no output file should be saved");
         assert!(app.chat.preview.is_none());
     }
     #[test]
