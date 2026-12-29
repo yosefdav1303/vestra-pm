@@ -46,10 +46,10 @@ await run("Learning test", {
     const running = await desk.screen("running", ["bot-1", ...attach(ASK, 1.5)], picked(setA));
     for (const key of ["bot-working", "bot-process", "bot-stop"]) assert(running.keys.has(key), key);
     assert(!running.keys.has("bot-process-steps"), "what it read stays folded");
-    const open = await desk.screen("opened", ["bot-1", "chat-new", ...attach(ASK, 1.5), "bot-process", rest(0.3)], picked(setA));
+    const open = await desk.screen("opened", ["bot-1", "chat-history", "chat-new", ...attach(ASK, 1.5), "bot-process", rest(0.3)], picked(setA));
     assert(open.keys.has("bot-process-steps"));
     assert.match(open.text, /bank-a\.csv/);
-    const stopped = await desk.screen("stopped", ["bot-1", "chat-new", ...attach(ASK, 1.5), "bot-stop", rest(0.5)], picked(setA));
+    const stopped = await desk.screen("stopped", ["bot-1", "chat-history", "chat-new", ...attach(ASK, 1.5), "bot-stop", rest(0.5)], picked(setA));
     assert(!stopped.keys.has("bot-working") && !stopped.keys.has("bot-stop"));
     assert(stopped.keys.has("chat-input"));
     ai.close();
@@ -59,7 +59,7 @@ await run("Learning test", {
     const { desk, ai } = await office("files");
     await desk.screen("set-a", ["bot-1", ...attach(ASK)], picked(setA));
     assert(ai.calls.at(-1).all.includes("A1,R11"));
-    await desk.screen("set-b", ["bot-1", "chat-new", ...attach(ASK)], picked(setB));
+    await desk.screen("set-b", ["bot-1", "chat-history", "chat-new", ...attach(ASK)], picked(setB));
     assert(ai.calls.at(-1).all.includes("B4,R99"));
     assert.doesNotMatch(ai.calls.at(-1).all, /A1,R11/);
     ai.close();
@@ -82,7 +82,7 @@ await run("Learning test", {
     assert(known.keys.has("bot-skill-1") && known.keys.has("bot-skill-remove-1"));
     assert.match(known.text, /Rekonsiliasi transaksi/);
     await desk.screen("removed", ["bot-1", rest(0.3), "bot-profile", rest(0.5), "bot-skill-remove-1", rest(0.4)]);
-    await desk.screen("without", ["bot-1", "chat-new", ...attach(ASK)], picked(setA));
+    await desk.screen("without", ["bot-1", "chat-history", "chat-new", ...attach(ASK)], picked(setA));
     assert(!ai.calls.at(-1).all.includes(RULE));
     ai.close();
   },

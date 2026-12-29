@@ -91,20 +91,7 @@ pub(super) fn faces(s: &App, k: &Kit) -> El {
 
 /// Everything the bot keeps about the user, one line each.
 fn remembered(s: &App, k: &Kit) -> El {
-    let mut rows = memory::known(s, k);
-    for skill in super::bot_learn::kept(s) {
-        let Some(version) = skill.in_force() else { continue };
-        let (id, name) = (skill.id, version.body.name.clone());
-        rows.push(
-            memory::kept_row(&name, Some(t("A way of working you taught it")), k)
-                .key(format!("bot-skill-{id}"))
-                .child(
-                    memory::drop_button(&name, k)
-                        .key(format!("bot-skill-remove-{id}"))
-                        .on_press(move |s: &mut App| super::bot_learn::forget(s, id)),
-                ),
-        );
-    }
+    let rows = memory::known(s, k);
     let list = section(t("What it remembers"), k);
     if rows.is_empty() {
         return list.child(
@@ -173,8 +160,25 @@ fn turned_off(s: &App, k: &Kit) -> Vec<El> {
     rows.collect()
 }
 
+/// The part of the panel that scrolls.
+fn body() -> El {
+    col()
+        .key("bot-profile-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(22.0)
+        .pt(6.0)
+        .gap(22.0)
+        .scroll(ScrollSpec::default())
+}
+
 pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
     let ui = &s.bot_ui;
+    if let Some(skill) = super::bot_learn_view::open(s, k) {
+        let error = ui.error.as_ref().map(|error| hint(error, k).color(k.c.danger.fg));
+        return drawer.child(body().child(skill).children(error).child(el().h(12.0)));
+    }
     let id = ui.active;
     let vestra = id == 0;
     let name = (!vestra).then(|| {
@@ -214,15 +218,7 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
                 .on_press(move |s: &mut App| ask_delete(s, id)),
         )
     });
-    let body = col()
-        .key("bot-profile-body")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(22.0)
-        .pt(6.0)
-        .gap(22.0)
-        .scroll(ScrollSpec::default())
+    let body = body()
         .child(
             row()
                 .w_full()
@@ -232,10 +228,7 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
                     ui.look.0,
                     Some((ui.look.1, false, ui.pose)),
                     52.0,
-                    Some(super::bot_view::tint(
-                        super::bot_color::chosen(ui.color, &ui.hex.text).ok().flatten(),
-                        k,
-                    )),
+                    Some(super::bot_view::tint(super::bot_color::chosen(ui.color), k)),
                     k,
                 ))
                 .child(
@@ -256,7 +249,9 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
         .child(job)
         .child(section(t("Bot type"), k).child(faces(s, k)))
         .child(super::bot_color::section(s, k))
+        .child(super::bot_learn_view::mode(s, k))
         .child(remembered(s, k))
+        .child(super::bot_learn_view::list(s, k))
         .child(readable(s, k))
         .children(turned_off(s, k))
         .children(routines)

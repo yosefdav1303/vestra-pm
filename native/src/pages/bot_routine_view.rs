@@ -3,12 +3,13 @@
 
 use super::bot_view::{change, hint, label};
 use super::parts::{Look, btn, face};
-use crate::bots::Job;
+use super::{bot_requests, bot_routine_card};
+use crate::bots::{Builtin, Impact, Job};
 use crate::bots::history::{self, Came, Execution};
 use crate::i18n::{is_indonesian, t};
 use crate::{App, ui};
-use rune::{El, ScrollSpec, col, el, icon, row, spacer, text};
-use rune_kit::{Dialog, Kit};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text};
+use rune_kit::{Dialog, Kit, TextArea};
 
 pub struct State {
     job: i64,
@@ -16,6 +17,15 @@ pub struct State {
     /// The whole instruction is shown.
     full: bool,
     deleting: bool,
+    wish: Option<Wish>,
+}
+
+/// A change in the user's own words, and what it comes to once they looked.
+#[derive(Default)]
+struct Wish {
+    words: TextEdit,
+    /// The words the result below was made from, with the routine as it would be.
+    result: Option<(String, Job)>,
 }
 
 /// Runs shown in the dialog.
@@ -25,7 +35,7 @@ const LINES: usize = 7;
 
 pub(super) fn open(s: &mut App, job: i64) {
     s.bot_ui.error = None;
-    s.bot_ui.panel.detail = Some(State { job, history: false, full: false, deleting: false });
+    s.bot_ui.panel.detail = Some(State { job, history: false, full: false, deleting: false, wish: None });
 }
 
 pub(super) fn open_history(s: &mut App, job: i64) {
@@ -36,6 +46,65 @@ pub(super) fn open_history(s: &mut App, job: i64) {
 fn with(s: &mut App, f: impl FnOnce(&mut State)) {
     if let Some(state) = &mut s.bot_ui.panel.detail {
         f(state);
+    }
+}
+
+fn wish(s: &mut App) -> &mut Wish {
+    let state = s.bot_ui.panel.detail.get_or_insert_with(|| State {
+        job: 0,
+        history: false,
+        full: false,
+        deleting: false,
+        wish: None,
+    });
+    state.wish.get_or_insert_with(Wish::default)
+}
+
+fn saved(s: &App) -> Option<Job> {
+    let id = s.bot_ui.panel.detail.as_ref()?.job;
+    s.bot_ui.fleet.jobs.iter().find(|job| job.id == id).cloned()
+}
+
+/// Works out what the words change, without saving anything.
+fn look(s: &mut App) {
+    let Some(job) = saved(s) else { return };
+    let words = wish(s).words.text.trim().to_owned();
+    s.bot_ui.error = None;
+    let now = chrono::Local::now();
+    match job.reworded(&words, now) {
+        Ok(new) if job.impact(&new, now).is_empty() => {
+            s.bot_ui.error = Some(t("That is how the routine already works.").into());
+        }
+        Ok(new) => match super::bot_routine::refused(s, &new) {
+            Some(why) => s.bot_ui.error = Some(why),
+            None => wish(s).result = Some((words, new)),
+        },
+        Err(error) => s.bot_ui.error = Some(error),
+    }
+}
+
+/// What stands under the words now, unless they were typed over since.
+fn result(state: &Wish) -> Option<&Job> {
+    state.result.as_ref().filter(|(words, _)| words == state.words.text.trim()).map(|(_, job)| job)
+}
+
+fn save(s: &mut App) {
+    let Some(old) = saved(s) else { return };
+    let Some(mut job) = result(wish(s)).cloned() else { return };
+    let refused = match super::bot_view::allows(s, Builtin::Schedules) {
+        true => super::bot_routine::refused(s, &job),
+        false => Some(bot_requests::off_words(Builtin::Schedules)),
+    };
+    if refused.is_some() {
+        s.bot_ui.error = refused;
+        return;
+    }
+    // A pause since then stays a pause.
+    job.enabled = old.enabled;
+    job.catch_up(&old);
+    job.approve(chrono::Local::now());
+    if change(s, |f, db| f.save_job(db, &job)).is_some() {
+        with(s, |state| state.wish = None);
     }
 }
 
@@ -277,6 +346,8 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(state) = &s.bot_ui.panel.detail else { return };
     let Some(job) = s.bot_ui.fleet.jobs.iter().find(|job| job.id == state.job) else { return };
     let id = job.id;
+    // Only a routine with an instruction can be changed in words; the others have their form.
+    let words = job.ask().is_some();
     let running = s.bot_ui.fleet.running(id, chrono::Local::now());
     let mut body = col().w_full().gap(14.);
     if let Some(error) = &s.bot_ui.error {
@@ -318,6 +389,50 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     }
                 },
             ));
+    } else if let Some(held) = &state.wish {
+        body = body.child(label(t("What should change?"), k)).child(
+            TextArea::new(&held.words)
+                .width(None)
+                .auto_grow(2, 120)
+                .placeholder(t("For example: at 9, add Summit, leave out Calypso"))
+                .on_edit(|s: &mut App| &mut wish(s).words)
+                .build(k)
+                .key("routine-wish"),
+        );
+        foot = foot
+            .child(
+                btn(Some(&ui::ARROW_LEFT), t("Back to the routine"), Look::Ghost, false, k)
+                    .key("routine-wish-back")
+                    .on_press(|s: &mut App| {
+                        s.bot_ui.error = None;
+                        with(s, |state| state.wish = None);
+                    }),
+            )
+            .child(spacer())
+            .child(btn(None, t("All settings"), Look::Outline, false, k).key("routine-form-open").on_press(
+                move |s: &mut App| {
+                    close(s);
+                    super::bot_panel::close(s);
+                    super::bot_form::edit(s, id);
+                },
+            ));
+        foot = match result(held) {
+            Some(new) => {
+                let impact: Impact = job.impact(new, chrono::Local::now());
+                body = body.child(bot_routine_card::change(job, &impact, k));
+                foot.child(
+                    btn(None, t(bot_routine_card::consent(&impact)), Look::Primary, false, k)
+                        .key("routine-wish-save")
+                        .on_press(save),
+                )
+            }
+            None => {
+                body = body.child(hint(t("Write it as you would say it. You see what changes before it is saved."), k));
+                foot.child(
+                    btn(None, t("See what changes"), Look::Primary, false, k).key("routine-wish-look").on_press(look),
+                )
+            }
+        };
     } else {
         body = body
             .child(times(s, job, k))
@@ -351,8 +466,13 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
             )
             .child(spacer())
             .children((!job.completed_once()).then(|| go("Run now", &ui::PLAY)))
-            .child(btn(Some(&ui::PENCIL), t("Edit"), Look::Primary, false, k).key("routine-edit").on_press(
-                move |s: &mut App| {
+            .child(btn(Some(&ui::PENCIL), t("Edit"), Look::Primary, false, k).key("routine-edit").on_press_tx(
+                move |s: &mut App, tx: &mut Tx| {
+                    if words {
+                        with(s, |state| state.wish = Some(Wish::default()));
+                        tx.focus("routine-wish", false);
+                        return;
+                    }
                     close(s);
                     super::bot_panel::close(s);
                     super::bot_form::edit(s, id);
@@ -361,6 +481,7 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
     }
     let title = match (state.history, state.deleting) {
         (true, _) => t("Run history").to_owned(),
+        _ if state.wish.is_some() => t("Edit “{0}”").replace("{0}", &job.short()),
         (_, true) => t("Delete “{0}”?").replace("{0}", &job.short()),
         _ => job.short(),
     };
@@ -382,4 +503,9 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
         )
         .footer(foot)
         .build(k, layer);
+}
+
+#[cfg(test)]
+pub(super) fn write(state: &mut State, words: &str) {
+    state.wish.as_mut().unwrap().words = TextEdit::new(words);
 }

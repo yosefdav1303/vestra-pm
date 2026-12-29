@@ -190,13 +190,13 @@ const tests = {
     assert.deepEqual(c.asked(), { words: [], sites: [] });
     // A no goes back to the model, and still nothing leaves.
     c.replies.push(search("proyek Lestari anggaran"), "Oke, tidak saya cari.");
-    const refused = await c.screen("refused", ["chat-new", ...type("ada kabar apa soal pesaing kita?"), { key: "bot-allow-no", wait_s: 20 }, { ...saved(1), wait: 2 }]);
+    const refused = await c.screen("refused", ["chat-history", "chat-new", ...type("ada kabar apa soal pesaing kita?"), { key: "bot-allow-no", wait_s: 20 }, { ...saved(1), wait: 2 }]);
     assert.match(refused.text, /Oke, tidak saya cari/);
     assert.match(c.calls.at(-1), /The user did not allow this web search: proyek Lestari anggaran/);
     assert.deepEqual(c.asked(), { words: [], sites: [] });
     // A yes sends exactly the words that stood on the card.
     c.replies.push(search("proyek Lestari anggaran"), "Tidak ada kabar.");
-    await c.screen("allowed", ["chat-new", ...type("ada kabar apa soal pesaing kita?"), { key: "bot-allow-yes", wait_s: 20 }, { ...saved(1), wait: 2 }]);
+    await c.screen("allowed", ["chat-history", "chat-new", ...type("ada kabar apa soal pesaing kita?"), { key: "bot-allow-yes", wait_s: 20 }, { ...saved(1), wait: 2 }]);
     // Several search pages may be asked, all with the same words.
     assert.deepEqual([...new Set(c.asked().words)], ["proyek Lestari anggaran"]);
   },

@@ -16,6 +16,8 @@ mod window;
 
 pub use reader::{open as document, run_worker};
 pub use window::{close, open, sweep};
+#[cfg(test)]
+pub(crate) use page::probe;
 
 /// What the user allowed one bot to read. Its settings show this and can take it back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -207,7 +209,7 @@ fn place(said: &str, reach: &Reach) -> Result<PathBuf, String> {
     let drive = said.strip_suffix(':').filter(|letter| letter.len() == 1).map(|_| format!("{said}\\"));
     let said = drive.as_deref().unwrap_or(said);
     let missing = || t("“{0}” was not found on this computer.").replace("{0}", said);
-    if said.starts_with(r"\\") || said.starts_with("//") {
+    if vestra_core::on_network(Path::new(said)) {
         return Err(t("Folders on another computer cannot be read yet.").to_owned());
     }
     let tail: Vec<&str> = said.split(['/', '\\']).filter(|part| !part.is_empty()).collect();
@@ -266,6 +268,13 @@ fn goal(look: &Look, reach: &Reach, asked: &str) -> Result<Goal, String> {
         Look::Find { words, folder: Some(said) } => Goal::Find(words.clone(), vec![place(said, reach)?]),
         Look::Find { words, folder: None } => Goal::Find(words.clone(), searched(reach)),
     })
+}
+
+/// The web address a look names, from its words alone. `public` asks the network for the name,
+/// which already tells its owner something, so an address nobody gave is judged by this one.
+pub fn named(look: &Look) -> Option<String> {
+    let Look::Page(said) = look else { return None };
+    page::named(said)
 }
 
 /// A public address among the looks, which the web reader opens instead.

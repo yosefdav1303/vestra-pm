@@ -1211,17 +1211,12 @@ fn switcher(s: &App, k: &Kit) -> El {
             .role("button")
             .label(t("Switch canvas"))
             .focusable(true)
-            .child(text(name).font(face(13.0, 500.0)).color(k.c.text_base))
+            .child(text(name).font(face(13.0, 500.0)).color(k.c.text_base).truncate().max_w(230.0))
             .child(icon(&ui::CHEVRON_DOWN, 14.0).color(k.c.text_muted))
             .on_press(|s: &mut App| s.board.menu = !s.board.menu),
     );
     if s.board.menu {
-        let mut menu = col()
-            .w(280.0)
-            .padding(6.0)
-            .gap(2.0)
-            .radius(11.0)
-            .floating(k);
+        let mut list = col().w_full().gap(2.0);
         for canvas in &s.store.canvases {
             let id = canvas.id;
             let mut line = row()
@@ -1239,14 +1234,28 @@ fn switcher(s: &App, k: &Kit) -> El {
                 .child(
                     text(canvas.name.clone())
                         .font(face(13.0, 500.0))
-                        .color(k.c.text_base),
+                        .color(k.c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
                 )
                 .on_press(move |s: &mut App| show_canvas(s, id));
             if id == s.store.canvas {
                 line = line.fill(k.c.layer_02);
             }
-            menu = menu.child(line);
+            list = list.child(line);
         }
+        // The list scrolls when the window is too low for it, so the field below stays in reach.
+        let room = (s.board.viewport.1 as f32 - 120.0).max(96.0);
+        let rows = s.store.canvases.len() as f32 * 32.0 - 2.0;
+        let menu = col()
+            .key("canvas-menu")
+            .w(280.0)
+            .padding(6.0)
+            .gap(2.0)
+            .radius(11.0)
+            .floating(k)
+            .child(list.h(rows.clamp(0.0, room)).scroll(rune::ScrollSpec::default()));
         side = side.child(
             menu.child(
                 row().w_full().pt(4.0).child(
@@ -1519,7 +1528,6 @@ pub fn canvas(s: &App, k: &Kit) -> El {
         .clip_rounded(0.0)
         .child(board(s, k))
         .children(tools::pen_layer(s))
-        .child(el().absolute(14.0, 12.0).child(switcher(s, k)))
         .child(
             row()
                 .absolute(14.0, 0.0)
@@ -1539,4 +1547,6 @@ pub fn canvas(s: &App, k: &Kit) -> El {
                 .child(el().grow(1.0))
                 .child(floor),
         )
+        // Last, so its open menu lies over the tools.
+        .child(el().absolute(14.0, 12.0).child(switcher(s, k)))
 }

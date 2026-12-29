@@ -31,7 +31,7 @@ pub(super) enum What {
 pub(super) struct Alert {
     pub what: What,
     pub words: String,
-    /// The bot a report comes from.
+    /// The bot a report comes from; a task reminder names none.
     from: Option<String>,
     /// The time it was set for, in seconds since 1970.
     pub at: i64,
@@ -74,7 +74,7 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
         .chain(reports.into_iter().map(|report| Alert {
             what: What::Report(report.id),
             words: report.title,
-            from: Some(report.bot),
+            from: (!report.reminder).then_some(report.bot),
             at: report.at,
             more: 0,
         }))
@@ -184,6 +184,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
     ];
     let (glyph, tone, id) = match alert.what {
         What::Reminder(id) => (&ui::BELL, BELL, id),
+        What::Report(id) if alert.from.is_none() => (&ui::BELL, BELL, id),
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
@@ -248,6 +249,58 @@ pub(super) fn strip(s: &App, alert: &Alert) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draws the Notch with its card, and gives back what the card shows under its words
+    /// and the colour of the tile beside them.
+    fn drawn_card(reminder: bool) -> (String, Color) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        crate::pages::bot_view::load(&mut app);
+        let extra = if reminder { r#"{"Reminder":{"reasons":[{"Untouched":4}],"more":0}}"# } else { "" };
+        app.store
+            .with_bots(|db| {
+                db.execute(
+                    "INSERT INTO bot_runs(bot,title,body,at,sources,status,extra,mark,card)
+                     VALUES(0,'Weekly report · Mon','1 task needs your attention.',?1,'[]','pending',?2,1,1)",
+                    rusqlite::params![chrono::Local::now().timestamp_millis(), extra],
+                )
+            })
+            .unwrap();
+        let alert = current(&app, chrono::Local::now().timestamp()).expect("a card waits in the Notch");
+        app.notch = true;
+        app.island.card.alert = Some(alert);
+        let mut rt = rune::Runtime::new(app, crate::view, (780.0, 330.0), rune::Env::new(true, 1.0));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let all = rt.elements();
+        let words = all.iter().find(|el| el.key.as_deref() == Some("notch-alert-words")).expect("the card is drawn");
+        let label = words.label.clone().unwrap_or_default();
+        let tile = all
+            .iter()
+            .filter(|el| el.fill.a > 0.9 && (el.rect[2] - 24.0).abs() < 0.5 && (el.rect[3] - 24.0).abs() < 0.5)
+            .map(|el| el.fill)
+            .next()
+            .expect("the card has its tile");
+        (label, tile)
+    }
+
+    #[test]
+    fn a_task_reminder_in_the_notch_is_named_reminder_not_by_its_bot() {
+        let (reminder, _) = drawn_card(true);
+        let (report, _) = drawn_card(false);
+        assert!(reminder.contains(&format!("{} ·", t("Reminder"))), "reminder card says: {reminder}");
+        assert!(!reminder.contains(t("New report")), "reminder card says: {reminder}");
+        assert!(report.contains(t("New report")), "report card says: {report}");
+    }
+
+    #[test]
+    fn a_task_reminder_in_the_notch_has_the_bell_tile() {
+        let (_, reminder) = drawn_card(true);
+        let (_, report) = drawn_card(false);
+        assert_eq!(reminder, ui::solid(BELL), "the reminder tile is the bell's amber");
+        assert_eq!(report, ui::solid(notch::ASK_TILE), "a report keeps the bot tile");
+    }
 
     #[test]
     fn a_press_right_after_the_card_came_does_nothing() {

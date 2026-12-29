@@ -1,13 +1,12 @@
-//! The Colour section of "Add bot" and "Bot profile" (#315): Default, preset swatches and a
-//! custom hex. The choice waits in `bot_ui` until Save or Create.
+//! The Colour section of "Add bot" and "Bot profile" (#315): Default and preset swatches. The
+//! choice waits in `bot_ui` until Save or Create.
 
-use super::bot_view::{hint, label};
-use super::parts::face;
+use super::bot_view::label;
 use crate::App;
 use crate::bots::color::{self, MIN_CONTRAST, PRESETS};
 use crate::i18n::t;
-use rune::{El, col, el, icon, row, text};
-use rune_kit::{Kit, TextInput};
+use rune::{El, col, el, icon, row};
+use rune_kit::Kit;
 
 /// What the user picked in the Colour section.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -15,33 +14,28 @@ pub enum Pick {
     #[default]
     Default,
     Preset(usize),
-    Custom,
+    /// A colour of its own from 0.10.0, which had a field for it. It stays until another is picked.
+    Own([u8; 3]),
 }
 
-/// The colour a pick stands for. `Ok(None)` is Default; `Err` is a custom hex that is not one.
-pub fn chosen(pick: Pick, hex: &str) -> Result<Option<[u8; 3]>, String> {
+/// The colour a pick stands for. `None` is Default.
+pub fn chosen(pick: Pick) -> Option<[u8; 3]> {
     match pick {
-        Pick::Default => Ok(None),
-        Pick::Preset(at) => Ok(PRESETS.get(at).and_then(|(hex, _)| color::parse(hex))),
-        Pick::Custom => color::parse(hex)
-            .map(Some)
-            .ok_or_else(|| t("Enter a colour as #RRGGBB, for example #4f8cff.").into()),
+        Pick::Default => None,
+        Pick::Preset(at) => PRESETS.get(at).and_then(|(hex, _)| color::parse(hex)),
+        Pick::Own(color) => Some(color),
     }
 }
 
 /// The pick that shows a saved colour.
-pub fn pick_of(saved: Option<[u8; 3]>) -> (Pick, String) {
+pub fn pick_of(saved: Option<[u8; 3]>) -> Pick {
     let Some(saved) = saved else {
-        return (Pick::Default, String::new());
+        return Pick::Default;
     };
-    let hex = color::to_hex(saved);
-    match PRESETS
+    PRESETS
         .iter()
         .position(|(preset, _)| color::parse(preset) == Some(saved))
-    {
-        Some(at) => (Pick::Preset(at), String::new()),
-        None => (Pick::Custom, hex),
-    }
+        .map_or(Pick::Own(saved), Pick::Preset)
 }
 
 fn swatch(key: String, name: &str, on: bool, fill: Option<rune::Color>, k: &Kit) -> El {
@@ -107,43 +101,22 @@ pub fn section(s: &App, k: &Kit) -> El {
             .on_press(move |s: &mut App| s.bot_ui.color = Pick::Preset(at)),
         );
     }
-    choices = choices.child(
-        swatch(
-            "bot-color-custom".into(),
-            t("Custom"),
-            pick == Pick::Custom,
-            None,
-            k,
-        )
-        .child(text("#").font(face(11.0, 650.0)).color(k.c.text_muted))
-        .on_press(|s: &mut App| s.bot_ui.color = Pick::Custom),
-    );
-    let typed = ui.hex.text.clone();
-    let low = pick == Pick::Custom
-        && color::parse(&typed)
-            .is_some_and(|c| color::contrast(color::paint(c), rune::Color::BLACK) < MIN_CONTRAST);
+    if let Pick::Own(own) = ui.saved_color {
+        choices = choices.child(
+            swatch(
+                "bot-color-own".into(),
+                t("Current color"),
+                pick == Pick::Own(own),
+                Some(color::paint(own)),
+                k,
+            )
+            .on_press(move |s: &mut App| s.bot_ui.color = Pick::Own(own)),
+        );
+    }
     col()
         .key("bot-color")
         .w_full()
         .gap(7.0)
         .child(label(t("Color"), k))
         .child(choices)
-        .child(
-            TextInput::new(&ui.hex)
-                .width(None)
-                .placeholder("#RRGGBB")
-                .label(t("Custom colour, as #RRGGBB"))
-                .on_edit(|s: &mut App| &mut s.bot_ui.hex)
-                .on_change(|s: &mut App, _| s.bot_ui.color = Pick::Custom)
-                .build(k)
-                .label(t("Custom colour, as #RRGGBB"))
-                .key("bot-color-hex"),
-        )
-        .children(low.then(|| {
-            hint(
-                t("This colour is hard to see on the black Notch, so the face gets a light edge."),
-                k,
-            )
-            .key("bot-color-warning")
-        }))
 }

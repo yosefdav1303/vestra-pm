@@ -148,6 +148,21 @@ fn go(s: &mut App, bot: bool) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A bot subtitle set by a test, so a long one can be drawn without changing the menu.
+    pub(crate) static TEST_BOT_SUBTITLE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// The bot row's subtitle: the usual words, or in tests the ones a test set.
+fn bot_subtitle() -> &'static str {
+    #[cfg(test)]
+    if let Some(words) = TEST_BOT_SUBTITLE.with(|slot| slot.get()) {
+        return words;
+    }
+    "Ask, search and automate"
+}
+
 /// The menu itself, over the page.
 pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let c = &k.c;
@@ -218,7 +233,7 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .floating(k)
             .absolute(8.0, top)
             .child(item("switch-vestra", "Vestra", "Notes, tasks and projects", false))
-            .child(item("switch-bot", "Vestra Bot", "Ask, search and automate", true)),
+            .child(item("switch-bot", "Vestra Bot", bot_subtitle(), true)),
     );
 }
 

@@ -9,6 +9,8 @@ mod corners;
 mod hotkey;
 mod desk;
 mod i18n;
+mod i18n_excel;
+mod i18n_learn;
 mod i18n_routines;
 mod illus;
 mod look;
@@ -102,6 +104,7 @@ pub struct App {
     pub query: TextEdit,
     pub project_filter: Option<i64>,
     pub tasks: pages::TaskView,
+    pub excel: pages::ExcelView,
     pub scrum: pages::ScrumView,
     pub projects: pages::ProjectsView,
     pub cal: pages::CalendarView,
@@ -132,6 +135,8 @@ pub struct App {
     pub trash_tab: bool,
     /// The row whose permanent delete waits for a second press.
     pub confirm: Option<String>,
+    /// What waits for the delete confirm dialog.
+    pub delete_ask: Option<pages::PendingDelete>,
     pub board: pages::Board,
     /// Id of the design preset mockups are drawn with.
     pub preset: String,
@@ -247,6 +252,7 @@ fn app_on(store: Store, notch: bool) -> App {
         tasks: pages::TaskView {
             ..Default::default()
         },
+        excel: pages::ExcelView::default(),
         slim: false,
         welcome: TextEdit::new(""),
         scrum: pages::ScrumView::default(),
@@ -283,6 +289,7 @@ fn app_on(store: Store, notch: bool) -> App {
         note_reading: wanted.iter().any(|arg| arg == "read"),
         trash_tab: wanted.iter().any(|arg| arg == "trash"),
         confirm: None,
+        delete_ask: None,
         board: pages::Board::default(),
         preset,
         chat: pages::Chat::default(),
@@ -322,7 +329,6 @@ fn workspace(notch: bool) -> App {
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
     pages::load_skills(&mut app);
-    pages::auto_install(&mut app);
     if let Some(id) = app.note {
         // The page the window starts on reads as any opened page does, pictures included.
         pages::open_note(&mut app, id);
@@ -973,10 +979,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     pages::detail_dialog(s, &k, &mut layer, cx.window_size());
     pages::scrum_reopen_dialog(s, &k, &mut layer);
+    pages::excel_dialog(s, &k, &mut layer, cx.window_size());
     pages::sheet(s, &k, &mut layer);
     pages::palette(s, &k, &mut layer);
     pages::flow_viewer(s, &k, &mut layer, cx.window_size());
     pages::ctx_menu(s, &k, &mut layer, cx.window_size().1);
+    pages::note_delete_dialog(s, &k, &mut layer);
     pages::switcher::menu(s, &k, &mut layer);
     // The top bar's crumbs: the group, then the page.
     let crumb = |words: &str, ink: Color| {
@@ -1814,7 +1822,8 @@ fn main() {
             .on_quit(save_on_exit)
             .run();
     }
-    let claim = single_instance::claim();
+    let at_login = autostart::launched_at_login();
+    let claim = single_instance::claim(at_login);
     if matches!(claim, single_instance::Claim::Duplicate) {
         return;
     }
@@ -1828,12 +1837,18 @@ fn main() {
             windows
         });
     }
+    if at_login {
+        if !autostart::allowed() {
+            return;
+        }
+        autostart::wait_for_desktop();
+    }
     autostart::enable_once();
     tray::start();
     hotkey::start();
-    rune::run_windows(|displays| {
+    rune::run_windows(move |displays| {
         // Started at sign-in, only the Notch shows; it opens the main window when asked.
-        let mut windows = if autostart::launched_at_login() {
+        let mut windows = if at_login {
             Vec::new()
         } else {
             vec![centered_main_window(displays)]

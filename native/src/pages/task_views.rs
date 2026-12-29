@@ -46,14 +46,14 @@ pub fn with(mut list: Vec<Saved>, view: Saved) -> Vec<Saved> {
     list
 }
 
-fn saved(s: &App) -> Vec<Saved> {
+pub(super) fn saved(s: &App) -> Vec<Saved> {
     s.store
         .setting(SETTING)
         .map(|raw| parse(&raw))
         .unwrap_or_default()
 }
 
-fn store(s: &mut App, list: &[Saved]) {
+pub(super) fn store(s: &mut App, list: &[Saved]) {
     if let Ok(raw) = serde_json::to_string(list) {
         s.store
             .write(|connection| vestra_core::write_setting(connection, SETTING, &raw));
@@ -140,9 +140,10 @@ pub fn views(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .press_on_return()
             .child(icon(&ui::CLOSE, 12.0).color(c.text_muted))
             .on_press(move |s: &mut App| {
-                let mut list = saved(s);
-                list.retain(|item| item.name != gone);
-                store(s, &list);
+                super::notes_tools::ask_delete(
+                    s,
+                    super::notes_tools::PendingDelete::View(gone.clone()),
+                );
             });
         menu = menu.child(
             row()
