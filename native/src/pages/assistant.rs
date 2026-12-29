@@ -592,7 +592,11 @@ pub(super) fn ask(s: &mut App, design: bool) {
         return;
     }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
-    let bare = !design && s.chat.docs.is_empty();
+    if !design && excel_intent(s, &prompt) == super::assistant_excel::EditIntent::Ambiguous {
+        s.chat.error = Some("Excel edit request has unclear restrictions. Please specify the exact cells or sheets to change in a copy. No workbook was changed.".into());
+        return;
+    }
+    let bare = !design && s.chat.docs.is_empty() && !excel_edit(s, &prompt);
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
     if bare && super::bot_documents::follow_up(s, &prompt) {
         return;
@@ -630,16 +634,23 @@ pub(super) fn ask(s: &mut App, design: bool) {
 
 /// Whether the answer has a format of its own: a design, a diagram, a document, a skill the
 /// user called or a change to a workbook. "Bikin task: susun laporan" is none of these.
-fn excel_edit(s: &App, prompt: &str) -> bool {
+fn excel_intent(s: &App, prompt: &str) -> super::assistant_excel::EditIntent {
     let sheet = |name: &str| super::assistant_excel::is_excel(name);
     let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
         || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
-    super::assistant_excel::wants_edit(prompt, has_sheet)
+    super::assistant_excel::edit_intent(prompt, has_sheet)
+}
+fn excel_edit(s: &App, prompt: &str) -> bool {
+    excel_intent(s, prompt) == super::assistant_excel::EditIntent::Edit
 }
 
 fn shaped(s: &App, prompt: &str) -> bool {
     // A bounded attached-workbook edit is native file work, not a generic workspace action.
-    if excel_edit(s, prompt) { return true; }
+    match excel_intent(s, prompt) {
+        super::assistant_excel::EditIntent::Edit => return true,
+        super::assistant_excel::EditIntent::Discuss | super::assistant_excel::EditIntent::Ambiguous => return false,
+        super::assistant_excel::EditIntent::Other => {}
+    }
     let called = super::skills::called(&s.set.pack.skills, prompt).is_some();
     // A flow stands in the answer itself, so the bot answers as it always does.
     if !called && super::assistant_flow::asked(prompt) {

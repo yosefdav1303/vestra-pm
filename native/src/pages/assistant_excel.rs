@@ -120,54 +120,72 @@ pub fn workspace_target(s: &crate::App) -> Option<Target> {
     })
 }
 
-/// True for an imperative workbook edit, not a question asking whether something should be added.
+/// Keep file edits distinct from advisory questions and output in other formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditIntent { Edit, Discuss, Ambiguous, Other }
+
 pub fn wants_edit(prompt: &str, has_target: bool) -> bool {
-    if !has_target {
-        return false;
-    }
+    edit_intent(prompt, has_target) == EditIntent::Edit
+}
+
+pub(super) fn edit_intent(prompt: &str, has_target: bool) -> EditIntent {
     let lower = prompt.trim().to_lowercase();
-    // Preserving the original is an edit-to-copy constraint, not a prohibition
-    // of the requested edit. Keep other negations conservative.
+    if !has_target && !lower.contains("terlampir") && !lower.contains("attached") {
+        return EditIntent::Other;
+    }
+    // Recognize only demonstrated or unambiguous source-preservation / edit-scope
+    // constraints. Do not strip a general prohibition such as "jangan edit workbook".
     let mut intent = lower.clone();
     for preserve in ["tanpa menimpa sumber", "tanpa menimpa file asli", "jangan menimpa sumber",
         "jangan menimpa file asli", "jangan ubah file asli", "tanpa mengubah file asli",
+        "jangan timpa file sumber", "jangan menimpa file sumber", "tanpa menimpa file sumber",
+        "tidak perlu memperbaiki sel lain", "jangan ubah sel lain",
         "without overwriting the original", "without changing the original",
-        "do not overwrite the original", "don't overwrite the original", "do not change the original"] {
+        "do not overwrite the original", "don't overwrite the original", "do not change the original",
+        "do not modify other cells", "do not change other cells"] {
         intent = intent.replace(preserve, " ");
     }
     let lower = intent;
     let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|s| !s.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
-    // Never infer a workbook write from advice, a prohibition, or a request for a separate deck.
-    if has(&["jangan","tidak","nggak","gak","not","no","never","without","tanpa","dont","stop",
-        "ppt","pptx","powerpoint","presentasi","presentation","slide","slides"])
-        || lower.contains("don't") || lower.contains("do not")
-        || lower.contains("apa yang") || lower.contains("apa saja")
-        || lower.contains("should i") || lower.contains("how to")
-        || lower.contains("how should") || lower.contains("what should")
-        || lower.contains("rekomendasi untuk") || lower.contains("saran untuk") {
-        return false;
+    // Presentation-only requests are handled by the separate document route.
+    if has(&["ppt","pptx","powerpoint","presentasi","presentation","slide","slides"]) {
+        return EditIntent::Other;
     }
     let workbook = words.iter().any(|word| word.starts_with("excel") || word.starts_with("workbook")
         || word.starts_with("sheet") || matches!(*word,"spreadsheet"|"xlsx"|"xlsm"|"xls"|"worksheet"))
         || lower.contains("file terlampir") || lower.contains("attached file")
         || lower.contains("file ini") || lower.contains("this file");
-    if !workbook { return false; }
-    let mut at = 0;
-    while words.get(at).is_some_and(|word| matches!(*word, "oke"|"ok"|"tolong"|"please"|"bro"|"mas"|"ya"|"bisa"|"can"|"could"|"you")) {
-        at += 1;
-    }
+    if !workbook { return EditIntent::Other; }
     let edit = |word: &str| matches!(word,
         "tambah"|"tambahkan"|"tambahin"|"update"|"perbarui"|"ubah"|"edit"|"revisi"|"masukkan"|"masukin"|
         "isikan"|"isiin"|"isi"|"sisipkan"|"insert"|"tulis"|"write"|"add"|"perbaiki"|"benerin"|"benarin"|
         "benarkan"|"koreksi"|"fix"|"repair"|"correct"|"modify");
-    if words.get(at).is_some_and(|word| edit(word)) {
-        return !words.get(at+1).is_some_and(|word| matches!(*word,"task"|"tugas"|"project"|"proyek"|"note"|"catatan"|"reminder"|"calendar"));
+    let mut at = 0;
+    while words.get(at).is_some_and(|word| matches!(*word, "oke"|"ok"|"tolong"|"please"|"bro"|"mas"|"ya"|"bisa"|"can"|"could"|"you")) {
+        at += 1;
     }
-    // Explicit compound instruction, e.g. "Tolong analisis dan perbaiki file Excel".
-    words.get(at).is_some_and(|word| matches!(*word,"analisis"|"analyse"|"analyze"|"review"|"cek"|"check"))
-        && words[at..].windows(2).any(|pair| matches!(pair[0],"dan"|"and"|"lalu"|"then") && edit(pair[1]))
-
+    let affirmative = words.get(at).is_some_and(|word| edit(word))
+        || (words.get(at).is_some_and(|word| matches!(*word,"analisis"|"analyse"|"analyze"|"review"|"cek"|"check"))
+            && words[at..].windows(2).any(|pair| matches!(pair[0],"dan"|"and"|"lalu"|"then") && edit(pair[1])));
+    let negative = has(&["jangan","tidak","nggak","gak","not","no","never","without","tanpa","dont","stop"])
+        || lower.contains("don't") || lower.contains("do not");
+    let advisory = lower.contains("apa yang") || lower.contains("apa saja")
+        || lower.contains("should i") || lower.contains("how to")
+        || lower.contains("how should") || lower.contains("what should")
+        || lower.contains("rekomendasi untuk") || lower.contains("saran untuk")
+        || words.get(at).is_some_and(|word| matches!(*word,"apa"|"apakah"|"what"|"should"|"how"|"bagaimana"|"gimana"));
+    if advisory || (!affirmative && (negative || words.iter().any(|word| edit(word)))) {
+        return EditIntent::Discuss;
+    }
+    if !affirmative { return EditIntent::Other; }
+    if words.get(at+1).is_some_and(|word| matches!(*word,"task"|"tugas"|"project"|"proyek"|"note"|"catatan"|"reminder"|"calendar")) {
+        return EditIntent::Other;
+    }
+    // A clear edit with an unknown prohibition must not turn into a generic
+    // workspace/document request. Ask the user to clarify without output.
+    if negative { return EditIntent::Ambiguous; }
+    EditIntent::Edit
 }
 
 /// Reads the target workbook as the bounded extract the planner sees.
