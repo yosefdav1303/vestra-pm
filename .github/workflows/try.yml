@@ -1,0 +1,25 @@
+name: Try the published app
+on: { push: { branches: ["diag/try-bot"], paths: ["start.txt"] } }
+permissions: { contents: write }
+concurrency: { group: try-bot, cancel-in-progress: true }
+env: { GH_TOKEN: "${{ github.token }}" }
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the published installer and a local model
+        shell: pwsh
+        run: |
+          gh release download v0.11.0 --pattern "*_x64-setup.exe" --dir new
+          Get-ChildItem new | Get-FileHash | Format-List
+          choco install ollama --yes --no-progress | Select-Object -Last 3
+          Get-Process ollama* -ErrorAction SilentlyContinue | Stop-Process -Force
+      - name: Serve
+        shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+          $env:OLLAMA_CONTEXT_LENGTH = "12288"; $env:OLLAMA_KEEP_ALIVE = "5h"; $env:OLLAMA_HOST = "127.0.0.1:11435"
+          Start-Process ollama -ArgumentList serve -WindowStyle Hidden
+          python -I kit/bridge.py
