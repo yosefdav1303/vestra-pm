@@ -3,3 +3,4 @@ HIT ^Buka di Canvas$ ()
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
+@@IMG 047-a
