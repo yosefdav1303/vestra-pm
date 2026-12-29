@@ -4,3 +4,4 @@ HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 box: Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.
 @@IMG 045-a
+answered after 3 s, busy False
