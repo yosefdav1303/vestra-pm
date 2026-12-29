@@ -696,6 +696,18 @@ mod tests {
         app
     }
 
+    fn local_model(s: &mut App, base: &str) {
+        for (key, value) in [
+            ("provider.kind", "ollama"),
+            ("provider.name", "QA"),
+            ("provider.url", base),
+            ("provider.model", "test"),
+        ] {
+            model::write(s, key, value);
+        }
+        model::give(s, 0, base, "test");
+    }
+
     fn begin(s: &mut App) -> std::sync::mpsc::Sender<Result<assistant::Answer, String>> {
         s.chat.thread.push((true, "First request".into()));
         let (tx, rx) = channel();
@@ -724,7 +736,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = app(&dir);
         let (base, inbox) = model::receiver();
-        model::give(&mut s, 0, &base, "test");
+        local_model(&mut s, &base);
         let first = begin(&mut s);
         put(&mut s, "Hello second");
         put(&mut s, "Hello third");
@@ -781,7 +793,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = app(&dir);
         let (base, inbox) = model::receiver();
-        model::give(&mut s, 0, &base, "test");
+        local_model(&mut s, &base);
         model::submit(&mut s, "ingetin gue tiap kamis jam 8 soal belanja");
         let first = model::next(&inbox);
         put(&mut s, "iya");
@@ -872,7 +884,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = app(&dir);
         let (base, inbox) = model::receiver();
-        model::give(&mut s, 0, &base, "test");
+        local_model(&mut s, &base);
         let first = begin(&mut s);
         put(&mut s, "Hello from queue");
         first
@@ -897,7 +909,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = app(&dir);
         let (base, inbox) = model::receiver();
-        model::give(&mut s, 0, &base, "test");
+        local_model(&mut s, &base);
         let bot = bot_view::change(&mut s, |fleet, db| {
             fleet.add(db, "Other bot".into(), "".into())
         })
