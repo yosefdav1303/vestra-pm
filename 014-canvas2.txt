@@ -1,1 +1,2 @@
 HIT ^Canvas: Alur ()
+@@IMG 014-canvas
