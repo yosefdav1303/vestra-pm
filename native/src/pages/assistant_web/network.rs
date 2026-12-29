@@ -67,7 +67,14 @@ pub(super) fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// What the pages of job sites get to know about who asks, so they can turn it away.
+pub(super) const NAME: &str = concat!("Mozilla/5.0 (compatible; VestraBot/", env!("CARGO_PKG_VERSION"), "; +https://vstra.id)");
+
 pub(super) fn agent() -> ureq::Agent {
+    agent_as("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+}
+
+pub(super) fn agent_as(name: &str) -> ureq::Agent {
     ureq::AgentBuilder::new().https_only(true).redirects(0).try_proxy_from_env(false)
         // Filter the addresses actually used to connect. A separate DNS preflight can go stale.
         .resolver(|host: &str| -> io::Result<Vec<SocketAddr>> {
@@ -77,7 +84,7 @@ pub(super) fn agent() -> ureq::Agent {
             }
             Ok(addrs)
         })
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+        .user_agent(name)
         .build()
 }
 
@@ -114,8 +121,7 @@ pub(super) fn fetch(
             .timeout(remaining.min(Duration::from_secs(7)))
             .call()
             .map_err(|error| match error {
-                ureq::Error::Status(401 | 403 | 407 | 429 | 451, _) => Issue::Locked,
-                ureq::Error::Status(_, _) => Issue::Unreadable,
+                ureq::Error::Status(status, _) => Issue::Status(status),
                 ureq::Error::Transport(_) => Issue::Offline,
             })?;
         if (300..400).contains(&response.status()) {
@@ -193,6 +199,9 @@ fn saved(
     match (page["body"].as_str(), page["problem"].as_str()) {
         (Some(body), _) => Ok((url, body.to_owned())),
         (None, Some("locked")) => Err(Issue::Locked),
+        (None, Some(status)) if status.parse::<u16>().is_ok() => Err(Issue::Status(status.parse().unwrap_or(500))),
+        // A site without rules for programs says so with a missing page.
+        _ if url.path() == "/robots.txt" => Err(Issue::Status(404)),
         _ => Err(Issue::Offline),
     }
 }

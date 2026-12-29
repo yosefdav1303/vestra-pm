@@ -505,9 +505,14 @@ impl Job {
     }
 
     pub(super) fn identity(&self) -> Result<String, String> {
+        // Where a routine answers and how it begins do not make it another routine.
+        let mut output = self.output.clone();
+        if let Output::Ask(super::routine::Ask { hunt: Some(hunt), .. }) = &mut output {
+            (hunt.chat, hunt.greet) = (None, false);
+        }
         serde_json::to_string(&(
             &self.trigger,
-            &self.output,
+            &output,
             self.project,
             self.task,
             &self.filter,

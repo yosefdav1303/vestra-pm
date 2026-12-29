@@ -294,6 +294,7 @@ pub fn load_chats(s: &mut App) {
     if let Some(id) = target {
         super::assistant_more::reopen(s, id);
     }
+    super::bot_hunt_view::deliver(s);
 }
 
 pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {

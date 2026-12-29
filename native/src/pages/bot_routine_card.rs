@@ -35,6 +35,7 @@ fn frame(title: &str, k: &Kit) -> El {
 fn model(s: &App, job: &Job) -> String {
     match bot_model::line(s, job.bot) {
         Ok(line) => line.to.model,
+        Err(_) if job.hunt().is_some() => t("None connected. It works without one, only without the bot’s advice.").into(),
         Err(Shut::NoModel) => t("None yet. Choose one in the bot profile before the first run.").into(),
         Err(_) => t("Not connected. Check it in Settings before the first run.").into(),
     }
@@ -54,8 +55,24 @@ fn facts(s: &App, job: &Job) -> Vec<(&'static str, String)> {
     if !terms.is_empty() {
         facts.push(("Search words", terms.join(", ")));
     }
-    facts.push(("Reads", job.reading()));
-    facts.push(("Sends to", t("Vestra Bot, with a notification").to_owned()));
+    if let Some(hunt) = job.hunt() {
+        if !hunt.first.is_empty() {
+            facts.push(("Comes first", hunt.first.join(", ")));
+        }
+        if !hunt.without.is_empty() {
+            facts.push(("Left out", hunt.without.join(", ")));
+        }
+        let mut reads = t("Public job pages from the search and career sites").to_owned();
+        if !hunt.links.is_empty() {
+            reads.push_str(&format!(", {}", t("{0} links you gave").replace("{0}", &hunt.links.len().to_string())));
+        }
+        facts.push(("Reads", reads));
+        facts.push(("Sends to", t("This conversation").to_owned()));
+        facts.push(("Notification", t("Only when a job is new, changed or closed").to_owned()));
+    } else {
+        facts.push(("Reads", job.reading()));
+        facts.push(("Sends to", t("Vestra Bot, with a notification").to_owned()));
+    }
     facts.push(("Model", model(s, job)));
     facts
 }
@@ -64,7 +81,10 @@ fn facts(s: &App, job: &Job) -> Vec<(&'static str, String)> {
 fn sharing(job: &Job) -> String {
     let ask = job.ask().cloned().unwrap_or_default();
     let mut words = Vec::new();
-    if ask.terms().next().is_some() {
+    if ask.hunt.is_some() {
+        words.push(t("Vestra searches and opens public pages on this schedule without asking again. Only the search words above are sent, sites that forbid automatic reading are skipped and named, and it never signs in."));
+        words.push(t("Facts about new jobs go to the bot’s model for its advice."));
+    } else if ask.terms().next().is_some() {
         words.push(t("Vestra searches the public web on this schedule. Only the search words above are sent there."));
     }
     if ask.reads {
@@ -91,6 +111,23 @@ pub(super) fn offer(s: &App, job: &Job, k: &Kit) -> El {
     let facts = facts(s, job);
     let last = facts.len() - 1;
     body = body.children(facts.iter().enumerate().map(|(at, (name, value))| line(t(name), value, at == last, k)));
+    if let Some(hunt) = job.hunt().filter(|_| job.id == 0) {
+        let greet = hunt.greet;
+        let words = t("The first look is only kept to compare with. Send its summary too");
+        body = body.child(
+            row()
+                .w_full()
+                .py(8.)
+                .gap(12.)
+                .center_y()
+                .child(text(words).font(face(13., 400.).lh(18.)).color(k.c.text_base).wrap().grow(1.).w(0.))
+                .child(
+                    super::settings::toggle(greet, words, k)
+                        .key("hunt-greet")
+                        .on_press(move |s: &mut App| super::bot_requests::greet(s, !greet)),
+                ),
+        );
+    }
     body.child(small(&sharing(job), k).pt(4.))
 }
 

@@ -465,6 +465,8 @@ pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() || s.chat.thread.is_empty() && typed {
         return bot_view::peek(s, id);
     }
+    // A job research answers in the conversation it was made in.
+    super::bot_hunt_view::deliver(s);
     let mine = |turns: &[(bool, String)]| turns.iter().any(|(mine, _)| *mine);
     let place = |outcomes: &[Outcome]| outcomes.iter().find(|out| out.run == Some(id)).map(|out| out.turn);
     if !mine(&s.chat.thread) {

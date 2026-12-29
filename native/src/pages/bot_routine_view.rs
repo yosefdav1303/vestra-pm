@@ -14,6 +14,8 @@ use rune_kit::{Dialog, Kit, TextArea};
 pub struct State {
     job: i64,
     history: bool,
+    /// The list of a job research.
+    finds: bool,
     /// The whole instruction is shown.
     full: bool,
     deleting: bool,
@@ -35,7 +37,7 @@ const LINES: usize = 7;
 
 pub(super) fn open(s: &mut App, job: i64) {
     s.bot_ui.error = None;
-    s.bot_ui.panel.detail = Some(State { job, history: false, full: false, deleting: false, wish: None });
+    s.bot_ui.panel.detail = Some(State { job, history: false, finds: false, full: false, deleting: false, wish: None });
 }
 
 pub(super) fn open_history(s: &mut App, job: i64) {
@@ -53,6 +55,7 @@ fn wish(s: &mut App) -> &mut Wish {
     let state = s.bot_ui.panel.detail.get_or_insert_with(|| State {
         job: 0,
         history: false,
+        finds: false,
         full: false,
         deleting: false,
         wish: None,
@@ -185,7 +188,7 @@ fn about(job: &Job, one: &Execution) -> String {
         Came::Stopped => parts.push(t("You paused or changed the routine meanwhile.").to_owned()),
         _ => {}
     }
-    if !one.words.is_empty() {
+    if !one.words.is_empty() && !(job.hunt().is_some() && matches!(one.came, Came::Sent | Came::First)) {
         parts.push(one.words.clone());
     }
     if let Some(planned) = one.planned.filter(|_| one.late()) {
@@ -327,6 +330,10 @@ fn instruction(state: &State, job: &Job, k: &Kit) -> El {
 /// What leaves this device for the routine, and what it reads here.
 fn shares(job: &Job, k: &Kit) -> Option<El> {
     let ask = job.ask()?;
+    if job.hunt().is_some() {
+        let words = t("Searches the public web for: {0}. Opens public job pages, follows the rules of each site and never signs in.");
+        return Some(hint(&words.replace("{0}", &ask.terms().collect::<Vec<_>>().join(", ")), k));
+    }
     let terms: Vec<&str> = ask.terms().collect();
     let mut lines = Vec::new();
     if !terms.is_empty() {
@@ -340,6 +347,26 @@ fn shares(job: &Job, k: &Kit) -> Option<El> {
         });
     }
     (!lines.is_empty()).then(|| hint(&lines.join(" "), k))
+}
+
+/// A line of the dialog that leads to another page of it.
+fn way(key: &str, words: &str, glyph: &'static rune::Icon, k: &Kit) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .h(40.)
+        .gap(10.)
+        .center_y()
+        .radius(8.)
+        .role("button")
+        .label(words.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .hover_fill(k.c.hover)
+        .child(icon(glyph, 15.).color(k.c.text_muted))
+        .child(text(words.to_owned()).font(face(13., 500.)).color(k.c.text_base))
+        .child(spacer())
+        .child(icon(&ui::CHEVRON_RIGHT, 14.).color(k.c.text_muted))
 }
 
 pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
@@ -370,6 +397,16 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 btn(Some(&ui::ARROW_LEFT), t("Back to the routine"), Look::Ghost, false, k)
                     .key("routine-back")
                     .on_press(|s: &mut App| with(s, |state| state.history = false)),
+            )
+            .child(spacer())
+            .child(go("Run again", &ui::REFRESH));
+    } else if state.finds {
+        body = body.child(super::bot_hunt_view::list(s, job, k));
+        foot = foot
+            .child(
+                btn(Some(&ui::ARROW_LEFT), t("Back to the routine"), Look::Ghost, false, k)
+                    .key("routine-finds-back")
+                    .on_press(|s: &mut App| with(s, |state| state.finds = false)),
             )
             .child(spacer())
             .child(go("Run again", &ui::REFRESH));
@@ -439,24 +476,14 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .child(label(t("Instructions"), k))
             .child(instruction(state, job, k))
             .children(shares(job, k))
+            .children(job.hunt().is_some().then(|| {
+                let count = super::bot_hunt_view::open_jobs(s, id);
+                let words = t("Jobs on the list ({0})").replace("{0}", &count.to_string());
+                way("routine-finds", &words, &ui::LIST_CHECKS, k).on_press(|s: &mut App| with(s, |state| state.finds = true))
+            }))
             .child(
-                row()
-                    .key("routine-history")
-                    .w_full()
-                    .h(40.)
-                    .gap(10.)
-                    .center_y()
-                    .radius(8.)
-                    .role("button")
-                    .label(t("Run history"))
-                    .focusable(true)
-                    .press_on_return()
-                    .hover_fill(k.c.hover)
-                    .on_press(|s: &mut App| with(s, |state| state.history = true))
-                    .child(icon(&ui::HISTORY, 15.).color(k.c.text_muted))
-                    .child(text(t("Run history")).font(face(13., 500.)).color(k.c.text_base))
-                    .child(spacer())
-                    .child(icon(&ui::CHEVRON_RIGHT, 14.).color(k.c.text_muted)),
+                way("routine-history", t("Run history"), &ui::HISTORY, k)
+                    .on_press(|s: &mut App| with(s, |state| state.history = true)),
             );
         foot = foot
             .child(
@@ -481,6 +508,7 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
     }
     let title = match (state.history, state.deleting) {
         (true, _) => t("Run history").to_owned(),
+        _ if state.finds => t("Jobs on the list").to_owned(),
         _ if state.wish.is_some() => t("Edit “{0}”").replace("{0}", &job.short()),
         (_, true) => t("Delete “{0}”?").replace("{0}", &job.short()),
         _ => job.short(),

@@ -17,10 +17,14 @@ mod answer;
 mod evidence;
 #[path = "assistant_web/intent.rs"]
 mod intent;
+#[path = "assistant_web/listing.rs"]
+mod listing;
 #[path = "assistant_web/network.rs"]
 mod network;
 #[path = "assistant_web/reading.rs"]
 mod reading;
+#[path = "assistant_web/scan.rs"]
+pub(super) mod scan;
 #[path = "assistant_web/text.rs"]
 mod text;
 #[path = "assistant_web/watch.rs"]
@@ -48,11 +52,22 @@ pub(super) enum Issue {
     Irrelevant,
     Private,
     Cancelled,
+    /// The number a site gave instead of its page. `known` puts it into words.
+    Status(u16),
 }
 
 impl Issue {
-    fn message(self) -> &'static str {
+    fn known(self) -> Self {
         match self {
+            Self::Status(401 | 403 | 407 | 429 | 451) => Self::Locked,
+            Self::Status(_) => Self::Unreadable,
+            other => other,
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self.known() {
+            Self::Status(_) => unreachable!(),
             Self::Offline => t("Could not reach the source. Check your connection and try again."),
             Self::Locked => t("The source restricted access. Try another public link."),
             Self::Refused => {
@@ -96,6 +111,19 @@ impl Open {
             return read;
         }
         let (agent, over) = (network::agent(), self.0.clone());
+        Arc::new(move |url| {
+            let over = || over.load(Ordering::Relaxed);
+            network::fetch(&agent, url, Instant::now() + PAGE, &over).map_err(Issue::known)
+        })
+    }
+
+    /// Reads pages under Vestra's own name, and passes on the number a site answers with.
+    fn robot(&self) -> Reader {
+        #[cfg(test)]
+        if let Some(read) = SERVED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return read;
+        }
+        let (agent, over) = (network::agent_as(network::NAME), self.0.clone());
         Arc::new(move |url| {
             let over = || over.load(Ordering::Relaxed);
             network::fetch(&agent, url, Instant::now() + PAGE, &over)

@@ -95,7 +95,19 @@ pub(super) fn outcome(s: &App, one: &Execution, k: &Kit) -> (String, &'static Ic
         Came::Missed => ("Missed", &ui::CLOCK, muted),
         Came::Stopped => ("Stopped", &ui::PAUSE, muted),
     };
-    (t(words).to_owned(), glyph, ink)
+    // A research says in a few words what it found: "1 baru, 1 tutup".
+    let words = match brief(s, one) {
+        true => one.words.clone(),
+        false => t(words).to_owned(),
+    };
+    (words, glyph, ink)
+}
+
+/// Whether the words of a run are its name in the lists.
+pub(super) fn brief(s: &App, one: &Execution) -> bool {
+    matches!(one.came, Came::Sent | Came::First)
+        && !one.words.is_empty()
+        && s.bot_ui.fleet.jobs.iter().any(|job| job.id == one.job && job.hunt().is_some())
 }
 
 fn section(name: &str, side: Option<El>, k: &Kit) -> El {

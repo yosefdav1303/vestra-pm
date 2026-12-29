@@ -5,6 +5,8 @@ use chrono::{DateTime, Local, NaiveDate};
 use rusqlite::{Connection, TransactionBehavior, params};
 
 mod edits;
+pub mod hunt;
+pub mod hunt_words;
 mod gather;
 pub mod history;
 mod jobs;
@@ -31,7 +33,7 @@ pub use language::parse;
 pub use skills::tests::stored as stored_skill;
 pub use lessons::Correction;
 pub use left_behind::{Reason, Reminder, Wish, wish};
-pub use news::{Extra, Fix, close_waiting, waiting};
+pub use news::{Extra, Fix, Pick, close_waiting, waiting};
 pub use profile::{Animal, Builtin, ModelRef, Motion};
 pub use reports::Report;
 pub use routine_words::{needs, points_back, retimed, terms, wanted};
@@ -203,6 +205,7 @@ impl Fleet {
         left_behind::migrate(db)?;
         routine::migrate(db)?;
         history::migrate(db)?;
+        hunt::migrate(db)?;
         let mut fleet = Self::default();
         fleet.interacted();
         fleet.refresh(db)?;
@@ -515,6 +518,7 @@ impl Fleet {
         tx.execute("DELETE FROM bot_asks WHERE job=?", [id])
             .map_err(err)?;
         history::forget(&tx, id)?;
+        hunt::forget(&tx, id)?;
         tx.execute("DELETE FROM bot_jobs WHERE id=?", [id])
             .map_err(err)?;
         tx.commit().map_err(err)?;

@@ -66,7 +66,7 @@ fn month(value: &str) -> Option<u32> {
         .map(|n| n as u32 + 1)
 }
 
-fn written_date(parts: &[&str]) -> Option<NaiveDate> {
+pub(super) fn written_date(parts: &[&str]) -> Option<NaiveDate> {
     let [one, two, yr] = parts else { return None };
     if yr.len() != 4 {
         return None;

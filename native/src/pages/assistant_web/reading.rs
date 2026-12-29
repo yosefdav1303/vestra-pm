@@ -156,7 +156,7 @@ pub(super) fn order(hits: Vec<Hit>, question: &str) -> Vec<Hit> {
 }
 
 /// Asks the search pages one after another and moves on when one refuses or stays silent.
-fn search(
+pub(super) fn search(
     terms: &str,
     read: &Reader,
     cancelled: &dyn Fn() -> bool,

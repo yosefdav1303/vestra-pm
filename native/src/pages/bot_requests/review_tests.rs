@@ -156,7 +156,7 @@ fn report(title: &'static str, address: &'static str, reply: &str) -> (String, S
     app.store
         .write(|db| vestra_core::create_task(db, "Rahasia dagang".into(), String::new(), "urgent".into(), None, None))
         .unwrap();
-    let ask = Ask { what: "Ringkas kabar kopi gayo dan tugasku".into(), web: Some("kopi gayo".into()), reads: true, all: false };
+    let ask = Ask { what: "Ringkas kabar kopi gayo dan tugasku".into(), web: Some("kopi gayo".into()), reads: true, ..Ask::default() };
     let now = chrono::Local::now();
     let mut job = crate::bots::Job::asking(0, ask, When::Days(0b1111111, 540), now).unwrap();
     job.approve(now);

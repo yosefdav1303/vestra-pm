@@ -539,3 +539,26 @@ fn reminder_phrased_ai_routine_keeps_user_instruction() {
     let found_morning = wanted(morning, &[]).unwrap().unwrap();
     assert_eq!(found_morning.when, When::Days(0b0000001, 9 * 60));
 }
+
+/// A schedule of 0.9.2 as it stands in a workspace, and what an older Vestra finds after an update.
+#[test]
+fn schedules_of_an_earlier_version_stay_the_same_schedules() {
+    let ask = Ask { what: "Ringkas berita".into(), web: Some("berita".into()), all: true, ..Ask::default() };
+    let raw = serde_json::to_string(&ask).unwrap();
+    assert_eq!(raw, r#"{"what":"Ringkas berita","web":"berita","reads":false,"all":true}"#, "as 0.9.2 wrote it");
+    #[derive(serde::Deserialize)]
+    struct Before {
+        what: String,
+        web: Option<String>,
+        #[allow(dead_code)]
+        reads: bool,
+    }
+    let hunt = Hunt { about: vec!["Treasury".into()], chat: Some(3), ..Hunt::default() };
+    let new = Ask { hunt: Some(hunt), ..ask };
+    let before: Before = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+    assert_eq!((before.what, before.web), (new.what.clone(), new.web.clone()));
+    let one = Job::asking(0, new.clone(), When::Days(1, 480), Local::now()).unwrap();
+    let mut two = one.clone();
+    two.greet(true);
+    assert_eq!(one.identity().unwrap(), two.identity().unwrap());
+}
