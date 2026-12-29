@@ -160,7 +160,7 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
         let (name, task) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         match name.to_lowercase().as_str() {
             "diagram" | "flow" | "flowchart" => return (Want::Diagram, task.trim()),
-            "document" | "dokumen" => return (Want::Document, task.trim()),
+            "document" | "dokumen" | "ppt" | "pptx" | "powerpoint" => return (Want::Document, task.trim()),
             // A slash the Assistant does not know — a typo or another skill — must not hide
             // a plainly worded request behind it, so the rest still reads as language.
             _ if !task.trim().is_empty() => return wanted(task.trim()),
@@ -194,6 +194,9 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
         .filter(|verb| !DRAW_ONLY.contains(verb))
         .copied()
         .collect();
+    if super::bot_documents::presentation_output(&text) && !how_to && !task_order {
+        return (Want::Document, trimmed);
+    }
     let document = asks(&text, &writes, &DOCUMENTS);
     // A bare "alur" gives way to a named document: "buat laporan alur kas" is a report.
     let shown = asks(&plain.replace("cash flow", "").replace("flow kas", ""), &SHOW, &DIAGRAMS);
