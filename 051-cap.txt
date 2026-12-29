@@ -1,2 +1,3 @@
 HIT ^Gambar$ (Gambar)
 box: Tulis pertanyaan lanjutan…
+@@IMG 051-a
