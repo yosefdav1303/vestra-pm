@@ -527,7 +527,43 @@ mod tests {
         assert!(rt.state.chat.browser.pending.is_none());
         assert!(rt.state.chat.browser.session.is_none());
         assert!(rt.find("vestra-browser-confirm").is_none());
+        // Same real composer route, synthetic inspection and recording worker.
+        // The live Chromium fixture separately verifies the actual controller.
+        let (sender, jobs) = mpsc::channel();
+        let (_response, receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        rt.state.chat.browser.session = Some(Session {
+            sender,
+            receiver,
+            cancel: cancelled.clone(),
+        });
+        rt.state.chat.browser.observed=Some((2,serde_json::from_value(serde_json::json!({
+            "manual":false, "page":"http://fixture.test/form", "headings":["Synthetic"],
+            "elements":[{"id":1,"kind":"field","label":"Display name","dest":"","tag":"INPUT","name":"display","type":"text","x":10,"y":10},
+                        {"id":2,"kind":"click","label":"Submit","dest":"http://fixture.test/submit","tag":"BUTTON","name":"","type":"submit","x":10,"y":40}]
+        })).unwrap()));
+        rt.state.chat.prompt = TextEdit::new("isi browser 1 dengan Nama Contoh");
+        assistant::ask(&mut rt.state, false);
+        assert!(matches!(jobs.try_recv(), Err(TryRecvError::Empty)));
+        assert!(matches!(
+            rt.state.chat.browser.pending,
+            Some(Pending::Action(..))
+        ));
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("vestra-browser-confirm").is_some());
+        rt.click("vestra-browser-confirm");
+        match jobs.try_recv().unwrap() {
+            Job::Act(2, _, element, Action::Fill(value)) => {
+                assert_eq!(element.id, 1);
+                assert_eq!(value, "Nama Contoh");
+            }
+            _ => panic!("The exact confirmed action must be dispatched."),
+        }
+        assert_eq!(rt.state.chat.thread.len(), before);
         rt.state.chat.close();
+        assert!(cancelled.load(Ordering::Relaxed));
         assert!(!rt.state.chat.browser.shown);
     }
     #[test]

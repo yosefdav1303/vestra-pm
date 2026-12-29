@@ -615,7 +615,10 @@ mod tests {
             }
         });
         let mut b = Browser::launch(
-            find_browser().expect("Chrome/Edge needed for smoke"),
+            std::env::var_os("VESTRA_BROWSER_TEST_BINARY")
+                .map(PathBuf::from)
+                .or_else(find_browser)
+                .expect("Chrome/Edge needed for smoke"),
             Arc::new(AtomicBool::new(false)),
             true,
         )
@@ -625,7 +628,13 @@ mod tests {
             addr,
         };
         let one = b.open(u.clone(), grant.clone()).unwrap();
-        let two = b.open(u, grant).unwrap();
+        let two = b.open(u.clone(), grant).unwrap();
+        thread::sleep(Duration::from_millis(600));
+        assert!(
+            b.navigate(network::url("https://unapproved.example/").unwrap())
+                .is_err()
+        );
+        b.navigate(u.join("form").unwrap()).unwrap();
         assert_ne!(one, two);
         b.use_tab(one).unwrap();
         thread::sleep(Duration::from_millis(500));
