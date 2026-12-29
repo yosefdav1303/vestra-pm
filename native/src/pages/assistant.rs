@@ -632,6 +632,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
 /// user called or a change to a workbook. "Bikin task: susun laporan" is none of these.
 fn shaped(s: &App, prompt: &str) -> bool {
     let called = super::skills::called(&s.set.pack.skills, prompt).is_some();
+    if super::bot_documents::presentation_output(prompt)
+        && super::assistant_make::wanted(prompt).0 == Want::Document {
+        return true;
+    }
     // A flow stands in the answer itself, so the bot answers as it always does.
     if !called && super::assistant_flow::asked(prompt) {
         return false;
@@ -745,7 +749,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         false => super::assistant_make::wanted(&asked),
     };
     let excel_target = Some(())
-        .filter(|()| !design && want != Want::Diagram && super::assistant_excel::wants_edit(&asked, true))
+        .filter(|()| !design && want != Want::Diagram && !super::bot_documents::presentation_output(&asked) && super::assistant_excel::wants_edit(&asked, true))
         .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
     if excel_target.is_some() {
         want = Want::Chat;
@@ -757,6 +761,9 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         None if want == Want::Design => design_prompt(design_preset(&s.preset)),
         None => bot_turn::told(s, &asked),
     };
+    if want == Want::Document && super::bot_documents::presentation_output(&asked) {
+        system = format!("{system}\n\n{}", super::bot_documents::presentation_prompt());
+    }
     if want == Want::Document
         && let Some(rule) = bot_learn::rule(s, &asked)
     {
@@ -1070,7 +1077,7 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
             s.chat.thread.push((false, text));
             s.chat.said = answer.note;
             hand::landed(s, turn, answer.helped);
-            if want == Want::Document && super::bot_documents::word_output(&asked) {
+            if want == Want::Document && (super::bot_documents::word_output(&asked) || super::bot_documents::presentation_output(&asked)) {
                 super::bot_documents::deliver(s, turn);
             }
             halt = answer.halt;
