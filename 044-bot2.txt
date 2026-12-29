@@ -5,3 +5,4 @@ HIT ^Buat bot$ NOT FOUND
 @@IMG 044-made
 box: Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.
 @@IMG 044-a
+answered after 3 s, busy False
