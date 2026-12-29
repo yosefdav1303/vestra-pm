@@ -1313,14 +1313,18 @@ mod tests {
         load_chats(&mut app);
         assert!(bot_do::proposal_waits(&app, turn));
         assert_eq!(app.store.tasks.len(), 1);
-        bot_do::proposal_decision(&mut app, turn, 0, chat, bot, false);
+        let proposals: Vec<_> = app.chat.deeds.iter().filter(|deed| deed.turn == turn).map(|deed| deed.kind.clone()).collect();
+        // A stale/mismatched callback cannot authorize another action.
+        bot_do::proposal_decision(&mut app, turn, 1, chat, bot, &proposals[0], true);
         assert_eq!(app.store.tasks.len(), 1);
-        bot_do::proposal_decision(&mut app, turn, 1, chat, bot, true);
+        bot_do::proposal_decision(&mut app, turn, 0, chat, bot, &proposals[0], false);
+        assert_eq!(app.store.tasks.len(), 1);
+        bot_do::proposal_decision(&mut app, turn, 1, chat, bot, &proposals[1], true);
         assert_eq!(app.store.tasks.len(), 2);
         assert!(app.store.tasks.iter().any(|task| task.title == "Check logs"));
         assert!(!app.store.tasks.iter().any(|task| task.title == "Review SSO"));
         assert!(app.store.notes.is_empty());
-        bot_do::proposal_decision(&mut app, turn, 1, chat, bot, true);
+        bot_do::proposal_decision(&mut app, turn, 1, chat, bot, &proposals[1], true);
         assert_eq!(app.store.tasks.len(), 2);
         load_chats(&mut app);
         assert!(!bot_do::proposal_waits(&app, turn));

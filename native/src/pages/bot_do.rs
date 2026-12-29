@@ -331,10 +331,12 @@ pub(super) fn proposal_waits(s: &App, turn: usize) -> bool {
 /// A direct click on one proposal in the open conversation is the only approval route.
 /// Claim it in saved history before doing anything. It cannot be triggered by a later model,
 /// typed yes, a queued message, or automatic replay, and is not reusable.
-pub(super) fn proposal_decision(s: &mut App, turn: usize, at: usize, chat: Option<i64>, bot: i64, yes: bool) {
+pub(super) fn proposal_decision(s: &mut App, turn: usize, at: usize, chat: Option<i64>, bot: i64, expected: &Kind, yes: bool) {
     if s.chat.busy() || s.chat.history_locked || s.chat.current != chat || s.bot_ui.active != bot { return; }
     let Some(index) = s.chat.deeds.iter().enumerate().filter(|(_, deed)| deed.turn == turn).nth(at).map(|(i, _)| i) else { return; };
     let deed = &s.chat.deeds[index];
+    // A stale UI callback must not authorize another order that now occupies the same row.
+    if &deed.kind != expected { return; }
     let Kind::Proposed(order, picked, limit, destination) = &deed.kind else { return; };
     if deed.state != State::Waiting { return; }
     let order = order.as_ref().clone();
@@ -1112,11 +1114,12 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
             words = words.child(faint(details).wrap().w_full());
             if deed.state == State::Waiting {
                 let (chat, bot) = (s.chat.current, s.bot_ui.active);
+                let (approve, cancel) = (deed.kind.clone(), deed.kind.clone());
                 words = words.child(row().gap(6.)
                     .child(btn(None, t("Approve this action"), Look::Outline, false, k).key(format!("bot-proposal-yes-{turn}-{at}"))
-                        .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, true)))
+                        .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, &approve, true)))
                     .child(btn(None, t("Cancel"), Look::Ghost, false, k).key(format!("bot-proposal-no-{turn}-{at}"))
-                        .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, false))));
+                        .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, &cancel, false))));
             }
         }
         if let Some(note) = &deed.note {
