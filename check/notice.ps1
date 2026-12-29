@@ -1,4 +1,4 @@
-param([string]$Setup, [string]$Tag)
+param([string]$Setup, [string]$New, [string]$Tag)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -129,9 +129,11 @@ Ask "tolong atur tiga hal itu untukku"; Rest 600 560; Shot "$Tag-2-scheduled"; R
 [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
 Wait-Report 1 260; Notch "$Tag-3-notch"; Press-Notch
 "minimized after the press $([N]::IsIconic($main))"; Place; Rest 600 560; Shot "$Tag-4-opened"; Runs "opened 1"
+# The user updates, and the chat the old version covered is back.
+Stop-Vestra; Install $New; Open "assistant"; $main = [W]::Main(); Rest 600 560; Shot "$Tag-4b-updated"; Runs "updated"
 # 2. The second one comes while Vestra is minimized again, now under a long chat.
 [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
-Wait-Report 2 260; Press-Notch; Place; Rest 600 560; Shot "$Tag-5-long-chat"; Runs "opened 2"
+Wait-Report 2 420; Press-Notch; Place; Rest 600 560; Shot "$Tag-5-long-chat"; Runs "opened 2"
 Ask "ceritakan satu hal pelan pelan"; Start-Sleep 36; Rest 600 560; Shot "$Tag-6-goes-on"; Runs "answered"
 # 3. The app is started again.
 Stop-Vestra; Open "assistant"; Rest 600 560; Shot "$Tag-7-restarted"; Runs "restarted"

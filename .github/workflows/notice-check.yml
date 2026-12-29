@@ -14,17 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: ["new"]
+        tag: ["v011"]
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          if ("${{ matrix.tag }}" -eq "old") { gh release download v0.10.0 --pattern "*_x64-setup.exe" --dir setup } else {
-            $id = (Get-Content check/run.txt).Trim()
-            while ((gh run view $id --json status --jq .status) -ne "completed") { Start-Sleep -Seconds 15 }
-            if ((gh run view $id --json conclusion --jq .conclusion) -ne "success") { throw "the build failed" }
-            gh run download $id --name vestra-rune-windows-x64 --dir setup
-          }
-          Get-ChildItem setup -Recurse -Filter *.exe | Get-FileHash | Format-List
+          gh release download v0.10.0 --pattern "*_x64-setup.exe" --dir setup
+          gh release download v0.11.0 --pattern "*_x64-setup.exe" --dir new
+          Get-ChildItem setup, new -Recurse -Filter *.exe | Get-FileHash | Format-List
       - shell: pwsh
-        run: check\notice.ps1 (Get-ChildItem setup -Recurse -Filter *.exe)[0].FullName ${{ matrix.tag }}
+        run: check\notice.ps1 (Get-ChildItem setup -Recurse -Filter *.exe)[0].FullName (Get-ChildItem new -Recurse -Filter *.exe)[0].FullName ${{ matrix.tag }}

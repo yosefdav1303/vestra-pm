@@ -2,7 +2,7 @@
 import datetime, http.server, json, sys, time
 def orders():
     now = datetime.datetime.now(); lines = []
-    for title, wait in [("Ringkasan stok", 3), ("Ringkasan kasir", 6), ("Ringkasan kirim", 10)]:
+    for title, wait in [("Ringkasan stok", 3), ("Ringkasan kasir", 7), ("Ringkasan kirim", 11)]:
         at = now + datetime.timedelta(minutes=wait)
         lines.append(json.dumps({"do": "routine", "title": title, "topics": [title + " toko"], "date": at.strftime("%Y-%m-%d"), "time": at.strftime("%H:%M"), "workspace": True}))
     return "Siap, tiga ringkasan sudah kujadwalkan.\n```vestra\n" + "\n".join(lines) + "\n```"
