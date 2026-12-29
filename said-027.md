@@ -1,0 +1,1 @@
+Semen adalah bahan baku bangunan yang berbentuk bubuk berwarna abu-abu yang apabila dicampurkan dengan air dan agregat akan mengeras menjadi beton.
