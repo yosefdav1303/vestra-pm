@@ -1,1 +1,2 @@
 HIT ^Beri nama bot$ (Beri nama bot)
+HIT Opsional. Ceritakan (Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.)
