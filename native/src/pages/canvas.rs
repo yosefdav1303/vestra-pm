@@ -33,6 +33,8 @@ pub struct Board {
     pub pick: Option<i64>,
     /// The item whose inline text editor is open.
     pub editing: Option<i64>,
+    /// The item the keyboard stands on.
+    pub at: Option<i64>,
     /// The items being dragged and how far, in canvas units.
     grab: Option<(Vec<i64>, f64, f64)>,
     pub name: TextEdit,
@@ -56,6 +58,7 @@ impl Default for Board {
             zoom: 1.0,
             pick: None,
             editing: None,
+            at: None,
             grab: None,
             name: TextEdit::new(""),
             words: TextEdit::new(""),
@@ -78,6 +81,10 @@ impl Board {
 }
 
 pub fn show_canvas(s: &mut App, id: i64) {
+    // Words still being typed belong to the canvas that is open now.
+    if !commit_editing(s) {
+        return;
+    }
     if s.store.canvas != id {
         s.store.canvas = id;
         s.store.reload();
@@ -240,14 +247,7 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
             if s.board.editing.is_some_and(|open| open != id) {
                 commit_editing(s);
             }
-            let plain = s
-                .store
-                .canvas_items
-                .iter()
-                .find(|item| item.id == id)
-                .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
-            s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
-            s.board.pick = Some(id);
+            pick(s, id);
             tx.focus(format!("item-{id}"), false);
         }
         Phase::Move if s.board.erasing || s.board.tools.tool == Tool::Link => {}
@@ -283,6 +283,36 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
             }
         }
     }
+}
+
+/// What a screen reader calls an item: its words, or the task it stands for.
+fn item_name(s: &App, item: &CanvasItem) -> String {
+    let words = if item.kind == "task" {
+        item.text
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .and_then(|id| s.store.task(id))
+            .map(|task| task.title.clone())
+    } else {
+        editable_words(item)
+    };
+    words
+        .map(|words| words.trim().chars().take(80).collect::<String>())
+        .filter(|words| !words.is_empty())
+        .unwrap_or_else(|| t("Canvas item").to_owned())
+}
+
+/// Selects an item, with its words ready in the bar below.
+fn pick(s: &mut App, id: i64) {
+    let plain = s
+        .store
+        .canvas_items
+        .iter()
+        .find(|item| item.id == id)
+        .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
+    s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
+    s.board.pick = Some(id);
 }
 
 fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
@@ -421,7 +451,9 @@ fn start_editing(s: &mut App, id: i64, tx: &mut Tx) {
     if s.board.editing == Some(id) {
         return;
     }
-    commit_editing(s);
+    if !commit_editing(s) {
+        return;
+    }
     let Some(words) = s
         .store
         .canvas_items
@@ -439,9 +471,11 @@ fn start_editing(s: &mut App, id: i64, tx: &mut Tx) {
     tx.focus(format!("edit-{id}"), false);
 }
 
-fn commit_editing(s: &mut App) {
+/// Saves the words being typed on the canvas. False when they could not be saved: the editor
+/// then stays open with them.
+pub fn commit_editing(s: &mut App) -> bool {
     let Some(id) = s.board.editing.take() else {
-        return;
+        return true;
     };
     let draft = std::mem::take(&mut s.board.draft.text);
     s.board.draft.focused = false;
@@ -465,21 +499,21 @@ fn commit_editing(s: &mut App) {
             )
         })
     else {
-        return;
+        return true;
     };
     // React removes a text item left empty, so it does not leave an invisible object behind.
     if kind == "text" && draft.trim().is_empty() {
         tools::delete(s, id);
-        return;
+        return true;
     }
     let Some(edited) = edited_text(&kind, &old_text, &draft) else {
-        return;
+        return true;
     };
     if edited == old_text {
-        return;
+        return true;
     }
     tools::before_set(s, &[id]);
-    s.store.write(|connection| {
+    let saved = s.store.write(|connection| {
         vestra_core::update_canvas_item(
             connection,
             id,
@@ -489,17 +523,27 @@ fn commit_editing(s: &mut App) {
             },
         )
     });
+    if saved.is_none() {
+        s.board.draft.text = draft;
+        s.board.editing = Some(id);
+    }
+    saved.is_some()
 }
 
-fn edit_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+fn edit_keys(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, rune::Key::Escape) {
-        commit_editing(s);
+        let id = s.board.editing;
+        if commit_editing(s)
+            && let Some(id) = id
+        {
+            tx.focus(format!("item-{id}"), false);
+        }
         return true;
     }
     false
 }
 
-fn canvas_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+fn canvas_keys(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     // Text fields own Backspace while they are focused; without a selection it is plain typing.
     if s.board.editing.is_some()
         || s.board.draft.focused
@@ -508,13 +552,82 @@ fn canvas_keys(s: &mut App, key: &rune::KeyEvent, _: &mut Tx) -> bool {
     {
         return false;
     }
-    if matches!(key.key, rune::Key::Backspace | rune::Key::Delete)
-        && let Some(id) = s.board.pick
-    {
+    let Some(id) = s.board.pick else {
+        return false;
+    };
+    if matches!(key.key, rune::Key::Backspace | rune::Key::Delete) {
         tools::delete(s, id);
         return true;
     }
-    false
+    // The other keys belong to the toolbar when the keyboard stands there.
+    if s.board.at != Some(id) {
+        return false;
+    }
+    let step = match key.key {
+        rune::Key::Left => (-1.0, 0.0),
+        rune::Key::Right => (1.0, 0.0),
+        rune::Key::Up => (0.0, -1.0),
+        rune::Key::Down => (0.0, 1.0),
+        rune::Key::Escape => {
+            s.board.pick = None;
+            return true;
+        }
+        rune::Key::Enter => {
+            let task = s
+                .store
+                .canvas_items
+                .iter()
+                .find(|item| item.id == id && item.kind == "task")
+                .and_then(|item| item.text.trim().parse::<i64>().ok());
+            match task {
+                Some(task) => s.edit_task(task),
+                None => start_editing(s, id, tx),
+            }
+            return true;
+        }
+        _ => return false,
+    };
+    nudge(s, id, step, key.mods.shift);
+    true
+}
+
+/// How far an arrow key moves or stretches the picked item.
+const NUDGE: f64 = 8.0;
+
+/// Moves the picked item, with what it carries, one step; with Shift it changes its size.
+fn nudge(s: &mut App, id: i64, (x, y): (f64, f64), resize: bool) {
+    let Some(item) = s.store.canvas_items.iter().find(|item| item.id == id) else {
+        return;
+    };
+    let (x, y) = (x * NUDGE, y * NUDGE);
+    if resize {
+        if item.kind == "stroke" {
+            return;
+        }
+        let place = CanvasPlacement {
+            x: item.x,
+            y: item.y,
+            w: (item.w + x).max(40.0),
+            h: (height(item) + y).max(30.0),
+            text: item.text.clone(),
+            color: item.color.clone(),
+        };
+        tools::before_set(s, &[id]);
+        s.store
+            .write(|connection| vestra_core::update_canvas_item(connection, id, place));
+        return;
+    }
+    let ids = carried(s, id);
+    let moves: Vec<(i64, f64, f64)> = s
+        .store
+        .canvas_items
+        .iter()
+        .filter(|item| ids.contains(&item.id))
+        .map(|item| (item.id, item.x + x, item.y + y))
+        .collect();
+    tools::before_set(s, &ids);
+    s.store
+        .write(|connection| vestra_core::move_canvas_items(connection, &moves));
 }
 
 fn editing_view(s: &App, item: &CanvasItem, k: &Kit) -> El {
@@ -527,7 +640,9 @@ fn editing_view(s: &App, item: &CanvasItem, k: &Kit) -> El {
         .auto_grow(1, 5)
         .return_inserts_newline(true)
         .on_edit(|s: &mut App| &mut s.board.draft)
-        .on_submit(|s: &mut App, _| commit_editing(s))
+        .on_submit(|s: &mut App, _| {
+            commit_editing(s);
+        })
         .on_key(edit_keys)
         .on_focus_change(|s: &mut App, focused, _| {
             if !focused {
@@ -855,8 +970,19 @@ fn board(s: &App, k: &Kit) -> El {
             .key(format!("item-{id}"))
             .absolute(x, y)
             .role("button")
-            .label(t("Canvas item"))
+            .label(item_name(s, item))
             .focusable(true)
+            // Tab walks through the items; the one it stands on is the one the keys act on.
+            .on_focus_change(move |s: &mut App, focused, _| {
+                if focused {
+                    s.board.at = Some(id);
+                } else if s.board.at == Some(id) {
+                    s.board.at = None;
+                }
+                if focused && s.board.editing.is_none() && s.board.pick != Some(id) {
+                    pick(s, id);
+                }
+            })
             .child(view)
             .on_drag(move |s: &mut App, drag: &mut Drag, tx: &mut Tx| drag_item(s, id, drag, tx));
         if editable_words(item).is_some() {
@@ -1085,17 +1211,12 @@ fn switcher(s: &App, k: &Kit) -> El {
             .role("button")
             .label(t("Switch canvas"))
             .focusable(true)
-            .child(text(name).font(face(13.0, 500.0)).color(k.c.text_base))
+            .child(text(name).font(face(13.0, 500.0)).color(k.c.text_base).truncate().max_w(230.0))
             .child(icon(&ui::CHEVRON_DOWN, 14.0).color(k.c.text_muted))
             .on_press(|s: &mut App| s.board.menu = !s.board.menu),
     );
     if s.board.menu {
-        let mut menu = col()
-            .w(280.0)
-            .padding(6.0)
-            .gap(2.0)
-            .radius(11.0)
-            .floating(k);
+        let mut list = col().w_full().gap(2.0);
         for canvas in &s.store.canvases {
             let id = canvas.id;
             let mut line = row()
@@ -1109,17 +1230,32 @@ fn switcher(s: &App, k: &Kit) -> El {
                 .role("button")
                 .label(canvas.name.clone())
                 .focusable(true)
+                .press_on_return()
                 .child(
                     text(canvas.name.clone())
                         .font(face(13.0, 500.0))
-                        .color(k.c.text_base),
+                        .color(k.c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .w(0.0),
                 )
                 .on_press(move |s: &mut App| show_canvas(s, id));
             if id == s.store.canvas {
                 line = line.fill(k.c.layer_02);
             }
-            menu = menu.child(line);
+            list = list.child(line);
         }
+        // The list scrolls when the window is too low for it, so the field below stays in reach.
+        let room = (s.board.viewport.1 as f32 - 120.0).max(96.0);
+        let rows = s.store.canvases.len() as f32 * 32.0 - 2.0;
+        let menu = col()
+            .key("canvas-menu")
+            .w(280.0)
+            .padding(6.0)
+            .gap(2.0)
+            .radius(11.0)
+            .floating(k)
+            .child(list.h(rows.clamp(0.0, room)).scroll(rune::ScrollSpec::default()));
         side = side.child(
             menu.child(
                 row().w_full().pt(4.0).child(
@@ -1262,19 +1398,26 @@ fn bottom(s: &App, k: &Kit) -> El {
         });
         for hue in HUES {
             let mut swatch = el()
-                .key(format!("hue-{hue}"))
                 .size(14.0, 14.0)
                 .radius(99.0)
                 .fill(ink(hue))
-                .border(1.0, k.c.border_base)
-                .role("button")
-                .label(format!("{} {hue}", t("Color")))
-                .focusable(true)
-                .on_press(move |s: &mut App| recolor(s, hue));
+                .border(1.0, k.c.border_base);
             if now == hue {
                 swatch = swatch.border(2.0, k.c.text_base);
             }
-            bar = bar.child(swatch);
+            bar = bar.child(
+                el().key(format!("hue-{hue}"))
+                    .size(24.0, 24.0)
+                    .mx(-5.0)
+                    .center()
+                    .radius(99.0)
+                    .role("button")
+                    .label(format!("{} {}", t("Color"), t(hue)))
+                    .focusable(true)
+                    .press_on_return()
+                    .on_press(move |s: &mut App| recolor(s, hue))
+                    .child(swatch),
+            );
         }
     }
     if pick.is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text")) {
@@ -1385,7 +1528,6 @@ pub fn canvas(s: &App, k: &Kit) -> El {
         .clip_rounded(0.0)
         .child(board(s, k))
         .children(tools::pen_layer(s))
-        .child(el().absolute(14.0, 12.0).child(switcher(s, k)))
         .child(
             row()
                 .absolute(14.0, 0.0)
@@ -1405,4 +1547,6 @@ pub fn canvas(s: &App, k: &Kit) -> El {
                 .child(el().grow(1.0))
                 .child(floor),
         )
+        // Last, so its open menu lies over the tools.
+        .child(el().absolute(14.0, 12.0).child(switcher(s, k)))
 }

@@ -321,6 +321,20 @@ pub fn restore_window(key: &str) {
 #[cfg(not(windows))]
 pub fn restore_window(_: &str) {}
 
+/// Whether the main window is down in the taskbar. The word that it lost the focus can come
+/// before or after it goes there.
+#[cfg(windows)]
+pub fn main_minimized() -> bool {
+    let window = notch_window("main");
+    // SAFETY: `window` is this process's own registered window.
+    !window.is_null() && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(window) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn main_minimized() -> bool {
+    false
+}
+
 /// Give keyboard input back to Windows when an active panel becomes a passive pill.
 #[cfg(windows)]
 pub fn release_notch_focus(key: &str) {

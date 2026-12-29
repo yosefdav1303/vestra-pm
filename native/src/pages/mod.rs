@@ -2,6 +2,8 @@
 
 mod ai;
 mod archive;
+#[cfg(test)]
+mod audit_tests;
 mod assistant;
 #[cfg(test)]
 mod migration_gate_tests;
@@ -13,18 +15,29 @@ mod bot_do;
 mod bot_fold;
 mod bot_turn;
 mod bot_learn;
+mod bot_learn_view;
 mod bot_form;
 mod bot_model;
+mod bot_panel;
 mod bot_prices;
+mod bot_color;
 mod bot_profile;
+#[cfg(test)]
+mod bot_color_tests;
+#[cfg(test)]
+mod mascot_picker_tests;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
+mod bot_routine_card;
+mod bot_routine_view;
 pub mod bot_view;
+mod bot_voice;
 pub mod switcher;
 mod bot_web;
 mod bot_work;
 mod mascot;
+pub(crate) mod bot_avatar;
 mod assistant_act;
 #[cfg(test)]
 mod assistant_act_tests;
@@ -41,16 +54,22 @@ mod assistant_docs_tests;
 mod assistant_excel;
 #[cfg(test)]
 mod assistant_excel_tests;
+mod assistant_flow;
+mod assistant_plus;
+mod flow_canvas;
 mod assistant_make;
 #[cfg(test)]
 mod assistant_make_tests;
 mod assistant_more;
 #[cfg(test)]
 mod assistant_more_tests;
+#[cfg(test)]
+mod chat_page_tests;
 mod assistant_old;
 mod assistant_side;
 #[cfg(test)]
 mod assistant_side_tests;
+mod assistant_tables;
 mod assistant_view;
 pub(crate) mod assistant_web;
 #[cfg(test)]
@@ -97,6 +116,7 @@ mod notch;
 mod notch_alert;
 #[cfg(test)]
 mod notch_alert_tests;
+pub(crate) mod notch_bot;
 pub(crate) mod notch_tray;
 pub(crate) mod notch_ask;
 mod notch_ask_chat;
@@ -126,6 +146,10 @@ mod notes_table_tests;
 mod notes_tools;
 #[cfg(test)]
 mod notes_tools_tests;
+#[cfg(test)]
+mod notes_delete_tests;
+#[cfg(test)]
+mod delete_paths_tests;
 mod onboarding;
 mod palette;
 mod parts;
@@ -154,6 +178,7 @@ mod skills;
 mod task_bulk;
 mod task_detail;
 mod task_views;
+mod task_excel;
 mod tasklist;
 mod tasks;
 mod templates;
@@ -166,11 +191,12 @@ mod timeline_tests;
 mod today;
 mod update_notice;
 
+pub use assistant_flow::viewer as flow_viewer;
 pub use archive::{LibraryView, archive};
 pub use assistant::{Chat, load_chats, poll_chat};
 pub use bot_view::assistant;
 pub use calendar::{CalendarView, calendar};
-pub use canvas::{Board, PRESET_SETTING, canvas, show_canvas};
+pub use canvas::{Board, PRESET_SETTING, canvas, commit_editing, show_canvas};
 pub use desk_widget_cards::view as widget_view;
 pub use desk_widgets::{Widget, WidgetView};
 pub use files::{FilesView, files};
@@ -178,7 +204,7 @@ pub use focus::{Timer, focus, share_wakes, tick_focus, wake_windows};
 pub use home::home;
 pub use library::new_note;
 pub use notch::{Island, NOTCH_REFRESH, NOTCH_SIZE, notch, tick_alerts, wanted_size as notch_size};
-pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, discard_untouched_note, flush_note, open_note};
+pub use notes::{ARCHIVE_FOLDER, NOTE_SAVE_DELAY, discard_untouched_note, flush_note, follow_saved, leave_note, open_note};
 pub use notes_source::open as find_in_note;
 pub use notes_page::{NotesView, Spots as NoteSpots, notes, notes_actions, paste_note};
 pub use onboarding::{due as welcome_due, onboarding};
@@ -187,7 +213,7 @@ pub use project_page::close_project;
 pub use projects::{ProjectsView, projects};
 pub use quick_sheet::{Sheet, Tab as SheetTab, open as open_sheet, sheet};
 pub use scrum::{ScrumView, reopen_dialog as scrum_reopen_dialog, scrum, scrum_crumbs};
-pub use settings::{SettingsView, load_settings, section_name, select_settings, settings};
+pub use settings::{SettingsView, load_settings, save_name, section_name, select_settings, settings};
 pub use settings_ai::load_ai;
 pub use settings_backup::tick_backup;
 pub use settings_models::tick_models;
@@ -196,8 +222,10 @@ pub use settings_system::tick_update;
 pub use update_notice::update_card;
 pub use notes_images::tick_zoom;
 pub use settings_usage::tick_usage;
-pub use skills::{auto_install, load_skills, tick_skills};
-pub use task_detail::{Edits as TaskEdits, detail_dialog, edits as task_edits};
+pub use skills::{load_skills, tick_skills};
+pub use parts::dismiss_button;
+pub use task_detail::{Edits as TaskEdits, detail_dialog, save as save_detail, edits as task_edits};
+pub use task_excel::{ExcelView, excel_dialog};
 pub use tasklist::{TaskView, tasks, work_tabs};
 pub use tasks::project_options;
 pub use templates::templates;
@@ -205,10 +233,13 @@ pub use timeline::{TimelineView, timeline};
 pub use today::{Day, today};
 
 pub use island::{tick as tick_notch, tick_preview};
-pub use notes_tools::ctx_menu;
+pub use notes_tools::{PendingDelete, ctx_menu, note_delete_dialog};
 pub use island::{notch_restored, prefs_saved};
 
 /// The text of a document, for the helper process that opens files of the user's own.
 pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String> {
     assistant_docs::text(name, bytes)
 }
+
+#[cfg(test)]
+mod assistant_tables_tests;

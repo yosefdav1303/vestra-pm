@@ -149,6 +149,8 @@ pub struct Store {
     pub root: Option<PathBuf>,
     pub tasks: Vec<Task>,
     pub projects: Vec<Project>,
+    /// Archived projects that new tasks went into, and how many.
+    pub stranded: Vec<(i64, i64)>,
     pub sprints: Vec<Sprint>,
     pub planned: Vec<WorkBlock>,
     pub focus: Vec<FocusSession>,
@@ -370,6 +372,7 @@ impl Store {
             let tasks = vestra_core::list_tasks(connection)?;
             let files = vestra_core::list_file_assets(root, connection)?;
             self.attachments = vestra_core::task_file_links(connection)?;
+            self.stranded = vestra_core::stranded_projects(connection)?;
             let sprints = vestra_core::list_sprints(connection)?;
             let notes = vestra_core::list_notes(connection, false)?;
             let trash = trash_items(connection).map_err(|e| e.to_string())?;

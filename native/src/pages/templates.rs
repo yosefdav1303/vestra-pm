@@ -235,7 +235,9 @@ fn start(s: &mut App, id: &str) {
     s.lib.preview = None;
     match item.kind {
         Kind::Work(index) => apply(s, index),
-        Kind::Page { page, .. } => new_note(s, &item.name, &page.folder, &page.tags, &page.body),
+        Kind::Page { page, .. } => {
+            new_note(s, &item.name, &page.folder, &page.tags, &page.body);
+        }
     }
 }
 
@@ -388,8 +390,10 @@ fn panel(item: &Item, k: &Kit) -> El {
                 .key("preview-delete")
                 .label(format!("{} {}", t("Delete template"), item.name))
                 .on_press(move |s: &mut App| {
-                    mine::remove(s, &gone);
-                    s.lib.preview = None;
+                    super::notes_tools::ask_delete(
+                        s,
+                        super::notes_tools::PendingDelete::Template(gone.clone()),
+                    );
                 }),
         );
     }

@@ -56,8 +56,8 @@ fn badge(status: &str, late: usize) -> (String, Option<Color>) {
     }
     match status {
         "active" => (t("On track").into(), Some(ui::rgb("#4fcf8c"))),
-        "planned" => (t("planned").into(), None),
-        "paused" => (t("on hold").into(), None),
+        "planned" => (t("Planned").into(), None),
+        "paused" => (t("On hold").into(), None),
         "done" => (t("Done").into(), Some(ui::rgb("#6bbfe8"))),
         other => (other.to_owned(), None),
     }
@@ -435,7 +435,7 @@ fn table(s: &App, list: &[&Project], k: &Kit) -> El {
                 .child(
                     el().px(12.0).w(WIDTHS[3]).child(muted(
                         item.target
-                            .map_or_else(|| "—".to_owned(), |day| super::date_picker::short_day(day)),
+                            .map_or_else(|| "–".to_owned(), |day| super::date_picker::short_day(day)),
                     )),
                 ),
         );
@@ -565,6 +565,44 @@ fn coming_up(s: &App, k: &Kit) -> Option<El> {
     Some(list)
 }
 
+/// Tasks that went into an archived project are on no project page. This names them and brings
+/// the project back.
+fn stranded(s: &App, k: &Kit) -> Option<El> {
+    let c = &k.c;
+    let mut lines = col().w_full().gap(8.0).key("projects-stranded");
+    let mut any = false;
+    for (id, count) in &s.store.stranded {
+        let Some(project) = s.store.projects.iter().find(|project| project.id == *id) else { continue };
+        any = true;
+        let id = *id;
+        let words = if *count == 1 {
+            t("“{0}” is archived, but 1 new task is in it.").replace("{0}", &project.name)
+        } else {
+            t("“{0}” is archived, but {1} new tasks are in it.").replace("{0}", &project.name).replace("{1}", &count.to_string())
+        };
+        lines = lines.child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .px(14.0)
+                .py(10.0)
+                .radius(12.0)
+                .center_y()
+                .surface(k)
+                .child(ui::project_tile(project, 24.0))
+                .child(text(words).font(face(13.0, 400.0)).color(c.text_base).wrap().grow(1.0).w(0.0))
+                .child(
+                    btn(None, t("Restore project"), Look::Outline, true, k)
+                        .key(format!("project-restore-{id}"))
+                        .on_press(move |s: &mut App| {
+                            s.store.write(|db| vestra_core::restore_project(db, id));
+                        }),
+                ),
+        );
+    }
+    any.then_some(lines)
+}
+
 pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let opened = s
@@ -656,6 +694,7 @@ pub fn projects(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .py(24.0)
         .gap(16.0)
         .child(head);
+    page = page.children(stranded(s, k));
     if list.is_empty() {
         return page.child(content.h(335.0)).child(
             col()

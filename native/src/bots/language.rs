@@ -31,6 +31,15 @@ pub(super) fn contains(words: &str, phrases: &[&str]) -> bool {
     })
 }
 
+/// The minutes from UTC of a time zone the words name.
+pub(super) fn zone_named(words: &str) -> Option<i32> {
+    let text = normalize(words);
+    [("wib", 420), ("wita", 480), ("wit", 540), ("utc", 0)]
+        .into_iter()
+        .rfind(|(zone, _)| contains(&text, &[zone]))
+        .map(|(_, offset)| offset)
+}
+
 pub(super) const EVERY: [&str; 4] = ["every", "each", "tiap", "setiap"];
 
 const DUE_TOMORROW: &[&str] = &[
@@ -1082,11 +1091,7 @@ pub fn parse_at(
             return Ok((job, true));
         }
         let minute = clock(&text, routine || later || rescheduled)?;
-        for (zone, offset) in [("wib", 420), ("wita", 480), ("wit", 540), ("utc", 0)] {
-            if has(&[zone]) {
-                job.zone = Some(offset);
-            }
-        }
+        job.zone = zone_named(&text).or(job.zone);
         if !routine && named.unsure {
             return Err(t("Do you mean Sunday or another day of the week?").into());
         }
@@ -1103,7 +1108,15 @@ pub fn parse_at(
         if has(&["invoice", "invoices"]) {
             job.filter = "invoice".into();
         }
-        if overdue {
+        // Overdue tasks together with those of today are what a brief shows.
+        let both = overdue
+            && has(&[
+                "due today", "tempo hari ini", "tenggat hari ini", "tenggatnya hari ini", "deadline hari ini",
+                "dan hari ini", "sama hari ini", "and today",
+            ]);
+        if both {
+            job.output = Output::Brief;
+        } else if overdue {
             job.output = Output::Overdue;
         } else if priority || has(&["tiga poin", "three points"]) {
             job.output = Output::Priorities;

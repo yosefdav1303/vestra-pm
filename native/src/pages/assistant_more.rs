@@ -31,6 +31,41 @@ fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 13.0).color(k.c.text_faint))
 }
 
+pub(super) fn reopen(s: &mut App, id: i64) -> bool {
+    let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) else {
+        return false;
+    };
+    s.chat.slots = chat.slots.clone();
+    s.chat.drafts = chat.drafts.clone();
+    s.chat.outcomes = chat.outcomes.clone();
+    s.chat.deeds = chat.deeds.clone();
+    s.chat.documents = chat.documents.clone();
+    (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
+    s.chat.web_terms = TextEdit::new(
+        s.chat
+            .outcomes
+            .last()
+            .and_then(|o| o.query.as_deref())
+            .unwrap_or_default(),
+    );
+
+    (
+        s.chat.thread,
+        s.chat.acts,
+        s.chat.attachments,
+        s.chat.context_used,
+        s.chat.context_size,
+    ) = (
+        chat.turns.clone(),
+        chat.acts.clone(),
+        chat.attachments.clone(),
+        chat.context_used,
+        chat.context_size,
+    );
+    s.chat.current = Some(id);
+    true
+}
+
 pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
@@ -39,35 +74,8 @@ pub(super) fn open(s: &mut App, id: i64) {
         s.chat.switch_draft(Some(id));
         s.chat.close();
     }
-    if let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) {
-        s.chat.slots = chat.slots.clone();
-        s.chat.drafts = chat.drafts.clone();
-        s.chat.outcomes = chat.outcomes.clone();
-        s.chat.deeds = chat.deeds.clone();
-        s.chat.documents = chat.documents.clone();
-        (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
-        s.chat.web_terms = TextEdit::new(
-            s.chat
-                .outcomes
-                .last()
-                .and_then(|o| o.query.as_deref())
-                .unwrap_or_default(),
-        );
-
-        (
-            s.chat.thread,
-            s.chat.acts,
-            s.chat.attachments,
-            s.chat.context_used,
-            s.chat.context_size,
-        ) = (
-            chat.turns.clone(),
-            chat.acts.clone(),
-            chat.attachments.clone(),
-            chat.context_used,
-            chat.context_size,
-        );
-        s.chat.current = Some(id);
+    if reopen(s, id) {
+        s.bot_ui.msg_menu = None;
         super::bot_view::show_chat(s);
     }
 }
@@ -338,6 +346,28 @@ fn repeatable(s: &App, index: usize) -> bool {
         && super::bot_do::told(s, index).is_none()
 }
 
+/// Whether an answer is something to keep as a file: a report the model wrote, a document the
+/// user asked for, or a longer text. A greeting, a short list of tasks and an error are not.
+fn worth_a_file(s: &App, index: usize, words: &str) -> bool {
+    const LONG: usize = 60;
+    let words = words.trim();
+    let failed = [
+        t("Could not verify"),
+        t("Stopped. No more results will be added."),
+        t("The AI sent an empty answer. Try again."),
+    ];
+    if words.is_empty() || failed.iter().any(|said| words.starts_with(said)) {
+        return false;
+    }
+    let report = s.chat.outcomes.iter().any(|out| out.turn == index && out.run.is_some() && out.written);
+    let asked = asked(&s.chat.thread, index).is_some_and(|at| {
+        let prompt = s.chat.thread[at].1.to_lowercase();
+        super::assistant_make::wanted(&prompt).0 == super::assistant_make::Want::Document || prompt.contains("docx")
+    });
+    let formed = words.lines().any(|line| line.starts_with('#') || line.trim_start().starts_with('|'));
+    s.chat.documents.contains_key(&index) || report || asked || formed || words.split_whitespace().count() >= LONG
+}
+
 /// The quiet buttons under one answer, and what it was made from when that is opened.
 pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec<El> {
     let own = s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, index))
@@ -370,7 +400,7 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
         line = line.child(btn(Some(&ui::NOTES), t("Preview"), Look::Outline, true, k)
             .key(format!("chat-preview-{index}"))
             .on_press(move |s: &mut App| s.chat.preview = Some(turn)));
-    } else if !said.text.trim().is_empty() {
+    } else if worth_a_file(s, index, &said.text) {
         let ready = s.chat.documents.contains_key(&index);
         line = line.child(
             btn(Some(&ui::DOWNLOAD), if ready { t("Preview") } else { "DOCX" }, Look::Ghost, true, k)
@@ -379,6 +409,13 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
                     super::bot_documents::deliver(s, index);
                     save_chats(s);
                 }),
+        );
+    }
+    if let Some((id, name)) = super::bot_learn::used(s, index) {
+        line = line.child(
+            btn(Some(&ui::BOOK), &t("Skill: {0}").replace("{0}", name), Look::Ghost, true, k)
+                .key(format!("chat-skill-{index}"))
+                .on_press(move |s: &mut App| super::bot_learn::show(s, id)),
         );
     }
     let open = s.bot_ui.details == Some(index);
@@ -400,10 +437,90 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |s: &mut App| s.bot_ui.details = (!open).then_some(index))
-                .child(text(t("Sources")).font(face(12.0, 500.0)).color(k.c.text_faint))
+                .child(text(super::assistant_side::sources_named(said)).font(face(12.0, 500.0)).color(k.c.text_faint))
                 .child(icon(mark, 11.0).color(k.c.text_faint)),
         );
     }
     let list = (grounded && open).then(|| super::assistant_side::details(s, index, said, k));
     std::iter::once(line).chain(list).collect()
+}
+
+/// What a right click on a chat message offers.
+pub(super) fn message_menu_items() -> [&'static str; 1] {
+    ["Copy"]
+}
+
+/// The plain text of the chat message at `index`, sent by the user or answered by the bot.
+pub(super) fn message_copy_text(thread: &[(bool, String)], index: usize) -> Option<String> {
+    thread.get(index).map(|(_, words)| words.clone())
+}
+
+/// What copying the answer at `index` gives, the same as its Copy answer button: the words and
+/// rows shown, without the addresses kept behind Sources.
+pub(super) fn answer_copy_text(s: &App, index: usize) -> Option<String> {
+    let (_, words) = s.chat.thread.get(index)?;
+    let said = super::assistant_side::listed(words);
+    Some(super::bot_requests::full_text(s, index, &said.text))
+}
+
+/// The button beside a message the user sent. It copies that message.
+pub(super) fn copy_mine(index: usize, words: &str, k: &Kit) -> El {
+    let words = words.to_owned();
+    tool(&ui::COPY, t("Copy message"), k)
+        .size(26.0, 26.0)
+        .key(format!("chat-mine-copy-{index}"))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            tx.copy(words.clone());
+            s.chat.said = Some(t("Message copied").to_owned());
+        })
+}
+
+/// The right-click menu of one chat message: Copy, anchored where the press landed.
+/// A full-window catcher behind it closes it on any press.
+pub(super) fn message_menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some((copy, x, y)) = s.bot_ui.msg_menu.clone() else {
+        return;
+    };
+    layer.push(
+        el().absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .key("chat-msg-menu-dismiss")
+            .on_press(|s: &mut App| s.bot_ui.msg_menu = None)
+            .on_secondary_press(|s: &mut App, _, _| s.bot_ui.msg_menu = None),
+    );
+    let [label] = message_menu_items();
+    let menu = col()
+        .key("chat-msg-menu")
+        .role("menu")
+        .w(140.)
+        .padding(4.)
+        .gap(1.)
+        .radius(10.)
+        .absolute(x, y)
+        .child(
+            row()
+                .key("chat-msg-copy")
+                .w_full()
+                .h(30.)
+                .px(9.)
+                .gap(8.)
+                .center_y()
+                .radius(6.)
+                .hover_fill(k.c.hover)
+                .role("menuitem")
+                .label(t(label))
+                .focusable(true)
+                .press_on_return()
+                .child(icon(&ui::COPY, 14.).color(k.c.text_muted))
+                .child(text(t(label)).font(face(13., 500.)).color(k.c.text_base))
+                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                    // The chat may have changed since this menu was drawn; then it copies nothing.
+                    if s.bot_ui.msg_menu.take().is_some() {
+                        tx.copy(copy.clone());
+                        s.chat.said = Some(t("Message copied").to_owned());
+                    }
+                }),
+        );
+    layer.push(ui::Finish::floating(menu, k));
 }

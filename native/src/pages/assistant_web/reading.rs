@@ -1,7 +1,8 @@
 //! Finds pages and reads several of them at the same time, then keeps the ones that fit best.
 
 use super::evidence::{said, subjects};
-use super::intent::{CURRENT_WORDS, mentions};
+use super::answer::stands;
+use super::intent::{CURRENT_WORDS, mentions, typed_site};
 use super::text::{self, Text};
 use super::{Issue, network};
 use crate::pages::bot_work::Step;
@@ -28,6 +29,8 @@ const ENOUGH: Duration = Duration::from_secs(7);
 const TICK: Duration = Duration::from_millis(40);
 /// When the next search page is asked although the last one has not answered.
 const PATIENCE: Duration = Duration::from_millis(2500);
+/// What is left for a search after an address the user typed could not be read.
+const SECOND: Duration = Duration::from_secs(9);
 const OPENED: usize = 8;
 const KEPT: usize = 5;
 
@@ -232,26 +235,33 @@ fn taken(body: &str) -> Result<Text, Issue> {
     text::read(body)
 }
 
-/// Opens `links` together. Pages that fail are left out, unless none could be read.
-fn open(
-    links: Vec<Url>,
+/// What came of one request: the pages that were read, best first, and the addresses the user
+/// gave that could not be read.
+#[derive(Default)]
+pub(super) struct Haul {
+    pub papers: Vec<Paper>,
+    pub closed: Vec<(String, Issue)>,
+}
+
+/// Opens `links` together and gives back the pages in their order, then the links that failed.
+fn try_open(
+    links: &[Url],
     read: &Reader,
     cancelled: &dyn Fn() -> bool,
     until: Instant,
-) -> Result<Vec<(usize, Paper)>, Issue> {
+) -> Result<(Vec<(usize, Paper)>, Vec<(usize, Issue)>), Issue> {
     let (tell, told) = channel();
     let started = Instant::now();
-    let mut left = links.len();
-    for (at, url) in links.into_iter().enumerate() {
+    let mut waiting: Vec<usize> = (0..links.len()).collect();
+    for (at, url) in links.iter().cloned().enumerate() {
         let (read, tell) = (read.clone(), tell.clone());
         std::thread::spawn(move || {
             let paper = read(url).and_then(|(url, body)| Ok(Paper { text: taken(&body)?, url }));
             tell.send((at, paper)).ok();
         });
     }
-    let mut papers = Vec::new();
-    let mut problem = Issue::Irrelevant;
-    while left > 0 {
+    let (mut papers, mut failed) = (Vec::new(), Vec::new());
+    while !waiting.is_empty() {
         if cancelled() {
             return Err(Issue::Cancelled);
         }
@@ -260,57 +270,106 @@ fn open(
             break;
         }
         match told.recv_timeout(TICK) {
-            Ok((at, Ok(paper))) => {
-                left -= 1;
-                papers.push((at, paper));
-            }
-            Ok((_, Err(issue))) => {
-                left -= 1;
-                problem = issue;
+            Ok((at, paper)) => {
+                waiting.retain(|held| *held != at);
+                match paper {
+                    Ok(paper) => papers.push((at, paper)),
+                    Err(issue) => failed.push((at, issue)),
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    if papers.is_empty() {
-        return Err(problem);
-    }
+    failed.extend(waiting.into_iter().map(|at| (at, Issue::Offline)));
     papers.sort_by_key(|(at, _)| *at);
-    Ok(papers)
+    Ok((papers, failed))
 }
 
-/// Searches for `terms`, or opens the links inside it, and returns the best pages first.
-pub(super) fn collect(
-    terms: &str,
+/// Searches for `words` and gives back the best pages.
+fn look(
+    words: &str,
     read: &Reader,
     cancelled: &dyn Fn() -> bool,
+    until: Instant,
     steps: &dyn Fn(Step),
 ) -> Result<Vec<Paper>, Issue> {
-    let until = Instant::now() + TOTAL;
-    let given: Vec<_> = terms.split_whitespace().filter_map(network::public_url).take(5).collect();
-    let words = words(terms);
-    let linked = !given.is_empty();
-    let links = if linked {
-        given
-    } else {
-        steps(Step::Searching(words.clone()));
-        let hits = order(search(&words, read, cancelled, until)?, &words.to_lowercase());
-        if hits.is_empty() {
-            return Err(Issue::Empty);
-        }
-        steps(Step::Reading(hits.iter().map(|hit| hit.site.clone()).collect()));
-        hits.into_iter().map(|hit| hit.url).collect()
-    };
-    if linked {
-        let hosts = links.iter().filter_map(|url| url.domain().map(str::to_owned));
-        steps(Step::Reading(hosts.collect()));
+    steps(Step::Searching(words.to_owned()));
+    let hits = order(search(words, read, cancelled, until)?, &words.to_lowercase());
+    if hits.is_empty() {
+        return Err(Issue::Empty);
     }
-    let papers = open(links, read, cancelled, until)?;
-    if linked {
-        return Ok(papers.into_iter().map(|(_, paper)| paper).collect());
+    steps(Step::Reading(hits.iter().map(|hit| hit.site.clone()).collect()));
+    let links: Vec<Url> = hits.into_iter().map(|hit| hit.url).collect();
+    let (papers, failed) = try_open(&links, read, cancelled, until)?;
+    if papers.is_empty() {
+        return Err(failed.last().map_or(Issue::Irrelevant, |(_, issue)| *issue));
     }
     let papers = choose(papers, &words.to_lowercase(), Local::now().date_naive());
     if papers.is_empty() { Err(Issue::Irrelevant) } else { Ok(papers) }
+}
+
+/// Searches for `terms`, or opens the links inside it, and returns the best pages first.
+/// `typed` is what the user wrote. An address from there may stand without its "https://", and
+/// when it cannot be read, other public pages are searched for the same thing. An address that
+/// only a model wrote gets neither.
+pub(super) fn collect(
+    terms: &str,
+    typed: &str,
+    read: &Reader,
+    cancelled: &dyn Fn() -> bool,
+    steps: &dyn Fn(Step),
+) -> Result<Haul, Issue> {
+    let given: Vec<Url> = terms.split_whitespace().filter_map(network::public_url).take(5).collect();
+    let mut sites: Vec<Url> = terms.split_whitespace().filter_map(typed_site).filter(|url| stands(url.as_str(), typed)).collect();
+    sites.truncate(5 - given.len());
+    let words = words(terms);
+    let until = Instant::now() + TOTAL;
+    if given.is_empty() && sites.is_empty() {
+        return Ok(Haul { papers: look(&words, read, cancelled, until, steps)?, ..Haul::default() });
+    }
+    // A page named in passing seldom answers all by itself, so the search still runs.
+    let bare = given.is_empty();
+    let ours = given.iter().all(|url| stands(url.as_str(), typed));
+    let links = [given, sites].concat();
+    let hosts: Vec<String> = links.iter().filter_map(|url| url.domain().map(str::to_owned)).collect();
+    steps(Step::Reading(hosts.clone()));
+    let (papers, failed) = try_open(&links, read, cancelled, until)?;
+    let mut papers: Vec<Paper> = papers.into_iter().map(|(_, paper)| paper).collect();
+    let last = failed.last().map(|(_, issue)| *issue);
+    if bare || papers.is_empty() && ours {
+        let subject = if bare { words } else { format!("{} {}", unasked(&words), hosts.join(" ")) };
+        match look(subject.trim(), read, cancelled, Instant::now() + SECOND, steps) {
+            Ok(more) => {
+                papers.extend(more);
+                let mut seen: Vec<Url> = Vec::new();
+                papers.retain(|paper| {
+                    let new = !seen.contains(&paper.url);
+                    seen.push(paper.url.clone());
+                    new
+                });
+                papers.truncate(KEPT);
+            }
+            Err(Issue::Cancelled) => return Err(Issue::Cancelled),
+            Err(issue) if papers.is_empty() => return Err(last.unwrap_or(issue)),
+            Err(_) => {}
+        }
+    }
+    if papers.is_empty() {
+        return Err(last.unwrap_or(Issue::Irrelevant));
+    }
+    let closed = failed.into_iter().filter_map(|(at, issue)| Some((links[at].domain()?.to_owned(), issue))).collect();
+    Ok(Haul { papers, closed })
+}
+
+/// The words of a request without the verb that asks to read a page.
+fn unasked(words: &str) -> String {
+    const VERBS: &[&str] = &[
+        "ringkas", "rangkum", "jelaskan", "terjemahkan", "baca", "buka", "cek", "lihat", "summarize", "explain", "translate",
+        "read", "open", "check",
+    ];
+    let kept: Vec<&str> = words.split_whitespace().filter(|word| !VERBS.contains(&word.to_lowercase().as_str())).collect();
+    kept.join(" ")
 }
 
 /// The words of a request without its links.

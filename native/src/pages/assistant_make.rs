@@ -44,6 +44,12 @@ const DRAW_ONLY: [&str; 4] = ["gambar", "gambarkan", "draw", "design"];
 /// Colloquial or converting verbs that only ask for a diagram, so "jadikan tampilan rapi"
 /// or "bikinin proposal" keep their old reading.
 const DRAW_FLOW: [&str; 5] = ["bikinin", "buatin", "gambarin", "jadikan", "jadiin"];
+/// Verbs that ask to see something. They only count next to the name of a drawing, and money
+/// that flows is none.
+const SHOW: [&str; 14] = [
+    "kasih", "kasihin", "kasi", "berikan", "tampilkan", "tampilin", "tunjukkan", "tunjukin", "menggambarkan", "visualisasikan",
+    "show", "give", "visualize", "illustrate",
+];
 /// A task order such as "bikin task review alur checkout" is not a drawing.
 const TASKS: [&str; 3] = ["task", "tugas", "todo"];
 const ALUR: [&str; 2] = ["alur", "alurnya"];
@@ -119,8 +125,8 @@ const DOCUMENTS: [&str; 33] = [
     "ringkasan eksekutif",
 ];
 const REACH: usize = 60;
-const NODE_W: f64 = 170.0;
-const NODE_H: f64 = 64.0;
+pub(super) const NODE_W: f64 = 170.0;
+pub(super) const NODE_H: f64 = 64.0;
 const MOST: usize = 40;
 const GAP_X: f64 = 110.0;
 const GAP_Y: f64 = 56.0;
@@ -190,7 +196,8 @@ pub fn wanted(prompt: &str) -> (Want, &str) {
         .collect();
     let document = asks(&text, &writes, &DOCUMENTS);
     // A bare "alur" gives way to a named document: "buat laporan alur kas" is a report.
-    let drawn = asks(&plain, &flows, &DIAGRAMS) || (!document && asks(&plain, &flows, &ALUR));
+    let shown = asks(&plain.replace("cash flow", "").replace("flow kas", ""), &SHOW, &DIAGRAMS);
+    let drawn = shown || asks(&plain, &flows, &DIAGRAMS) || (!document && asks(&plain, &flows, &ALUR));
     if drawn && how_to {
         return (Want::Chat, trimmed);
     }
@@ -432,11 +439,8 @@ pub fn parse(answer: &str, fallback: &str) -> Option<Diagram> {
     })
 }
 
-/// Draws the diagram on a canvas of its own and opens it; the answer says what was drawn.
-pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
-    let diagram = parse(answer, t("Diagram")).ok_or_else(|| {
-        t("The model did not return a diagram. Try again or pick another model.").to_owned()
-    })?;
+/// Puts the shapes and lines on a new canvas and gives back its number.
+pub(super) fn place(s: &mut App, diagram: &Diagram) -> Result<i64, String> {
     let made = s.store.write(|connection| {
         let canvas = vestra_core::create_canvas(connection, &diagram.title)?;
         let mut ids = Vec::new();
@@ -479,7 +483,15 @@ pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
         }
         Ok(canvas.id)
     });
-    let id = made.ok_or_else(|| s.store.error.clone().unwrap_or_default())?;
+    made.ok_or_else(|| s.store.error.clone().unwrap_or_default())
+}
+
+/// Draws the diagram on a canvas of its own and opens it; the answer says what was drawn.
+pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
+    let diagram = parse(answer, t("Diagram")).ok_or_else(|| {
+        t("The model did not return a diagram. Try again or pick another model.").to_owned()
+    })?;
+    let id = place(s, &diagram)?;
     super::canvas::show_canvas(s, id);
     s.page = Page::Canvas;
     let lines: Vec<String> = diagram

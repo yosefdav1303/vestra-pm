@@ -11,6 +11,7 @@ use super::bot_model::{self, Shut};
 use super::bot_requests::{self, Outcome};
 use super::bot_view::{self, change};
 use super::parts::{Look, btn};
+use crate::bots::history::Cost;
 use crate::bots::routine::{self, Claim, Ended, Settled};
 use crate::bots::{self, Builtin, Fix, Job, Run};
 use crate::i18n::t;
@@ -21,6 +22,7 @@ use rune_kit::Kit;
 struct Reply {
     text: Result<String, Trouble>,
     tokens: Option<Option<u64>>,
+    cost: Cost,
 }
 
 struct Trouble {
@@ -68,6 +70,8 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                     kind: Kind::Other,
                 }),
                 tokens: None,
+                // It may have been asked before the thread ended.
+                cost: Cost::call(None),
             },
             Err(TryRecvError::Empty) => {
                 tx.wake_after(Duration::from_millis(400));
@@ -131,7 +135,8 @@ fn settle(s: &mut App, claim: Claim, ended: Ended) -> Option<Settled> {
     }
 }
 
-fn finish(s: &mut App, run: Running, reply: Reply) {
+fn finish(s: &mut App, mut run: Running, reply: Reply) {
+    run.claim.cost = reply.cost;
     if let (Some(maker), Some(tokens)) = (run.maker, reply.tokens) {
         super::settings_usage::count(s, maker, tokens);
     }
@@ -161,6 +166,12 @@ fn names_host(error: &str, sentence: &str) -> bool {
 
 /// Sorts a raw error into something the user can act on.
 fn trouble(error: &str) -> Trouble {
+    if crate::acp::errors::says_full(error) {
+        return Trouble {
+            words: t("The AI was full, so this routine did not finish. Try again later.").to_owned(),
+            kind: Kind::Connection,
+        };
+    }
     let lower = error.to_lowercase();
     let has = |list: &[&str]| list.iter().any(|part| lower.contains(part));
     let host = t("Could not find {host}. Check your internet connection or the provider address in Settings, then try again.");
@@ -201,6 +212,9 @@ fn shut(s: &mut App, claim: Claim, words: &str, fix: Fix) {
 
 fn start(s: &mut App, claim: Claim) {
     let bot = claim.job.bot;
+    if s.notch {
+        super::settings_ai::reread(s);
+    }
     let line = match bot_model::line(s, bot) {
         Ok(line) => line,
         Err(why) => {
@@ -237,10 +251,13 @@ fn start(s: &mut App, claim: Claim) {
             return shut(s, claim, words, Fix::Again);
         }
     };
-    let mut system = super::assistant::with_style_skills(RULES.to_owned(), &s.set.pack.skills, None);
+    let mut system = super::bot_voice::with(RULES.to_owned(), &s.set.pack.skills, &ask.what, super::bot_voice::Work::Words, None);
     system = format!("{system}\n\nYour name is {}.", owner.name);
     if !owner.instructions.trim().is_empty() {
         system = format!("{system} Bot instructions:\n{}", owner.instructions);
+    }
+    if !searches.is_empty() && assistant_web::names_opening(&ask.what) {
+        system = format!("{system}\n\n{}", super::bot_turn::advice::OPENINGS);
     }
     let reasoning = s
         .store
@@ -303,13 +320,13 @@ impl Errand {
         let mut shelf = Shelf::default();
         let missed = match self.searches.is_empty() {
             true => Vec::new(),
-            false => shelf.fill(&self.searches, stopped, &channel().0),
+            false => shelf.fill(&self.searches, &self.searches.join("\n"), stopped, &channel().0),
         };
         if stopped.load(Ordering::Relaxed) {
             return None;
         }
         if let Some(trouble) = self.stuck(&missed) {
-            return Some(Reply { text: Err(trouble), tokens: None });
+            return Some(Reply { text: Err(trouble), tokens: None, cost: Cost::NONE });
         }
         if !shelf.is_empty() {
             self.prompt = format!("{}\n\n{}", self.prompt, shelf.prompt());
@@ -328,6 +345,7 @@ impl Errand {
         }
         let answer = self.line.ask(&self.system, &self.prompt, &[], &self.reasoning, None);
         let tokens = answer.as_ref().ok().map(|answer| answer.tokens);
+        let cost = Cost::call(tokens.flatten());
         let text = answer.map_err(|error| trouble(&error)).and_then(|answer| {
             // A page the model read could have asked for a link that carries workspace data.
             let text = assistant_web::without_links(&answer.text).trim().to_owned();
@@ -337,7 +355,7 @@ impl Errand {
                 false => Ok(shelf.finish(&answer.text, &self.prompt)),
             }
         });
-        Some(Reply { text, tokens })
+        Some(Reply { text, tokens, cost })
     }
 
     /// Why there is nothing to write about. One topic without a result does not stop the rest.
@@ -508,6 +526,7 @@ pub(super) fn handle(s: &mut App, prompt: &str) -> bool {
         let mut ask = found.ask;
         ask.reads |= project.is_some();
         let mut job = Job::asking(bot, ask, found.when, now)?;
+        job.keep_zone(&words, found.when, now)?;
         job.request = words.clone();
         if let Some(project) = project {
             job.restrict(project);
@@ -539,13 +558,19 @@ fn manage(s: &mut App, prompt: &str) -> bool {
         "tentang", "about", "untuk", "for", "dong",
     ];
     let has = |list: &[&str]| said.iter().take(3).any(|word| list.contains(word));
+    // "Ubah rutinitas lowongan: tambah Summit" names the routine first and the change after it.
+    let (named, wish) = match prompt.split_once(':') {
+        Some((named, wish)) if has(EDIT) && !wish.trim().is_empty() => (named.to_lowercase(), Some(wish.trim())),
+        _ => (lower.clone(), None),
+    };
     if !has(&[RUN, DROP, RESUME, PAUSE, EDIT].concat())
         || !said.iter().any(|word| NOUN.contains(word))
-        || Job::repeats(prompt)
+        || Job::repeats(&named)
     {
         return false;
     }
     let lists = [NOUN, RUN, DROP, RESUME, PAUSE, EDIT, SPARE];
+    let said: Vec<&str> = named.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     let topic: Vec<&str> = said
         .iter()
         .copied()
@@ -559,11 +584,17 @@ fn manage(s: &mut App, prompt: &str) -> bool {
         .iter()
         .filter(|job| job.bot == bot)
         .filter(|job| {
-            let text = format!("{} {}", job.request, job.summary()).to_lowercase();
+            let text = format!("{} {} {}", job.short(), job.request, job.summary()).to_lowercase();
             topic.iter().all(|word| text.contains(word))
         })
         .map(|job| (job.id, job.short()))
         .collect();
+    // A name says more than a word somewhere in the instruction.
+    let by_name = |name: &str| topic.iter().all(|word| name.to_lowercase().contains(word));
+    let found = match found.iter().filter(|(_, name)| by_name(name)).count() {
+        1 if !topic.is_empty() => found.into_iter().filter(|(_, name)| by_name(name)).collect(),
+        _ => found,
+    };
     let [(id, name)] = found.as_slice() else {
         let words = if found.is_empty() {
             t("No routine matches this. Open My work to see them all.").to_owned()
@@ -578,6 +609,12 @@ fn manage(s: &mut App, prompt: &str) -> bool {
     if has(DROP) {
         let words = t("Delete “{0}”? Its earlier reports stay.").replace("{0}", name);
         bot_requests::answer(s, prompt, words, Outcome::dropping(id));
+    } else if let Some(wish) = wish {
+        let job = s.bot_ui.fleet.jobs.iter().find(|job| job.id == id).cloned();
+        match job.ok_or_else(|| t("Not found").to_owned()).and_then(|job| job.reworded(wish, chrono::Local::now())) {
+            Ok(job) => bot_requests::propose(s, prompt, job),
+            Err(error) => bot_requests::answer(s, prompt, error, Outcome::default()),
+        }
     } else if has(EDIT) {
         super::bot_form::edit(s, id);
         s.chat.prompt = super::assistant::cleared_prompt();
@@ -644,7 +681,8 @@ pub(super) fn refused(s: &App, job: &Job) -> Option<String> {
     if !bot_view::allows(s, Builtin::Web) {
         return Some(bot_requests::off_words(Builtin::Web));
     }
-    (terms.trim().is_empty() || bot_requests::private(s, terms))
+    // One search stands on each line, and a line break alone is no secret.
+    (terms.trim().is_empty() || terms.lines().any(|line| bot_requests::private(s, line)))
         .then(|| t("Use only public search words without names from your workspace. Press Edit to change them.").into())
 }
 

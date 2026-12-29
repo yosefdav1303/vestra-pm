@@ -1,3 +1,4 @@
+use super::history::{self, Begin, Came};
 use super::{err, t};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike};
 use rusqlite::{Connection, params};
@@ -69,9 +70,15 @@ pub struct Job {
     pub(super) filter: String,
     pub(super) draft: bool,
     pub(super) start: String,
-    pub(super) zone: Option<i32>,
+    pub zone: Option<i32>,
     pub(super) legacy: bool,
-    period: Option<String>,
+    pub(super) period: Option<String>,
+    /// The day it was last switched on again. What passed before that was not missed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) resumed: Option<String>,
+    /// A name of its own, for a routine whose instruction is long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// "Jumat 25 Des", with the year only when it is not near.
@@ -159,6 +166,8 @@ impl Job {
             zone: None,
             legacy: false,
             period: None,
+            resumed: None,
+            name: None,
         }
     }
 
@@ -618,12 +627,73 @@ impl Job {
         }
     }
 
+    /// How the history names a period. The slots of an interval start over when it is changed.
+    pub(super) fn period_key(&self, period: &str) -> String {
+        match self.trigger {
+            Trigger::Interval(_) => format!("{}/{period}", self.start),
+            Trigger::Once(_, minute) => format!("{period} {}", clock_text(minute)),
+            _ => period.to_owned(),
+        }
+    }
+
+    /// The moment a period was planned for, in milliseconds since 1970.
+    pub(super) fn planned(&self, period: &str) -> Option<i64> {
+        let minute = match self.trigger {
+            Trigger::Regular(_, minute) => minute?,
+            Trigger::Once(_, minute) => minute,
+            Trigger::Interval(minutes) => {
+                let slot = period.parse::<i64>().ok()?;
+                return Some(self.start.parse::<i64>().ok()? + slot * i64::from(minutes) * 60_000);
+            }
+            _ => return None,
+        };
+        let at = period.parse::<NaiveDate>().ok()?.and_hms_opt(minute / 60, minute % 60, 0)?;
+        self.stamp(at)
+    }
+
+    /// A moment in the job's own time, in milliseconds since 1970.
+    pub(super) fn stamp(&self, at: chrono::NaiveDateTime) -> Option<i64> {
+        match self.zone {
+            Some(minutes) => Some((at - Duration::minutes(minutes as i64)).and_utc().timestamp_millis()),
+            // An hour that the clock skips in spring counts from the hour before.
+            None => at
+                .and_local_timezone(Local)
+                .earliest()
+                .or_else(|| (at - Duration::hours(1)).and_local_timezone(Local).earliest())
+                .map(|at| at.timestamp_millis()),
+        }
+    }
+
+    /// The planned days between the last run and `until`, which Vestra was closed for.
+    pub(super) fn skipped(&self, until: &str) -> Vec<String> {
+        const MOST: i64 = 31;
+        let Trigger::Regular(days, Some(_)) = self.trigger else {
+            return Vec::new();
+        };
+        let Ok(until) = until.parse::<NaiveDate>() else {
+            return Vec::new();
+        };
+        let day = |text: Option<&String>| text.and_then(|text| text.parse::<NaiveDate>().ok());
+        let after = day(self.period.as_ref()).map(|last| last + Duration::days(1));
+        // Without any of them nobody knows when it was meant to begin.
+        let Some(from) = day(Some(&self.start)).into_iter().chain(after).chain(day(self.resumed.as_ref())).max() else {
+            return Vec::new();
+        };
+        let from = from.max(until - Duration::days(MOST));
+        (0..(until - from).num_days().max(0))
+            .map(|n| from + Duration::days(n))
+            .filter(|day| days & (1 << day.weekday().num_days_from_monday()) != 0)
+            .map(|day| day.to_string())
+            .collect()
+    }
+
     pub(super) fn check(
         &self,
         db: &Connection,
         now: DateTime<Local>,
         opened: NaiveDate,
     ) -> Result<bool, String> {
+        let begin = |period| Begin { job: self, period, hand: false, tries: 1, now };
         let (period, report, finish) = if self.monitoring() {
             let Some(change) = self.changes(db)? else {
                 return Ok(false);
@@ -636,17 +706,20 @@ impl Job {
             if self.period.as_ref().is_some_and(|last| last >= &period) {
                 return Ok(false);
             }
+            history::missed(db, self, &period)?;
             if self.validate(db).is_err() {
                 db.execute("UPDATE bot_jobs SET enabled=0 WHERE id=?", [self.id])
                     .map_err(err)?;
-                self.queue(
+                let words = t("This source is no longer available.");
+                let run = self.queue(
                     db,
                     now,
                     super::Report {
                         tasks: Vec::new(),
-                        body: t("This source is no longer available.").to_owned(),
+                        body: words.to_owned(),
                     },
                 )?;
+                history::note(db, &begin(Some(&period)), Came::Failed, words, Some(run))?;
                 return Ok(true);
             }
             let once = matches!(self.trigger, Trigger::Once(..));
@@ -661,7 +734,8 @@ impl Job {
             (Some(period), Some(report), once)
         };
         if let Some(report) = report {
-            self.queue(db, now, report)?;
+            let run = self.queue(db, now, report)?;
+            history::note(db, &begin(period.as_deref()), Came::Sent, "", Some(run))?;
         }
         db.execute(
             "UPDATE bot_jobs SET period=?,last=?,enabled=? WHERE id=?",

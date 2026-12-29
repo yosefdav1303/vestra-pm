@@ -262,3 +262,29 @@ fn the_list_of_pages_leaves_the_answer_and_its_numbers_go_with_it() {
         assert_eq!((said.text.as_str(), said.pages.len()), (whole, 0));
     }
 }
+
+/// What David saw: a finding in a report with only the name of a site far below it.
+#[test]
+fn every_finding_carries_a_link_to_its_own_page() {
+    let cite = |n: usize, page: &str| format!(r" [\[{n}\]](https://{page})");
+    let btn = cite(1, "app.jadibumn.id/lowongan/btn-fixed-income");
+    let dbs = cite(2, "www.dbs.id/karier");
+    let body = format!(
+        "# Lowongan Treasury\n\n28 Desember 2026\n\n## Treasury Banking\n\n**Bank BTN, Fixed Income Trading Specialist**\n\n- Lokasi seluruh Indonesia.{btn}\n- Minimal 5 tahun.{btn}\n\n### Operations\n\n- **Bank DBS**, settlement.{dbs}\n- **Bank BTN**, dealer.{btn}\n- Dua-duanya di Jakarta.{dbs}{btn}\n\nTidak ada yang lain."
+    );
+    let list = "1. [BTN · app.jadibumn.id](https://app.jadibumn.id/lowongan/btn-fixed-income) · tanpa tanggal";
+    let said = listed(&format!("{body}\n\nSources\n\n{list}"));
+    let shown = said.shown();
+    // A finding with a title of its own has the link beside the title, once.
+    let link = "[app.jadibumn.id](https://app.jadibumn.id/lowongan/btn-fixed-income)";
+    assert!(shown.contains(&format!("**Bank BTN, Fixed Income Trading Specialist** · {link}\n\n- Lokasi seluruh Indonesia.\n- Minimal 5 tahun.")), "{shown}");
+    // Findings that share a part each have theirs, and a page is named once in it.
+    assert!(shown.contains("- **Bank DBS**, settlement. [dbs.id](https://www.dbs.id/karier)\n"), "{shown}");
+    assert!(shown.contains(&format!("- **Bank BTN**, dealer. {link}\n- Dua-duanya di Jakarta.\n")), "{shown}");
+    assert!(shown.starts_with("# Lowongan Treasury\n\n28 Desember 2026") && shown.ends_with("Tidak ada yang lain."));
+    // Copying and searching still use the plain words.
+    assert!(!said.text.contains("http"));
+    let headed = listed(&format!("### Bank BTN\n\nMinimal 5 tahun.{btn}\n\nSources\n\n{list}"));
+    assert_eq!(headed.shown(), format!("### Bank BTN\n\n{link}\n\nMinimal 5 tahun."));
+    assert_eq!(listed("Halo [satu] dan [\\[dua").shown(), "Halo [satu] dan [\\[dua");
+}

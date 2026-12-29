@@ -1,13 +1,8 @@
-Vestra 0.9.1 fixes task titles in List view and several problems with workspace data and Vestra Bot.
+Vestra 0.10.1 keeps your conversation with a bot on the page when a routine brings a report. It also sends 94% less with every message to the AI, and asks before anything is deleted.
 
-- Task titles keep at least 280 pixels of space. Scroll sideways to see the remaining properties in a narrow window.
-- Switching workspaces clears Canvas undo history and task selections. Clearing a saved untitled note keeps the note and its version history.
-- Restore now copies database snapshots directly from disk, including snapshots larger than 100 MiB.
-- Flowchart requests such as "bikinin flow" and /flow open Canvas. Vestra can draw simple arrow chains when the model returns text.
-- Chat and the message box fill the available width, including when the document preview is open.
-- Vestra releases idle AI connectors after about a minute. Connectors that cannot close their sessions exit after answering.
-- Ask for a Word document to get a DOCX in Exports. Open Documents in the chat to preview a file or find it on disk.
-- Stop releases attachments held for retry and prevents a follow-up request after the first answer returns. A provider may still finish a request already underway.
-- Regenerate preserves the current draft and its files. Excel edits use the newly attached workbook first.
-- Vestra Bot loads older report details on demand. Additional schedules stay separate, edited intervals restart correctly, and completed one-time checks no longer offer Resume.
-- Changing a task's priority no longer reports a removed deadline when it leaves the monitored group.
+- A routine's report joins the conversation you have with that bot. Until now it opened a chat of its own, so the conversation seemed to be gone. It was still saved, and it comes back in front after this update. (#332)
+- Saving a chat can never drop an earlier conversation. (#332)
+- Messages to the AI carry about 7,300 characters of instructions instead of 126,000, so they use fewer tokens. Writing guides go along only with the work they were made for, and Indonesian messages get a guide to everyday Indonesian. (#299)
+- Vestra asks before it deletes a task, template, picture, reminder, planning session or saved view. (#323)
+- Vestra Bot is stricter with web addresses, folders and Excel formulas. (#329, #330)
+- A bot's colour is picked from the palette. The field for a colour code is gone. (#328)

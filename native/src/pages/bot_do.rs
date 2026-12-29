@@ -44,8 +44,12 @@ pub enum Kind {
     Routine(i64, Option<Box<serde_json::Value>>),
     /// A routine like this was there before the message.
     Held(i64),
+    /// A canvas made from a drawing of the chat: the answer it stood in, and which one of it.
+    Canvas(i64, usize, usize),
     Fact(memory::Fact),
     Forgot(memory::Fact),
+    /// A way of working, with the version in force before and after.
+    Skill { id: i64, was: Option<i64>, now: Option<i64> },
     None,
 }
 
@@ -123,6 +127,22 @@ fn fail(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Records a directly saved reminder under a chat turn so the user gets the same Undo button.
+pub(super) fn record_reminder(s: &mut App, turn: usize, title: String, id: i64) {
+    record(s, turn, title, Kind::Reminder(id));
+}
+
+/// Records something Vestra made without the model, with the same line and Undo as the rest.
+pub(super) fn record(s: &mut App, turn: usize, title: String, kind: Kind) {
+    s.chat.deeds.push(Deed { turn, title, kind, state: State::Done, note: None });
+    super::assistant::save_chats(s);
+}
+
+/// Says under an answer what the bot learned from it, with the same Undo as everything else.
+pub(super) fn record_skill(s: &mut App, turn: usize, title: String, kind: Kind, note: Option<String>) {
+    s.chat.deeds.push(Deed { turn, title, kind, state: State::Done, note });
+}
+
 /// Does everything the model listed for this answer.
 pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
     // A project comes first, because tasks of the same reply may belong to it.
@@ -130,11 +150,18 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
         orders.into_iter().partition(|order| matches!(order, Order::Project { .. } | Order::Bot { .. }));
     first.extend(rest);
     let mut names = Names {
-        projects: s.store.projects.iter().map(|p| (p.id, p.name.clone())).collect(),
+        // No page shows an archived project, so nothing new goes into one and its name is free.
+        projects: s.store.projects.iter().filter(|p| p.status != "archived").map(|p| (p.id, p.name.clone())).collect(),
         picked: memory::project(s),
         scope: scope(s),
     };
+    let closed = |id: &i64| s.store.projects.iter().any(|p| p.id == *id && p.status == "archived");
+    names.picked = names.picked.filter(|id| !closed(id));
+    let shut = names.scope.is_some_and(|id| closed(&id));
     let request = asked(s, turn);
+    // One new routine waits on a card. Several of them at once keep the list with its Undo.
+    let fresh = |order: &Order| matches!(order, Order::Routine(ask) if ask.id.is_none() || ask.on.is_none() && !ask.run);
+    let alone = first.iter().filter(|order| fresh(order)).count() == 1;
     for order in first {
         let title = order.title();
         let made = match order {
@@ -149,7 +176,14 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
                     .map(|id| (name, Kind::Bot(id), None))
                     .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())
             }
-            Order::Routine(ask) => routine(s, &names, ask, &request),
+            Order::Routine(ask) => match routine(s, &names, ask, &request, alone) {
+                Ok(Planned::Made(title, kind, note)) => Ok((title, kind, note)),
+                Ok(Planned::Asks(job, note)) => {
+                    asks::offer(s, turn, *job, note);
+                    continue;
+                }
+                Err(error) => Err(error),
+            },
             Order::Remind { title, at, project } => remind(s, &names, title, at, project.as_deref()),
             Order::Remember(words) => match memory::keep(s, &words) {
                 Ok(Some(fact)) => Ok((words, Kind::Fact(fact), None)),
@@ -158,12 +192,16 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
             },
             Order::Forget(words) => match memory::drop_like(s, &words) {
                 Some(fact) => Ok((fact.words.clone(), Kind::Forgot(fact), None)),
-                None => Err(t("Nothing like this is remembered.").to_owned()),
+                None => super::bot_learn::drop_like(s, &words)
+                    .map(|(name, kind)| (name, kind, None))
+                    .ok_or_else(|| t("Nothing like this is remembered.").to_owned()),
             },
             Order::Delete { what, pick } => doomed(s, what, &pick).map(|(title, what)| (title, Kind::Delete(what), None)),
             order => {
                 if !allows(s, Builtin::Workspace) {
                     Err(asks::off_words(Builtin::Workspace))
+                } else if shut {
+                    Err(t("The project of this bot is archived. Restore it in Archive & Trash first.").to_owned())
                 } else {
                     let names = &mut names;
                     s.store
@@ -388,7 +426,13 @@ fn remind(s: &mut App, names: &Names, title: String, at: Option<i64>, project: O
     made.map(|id| (title, Kind::Reminder(id), note)).ok_or_else(|| t("Not saved").to_owned())
 }
 
-fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
+/// A routine that is saved, or one that starts or shares more only after the user's yes.
+enum Planned {
+    Made(String, Kind, Option<String>),
+    Asks(Box<Job>, Option<String>),
+}
+
+fn routine(s: &mut App, names: &Names, ask: Routine, request: &str, alone: bool) -> Result<Planned, String> {
     if !allows(s, Builtin::Schedules) {
         return Err(asks::off_words(Builtin::Schedules));
     }
@@ -429,7 +473,9 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
         None => {
             let when = ask.when.ok_or_else(|| t("Choose when to run this job.").to_owned())?;
             let made = Ask { what: what.clone(), all: true, ..Ask::default() };
-            Job::asking(bot, made, when, now)?
+            let mut job = Job::asking(bot, made, when, now)?;
+            job.keep_zone(request, when, now)?;
+            job
         }
     };
     if let Some(when) = ask.when.filter(|_| held.is_some()) {
@@ -455,7 +501,13 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
         job.enabled = on;
     }
     if let Some(same) = s.bot_ui.fleet.identical_job(&job).filter(|_| held.is_none()) {
-        return Ok((same.short(), Kind::Held(same.id), Some(t("This is already in My work.").to_owned())));
+        return Ok(Planned::Made(same.short(), Kind::Held(same.id), Some(t("This is already in My work.").to_owned())));
+    }
+    let note = joined([missing, left_out]);
+    let wider = held.as_ref().is_some_and(|old| !old.impact(&job, now).shared.is_empty());
+    // "Jalankan sekarang" in the same message is a yes of its own.
+    if alone && !ask.run && (held.is_none() && job.enabled || wider) {
+        return Ok(Planned::Asks(Box::new(job), note));
     }
     let id = bot_view::change(s, |f, db| f.save_job(db, &job))
         .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())?;
@@ -466,7 +518,7 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str) -> Made {
         }
     }
     let old = held.and_then(|job| serde_json::to_value(job).ok()).map(Box::new);
-    Ok((job.short(), Kind::Routine(id, old), joined([missing, left_out])))
+    Ok(Planned::Made(job.short(), Kind::Routine(id, old), note))
 }
 
 /// What would be deleted, checked before the user is asked.
@@ -541,8 +593,13 @@ fn reversible(deed: &Deed) -> bool {
         }
 }
 
+fn holds_work(s: &App, project: i64) -> bool {
+    s.store.tasks.iter().any(|task| task.project_id == Some(project))
+        || s.store.notes.iter().any(|note| note.deleted_at.is_none() && note.project_id == Some(project))
+}
+
 /// Takes back everything this answer did, the last thing first.
-fn undo(s: &mut App, turn: usize) {
+pub(super) fn undo(s: &mut App, turn: usize) {
     for at in (0..s.chat.deeds.len()).rev() {
         if s.chat.deeds[at].turn != turn || !reversible(&s.chat.deeds[at]) {
             continue;
@@ -550,6 +607,11 @@ fn undo(s: &mut App, turn: usize) {
         let kind = s.chat.deeds[at].kind.clone();
         let done = match &kind {
             Kind::Bot(id) => bot_view::remove(s, *id),
+            // Work the user put in it afterwards would go out of sight with it.
+            Kind::Project(id) if holds_work(s, *id) => {
+                s.chat.deeds[at].note = Some(t("Kept, because other work is in it now.").to_owned());
+                false
+            }
             Kind::Project(id) => s.store.write(|db| vestra_core::archive_project(db, *id)).is_some(),
             Kind::Task(ids) => s
                 .store
@@ -579,8 +641,17 @@ fn undo(s: &mut App, turn: usize) {
             Kind::Routine(id, None) => bot_view::change(s, |f, db| f.delete_job(db, *id)).is_some(),
             Kind::Routine(_, Some(old)) => serde_json::from_value::<Job>((**old).clone())
                 .is_ok_and(|job| bot_view::change(s, |f, db| f.save_job(db, &job)).is_some()),
+            Kind::Canvas(id, ..) => {
+                let gone = s.store.write(|db| vestra_core::delete_canvas(db, *id)).is_some();
+                // The page must not go on showing what is no longer there.
+                if gone && s.store.canvas == *id {
+                    super::canvas::show_canvas(s, 1);
+                }
+                gone
+            }
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
+            Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
             Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::None => false,
         };
         if done {
@@ -608,8 +679,11 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Delete(_) => "delete".to_owned(),
                 Kind::Reminder(_) => "reminder".to_owned(),
                 Kind::Routine(id, _) | Kind::Held(id) => format!("routine {id}"),
+                Kind::Canvas(..) => "canvas made from the flow above".to_owned(),
                 Kind::Fact(_) => "remember".to_owned(),
                 Kind::Forgot(_) => "forget".to_owned(),
+                Kind::Skill { now: None, .. } => "forget the way of working".to_owned(),
+                Kind::Skill { .. } => "way of working kept".to_owned(),
                 Kind::None => "request".to_owned(),
             };
             let state = match &deed.state {
@@ -636,8 +710,11 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Delete(_) => ("Delete", &ui::TRASH),
         Kind::Reminder(_) => ("Reminder", &ui::BELL),
         Kind::Routine(..) | Kind::Held(_) => ("Routine", &ui::CLOCK),
+        Kind::Canvas(..) => ("Canvas", &ui::CANVAS),
         Kind::Fact(_) => ("Remembered", &ui::CHECK),
-        Kind::Forgot(_) => ("Forgotten", &ui::CHECK),
+        Kind::Forgot(_) | Kind::Skill { now: None, .. } => ("Forgotten", &ui::CHECK),
+        Kind::Skill { was: None, .. } => ("Skill saved", &ui::BOOK),
+        Kind::Skill { .. } => ("Skill updated", &ui::BOOK),
         Kind::None => ("Not done", &ui::CLOSE),
     }
 }
@@ -749,7 +826,9 @@ fn open(s: &mut App, kind: &Kind) {
             s.page = Page::Notes;
         }
         Kind::Routine(..) | Kind::Held(_) => bot_view::show_work(s, None),
+        Kind::Canvas(id, ..) => super::flow_canvas::open(s, *id),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
+        Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
         Kind::Delete(_) | Kind::Reminder(_) | Kind::None => {}
     }
 }
@@ -769,6 +848,14 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
     let all = s.bot_ui.unfolded == Some(turn);
     let most = if all || deeds.len() <= SHOWN + 1 { deeds.len() } else { SHOWN };
     let mut body = col().w_full().key(format!("bot-did-{turn}"));
+    // The answer above was written before the work was done, so it may say that all of it is.
+    let missed = deeds.iter().filter(|deed| matches!(deed.state, State::Failed(_))).count();
+    if missed > 0 && deeds.len() > 1 {
+        let words = t("{0} of {1} was not done, whatever the answer above says.")
+            .replace("{0}", &missed.to_string())
+            .replace("{1}", &deeds.len().to_string());
+        body = body.child(faint(words).key(format!("bot-did-missed-{turn}")).color(c.danger.fg).wrap().w_full());
+    }
     for (at, deed) in deeds.iter().take(most).enumerate() {
         let (name, glyph) = look(deed);
         let (state, bad) = match &deed.state {

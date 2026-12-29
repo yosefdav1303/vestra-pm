@@ -92,6 +92,18 @@ impl Form {
     pub(super) fn holds_key(&self, index: usize) -> bool {
         self.held[index]
     }
+
+    fn read_keys(&mut self) {
+        self.unread = false;
+        for (index, maker) in MAKERS.iter().enumerate() {
+            let key = ai::key(maker.id);
+            self.unread |= key.is_err();
+            self.held[index] = matches!(key, Ok(Some(_)));
+        }
+        let key = ai::key(CUSTOM_KEY);
+        self.unread |= key.is_err();
+        self.custom_held = matches!(key, Ok(Some(_)));
+    }
 }
 
 /// The fallback choice in the Assistant picker: Other provider when it can answer, else local mode.
@@ -116,14 +128,7 @@ pub fn load_ai(s: &mut App) {
         loaded: true,
         ..Form::default()
     };
-    for (index, maker) in MAKERS.iter().enumerate() {
-        let key = ai::key(maker.id);
-        form.unread |= key.is_err();
-        form.held[index] = matches!(key, Ok(Some(_)));
-    }
-    let key = ai::key(CUSTOM_KEY);
-    form.unread |= key.is_err();
-    form.custom_held = matches!(key, Ok(Some(_)));
+    form.read_keys();
     let kind = s
         .store
         .setting("provider.kind")
@@ -146,6 +151,13 @@ pub fn load_ai(s: &mut App) {
         .and_then(|size| size.parse::<u64>().ok())
         .filter(|size| *size > 0);
     s.set.ai = form;
+    read_choice(s);
+}
+
+/// Reads the stored keys and the choice again. Settings runs in the main window, so what the
+/// Notch read when it started may be out of date by the time it works alone in the tray.
+pub(super) fn reread(s: &mut App) {
+    s.set.ai.read_keys();
     read_choice(s);
 }
 

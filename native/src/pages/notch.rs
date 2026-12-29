@@ -68,6 +68,8 @@ pub struct Island {
     /// The reminder or report that waits to be closed.
     pub(super) card: super::notch_alert::Card,
     pub(super) tray: super::notch_tray::Tray,
+    /// The bots that think, are done or need the user.
+    pub(super) bots: super::notch_bot::Bots,
     pub tab: usize,
     pub detail: Option<Detail>,
     pub frame: usize,
@@ -131,6 +133,7 @@ impl Default for Island {
             shell: Shell::default(),
             card: Default::default(),
             tray: Default::default(),
+            bots: Default::default(),
             tab: 0,
             detail: None,
             frame: 0,
@@ -809,7 +812,8 @@ pub fn add_reminder_at(s: &mut App, words: String, at: Option<i64>) -> bool {
     insert_reminder(s, words, at, None).is_some()
 }
 
-/// Saves a reminder and gives its id.
+/// Saves a reminder and gives its id. If an open reminder with the same text, time and
+/// project already exists, returns its id without adding a duplicate.
 fn insert_reminder(
     s: &mut App,
     text: String,
@@ -817,7 +821,20 @@ fn insert_reminder(
     project_id: Option<i64>,
 ) -> Option<i64> {
     let mut id = 0;
+    let needle = text.trim().to_owned();
     edit_reminders(s, |items| {
+        if let Some(existing) = items.iter().find(|item| {
+            item["closed"].as_bool() != Some(true)
+                && item["at"].as_i64() == at
+                && item["project_id"].as_i64() == project_id
+                && item["text"]
+                    .as_str()
+                    .is_some_and(|saved| saved.trim().eq_ignore_ascii_case(&needle))
+        }) && let Some(found_id) = existing["id"].as_i64()
+        {
+            id = found_id;
+            return;
+        }
         id = next_id(items);
         let made = Reminder { id, text, at, project_id, once: true, ..Default::default() };
         items.push(serde_json::json!(made));
@@ -1027,7 +1044,7 @@ fn told_task(s: &App, overdue: bool) -> Option<(&Task, String)> {
 /// The forecast's code for rain, for the icon that announces it.
 const RAIN: i64 = 61;
 
-fn pill(s: &App) -> El {
+fn pill(s: &App, k: &Kit) -> El {
     if let Some(alert) = s.island.card.alert() {
         return super::notch_alert::card(s, alert);
     }
@@ -1045,7 +1062,10 @@ fn pill(s: &App) -> El {
                 line = level_line(level, !s.island.reduced_motion.get(), 114.0);
             }
         }
-        Pill::Focus => {
+        Pill::Bot(..) if super::notch_bot::beside_timer(s, k).is_none() => {
+            line = super::notch_bot::line(s, k);
+        }
+        Pill::Focus | Pill::Bot(..) => {
             let title = s
                 .timer
                 .task
@@ -1061,7 +1081,8 @@ fn pill(s: &App) -> El {
                         .color(ui::rgb(clock_tone(s))),
                 )
                 .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
-                .child(row().w(50.0).child(meter(done, ui::rgb(phase_tone(s)))));
+                .child(row().w(50.0).child(meter(done, ui::rgb(phase_tone(s)))))
+                .children(super::notch_bot::beside_timer(s, k));
         }
         Pill::Tasks { overdue, today } => {
             let late = overdue > 0;
@@ -1135,9 +1156,15 @@ fn pill(s: &App) -> El {
         .px(if state.idle() { 8.0 } else { 14.0 })
         .center()
         .role("button")
-        .label(t("Open the notch panel"))
+        .label(match state {
+            Pill::Bot(..) => super::notch_bot::label(s),
+            _ => t("Open the notch panel").to_owned(),
+        })
         .child(line)
-        .on_press_tx(island::toggle_panel)
+        .on_press_tx(|s: &mut App, tx| match super::notch_bot::waiting(s) {
+            Some(bot) if !s.island.shell.open() => super::notch_bot::open(bot, tx),
+            _ => island::toggle_panel(s, tx),
+        })
 }
 
 /// Focus counts in the accent; a break is quiet.
@@ -1232,7 +1259,10 @@ pub(super) fn boxed(
 }
 
 pub(super) fn hint(words: impl Into<String>) -> El {
-    text(words.into()).font(face(12.0, 500.0)).color(ink(0.78))
+    let words = words.into();
+    #[cfg(test)]
+    note_today_words(&words);
+    text(words).font(face(12.0, 500.0)).color(ink(0.78))
 }
 
 pub(super) fn scroll(body: El) -> El {
@@ -1245,6 +1275,8 @@ pub(super) fn scroll(body: El) -> El {
 }
 
 pub(super) fn heading(words: &str) -> El {
+    #[cfg(test)]
+    note_today_words(words);
     text(words.to_owned())
         .font(face(14.0, 650.0))
         .color(ink(0.96))
@@ -1273,6 +1305,8 @@ pub(super) fn button(glyph: Option<&'static Icon>, name: &str, primary: bool) ->
     if let Some(glyph) = glyph {
         item = item.child(icon(glyph, 13.0).color(tone));
     }
+    #[cfg(test)]
+    note_today_words(name);
     item.child(text(name.to_owned()).font(face(12.0, 650.0)).color(tone))
 }
 
@@ -1455,7 +1489,35 @@ fn all_clear(s: &App) -> El {
     )
 }
 
+/// Test-only record of the reminder rows the agenda really built, so a test can see
+/// which reminders reached the list (Rune's El keeps its children private).
+#[cfg(test)]
+thread_local! {
+    static AGENDA_ROWS_BUILT: std::cell::RefCell<Option<Vec<(i64, String)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only record of the words the Today tab put on screen and whether it built the
+/// agenda view, so a test can tell the all-clear screen from the agenda.
+#[cfg(test)]
+thread_local! {
+    static TODAY_WORDS_BUILT: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+    static AGENDA_VIEW_BUILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn note_today_words(words: &str) {
+    TODAY_WORDS_BUILT.with(|built| {
+        if let Some(built) = built.borrow_mut().as_mut() {
+            built.push(words.to_owned());
+        }
+    });
+}
+
 fn agenda(s: &App) -> El {
+    #[cfg(test)]
+    AGENDA_VIEW_BUILT.with(|built| built.set(true));
     let mut found = buckets(&s.store.tasks);
     let mut items = today_reminders(s);
     let count = found.overdue.len() + found.today.len();
@@ -1510,6 +1572,12 @@ fn agenda(s: &App) -> El {
                         moment.format("%-d %b %H:%M").to_string()
                     }
                 });
+            #[cfg(test)]
+            AGENDA_ROWS_BUILT.with(|rows| {
+                if let Some(rows) = rows.borrow_mut().as_mut() {
+                    rows.push((id, words.clone()));
+                }
+            });
             body = body.child(reminder_row(id, &words, at, when));
         }
     }
@@ -2875,12 +2943,40 @@ pub fn notch(s: &App, k: &Kit) -> El {
             let contents = if shell.open() {
                 panel(s, k).opacity(((progress - 0.46) / 0.54).clamp(0.0, 1.0))
             } else {
-                pill(s).opacity((1.0 - progress * 3.0).max(0.0))
+                pill(s, k).opacity((1.0 - progress * 3.0).max(0.0) * shell.settled())
             };
             let body = row().size(w, h).center().child(contents);
             let keyed = s.island.anchor.is_some() && crate::corners::keyed_notch();
             let hung = shell_shape(body, &shell.prefs, (w, h), progress, keyed);
-            el().h(h + gap).pt(gap).child(hung)
+            let caption = (!shell.open())
+                .then(|| super::notch_bot::status_caption(s))
+                .flatten()
+                .map(|words| {
+                    let cap_max_w = (w + 2.0 * shell.prefs.ear(0.0) - 8.0).max(w);
+                    row()
+                        .key("notch-bot-status")
+                        .w_full()
+                        .justify_center()
+                        .pt(4.0)
+                        .child(
+                            el().max_w(cap_max_w)
+                                .px(8.0)
+                                .py(2.0)
+                                .radius(8.0)
+                                .fill(Color::BLACK.alpha(0.82))
+                                .child(
+                                    text(words.to_owned())
+                                        .font(face(10.5, 500.0))
+                                        .color(ink(0.88))
+                                        .truncate(),
+                                ),
+                        )
+                });
+            col()
+                .h(h + gap + if caption.is_some() { island::BOT_CAPTION_HEIGHT } else { 0.0 })
+                .pt(gap)
+                .child(hung)
+                .children(caption)
         }
     };
     #[cfg(not(windows))]
@@ -3153,4 +3249,82 @@ mod tests {
         ids.sort();
         assert_eq!(ids, [1], "23:59 today stays, 00:00 tomorrow and later do not");
     }
+
+    /// Reminder rows the Notch Today tab built, as (id, text), in display order.
+    fn today_rows_built(s: &App) -> Vec<(i64, String)> {
+        AGENDA_ROWS_BUILT.with(|rows| *rows.borrow_mut() = Some(Vec::new()));
+        let _today = today_tab(s);
+        AGENDA_ROWS_BUILT.with(|rows| rows.borrow_mut().take().unwrap_or_default())
+    }
+
+    /// The Notch Today tab and its agenda must list today's reminders only, built through the real wiring.
+    #[test]
+    fn notch_today_rows_leave_out_tomorrow_and_next_week_reminders() {
+        use super::super::migration_gate_tests::{ENV, fixture_workspace};
+        let _env = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let _dir = fixture_workspace();
+        let today = ui::today();
+        let app = with_reminders(serde_json::json!([
+            { "id": 1, "text": "Today morning", "at": local_at(today, 9, 0) },
+            { "id": 2, "text": "Today evening", "at": local_at(today, 18, 0) },
+            { "id": 3, "text": "Tomorrow morning", "at": local_at(today + Duration::days(1), 9, 0) },
+            { "id": 4, "text": "Next week", "at": local_at(today + Duration::days(7), 9, 0) },
+        ]));
+        let rows = today_rows_built(&app);
+        let ids: Vec<i64> = rows.iter().map(|row| row.0).collect();
+        let texts: Vec<&str> = rows.iter().map(|row| row.1.as_str()).collect();
+        assert!(ids.contains(&1) && ids.contains(&2), "today's reminders are listed: {rows:?}");
+        assert!(!ids.contains(&3), "tomorrow's reminder is not a Notch Today row: {rows:?}");
+        assert!(!ids.contains(&4), "next week's reminder is not a Notch Today row: {rows:?}");
+        assert_eq!(ids.len(), 2, "exactly today's two reminder rows: {rows:?}");
+        assert_eq!(texts, ["Today morning", "Today evening"]);
+
+        let later_only = with_reminders(serde_json::json!([
+            { "id": 3, "text": "Tomorrow morning", "at": local_at(today + Duration::days(1), 9, 0) },
+            { "id": 4, "text": "Next week", "at": local_at(today + Duration::days(7), 9, 0) },
+        ]));
+        let rows = today_rows_built(&later_only);
+        assert!(rows.is_empty(), "only tomorrow and next week: no reminder rows, {rows:?}");
+    }
+
+    /// What the Notch Today tab built: reminder rows, the words on screen, and whether the agenda view was built.
+    fn today_tab_built(s: &App) -> (Vec<(i64, String)>, Vec<String>, bool) {
+        AGENDA_ROWS_BUILT.with(|rows| *rows.borrow_mut() = Some(Vec::new()));
+        TODAY_WORDS_BUILT.with(|words| *words.borrow_mut() = Some(Vec::new()));
+        AGENDA_VIEW_BUILT.with(|built| built.set(false));
+        let _today = today_tab(s);
+        (
+            AGENDA_ROWS_BUILT.with(|rows| rows.borrow_mut().take().unwrap_or_default()),
+            TODAY_WORDS_BUILT.with(|words| words.borrow_mut().take().unwrap_or_default()),
+            AGENDA_VIEW_BUILT.with(|built| built.get()),
+        )
+    }
+
+    /// With reminders only for tomorrow and next week, the real today_tab picks the all-clear screen.
+    #[test]
+    fn notch_today_shows_all_clear_when_reminders_are_only_later() {
+        use super::super::migration_gate_tests::{ENV, fixture_workspace};
+        let _env = ENV.lock().unwrap_or_else(|error| error.into_inner());
+        let _dir = fixture_workspace();
+        let today = ui::today();
+        let mut later_only = with_reminders(serde_json::json!([
+            { "id": 3, "text": "Tomorrow morning", "at": local_at(today + Duration::days(1), 9, 0) },
+            { "id": 4, "text": "Next week", "at": local_at(today + Duration::days(7), 9, 0) },
+        ]));
+        // The fixture has an overdue task; clear tasks so only the later reminders remain.
+        later_only.store.tasks.clear();
+        assert_eq!(due_counts(&later_only), (0, 0), "no tasks due today or overdue");
+        assert!(!reminders(&later_only).is_empty(), "the later reminders are saved");
+        assert!(today_reminders(&later_only).is_empty(), "none of them is due today");
+        let (rows, words, agenda_built) = today_tab_built(&later_only);
+        let has = |label: &str| words.iter().any(|word| word == t(label));
+        assert!(has("All caught up for today"), "all-clear heading is shown: {words:?}");
+        for action in ["Add task", "View tomorrow", "Start a free focus"] {
+            assert!(has(action), "all-clear action {action:?} is shown: {words:?}");
+        }
+        assert!(!agenda_built, "the agenda view is not built: {words:?}");
+        assert!(!has("Open Today"), "no agenda header: {words:?}");
+        assert!(rows.is_empty(), "no agenda reminder rows: {rows:?}");
+    }
+
 }

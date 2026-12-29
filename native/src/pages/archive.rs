@@ -19,13 +19,31 @@ pub struct LibraryView {
     pub adding: bool,
     pub source: Option<i64>,
     pub term: rune::TextEdit,
-    /// 0 all, 1 pages, 2 tasks.
+    /// 0 all, 1 pages, 2 tasks, 3 projects.
     pub kind: usize,
     pub picked: HashSet<String>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum What {
+    Page,
+    Task,
+    Project,
+}
+
+impl What {
+    fn key(self, id: i64) -> String {
+        let name = match self {
+            What::Page => "note",
+            What::Task => "task",
+            What::Project => "project",
+        };
+        format!("{name}-{id}")
+    }
+}
+
 struct Entry {
-    note: bool,
+    what: What,
     id: i64,
     name: String,
     origin: String,
@@ -33,17 +51,14 @@ struct Entry {
 }
 
 fn entries(s: &App, trash: bool) -> Vec<Entry> {
-    let entry = |note, id, name, project_id, at| Entry {
-        note,
+    let entry = |what, id, name, project_id, at| Entry {
+        what,
         id,
         name,
-        origin: if note {
-            "Pages".to_owned()
-        } else {
-            s.store
-                .project_name(project_id)
-                .unwrap_or("Tasks")
-                .to_owned()
+        origin: match what {
+            What::Page => "Pages".to_owned(),
+            What::Task => s.store.project_name(project_id).unwrap_or("Tasks").to_owned(),
+            What::Project => t("Projects").to_owned(),
         },
         at,
     };
@@ -54,7 +69,7 @@ fn entries(s: &App, trash: bool) -> Vec<Entry> {
             .iter()
             .map(|item| {
                 entry(
-                    item.note,
+                    if item.note { What::Page } else { What::Task },
                     item.id,
                     item.title.clone(),
                     item.project_id,
@@ -68,7 +83,7 @@ fn entries(s: &App, trash: bool) -> Vec<Entry> {
         .notes
         .iter()
         .filter(|note| note.folder == ARCHIVE_FOLDER)
-        .map(|note| entry(true, note.id, note.title.clone(), None, note.updated_at));
+        .map(|note| entry(What::Page, note.id, note.title.clone(), None, note.updated_at));
     let tasks = s
         .store
         .tasks
@@ -76,20 +91,32 @@ fn entries(s: &App, trash: bool) -> Vec<Entry> {
         .filter(|task| task.status == "cancelled")
         .map(|task| {
             entry(
-                false,
+                What::Task,
                 task.id,
                 task.title.clone(),
                 task.project_id,
                 task.updated_at,
             )
         });
-    let mut rows: Vec<Entry> = notes.chain(tasks).collect();
+    let projects = s
+        .store
+        .projects
+        .iter()
+        .filter(|project| project.status == "archived")
+        .map(|project| entry(What::Project, project.id, project.name.clone(), None, project.updated_at));
+    let mut rows: Vec<Entry> = notes.chain(tasks).chain(projects).collect();
     rows.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     rows
 }
 
-/// An archived note returns to Inbox with the same content; a task returns to To do.
-fn restore(s: &mut App, note: bool, id: i64) {
+/// An archived note returns to Inbox with the same content; a task returns to To do and a project
+/// to the Projects page.
+fn restore(s: &mut App, what: What, id: i64) {
+    if what == What::Project {
+        s.store.write(|connection| vestra_core::restore_project(connection, id));
+        return;
+    }
+    let note = what == What::Page;
     if !note {
         s.store
             .write(|connection| vestra_core::restore_task(connection, id));
@@ -111,14 +138,12 @@ fn restore(s: &mut App, note: bool, id: i64) {
     }
 }
 
-/// Moves an archived item to Trash.
-fn remove(s: &mut App, note: bool, id: i64) {
-    s.store.write(|connection| {
-        if note {
-            vestra_core::delete_note(connection, id)
-        } else {
-            vestra_core::delete_task(connection, id)
-        }
+/// Moves an archived item to Trash. A project stays, because its tasks belong to it.
+pub(super) fn remove(s: &mut App, what: What, id: i64) {
+    s.store.write(|connection| match what {
+        What::Page => vestra_core::delete_note(connection, id),
+        What::Task => vestra_core::delete_task(connection, id),
+        What::Project => Ok(()),
     });
 }
 
@@ -153,11 +178,16 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             false,
             k,
         )
-        .key("empty-confirm")
+        .key("empty")
+        .on_focus_change(|s: &mut App, focused, _| {
+            if !focused {
+                s.confirm = None;
+            }
+        })
         .on_press(|s: &mut App| {
             s.confirm = None;
             for entry in entries(s, true) {
-                purge(s, entry.note, entry.id);
+                purge(s, entry.what == What::Page, entry.id);
             }
         })
     } else {
@@ -214,7 +244,7 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             .build(k)
             .key("archive-search"),
     ));
-    for (index, name) in [t("All types"), t("Pages"), t("Tasks")]
+    for (index, name) in [t("All types"), t("Pages"), t("Tasks"), t("Projects")]
         .into_iter()
         .enumerate()
     {
@@ -237,8 +267,9 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
     let rows: Vec<Entry> = if trash { trashed } else { archived }
         .into_iter()
         .filter(|entry| match s.lib.kind {
-            1 => entry.note,
-            2 => !entry.note,
+            1 => entry.what == What::Page,
+            2 => entry.what == What::Task,
+            3 => entry.what == What::Project,
             _ => true,
         })
         .filter(|entry| needle.is_empty() || entry.name.to_lowercase().contains(&needle))
@@ -267,7 +298,7 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                     text(if trash {
                         t("Deleted pages and tasks wait here for 3 days.")
                     } else {
-                        t("Archived pages and cancelled tasks are kept here.")
+                        t("Archived pages, archived projects and cancelled tasks are kept here.")
                     })
                     .font(face(13.0, 400.0))
                     .color(c.text_muted)
@@ -291,8 +322,8 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             .child(th("", 210.0, true, k)),
     );
     for (index, entry) in rows.iter().enumerate() {
-        let (note, id) = (entry.note, entry.id);
-        let key = format!("{}-{id}", if note { "note" } else { "task" });
+        let (what, id) = (entry.what, entry.id);
+        let (note, key) = (what == What::Page, what.key(id));
         let on = s.lib.picked.contains(&key);
         let pick = key.clone();
         let check = ui::tick(on, k)
@@ -305,14 +336,23 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             });
         let delete = if !trash {
             let (look, words) = (Look::Ghost, t("Delete"));
-            btn(None, words, look, true, k).on_press(move |s: &mut App| remove(s, note, id))
+            btn(None, words, look, true, k).on_press(move |s: &mut App| {
+                super::notes_tools::ask_delete(
+                    s,
+                    super::notes_tools::PendingDelete::Archived(note, id),
+                )
+            })
         } else if s.confirm.as_deref() == Some(&key) {
-            btn(None, t("Really delete permanently?"), Look::Danger, true, k).on_press(
-                move |s: &mut App| {
+            btn(None, t("Really delete permanently?"), Look::Danger, true, k)
+                .on_focus_change(|s: &mut App, focused, _| {
+                    if !focused {
+                        s.confirm = None;
+                    }
+                })
+                .on_press(move |s: &mut App| {
                     s.confirm = None;
                     purge(s, note, id);
-                },
-            )
+                })
         } else {
             let asked = key.clone();
             btn(None, t("Delete permanently"), Look::Ghost, true, k)
@@ -332,16 +372,16 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             line.child(cell(34.0, 47.0, false, k).child(check))
                 .child(
                     cell(0.0, 47.0, false, k)
-                        .child(if note {
-                            ui::tile(&ui::NOTES, ui::tone(5), 24.0)
-                        } else {
-                            ui::tile(&ui::SQUARE_CHECK, ui::tone(0), 24.0)
+                        .child(match what {
+                            What::Page => ui::tile(&ui::NOTES, ui::tone(5), 24.0),
+                            What::Task => ui::tile(&ui::SQUARE_CHECK, ui::tone(0), 24.0),
+                            What::Project => s.store.projects.iter().find(|project| project.id == id).map_or_else(rune::el, |project| ui::project_tile(project, 24.0)),
                         })
                         .child(strong(entry.name.clone(), k)),
                 )
                 .child(
                     cell(119.0, 47.0, false, k)
-                        .child(dim(if note { t("Page") } else { t("Task") }.to_owned(), k)),
+                        .child(dim(t(match what { What::Page => "Page", What::Task => "Task", What::Project => "Project" }).to_owned(), k)),
                 )
                 .child(cell(204.0, 47.0, false, k).child(dim(entry.origin.clone(), k)))
                 .child(cell(128.0, 47.0, false, k).child(dim(ago(entry.at), k)))
@@ -352,26 +392,21 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                                 .key("restore")
                                 .on_press(move |s: &mut App| {
                                     s.confirm = None;
-                                    restore(s, note, id);
+                                    restore(s, what, id);
                                 }),
                         )
-                        .child(delete.key("remove")),
+                        .children((what != What::Project).then(|| delete.key("remove"))),
                 ),
         );
     }
     let mut body = body.child(table);
-    let chosen: Vec<(bool, i64)> = rows
+    let chosen: Vec<(What, i64)> = rows
         .iter()
-        .filter(|entry| {
-            s.lib.picked.contains(&format!(
-                "{}-{}",
-                if entry.note { "note" } else { "task" },
-                entry.id
-            ))
-        })
-        .map(|entry| (entry.note, entry.id))
+        .filter(|entry| s.lib.picked.contains(&entry.what.key(entry.id)))
+        .map(|entry| (entry.what, entry.id))
         .collect();
     if !chosen.is_empty() {
+        let chosen_any = chosen.iter().any(|(what, _)| *what != What::Project);
         let again = chosen.clone();
         let mut bulk = row()
             .h(46.0)
@@ -390,21 +425,26 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                 btn(Some(&ui::UNDO), t("Restore"), Look::Outline, true, k)
                     .key("bulk-restore")
                     .on_press(move |s: &mut App| {
-                        for (note, id) in &chosen {
-                            restore(s, *note, *id);
+                        for (what, id) in &chosen {
+                            restore(s, *what, *id);
                         }
                         s.lib.picked.clear();
                     }),
             );
-        if !trash {
+        if !trash && chosen_any {
             bulk = bulk.child(
                 btn(Some(&ui::TRASH), t("Move to trash"), Look::Outline, true, k)
                     .key("bulk-trash")
                     .on_press(move |s: &mut App| {
-                        for (note, id) in &again {
-                            remove(s, *note, *id);
-                        }
-                        s.lib.picked.clear();
+                        let items = again
+                            .iter()
+                            .filter(|(what, _)| *what != What::Project)
+                            .map(|(what, id)| (*what == What::Page, *id))
+                            .collect();
+                        super::notes_tools::ask_delete(
+                            s,
+                            super::notes_tools::PendingDelete::ArchivedMany(items),
+                        );
                     }),
             );
         }

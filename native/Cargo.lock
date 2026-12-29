@@ -3935,6 +3935,7 @@ dependencies = [
  "rune",
  "rune-headless",
  "rune-highlights",
+ "rune-mermaid",
  "rune-motion",
  "unicode-segmentation",
 ]
@@ -3973,6 +3974,14 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rune-mermaid"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=2bf132a94b371bb2d2657555952eedc1f541d433#2bf132a94b371bb2d2657555952eedc1f541d433"
+dependencies = [
+ "rune",
 ]
 
 [[package]]
@@ -5318,7 +5327,7 @@ dependencies = [
 
 [[package]]
 name = "vestra-native"
-version = "0.9.1"
+version = "0.10.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",

@@ -19,6 +19,8 @@ mod ask;
 mod local;
 mod public;
 #[cfg(test)]
+mod reminder_tests;
+#[cfg(test)]
 mod typed;
 use local::Source;
 pub(super) use ask::{status_words, tasks_asked};
@@ -29,8 +31,8 @@ pub(super) use public::{offer_web, private, workspace_names};
 #[serde(default)]
 pub struct Outcome {
     pub turn: usize,
-    job: Option<Job>,
-    pending: bool,
+    pub(super) job: Option<Job>,
+    pub(super) pending: bool,
     paused: Option<i64>,
     pub(super) query: Option<String>,
     offer: Option<super::bot_prices::Offer>,
@@ -39,7 +41,7 @@ pub struct Outcome {
     sources: Vec<Source>,
     comparison: bool,
     evidence: Vec<local::Evidence>,
-    preview: Option<String>,
+    pub(super) preview: Option<String>,
     clarify: Option<String>,
     choices: bool,
     /// The request needs a built-in that is off, so the card leads to the profile.
@@ -50,6 +52,8 @@ pub struct Outcome {
     pub(super) written: bool,
     /// The routine this message offers to delete.
     dropping: Option<i64>,
+    /// The routine is drawn as a card, so the message itself does not describe it.
+    drawn: bool,
     /// The answer is about the reminder for tasks left behind.
     pub(super) reminder: bool,
     /// The text of each source, when the answer says more than its title.
@@ -401,11 +405,78 @@ fn propose_at(s: &mut App, prompt: &str, mut job: Job, now: chrono::DateTime<chr
         }
     } else {
         result.pending = true;
-        super::bot_routine::describe(s, &job)
+        if job.ask().is_some() {
+            result.drawn = true;
+            waits_words(job.id == 0).to_owned()
+        } else {
+            super::bot_routine::describe(s, &job)
+        }
     };
     let msg = partly.map_or(msg.clone(), |note| format!("{note}\n\n{msg}"));
     result.job = Some(job);
     answer(s, prompt, msg, result);
+}
+
+/// What stands above the card of a routine that waits for a yes.
+fn waits_words(fresh: bool) -> &'static str {
+    t(if fresh {
+        "Here is the routine. It starts once you activate it."
+    } else {
+        "Here is what changes. Nothing is saved yet."
+    })
+}
+
+/// Puts a routine the bot's model wrote under its answer, to be activated, edited or dropped.
+pub(super) fn offer(s: &mut App, turn: usize, job: Job, note: Option<String>) {
+    s.chat.outcomes.retain(|out| out.turn != turn);
+    s.chat.outcomes.push(Outcome { turn, job: Some(job), pending: true, drawn: true, preview: note, ..Default::default() });
+}
+
+/// The routine that waits for a yes under the last message.
+fn waiting_routine(s: &App) -> Option<(usize, Job)> {
+    let out = previous(s).filter(|out| out.pending && out.drawn)?;
+    Some((out.turn, out.job.clone()?))
+}
+
+/// "Ya, aktifkan", "batal" and "jam 9 aja" typed under the card of a routine do what its
+/// buttons do, whether or not a model is connected.
+pub(super) fn settle_card(s: &mut App, prompt: &str) -> bool {
+    let Some((turn, job)) = waiting_routine(s) else { return false };
+    let said = prompt.to_lowercase();
+    let said: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    const YES: &[&str] = &[
+        "ya", "iya", "yes", "ok", "oke", "okay", "sip", "setuju", "boleh", "aktifkan", "aktifin", "activate", "gas",
+        "lanjut", "simpan", "save", "izinkan", "allow",
+    ];
+    const NO: &[&str] = &["batal", "batalkan", "batalin", "cancel", "jangan", "tidak", "nggak", "gak", "ga", "no"];
+    // These say neither yes nor no by themselves: "jadi" alone could be either.
+    const WITH: &[&str] = &["jadwalnya", "rutinitasnya", "aja", "dong", "please", "tolong", "sekarang", "it", "jadi", "dulu", "deh"];
+    let all = |list: &[&str]| {
+        said.len() <= 4
+            && said.iter().any(|word| list.contains(word))
+            && said.iter().all(|word| list.contains(word) || WITH.contains(word))
+    };
+    if all(NO) {
+        cancel(s, turn);
+        s.chat.prompt = assistant::cleared_prompt();
+        return true;
+    }
+    if all(YES) {
+        confirm(s, turn);
+        // A refusal says why above the composer, and the words stay there to be sent again.
+        if s.chat.error.is_none() {
+            s.chat.prompt = assistant::cleared_prompt();
+        }
+        return true;
+    }
+    if !job.adjusts(prompt) {
+        return false;
+    }
+    match job.reworded(prompt, chrono::Local::now()) {
+        Ok(job) => propose(s, prompt, job),
+        Err(error) => answer(s, prompt, error, Outcome { job: Some(job), pending: true, drawn: true, ..Default::default() }),
+    }
+    true
 }
 
 pub(super) fn edit_job(s: &mut App, id: i64) {
@@ -451,6 +522,9 @@ fn outside(prompt: &str) -> bool {
 /// plan for the calendar, a watched page and the settings of the task reminder. The model
 /// reads everything else, so no part of a longer request gets lost.
 pub(super) fn exact(s: &mut App, prompt: &str) -> bool {
+    if settle_card(s, prompt) {
+        return true;
+    }
     if super::bot_remind::handle(s, prompt) || super::bot_calendar::handle(s, prompt) {
         return true;
     }
@@ -489,6 +563,7 @@ fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) ->
     let lower = prompt.to_lowercase();
     let has = |terms: &[&str]| terms.iter().any(|term| lower.contains(term));
     if bot_actions::pasted(s, prompt)
+        || settle_card(s, prompt)
         || super::bot_remind::handle(s, prompt)
         || super::bot_routine::handle(s, prompt)
     {
@@ -653,7 +728,7 @@ fn handle_at(s: &mut App, prompt: &str, now: chrono::DateTime<chrono::Local>) ->
     false
 }
 
-fn confirm(s: &mut App, turn: usize) {
+pub(super) fn confirm(s: &mut App, turn: usize) {
     if s.chat.busy() {
         return;
     }
@@ -707,15 +782,32 @@ fn confirm(s: &mut App, turn: usize) {
             s.chat.error = Some(why);
             return;
         }
+        let fresh = job.id == 0;
+        if !fresh {
+            let Some(saved) = s.bot_ui.fleet.jobs.iter().find(|held| held.id == job.id) else {
+                s.chat.error = Some(t("This routine was deleted meanwhile.").into());
+                return;
+            };
+            job.catch_up(saved);
+        }
         job.approve(chrono::Local::now());
         if let Some(id) = change(s, |f, db| f.save_job(db, &job)) {
             job.id = id;
+            let short = job.short();
             let out = s.chat.outcomes.last_mut().unwrap();
             out.job = Some(job);
             out.pending = false;
-            s.chat.thread[turn].1 =
-                format!("{}\n\n{}", t("Saved in My work."), s.chat.thread[turn].1);
+            let held = &mut s.chat.thread[turn].1;
+            *held = if out.drawn && [waits_words(true), waits_words(false)].contains(&held.as_str()) {
+                t(if fresh { "“{0}” is active." } else { "“{0}” is changed." }).replace("{0}", &short)
+            } else if out.drawn {
+                format!("{held}\n\n{}", t(if fresh { "“{0}” is active." } else { "“{0}” is changed." }).replace("{0}", &short))
+            } else {
+                format!("{}\n\n{held}", t("Saved in My work."))
+            };
             save_chats(s);
+        } else if let Some(error) = s.bot_ui.error.take() {
+            s.chat.error = Some(error);
         }
     }
 }
@@ -883,6 +975,19 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             actions = actions.children(bot_view::keep_buttons(run, k));
         }
     }
+    if let Some(job) = out.job.as_ref().filter(|_| out.drawn) {
+        let live = s.bot_ui.fleet.jobs.iter().find(|held| held.id == job.id && job.id != 0);
+        body = body.children(match live {
+            Some(old) if out.pending => {
+                let impact = old.impact(job, chrono::Local::now());
+                Some(super::bot_routine_card::change(job, &impact, k))
+            }
+            // Once it is saved, the panel and the dialog show it as it is now.
+            Some(_) => None,
+            None if out.pending => Some(super::bot_routine_card::offer(s, job, k)),
+            None => None,
+        });
+    }
     if current && out.pending {
         if out.query.is_some() {
             body = body.child(
@@ -895,10 +1000,12 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
             );
         }
         if let Some(label) = if let Some(j) = &out.job {
-            Some(if j.monitoring() {
-                "Start monitoring"
-            } else {
-                "Activate"
+            let old = s.bot_ui.fleet.jobs.iter().find(|held| held.id == j.id && j.id != 0);
+            Some(match old.filter(|_| out.drawn) {
+                Some(old) => super::bot_routine_card::consent(&old.impact(j, chrono::Local::now())),
+                None if j.monitoring() => "Start monitoring",
+                None if out.drawn => "Activate routine",
+                None => "Activate",
             })
         } else {
             out.query
@@ -997,9 +1104,9 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
                     .on_press(move |s: &mut App| super::bot_routine::run_now(s, id)),
             )
             .child(
-                btn(None, t("My work"), Look::Ghost, false, k)
+                btn(None, t("Open routine"), Look::Ghost, false, k)
                     .key(format!("routine-work-{turn}"))
-                    .on_press(|s: &mut App| bot_view::show_work(s, None)),
+                    .on_press(move |s: &mut App| super::bot_routine_view::open(s, id)),
             );
     }
     if let Some(id) = out.note {
@@ -1104,6 +1211,11 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
 }
 
 #[cfg(test)]
+pub(self) fn notch_reminder_pending_for_test(app: &App) -> Option<usize> {
+    app.chat.outcomes.last().filter(|o| o.pending).map(|o| o.turn)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -1168,6 +1280,7 @@ mod tests {
         assert!(app.store.error.is_none(), "{:?}", app.store.error);
         crate::pages::bot_view::load(&mut app);
         crate::pages::load_chats(&mut app);
+        app.chat.close();
         app
     }
 
@@ -1348,8 +1461,10 @@ mod tests {
             assert!(handle(&mut app, words));
             assert!(pending(&app).is_none(), "{words}");
             assert!(handle(&mut app, reply), "{words} / {reply}");
-            let card = &app.chat.thread[pending(&app).unwrap()].1;
-            assert!(card.contains(t(day)) && card.contains("08:45"), "{card}");
+            let turn = pending(&app).unwrap();
+            let held = app.chat.outcomes.iter().find(|out| out.turn == turn).unwrap();
+            let plan = held.job.as_ref().unwrap().plan(chrono::Local::now());
+            assert!(plan.contains(t(day)) && plan.contains("08:45"), "{plan}");
             assert_eq!(active(&app), 0);
         }
     }

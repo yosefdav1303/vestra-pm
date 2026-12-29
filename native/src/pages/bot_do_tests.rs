@@ -242,14 +242,18 @@ fn a_routine_is_made_changed_paused_and_put_back() {
     let words = "tiap senin jam 9: kurs, sewa tenda";
     let order = r#"{"do":"routine","title":"Senin pagi","topics":["Kurs dolar","Sewa tenda"],"days":["mon"],"time":"09:00","search":["kurs dolar rupiah hari ini","sewa tenda gunung merbabu raya"]}"#;
     let turn = done(&mut app, words, order);
-    all_done(&app, turn);
-    let Kind::Routine(id, None) = of(&app, turn)[0].kind.clone() else { panic!() };
+    // It waits on a card, and pressing the button twice makes it once.
+    assert!(of(&app, turn).is_empty() && app.bot_ui.fleet.jobs.is_empty());
+    let note = app.chat.outcomes.last().unwrap().preview.clone().unwrap();
+    asks::confirm(&mut app, turn);
+    asks::confirm(&mut app, turn);
+    assert_eq!(app.bot_ui.fleet.jobs.len(), 1);
+    let id = app.bot_ui.fleet.jobs[0].id;
     let first = job(&app, id);
     assert_eq!((first.request.as_str(), first.enabled, first.when()), (words, true, Some(When::Days(1, 540))));
     // A search that names the workspace never leaves, and the user reads which one that was.
     assert_eq!(first.ask().unwrap().web.as_deref(), Some("kurs dolar rupiah hari ini"));
-    assert!(of(&app, turn)[0].note.as_ref().unwrap().contains("sewa tenda gunung merbabu raya"));
-    assert_eq!(parts(&app, of(&app, turn)[0]), ["Kurs dolar", "Sewa tenda"]);
+    assert!(note.contains("sewa tenda gunung merbabu raya"), "{note}");
 
     // The same request again points at the one that is there.
     let twin = done(&mut app, words, order);
@@ -267,6 +271,22 @@ fn a_routine_is_made_changed_paused_and_put_back() {
     assert!(job(&app, id).enabled);
     undo(&mut app, turn);
     assert_eq!(job(&app, id).when(), Some(When::Days(1, 540)));
+
+    // A search it did not have before is new sharing, so it waits for a yes of its own.
+    let wider = format!(r#"{{"do":"routine","id":{id},"search":["kurs dolar rupiah hari ini","kurs yen hari ini"]}}"#);
+    let turn = done(&mut app, "tambah kurs yen", &wider);
+    assert_eq!(job(&app, id).ask(), first.ask());
+    asks::confirm(&mut app, turn);
+    assert_eq!(job(&app, id).ask().unwrap().web.as_deref(), Some("kurs dolar rupiah hari ini\nkurs yen hari ini"));
+
+    // Two new ones in one answer are both made, and both can be taken back.
+    let two = r#"{"do":"routine","title":"Cuaca","days":["daily"],"time":"06:00"}
+{"do":"routine","title":"Berita kopi","days":["fri"],"time":"10:00"}"#;
+    let turn = done(&mut app, "tiap hari jam 6 cuaca, jumat jam 10 berita kopi", two);
+    all_done(&app, turn);
+    assert_eq!((of(&app, turn).len(), app.bot_ui.fleet.jobs.len()), (2, 3));
+    undo(&mut app, turn);
+    assert_eq!(app.bot_ui.fleet.jobs.len(), 1);
 
     let turn = done(&mut app, "hapus rutinitas senin", &format!(r#"{{"do":"delete","routine":{id}}}"#));
     assert_eq!(app.bot_ui.fleet.jobs.len(), 1);
@@ -375,4 +395,95 @@ fn what_was_done_is_still_there_after_a_restart() {
     assert_eq!(of(&app, turn)[0].kind, Kind::Task(vec![id]));
     undo(&mut app, turn);
     assert!(!app.store.tasks.iter().any(|task| task.id == id));
+}
+
+/// The user asked for a project with tasks, took it back and asked again. The project was only
+/// archived, its name was still taken, and the new tasks went to the archived project, which no
+/// page shows.
+#[test]
+fn asking_again_after_undo_makes_a_project_that_can_be_seen() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    let orders = r#"{"do":"project","title":"Buka Toko Bangunan"}
+{"do":"task","title":"Tentukan lokasi","project":"Buka Toko Bangunan"}"#;
+    let turn = done(&mut app, "buatkan project buka toko", orders);
+    all_done(&app, turn);
+    undo(&mut app, turn);
+    let turn = done(&mut app, "buatkan project buka toko", orders);
+    all_done(&app, turn);
+    let shown: Vec<_> = app.store.projects.iter().filter(|p| p.status != "archived" && p.name == "Buka Toko Bangunan").collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(titled(&app, "Tentukan lokasi").project_id, Some(shown[0].id));
+}
+
+/// Vestra 0.9.2 left tasks in archived projects. The Projects page names them, and one press
+/// brings the project back with its tasks.
+#[test]
+fn tasks_in_an_archived_project_can_be_found_and_brought_back() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    let make = |app: &mut App, name: &str| app.store.write(|db| vestra_core::create_project(db, name.into(), String::new(), None)).unwrap().id;
+    let task = |app: &mut App, title: &str, project: i64| {
+        app.store.write(|db| vestra_core::create_task(db, title.into(), String::new(), "medium".into(), Some(project), None)).unwrap().id
+    };
+    // Archived on purpose with an old task in it: nothing to say about that one.
+    let old = make(&mut app, "Lama");
+    let kept = task(&mut app, "Tugas lama", old);
+    app.store.write(|db| db.execute("UPDATE tasks SET created_at=created_at-100 WHERE id=?1", [kept]).map_err(|e| e.to_string())).unwrap();
+    app.store.write(|db| vestra_core::archive_project(db, old)).unwrap();
+    let hidden = make(&mut app, "Buka Toko Bangunan");
+    app.store.write(|db| vestra_core::archive_project(db, hidden)).unwrap();
+    for title in ["Tentukan lokasi", "Urus izin"] {
+        task(&mut app, title, hidden);
+    }
+    assert_eq!(app.store.stranded, [(hidden, 2)]);
+    app.store.write(|db| vestra_core::restore_project(db, hidden)).unwrap();
+    assert!(app.store.stranded.is_empty());
+    let project = app.store.projects.iter().find(|p| p.id == hidden).unwrap();
+    assert_eq!(project.status, "active");
+    assert_eq!(app.store.tasks.iter().filter(|t| t.project_id == Some(hidden)).count(), 2);
+}
+
+/// Work the user put into the project afterwards never goes out of sight with an Undo, and a
+/// project that is archived is not one a task can be put into.
+#[test]
+fn undo_keeps_a_project_with_other_work_and_archived_ones_take_nothing() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    let turn = done(&mut app, "bikin project", r#"{"do":"project","title":"Gudang"}"#);
+    let Kind::Project(id) = of(&app, turn)[0].kind else { panic!() };
+    app.store.write(|db| vestra_core::create_task(db, "Punyaku".into(), String::new(), "medium".into(), Some(id), None)).unwrap();
+    undo(&mut app, turn);
+    assert!(of(&app, turn)[0].state == State::Done && of(&app, turn)[0].note.is_some());
+    assert_eq!(app.store.projects.iter().find(|p| p.id == id).unwrap().status, "active");
+    app.store.write(|db| vestra_core::archive_project(db, id)).unwrap();
+    let turn = done(&mut app, "tambah task ke gudang", r#"{"do":"task","title":"Cat rak","project":"Gudang"}"#);
+    assert_eq!(titled(&app, "Cat rak").project_id, None);
+    assert!(of(&app, turn)[0].note.as_ref().unwrap().contains("Gudang"));
+}
+
+#[test]
+fn a_bot_note_order_keeps_the_mermaid_that_notes_draws() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    let body = "## Main flow\n```mermaid\nflowchart TD\n A[User] --> B[Workspace]\n B --> C{Ready?}\n C -->|Yes| A\n```\nFinish.";
+    let order = serde_json::json!({"do":"note","title":"Flow report","body":body}).to_string();
+    let turn = done(&mut app, "Simpan flow ke Notes", &order);
+    all_done(&app, turn);
+    let note = app.store.notes.iter().find(|note| note.title == "Flow report").unwrap();
+    assert_eq!(note.body, body);
+    let id = note.id;
+    app.page = crate::Page::Notes;
+    crate::pages::open_note(&mut app, id);
+    let mut rt = rune::Runtime::new(app, crate::view, (1280.0, 1800.0), rune::Env::new(true, 1.0));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("note-flow-1").is_some(), "saved note must draw the flow");
+    assert_eq!(rt.state.note_body.text, body);
+    assert!(rt.state.note_dirty.is_none());
 }

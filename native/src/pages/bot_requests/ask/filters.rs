@@ -16,7 +16,7 @@ pub(super) fn open(task: &Task) -> bool {
 /// The items this bot may read.
 pub(super) fn projects(s: &App) -> Vec<&Project> {
     let scope = super::scope(s);
-    s.store.projects.iter().filter(|p| scope.is_none_or(|id| id == p.id)).collect()
+    s.store.projects.iter().filter(|p| p.status != "archived" && scope.is_none_or(|id| id == p.id)).collect()
 }
 
 pub(super) fn tasks(s: &App) -> impl Iterator<Item = &Task> {
@@ -272,6 +272,12 @@ impl Filter {
         filter
     }
 
+    /// "Telat dan jatuh tempo hari ini" asks for two lists in one. No overdue task is due today
+    /// or later, so taken together those words would never match anything.
+    pub fn also(&self, today: NaiveDate) -> bool {
+        self.late && self.days.as_ref().and_then(|days| days.from).is_some_and(|from| from >= today)
+    }
+
     pub fn fits(&self, task: &Task, today: NaiveDate) -> bool {
         let due = task.due_date.and_then(crate::ui::day_of);
         let done = self.statuses == ["done"];
@@ -282,11 +288,13 @@ impl Filter {
             && !task.project_id.is_some_and(|id| self.without.contains(&id))
             && !(self.loose && task.project_id.is_some())
             && (self.priorities.is_empty() || self.priorities.contains(&task.priority.as_str()))
-            && (!self.late || due.is_some_and(|due| due < today))
+            && (!self.late || due.is_some_and(|due| due < today) || self.also(today))
             && !(self.undated && due.is_some())
             && self.sprint.is_none_or(|id| task.sprint_id == Some(id))
             && self.parent.is_none_or(|id| task.parent_id == Some(id))
-            && self.days.as_ref().is_none_or(|days| day.is_some_and(|day| days.holds(day)))
+            && self.days.as_ref().is_none_or(|days| {
+                day.is_some_and(|day| days.holds(day) || day < today && self.also(today))
+            })
             && self.terms.iter().all(|term| title.iter().any(|word| words::matches(word, term)))
     }
 
@@ -320,7 +328,8 @@ impl Filter {
             said.push(t("part of {0}").replace("{0}", &task.title));
         }
         if let Some(days) = &self.days {
-            said.push(days.label(today));
+            let label = days.label(today);
+            said.push(if self.also(today) { t("overdue or due {0}").replace("{0}", &label) } else { label });
         }
         said
     }

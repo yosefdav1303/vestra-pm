@@ -220,18 +220,26 @@ pub(super) fn muted(words: String, k: &Kit) -> El {
 
 /// The React `.sw` switch, drawn `lit` or not.
 pub(super) fn toggle(lit: bool, label: &str, k: &Kit) -> El {
-    row()
+    let track = row()
         .size(36.0, 20.0)
         .radius(10.0)
         .px(2.0)
         .center_y()
         .fill(if lit { ui::rgb(OK) } else { k.c.border_base })
+        .child(el().w(if lit { 16.0 } else { 0.0 }))
+        .child(el().size(16.0, 16.0).radius(8.0).fill(Color::WHITE));
+    // Taller to press than it looks.
+    row()
+        .size(36.0, 24.0)
+        .my(-2.0)
+        .center_y()
+        .radius(10.0)
         .role("switch")
+        .checked(lit)
         .label(label.to_owned())
         .focusable(true)
         .press_on_return()
-        .child(el().w(if lit { 16.0 } else { 0.0 }))
-        .child(el().size(16.0, 16.0).radius(8.0).fill(Color::WHITE))
+        .child(track)
 }
 
 fn switch(s: &App, key: &'static str, fallback: bool, label: &str, k: &Kit) -> El {
@@ -278,9 +286,12 @@ fn field(edit: &TextEdit, hint: &str, width: f32, k: &Kit) -> TextInput {
     TextInput::new(edit).placeholder(hint).width(Some(width))
 }
 
-fn save_name(s: &mut App, _: &mut Tx) {
+/// Saves the name when it differs from the saved one.
+pub fn save_name(s: &mut App) {
     let name = s.set.name.text.trim().to_owned();
-    save(s, NAME, &name);
+    if s.set.loaded && name != saved(s, NAME, "") {
+        save(s, NAME, &name);
+    }
 }
 
 fn save_city(s: &mut App, _: &mut Tx) {
@@ -363,9 +374,14 @@ fn appearance(s: &App, k: &Kit) -> El {
             t("Your name"),
             t("Shown in the greeting on Home."),
             Some(
-                field(&s.set.name, "", 200.0, k)
+                field(&s.set.name, t("Your name"), 200.0, k)
                     .on_edit(|s: &mut App| &mut s.set.name)
-                    .on_submit(save_name)
+                    .on_submit(|s: &mut App, _: &mut Tx| save_name(s))
+                    .on_focus_change(|s: &mut App, focused, _| {
+                        if !focused {
+                            save_name(s);
+                        }
+                    })
                     .build(k)
                     .key("set-name"),
             ),
@@ -696,6 +712,18 @@ fn notch(s: &App, k: &Kit) -> El {
             k,
         ))
         .child(line(
+            t("Vestra Bot in the pill"),
+            t("Its face while it thinks, and five seconds when it is done"),
+            Some(switch(
+                s,
+                "notch.pill_bot",
+                true,
+                t("Show Vestra Bot in the pill"),
+                k,
+            )),
+            k,
+        ))
+        .child(line(
             t("Lyrics while music plays"),
             t("LRCLIB, only title and artist are sent"),
             Some(switch(
@@ -798,7 +826,7 @@ pub(super) fn root(s: &App) -> String {
         .root
         .as_ref()
         .map(|root| vestra_core::display_path(root))
-        .unwrap_or_else(|| "—".to_owned())
+        .unwrap_or_else(|| "–".to_owned())
 }
 
 pub(super) fn open_folder(s: &mut App, inside: &str) {
@@ -816,7 +844,7 @@ pub(super) fn open_folder(s: &mut App, inside: &str) {
 
 pub(super) fn schema(s: &App) -> String {
     if s.store.root.is_none() {
-        return "—".to_owned();
+        return "–".to_owned();
     }
     format!("v{}", vestra_core::SCHEMA_VERSION)
 }
@@ -929,6 +957,7 @@ pub fn load_settings(s: &mut App) {
 }
 
 pub fn select_settings(s: &mut App, section: usize) {
+    save_name(s);
     s.set.section = section;
     s.set.said = None;
     // Saving replaces the editor. Until then, keep edits across navigation.

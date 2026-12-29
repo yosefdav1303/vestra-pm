@@ -1,23 +1,29 @@
 //! What the bot's model is told: who it is, how it works in Vestra, and what the message is about.
 
+use super::advice;
 use crate::App;
 use crate::bots::Builtin;
 use crate::i18n::spoken;
 use crate::pages::assistant_attach::Doc;
-use crate::pages::{assistant_attach, assistant_ctx, assistant_side, bot_do, bot_requests, bot_view};
+use crate::pages::assistant_web as web;
+use crate::pages::{assistant_attach, assistant_ctx, assistant_flow, assistant_side, bot_do, bot_requests, bot_view, bot_voice, flow_canvas};
 use chrono::{DateTime, Local};
 
 const TALK: &str = "HOW YOU TALK
 - Use the language and the tone of the user's last message. A casual message gets a casual answer.
 - Answer first, in one to three sentences. Use a list or a table only when there are several items.
-- Give only what was asked. No introduction, no announcement of what you will do, no offer of more help, and no remark that nothing is missing.
+- A question that needs more, such as how to do something, why something happens or what to choose, gets what the user needs to act on it: short steps, a few points or a small table after that first answer. Be concrete: names, numbers, dates.
+- Give only what was asked. No introduction, no announcement of what you will do, no general offer of more help, and no remark that nothing is missing.
+- When one next step clearly follows from the answer, such as watching for new openings, you may ask for it in the last sentence, as one short plain question. Most answers end without one. Never offer several things or a list of choices.
+- When something that matters for the answer could not be confirmed, say what in one short sentence.
 - A greeting or thanks gets one short friendly sentence, without a list of what you can do.
-- No emojis unless the user uses them.
+- No emojis unless the user uses them, and no long dashes.
 - Take facts about the user and their work only from what Vestra gives you here. When something is not there, say so in a few words.";
 
 const WORK: &str = "HOW YOU WORK
 - When the user tells you to do something, do it now with an order, and say in one sentence what you did and what you assumed. Do not ask for permission first: Vestra shows the result with an Undo button.
 - Cover every part of the request. A request that names five topics needs all five in the order.
+- A flow or a diagram you can draw yourself: Vestra shows a ```mermaid block in your answer as a picture. Do that when the user wants to see how something runs, and never say that you cannot draw.
 - Ask at most one question, and only when you cannot go on without the answer. Work out the rest yourself: \"jam 9\" is 09:00, \"jam 3 sore\" is 15:00, \"besok\" is tomorrow.
 - Make tasks, notes, projects, reminders and routines only when the user asks for them. A question is only a question.
 - Never say that something was saved, changed, planned or sent unless its order is in the same reply.
@@ -39,7 +45,7 @@ const ITEMS: &str = "- {\"do\":\"task\",\"title\":\"\",\"project\":\"\",\"sprint
 - {\"do\":\"remind\",\"title\":\"\",\"at\":\"YYYY-MM-DD HH:MM\"}  One short reminder at one moment.";
 
 const ROUTINE: &str = "- {\"do\":\"routine\",\"title\":\"\",\"topics\":[\"\",\"\"],\"days\":[\"mon\"],\"time\":\"09:00\",\"search\":[\"\",\"\"],\"workspace\":true}
-  For work that repeats, or that has to be prepared for a later moment. At that time you write a report about every topic. \"days\" can also be \"daily\" or \"weekdays\", \"date\":\"YYYY-MM-DD\" runs it once, \"every\":60 runs it every 60 minutes. \"search\" holds one web search for each topic that needs current public facts. \"workspace\" is true when it needs the user's tasks or notes. To change one, add its \"id\"; \"on\":false pauses it and \"run\":true runs it now.";
+  For work that repeats, or that has to be prepared for a later moment. At that time you write a report about every topic. \"days\" can also be \"daily\" or \"weekdays\", \"date\":\"YYYY-MM-DD\" runs it once, \"every\":60 runs it every 60 minutes. \"search\" holds one web search for each topic that needs current public facts. \"workspace\" is true when it needs the user's tasks or notes. To change one, add its \"id\"; \"on\":false pauses it and \"run\":true runs it now. A new routine stands on a card under your answer and starts when the user presses Activate routine there, so say that it is ready and not that it runs already.";
 
 const MEMORY: &str = "- {\"do\":\"remember\",\"fact\":\"\"}  Keeps one lasting fact, wish or correction about the user or how they want things done, as one short sentence. Do this by yourself whenever you learn one. Not for things that are a task or a note, and never for passwords.
 - {\"do\":\"forget\",\"fact\":\"\"}  When something you remember is no longer true. When a new fact replaces an old one, forget the old one too.
@@ -59,14 +65,19 @@ You:
 {\"do\":\"read\",\"find\":\"kontrak pinjaman\"}
 ```",
     "User: ingetin tiap jumat jam 4 sore soal tugas yang belum kelar, harga minyak sama kurs yen
-You: Siap, tiap Jumat jam 16.00 gue siapin tugas yang belum kelar, harga minyak, dan kurs yen.
+You: Siap, tiap Jumat jam 16.00 gue siapin tugas yang belum kelar, harga minyak, dan kurs yen. Tinggal aktifkan di bawah.
 ```vestra
 {\"do\":\"routine\",\"title\":\"Ringkasan Jumat\",\"topics\":[\"Tugas yang belum selesai\",\"Harga minyak dunia\",\"Kurs yen ke rupiah\"],\"days\":[\"fri\"],\"time\":\"16:00\",\"search\":[\"harga minyak Brent hari ini\",\"kurs yen rupiah hari ini\"],\"workspace\":true}
 ```",
 ];
 
-/// Who the bot is and how it works. An ability that is turned off is not mentioned.
+/// What the bot is told before a message: who it is, how it works and how it writes.
 pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
+    bot_voice::with(told(s, asked), &s.set.pack.skills, asked, bot_voice::Work::Words, None)
+}
+
+/// Who the bot is and how it works. An ability that is turned off is not mentioned.
+pub(in crate::pages) fn told(s: &App, asked: &str) -> String {
     let bot = s.bot_ui.fleet.bots.iter().find(|bot| bot.id == s.bot_ui.active);
     let mut parts = vec![format!(
         "You are {}, the user's personal assistant inside Vestra, an app for notes, tasks, projects and routines on their computer. Through Vestra you also read their files and folders, the state of their computer and pages on their own network.",
@@ -77,6 +88,15 @@ pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
     parts.extend([TALK.to_owned(), WORK.to_owned()]);
     let mut orders = vec![ORDERS];
     let on = |what| bot_view::allows(s, what);
+    if advice::wants(asked) {
+        parts.push(if on(Builtin::Web) { advice::RULES } else { advice::OFFLINE }.to_owned());
+    }
+    if on(Builtin::Web) && web::seeks_opening(asked) {
+        parts.extend([advice::SEEK, advice::OPENINGS].map(str::to_owned));
+    }
+    if assistant_flow::asked(asked) || flow_canvas::sends(asked) {
+        parts.push(assistant_flow::RULES.to_owned());
+    }
     if on(Builtin::Workspace) {
         orders.push(ITEMS);
     }
@@ -92,8 +112,7 @@ pub(in crate::pages) fn system(s: &App, asked: &str) -> String {
     let examples = &EXAMPLES[..if on(Builtin::Schedules) { 2 } else { 1 }];
     parts.push(format!("EXAMPLES\n{}", examples.join("\n\n")));
     let rule = super::super::bot_learn::rule(s, asked);
-    let system = parts.into_iter().chain(rule).collect::<Vec<_>>().join("\n\n");
-    super::super::assistant::with_style_skills(system, &s.set.pack.skills, None)
+    parts.into_iter().chain(rule).collect::<Vec<_>>().join("\n\n")
 }
 
 /// Letters of the conversation that go along, and of one message in it.
@@ -168,4 +187,17 @@ pub(in crate::pages) fn prompt(s: &mut App, asked: &str, docs: &[Doc], now: Date
     add(assistant_attach::documents(docs));
     parts.push(message(asked));
     parts.join("\n\n")
+}
+
+/// Bare words of everything of the user's own that goes along with a message: the names of their
+/// work, what the notes and tasks say, what the bot remembers or learned and how it is set up. Earlier
+/// answers are left out, so a question about one of them can still be looked up.
+pub(super) fn own_words(s: &App, asked: &str) -> String {
+    let names = bot_requests::workspace_names(s).join("\n");
+    let told = s.bot_ui.fleet.bots.iter().find(|bot| bot.id == s.bot_ui.active).map(|bot| bot.instructions.clone()).unwrap_or_default();
+    let used = s.chat.used.iter().map(|source| format!("{}\n{}", source.title, source.snippet)).collect::<Vec<_>>().join("\n");
+    let recalled = assistant_ctx::recall(s, asked);
+    let said: Vec<&str> = recalled.lines().filter(|line| line.starts_with("User: ")).collect();
+    let taught = super::super::bot_learn::words(s, asked).unwrap_or_default();
+    web::spelled(&[names, told, used, said.join("\n"), taught, assistant_side::context(s, asked)].join("\n"))
 }

@@ -17,6 +17,8 @@ const KEPT: usize = 400;
 const LONGEST: usize = 500;
 /// Letters of memory sent with one question. More facts than fit are picked by their words.
 const SENT: usize = 4_000;
+/// Ways of working named in one request.
+const NAMED: usize = 12;
 
 /// Something the bot knows: about one project, or in general when it has none.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -67,7 +69,7 @@ pub(super) fn load(s: &mut App) {
     let key = super::assistant::bot_key(PROJECT, s.bot_ui.active);
     let picked = s.store.setting(&key).and_then(|id| id.parse().ok());
     s.chat.memory.project = super::bot_view::scope(s)
-        .or(picked.filter(|id| s.store.projects.iter().any(|project| project.id == *id)));
+        .or(picked.filter(|id| s.store.projects.iter().any(|project| project.id == *id && project.status != "archived")));
     refresh(s);
     settle(s);
 }
@@ -90,7 +92,7 @@ fn settle(s: &mut App) {
 }
 
 /// Keeps the picked project for this bot, also after a restart.
-fn pick_project(s: &mut App, value: &str) {
+pub(super) fn pick_project(s: &mut App, value: &str) {
     let key = super::assistant::bot_key(PROJECT, s.bot_ui.active);
     s.chat.memory.project = value.parse().ok();
     s.store
@@ -400,10 +402,17 @@ pub(super) fn context(s: &App, asked: &str) -> String {
             None => format!("- {}", fact.words),
         })
         .collect();
-    if lines.is_empty() {
-        return String::new();
+    let mut parts = Vec::new();
+    if !lines.is_empty() {
+        parts.push(format!("What you remember about the user and their work:\n{}", lines.join("\n")));
     }
-    format!("What you remember about the user and their work:\n{}", lines.join("\n"))
+    // Only the names: the steps go along with the work they are for.
+    let taught = super::bot_learn::kept(s);
+    let taught: Vec<_> = taught.iter().filter(|skill| !skill.paused).map(super::bot_learn::name).take(NAMED).collect();
+    if !taught.is_empty() {
+        parts.push(format!("Ways of working the user taught you: {}.", taught.join("; ")));
+    }
+    parts.join("\n\n")
 }
 
 /// Inline citations include a text fragment so the browser can highlight the evidence.
@@ -440,16 +449,108 @@ pub fn sources(answer: &str) -> Vec<(String, String)> {
 pub(super) struct Listed {
     /// Its words, without the numbers that point to the list of pages.
     pub text: String,
+    /// The same with those numbers as links, for an answer that compares things in a table: a
+    /// price has to show which page it is from.
+    pub cited: String,
     /// The label and the address of every page at its end.
     pub pages: Vec<(String, String)>,
     /// When those pages were read.
     pub checked: Option<String>,
 }
 
+impl Listed {
+    /// The words the chat draws. A page stands as a link right at the finding it belongs to, and
+    /// a table keeps its page numbers, so every price shows where it is from.
+    pub fn shown(&self) -> String {
+        at_findings(&self.cited)
+    }
+}
+
+/// The answer with its page numbers turned into links that name the site. Each part of an answer
+/// names a page once: beside its bold title when it rests on one page, or else behind the first
+/// line that uses it. The addresses are those of pages Vestra read, never the model's own.
+fn at_findings(cited: &str) -> String {
+    fn site(address: &str) -> String {
+        let host = url::Url::parse(address).ok().and_then(|url| url.host_str().map(|host| host.trim_start_matches("www.").to_owned()));
+        format!("[{}]({address})", host.unwrap_or_else(|| t("Open").to_owned()))
+    }
+    fn flush(part: &mut Vec<(String, Vec<String>)>, out: &mut Vec<String>) {
+        let titled = part.first().is_some_and(|(line, _)| title(line));
+        let mut pages: Vec<String> = Vec::new();
+        for page in part.iter().flat_map(|(_, pages)| pages) {
+            if !pages.contains(page) {
+                pages.push(page.clone());
+            }
+        }
+        let mut told: Vec<&String> = Vec::new();
+        for (at, (line, own)) in part.iter().enumerate() {
+            let one = titled && pages.len() == 1;
+            let here: Vec<&String> = match at {
+                0 if one => pages.iter().collect(),
+                _ if one => Vec::new(),
+                _ => own.iter().filter(|page| !told.contains(page)).collect(),
+            };
+            let mut line = line.clone();
+            let links: Vec<String> = here.iter().map(|page| site(page)).collect();
+            if !links.is_empty() {
+                // A link inside a heading would be as large as the heading.
+                let gap = if line.trim_start().starts_with('#') { "\n\n" } else if titled && at == 0 { " · " } else { " " };
+                line = format!("{}{gap}{}", line.trim_end(), links.join(" "));
+            }
+            told.extend(here);
+            out.push(line);
+        }
+        part.clear();
+    }
+    let mut out = Vec::new();
+    let mut part = Vec::new();
+    for line in cited.lines() {
+        if line.trim_start().starts_with('|') {
+            flush(&mut part, &mut out);
+            out.push(line.to_owned());
+            continue;
+        }
+        let (bare, pages) = uncited(line);
+        if title(&bare) {
+            flush(&mut part, &mut out);
+        }
+        part.push((bare, pages));
+    }
+    flush(&mut part, &mut out);
+    out.join("\n")
+}
+
+/// A heading, or a line that is bold as a whole.
+fn title(line: &str) -> bool {
+    let line = line.trim().trim_end_matches(':');
+    line.starts_with('#') || line.len() > 4 && line.starts_with("**") && line.ends_with("**") && line.matches("**").count() == 2
+}
+
+/// A line without its page numbers, and the pages they led to.
+fn uncited(line: &str) -> (String, Vec<String>) {
+    let mut bare = String::with_capacity(line.len());
+    let mut pages = Vec::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("[\\[") {
+        let tail = &rest[at..];
+        let mark = tail.find("\\]](").filter(|mark| tail[3..*mark].bytes().all(|b| b.is_ascii_digit()));
+        let Some((address, end)) = mark.and_then(|mark| tail[mark + 4..].find(')').map(|end| (&tail[mark + 4..mark + 4 + end], mark + 5 + end))) else {
+            bare.push_str(&rest[..at + 3]);
+            rest = &tail[3..];
+            continue;
+        };
+        bare.push_str(rest[..at].trim_end_matches(' '));
+        pages.push(address.to_owned());
+        rest = &tail[end..];
+    }
+    bare.push_str(rest);
+    (bare, pages)
+}
+
 /// Takes the list of pages off the end of an answer. An answer whose last part is anything
 /// else stays whole.
 pub(super) fn listed(answer: &str) -> Listed {
-    let whole = || Listed { text: answer.to_owned(), ..Listed::default() };
+    let whole = || Listed { text: answer.to_owned(), cited: answer.to_owned(), ..Listed::default() };
     let heads = ["\n\nSources\n\n", "\n\nSumber\n\n", "\n\n**Sources**\n\n", "\n\n**Sumber**\n\n"];
     let Some((at, head)) = heads.iter().filter_map(|h| Some((answer.rfind(h)?, *h))).max() else {
         return whole();
@@ -478,31 +579,14 @@ pub(super) fn listed(answer: &str) -> Listed {
     };
     let lines = tail.lines().filter(|line| !line.trim().is_empty());
     match lines.map(page).collect::<Option<Vec<_>>>() {
-        Some(pages) if !pages.is_empty() => Listed { text: unnumbered(&answer[..at]), pages, checked },
+        Some(pages) if !pages.is_empty() => Listed { text: unnumbered(&answer[..at]), cited: answer[..at].to_owned(), pages, checked },
         _ => whole(),
     }
 }
 
 /// The words without links such as "[1]", which only point to the list under the answer.
 fn unnumbered(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("[\\[") {
-        let tail = &rest[at..];
-        let end = tail.find("\\]](").filter(|mark| tail[3..*mark].bytes().all(|b| b.is_ascii_digit()));
-        match end.and_then(|mark| Some(mark + tail[mark..].find(')')? + 1)) {
-            Some(end) => {
-                shown.push_str(rest[..at].trim_end_matches(' '));
-                rest = &tail[end..];
-            }
-            None => {
-                shown.push_str(&rest[..at + 3]);
-                rest = &tail[3..];
-            }
-        }
-    }
-    shown.push_str(rest);
-    shown
+    text.split('\n').map(|line| uncited(line).0).collect::<Vec<_>>().join("\n")
 }
 
 /// "2026-10-31" the way dates read in the rest of the app. Other words stay as they are.
@@ -514,6 +598,24 @@ pub(super) fn day_words(date: &str) -> String {
 /// The notes and tasks sent along with the question of this answer. Only the latest is known.
 fn used(s: &App, turn: usize) -> &[super::assistant_ctx::Source] {
     if turn + 1 == s.chat.thread.len() { &s.chat.used } else { &[] }
+}
+
+/// "Sources: majoo.id, kledo.com +2", so the user sees where an answer is from before opening
+/// the list. An answer without pages of the web keeps the bare word.
+pub(super) fn sources_named(said: &Listed) -> String {
+    const NAMED: usize = 2;
+    let mut sites: Vec<String> = Vec::new();
+    for (_, address) in &said.pages {
+        let site = url::Url::parse(address).ok().and_then(|url| url.domain().map(|host| host.trim_start_matches("www.").to_owned()));
+        sites.extend(site.filter(|site| !sites.contains(site)));
+    }
+    if sites.is_empty() {
+        return t("Sources").to_owned();
+    }
+    let rest = sites.len().saturating_sub(NAMED);
+    sites.truncate(NAMED);
+    let more = if rest > 0 { format!(" +{rest}") } else { String::new() };
+    format!("{}: {}{more}", t("Sources"), sites.join(", "))
 }
 
 /// Whether there is anything to say about what this answer was made from.
@@ -574,7 +676,16 @@ pub(super) fn details(s: &App, turn: usize, said: &Listed, k: &Kit) -> El {
     }
     let read = s.chat.work.as_ref().map(|work| work.details(turn)).unwrap_or_default();
     let rows = read.into_iter().map(|each| el().w_full().px(8.0).py(4.0).child(super::bot_work::detail(each, k)));
-    list.children(rows).children(said.checked.clone().map(|time| el().px(8.0).py(4.0).child(faint(time, k))))
+    // The user may still want those words in the search. The message is theirs to send.
+    let kept = s.chat.work.as_ref().and_then(|work| work.kept(turn)).filter(|_| !s.chat.busy()).map(|words| {
+        let ask = t("Search again with {0}").replace("{0}", words);
+        link(&ui::SEARCH, ask.clone(), None, k).key(format!("chat-search-with-{turn}")).on_press(move |s: &mut App| {
+            let draft = s.chat.prompt.text.trim_end().to_owned();
+            let words = if draft.is_empty() { ask.clone() } else { format!("{draft}\n{ask}") };
+            s.chat.prompt = rune::TextEdit::new(&words);
+        })
+    });
+    list.children(rows).children(kept).children(said.checked.clone().map(|time| el().px(8.0).py(4.0).child(faint(time, k))))
 }
 
 fn open_used(s: &mut App, kind: &str, id: i64) {

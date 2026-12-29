@@ -230,9 +230,9 @@ fn card(s: &App, task: &Task, mixed: bool, k: &Kit) -> El {
                         })),
                 )
                 .child(
-                    el().size(20.0, 20.0)
+                    el().size(24.0, 24.0)
                         .center()
-                        .radius(5.0)
+                        .radius(6.0)
                         .hover_fill(c.hover)
                         .role("button")
                         .label(format!("{} {}", t("Move to"), name_of(next)))
@@ -393,7 +393,7 @@ fn column(s: &App, index: usize, items: &[&Task], k: &Kit) -> El {
         );
     }
     head = head.child(
-        el().size(22.0, 22.0)
+        el().size(24.0, 24.0)
             .center()
             .radius(6.0)
             .hover_fill(c.hover)
@@ -582,10 +582,15 @@ fn current(s: &App) -> Option<&Sprint> {
         .iter()
         .filter(|sprint| Some(sprint.project_id.unwrap_or_default()) == wanted)
         .collect();
-    let candidates: Vec<&Sprint> = if own.is_empty() {
-        all.iter().collect()
-    } else {
-        own
+    // Another project's sprint is never shown for the chosen one: a task added there would
+    // land in it. A sprint without a project serves them all.
+    let candidates: Vec<&Sprint> = match wanted {
+        None => all.iter().collect(),
+        Some(_) if own.is_empty() => all
+            .iter()
+            .filter(|sprint| sprint.project_id.is_none())
+            .collect(),
+        Some(_) => own,
     };
     s.sprint
         .and_then(|id| all.iter().find(|sprint| sprint.id == id))
@@ -596,6 +601,25 @@ fn current(s: &App) -> Option<&Sprint> {
                 .copied()
         })
         .or_else(|| candidates.first().copied())
+}
+
+/// Filters the board by project, on that project's own sprint.
+fn choose_project(s: &mut App, project: Option<Option<i64>>) {
+    if s.scrum.project != project {
+        s.scrum.project = project;
+        s.sprint = None;
+    }
+}
+
+/// Shows a sprint picked by name, and its project when another one was chosen.
+fn choose_sprint(s: &mut App, at: usize) {
+    let Some(sprint) = s.store.sprints.get(at) else {
+        return;
+    };
+    s.sprint = Some(sprint.id);
+    if sprint.project_id.is_some() && s.scrum.project.is_some_and(|shown| shown != sprint.project_id) {
+        s.scrum.project = Some(sprint.project_id);
+    }
 }
 
 fn create_sprint(s: &mut App, _: &mut Tx) {
@@ -675,14 +699,14 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
             .color(c.text_faint)
     };
     let on = s.scrum.project.is_none();
-    let mut line = row().w_full().gap(8.0).center_y().child(
+    let mut line = row().w_full().flex_wrap().gap(8.0).center_y().child(
         pill(on)
             .key("all")
             .label(t("All projects"))
             .child(icon(&ui::LAYERS, 14.0).color(if on { c.text_base } else { c.text_faint }))
             .child(name(t("All projects").into(), on))
             .child(count(open(None)))
-            .on_press(|s: &mut App| s.scrum.project = None),
+            .on_press(|s: &mut App| choose_project(s, None)),
     );
     for project in s
         .store
@@ -699,7 +723,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
                 .child(ui::project_tile(project, 18.0))
                 .child(name(project.name.clone(), on))
                 .child(count(open(Some(Some(id)))))
-                .on_press(move |s: &mut App| s.scrum.project = Some(Some(id))),
+                .on_press(move |s: &mut App| choose_project(s, Some(Some(id)))),
         );
     }
     let on = s.scrum.project == Some(None);
@@ -709,7 +733,7 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
             .label(t("No project"))
             .child(el().size(9.0, 9.0).radius(3.0).border(1.5, c.text_faint))
             .child(name(t("No project").into(), on))
-            .on_press(|s: &mut App| s.scrum.project = Some(None)),
+            .on_press(|s: &mut App| choose_project(s, Some(None))),
     )
     .child(
         pill(false)
@@ -719,6 +743,34 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
             .child(name(t("New project").into(), false))
             .on_press(|s: &mut App| s.page = crate::Page::Projects),
     )
+}
+
+/// Whether the owner and project chosen above the board let the task through.
+fn seen(view: &ScrumView, task: &Task) -> bool {
+    view.owner.as_ref().is_none_or(|owner| &task.owner == owner)
+        && view.project.is_none_or(|id| task.project_id == id)
+}
+
+/// Whether the task stands in the Backlog tab.
+fn waits(view: &ScrumView, task: &Task) -> bool {
+    task.sprint_id.is_none() && task.status != "done" && seen(view, task)
+}
+
+/// The tasks of the open tab: the backlog, or else the board column by column.
+pub(super) fn shown(s: &App) -> Vec<&Task> {
+    let sprint = current(s).map(|sprint| sprint.id);
+    let mut tasks: Vec<&Task> = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| task.status != "cancelled")
+        .filter(|task| match s.scrum.tab {
+            1 => waits(&s.scrum, task),
+            _ => sprint.is_none_or(|id| task.sprint_id == Some(id)) && seen(&s.scrum, task),
+        })
+        .collect();
+    tasks.sort_by_key(|task| ui::STATUSES.iter().position(|status| *status == task.status));
+    tasks
 }
 
 pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -736,11 +788,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .filter(|task| sprint.is_none_or(|sprint| task.sprint_id == Some(sprint.id)))
         .copied()
         .collect();
-    let seen = |task: &&&Task| {
-        view.owner.as_ref().is_none_or(|owner| &task.owner == owner)
-            && view.project.is_none_or(|id| task.project_id == id)
-    };
-    let visible: Vec<&Task> = in_sprint.iter().filter(seen).copied().collect();
+    let visible: Vec<&Task> = in_sprint.iter().filter(|task| seen(view, task)).copied().collect();
     let done: Vec<&Task> = in_sprint
         .iter()
         .filter(|task| task.status == "done")
@@ -753,8 +801,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     let mut backlog: Vec<&Task> = all
         .iter()
-        .filter(|task| task.sprint_id.is_none() && task.status != "done")
-        .filter(seen)
+        .filter(|task| waits(view, task))
         .copied()
         .collect();
     backlog.sort_by_key(|task| {
@@ -800,7 +847,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     )
                 })
                 .collect(),
-            pick: |s, at| s.sprint = s.store.sprints.get(at).map(|sprint| sprint.id),
+            pick: choose_sprint,
         },
     );
     let mut pick = row().min_h(26.0).gap(8.0).center_y().child(sprint_menu);
@@ -808,10 +855,15 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         let active = sprint.status == "active";
         pick = pick.child(ui::pill(
             if active {
-                t("active").to_owned()
+                t("Active")
             } else {
-                sprint.status.clone()
-            },
+                match sprint.status.as_str() {
+                    "planned" => t("Planned"),
+                    "completed" | "done" => t("Done"),
+                    other => other,
+                }
+            }
+            .to_owned(),
             active.then_some(c.success.fg),
             k,
         ));
@@ -877,13 +929,14 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(16.0)
         .center_y()
         .child(
-            col().gap(3.0).child(pick).child(
-                text(format!("Goal: {goal}"))
+            col().grow(1.0).w(0.0).gap(3.0).child(pick).child(
+                text(format!("{} {goal}", t("Goal:")))
                     .font(face(13.0, 400.0))
-                    .color(c.text_muted),
+                    .color(c.text_muted)
+                    .truncate()
+                    .w_full(),
             ),
         )
-        .child(el().grow(1.0))
         .child(progress)
         .child(
             button(&ui::PLUS, t("New sprint").into(), false, k)
@@ -921,6 +974,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let owner = view.owner.clone().unwrap_or_else(|| t("All owners").into());
     let tabs = row()
         .w_full()
+        .flex_wrap()
         .gap(2.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
         .child(tab(0, &ui::SCRUM, "Board", None))
@@ -933,6 +987,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .gap(8.0)
                 .pb(5.0)
                 .center_y()
+                .child(super::task_excel::button(s, k, layer, super::task_excel::Place::Board))
                 .child(
                     button(&ui::USER, owner, true, k)
                         .key("owner")
@@ -964,7 +1019,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                         &ui::ROWS,
                         format!(
                             "Swimlane: {}",
-                            if view.swimlane { "project" } else { t("off") }
+                            if view.swimlane { t("project") } else { t("off") }
                         ),
                         true,
                         k,
@@ -1024,7 +1079,10 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    page = page.child(ribbon(s, &all, k)).child(tabs);
+    page = page
+        .child(ribbon(s, &all, k))
+        .child(tabs)
+        .children(super::task_excel::notice(s, k));
     let list_card = || ui::bezel(k).w_full();
     let empty = |words: &'static str| {
         el().px(14.0)
