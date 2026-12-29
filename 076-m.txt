@@ -2,3 +2,4 @@
 HIT ^Gambar$ (Gambar)
 box: Tulis pertanyaan lanjutan…
 @@IMG 076-a
+answered after 13 s, busy False
