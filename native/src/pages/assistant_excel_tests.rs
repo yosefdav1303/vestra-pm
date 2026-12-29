@@ -38,6 +38,8 @@ fn imperative_excel_requests_are_edits_but_advisory_questions_are_not() {
     assert!(!wants_edit("apa yang perlu ditambahkan di excelnya?", true));
     assert!(!wants_edit("oke tambahkan di excelnya", false));
     assert!(wants_edit("Update workbook Excel terlampir dan tambahkan sheet QA", true));
+    assert!(wants_edit("Update workbook Excel terlampir dan tambahkan sheet Corrected_Actual serta Forecast_Q3. Gunakan Invoice_Register sebagai acuan valid, buat salinan XLSX baru tanpa menimpa sumber; hitung revenue/COGS/Opex/gross profit/EBITDA tiap bulan H1 dan forecast Juli–September dengan tren linear +10.000 USD/bulan, COGS 60%, Opex 20.000 per bulan. Gunakan formula Excel. Perbaiki juga rumus yang salah pada Summary.", true));
+    assert!(wants_edit("Please update the attached workbook without overwriting the original", true));
     assert!(wants_edit("Please add a new sheet to the attached workbook", true));
     assert!(!wants_edit("Jangan update workbook Excel terlampir", true));
     assert!(!wants_edit("Do not edit the workbook; give advice only", true));
@@ -264,7 +266,7 @@ fn composer_attached_excel_edit_routes_to_plan_and_saves_verified_copy() {
     let task_count=app.store.tasks.len();
     assistant_attach::add_paths(&mut app,&[target.path.clone()]);
     assert_eq!(app.chat.docs.len(),1);
-    submit(&mut app,"Update workbook Excel terlampir dan tambahkan sheet QA");
+    submit(&mut app,"Update workbook Excel terlampir dan tambahkan sheet QA. Buat salinan XLSX baru tanpa menimpa sumber.");
     let call=next(&inbox);
     assert!(call.system().contains("Excel editing planner"),"{}",call.system());
     assert!(call.prompt().contains("Workbook file: input.xlsx"));

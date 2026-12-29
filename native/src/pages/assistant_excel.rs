@@ -126,6 +126,16 @@ pub fn wants_edit(prompt: &str, has_target: bool) -> bool {
         return false;
     }
     let lower = prompt.trim().to_lowercase();
+    // Preserving the original is an edit-to-copy constraint, not a prohibition
+    // of the requested edit. Keep other negations conservative.
+    let mut intent = lower.clone();
+    for preserve in ["tanpa menimpa sumber", "tanpa menimpa file asli", "jangan menimpa sumber",
+        "jangan menimpa file asli", "jangan ubah file asli", "tanpa mengubah file asli",
+        "without overwriting the original", "without changing the original",
+        "do not overwrite the original", "don't overwrite the original", "do not change the original"] {
+        intent = intent.replace(preserve, " ");
+    }
+    let lower = intent;
     let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|s| !s.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
     // Never infer a workbook write from advice, a prohibition, or a request for a separate deck.
