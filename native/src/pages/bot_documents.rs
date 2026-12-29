@@ -9,8 +9,25 @@ mod pptx;
 
 pub(super) type Documents = std::collections::BTreeMap<usize, String>;
 
+/// Only the requested output, not a source attachment or topic mentioned later.
 pub(super) fn presentation_output(prompt: &str) -> bool {
-    prompt.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| matches!(word, "ppt" | "pptx" | "powerpoint" | "presentasi" | "presentation" | "slide" | "slides"))
+    let first=prompt.lines().next().unwrap_or("").to_lowercase();
+    if ["/ppt", "/pptx", ".pptx", "pptx", "/powerpoint"].iter().any(|f| first.trim()==*f || first.starts_with(&format!("{f} "))) {return true;}
+    let words: Vec<_>=first.split(|c:char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if words.starts_with(&["apa"]) || words.starts_with(&["bagaimana"]) || words.starts_with(&["gimana"]) || words.starts_with(&["how"]) || words.starts_with(&["cara"]) {return false;}
+    let verbs=["buat","buatkan","bikin","bikinkan","bikinin","buatin","susun","tulis","create","make","generate","draft","write","prepare","export","ekspor","kirim","kirimkan","jadikan","convert","unduh","download","kasih","document","dokumen"];
+    let mut active=false;
+    for w in words {
+        if ["berdasarkan","dari","from","based","using","terlampir","attached","attachment","input"].contains(&w) {break;}
+        if verbs.contains(&w) { active=true; continue; }
+        if !active {continue;}
+        match w {
+            "ppt"|"pptx"|"powerpoint"|"presentasi"|"presentation"|"slide"|"slides"=>return true,
+            "word"|"docx"|"pdf"|"excel"|"xlsx"|"spreadsheet"|"csv"=>return false,
+            _=>{}
+        }
+    }
+    false
 }
 
 pub(super) fn presentation_prompt() -> String {
@@ -86,6 +103,7 @@ pub(super) fn deliver(s: &mut App, turn: usize) -> bool {
         };
         let slide = s.chat.thread[..turn].iter().rev().find(|(mine, _)| *mine)
             .is_some_and(|(_, prompt)| presentation_output(prompt));
+        let slide = s.chat.documents.get(&turn).map_or(slide, |name| name.ends_with(".pptx"));
         match write(root, words, slide) {
             Ok(name) => {
                 s.chat.documents.insert(turn, name);
@@ -290,6 +308,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn composer_delivers_pptx_then_word_from_model_answers() {
+        use super::super::migration_gate_tests::{ENV, fixture_workspace};
+        use super::super::test_model::{receiver, open_with, submit, next, answer};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let dir=fixture_workspace();
+        let (base,inbox)=receiver();
+        let mut app=open_with(&dir,&base,"test");
+        for (ask, reply, extension) in [
+            ("buat PPT hasil forecasting", "# Forecast\n## Estimates\n| Period | Actual | Forecast |\n| --- | --- | --- |\n| Q1 | 100 | |\n| Q2 | | 125 |\nSource: synthetic\nAssumptions: test only","pptx"),
+            ("buatkan proposal presentasi", "# Proposal\n## Scope\nDraft scope","pptx"),
+            ("export proposal .pptx", "# Proposal\n## Next steps\nDraft","pptx"),
+            ("buat dokumen Word", "# Report\n## Scope\nWork","docx"),
+        ] {
+            submit(&mut app,ask);
+            let call=next(&inbox);
+            if extension=="pptx" { assert!(call.system().contains("editable PowerPoint deck")); }
+            answer(&mut app,&call,reply);
+            let turn=app.chat.thread.len()-1;
+            let file=path(&app,turn).expect("document generated through composer");
+            assert_eq!(file.extension().unwrap(),extension);
+            assert!(file.is_file());
+        }
+    }
+    #[test]
     fn presentation_request_exports_native_file_and_never_overwrites() {
         use super::super::assistant_make::{wanted, Want};
         for prompt in ["buat PPT hasil forecasting","buatkan proposal presentasi","export proposal .pptx","buatkan slide proposal"] {
@@ -298,6 +340,11 @@ mod tests {
             assert!(!word_output(prompt));
         }
         assert!(word_output("buat laporan Word"));
+        assert!(word_output("buat Word proposal berdasarkan slide"));
+        assert!(word_output("buat laporan Word presentasi"));
+        assert!(!presentation_output("tambah data Excel untuk slide nanti"));
+        assert!(!presentation_output("bagaimana cara buat PPT?"));
+        assert!(!presentation_output("buat laporan Word\nTerlampir: proposal.pptx"));
         let root=tempfile::tempdir().unwrap();
         let mut app=crate::test_app(root.path());
         super::super::bot_view::load(&mut app);

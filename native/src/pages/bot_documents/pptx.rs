@@ -25,6 +25,7 @@ fn points(body:&str)->Vec<Point>{
  let lines:Vec<_>=body.lines().collect();
  if !lines.iter().any(|l|l.starts_with("Source:"))||!lines.iter().any(|l|l.starts_with("Assumptions:")){return vec![];}
  let Some(at)=lines.iter().position(|l|cells(l).iter().map(|s|s.to_ascii_lowercase()).collect::<Vec<_>>()==["period","actual","forecast"])else{return vec![];};
+ if lines.get(at+1).is_none_or(|l| { let v=cells(l); v.len()!=3 || v.iter().any(|s| s.trim_matches(':').len()<3 || !s.trim_matches(':').chars().all(|c| c=='-')) }) {return vec![];}
  let mut result=Vec::new();
  for l in lines.iter().skip(at+2).take_while(|l|l.trim().starts_with('|')){
  let v=cells(l);if v.len()!=3||v[0].is_empty()||result.len()>=20{return vec![];}
@@ -92,7 +93,7 @@ pub(super) fn bytes(title:&str,body:&str)->Result<Vec<u8>,String>{
  shapes.push_str(&format!(r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Editable chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="500000" y="1450000"/><a:ext cx="11200000" cy="3700000"/></p:xfrm><a:graphic><a:graphicData uri="{C}"><c:chart xmlns:c="{C}" r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>"#));
  shapes.push_str(&textbox(4,5250000,1000000,1400,"334155",&s.body));ls.push(("rId2","chart",format!("../charts/chart{i}.xml")));
  let cn=format!("ppt/charts/chart{i}.xml");o.push((cn.clone(),"application/vnd.openxmlformats-officedocument.drawingml.chart+xml".into()));add(&mut p,cn,chart(&s.points));add(&mut p,format!("ppt/charts/_rels/chart{i}.xml.rels"),rels(&[("rId1","package",&format!("../embeddings/data{i}.xlsx"))]));p.push((format!("ppt/embeddings/data{i}.xlsx"),workbook(&s.points)?));}
- shapes.push_str(&textbox(5,6410000,340000,1100,"64748B","Vestra Bot draft • Review figures, sources and assumptions before use"));
+ shapes.push_str(&textbox(5,6410000,340000,1100,"64748B","Vestra Bot draft • Model-provided figures are not independently verified"));
  add(&mut p,name,format!(r#"<p:sld {}><p:cSld><p:spTree>{}{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"#,ns(),group()));
  add(&mut p,format!("ppt/slides/_rels/slide{i}.xml.rels"),rels(&ls.iter().map(|(a,b,c)|(*a,*b,c.as_str())).collect::<Vec<_>>()));}
  add(&mut p,"[Content_Types].xml",types(&o,r#"<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>"#));zip(p)
