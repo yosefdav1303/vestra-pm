@@ -1254,3 +1254,41 @@ fn a_flow_is_drawn_in_the_answer_itself() {
     answer(&mut app, &call, "Masuk dulu.\n\n```mermaid\nflowchart TD\n  a[\"Isi email\"] --> b[\"Masuk\"]\n```");
     nothing(&inbox);
 }
+
+
+#[test]
+fn advice_provider_prompt_has_read_only_tools_and_no_workspace_mutation_examples() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let _web = Web::serve(MONAS);
+    for asked in [
+        "Sebagai helpdesk, triase tiket fiktif: 7 staf Finance tidak bisa login setelah SSO. Berikan prioritas, cek aman dan eskalasi tanpa reset massal.",
+        "Sebagai programmer, buat kode di chat saja, jangan tulis file.",
+        "Jelaskan risiko project, jangan membuat task.",
+        "Berikan saran strategi bisnis dan rekomendasi prioritas.",
+        "Menurut lo tugas gue mana yang harus duluan?",
+    ] {
+        submit(&mut app, asked);
+        let call = next(&inbox);
+        let system = call.system();
+        assert!(system.contains("READ ONLY") && system.contains(r#""do":"read""#));
+        assert!(system.contains(r#""do":"search""#));
+        for forbidden in [r#""do":"task""#, r#""do":"note""#, r#""do":"project""#, r#""do":"routine""#, r#""do":"remember""#, "Pay the electricity bill", "Ringkasan Jumat"] {
+            assert!(!system.contains(forbidden), "{forbidden}");
+        }
+        assert!(call.prompt().contains(asked));
+        answer(&mut app, &call, "Saran: periksa data yang tersedia.");
+    }
+    assert!(app.chat.deeds.is_empty());
+    assert!(app.bot_ui.fleet.jobs.is_empty());
+    for typed in ["buat task untuk cek SSO", "buat note laporan SSO", "ingetin gue tiap kamis jam 8 soal stok"] {
+        let system = super::system(&app, typed);
+        assert!(system.contains(r#""do":"task""#) && system.contains(r#""do":"note""#) && system.contains("HOW YOU WORK"));
+    }
+    let system = super::system(&app, "jelaskan proses kopi dan kasih flow diagram");
+    assert!(system.contains("Mermaid") && system.contains("READ ONLY"));
+    assert!(!system.contains(r#""do":"task""#));
+    nothing(&inbox);
+}
