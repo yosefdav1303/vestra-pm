@@ -2,3 +2,7 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 041-a
 answered after 11 s, busy False
+@@IMG 041-b
+[native.chats] chat 2 'DP tukang mundurin ke tgl 12 jam 10 ya' of 2, 6 turns
+  4 ME : tiap 2 jam dari jam 9 sampe jam 5 sore cek harga emas antam, kabarin kalau naik lebih dari 1 persen aja
+  5 BOT: Cek harga emas Antam tiap 2 jam sudah siap, dan laporannya hanya menyebut kenaikan di atas 1 persen. Jam 9 sampai 5 belum bisa kubatasi, jadi ini jalan sepanjang hari selama Vestra terbuka.
