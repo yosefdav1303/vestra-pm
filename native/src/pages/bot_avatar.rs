@@ -428,14 +428,15 @@ pub fn vestra_fox_shape(scale_x: f32, scale_y: f32) -> Shape {
 }
 
 /// Draws a bot's avatar face in the Notch pill:
-/// - Vestra (`Animal::Fox`) uses the silver fox from `public/icon.svg` (T09).
-/// - Other bots use their animal face from `mascot.rs`.
+/// - A fox without a colour of its own is the silver fox from `public/icon.svg` (T09).
+/// - Every other face comes from `mascot.rs`, in the bot's own colour when it has one.
 /// - Only applies squash & stretch when `frame` is `Some` (thinking) and `!reduced_motion`.
 pub fn face(
     animal: Animal,
     frame: Option<&ThinkingFrame>,
     size: f32,
     reduced_motion: bool,
+    tint: Option<mascot::Tint>,
     k: &Kit,
 ) -> El {
     let (sx, sy) = match frame {
@@ -449,10 +450,10 @@ pub fn face(
         }
         _ => (1.0, 1.0),
     };
-    if animal == Animal::Fox {
+    if animal == Animal::Fox && tint.is_none_or(|tint| tint.color.is_none()) {
         canvas(vestra_fox_shape(sx, sy)).size(size, size)
     } else {
-        let inner = mascot::face(animal, None, size, k);
+        let inner = mascot::face_in(animal, None, size, tint, k);
         if (sx - 1.0).abs() > 1e-4 || (sy - 1.0).abs() > 1e-4 {
             el().size(size, size).center().child(
                 el().size(size * sx, size * sy).center().child(inner),

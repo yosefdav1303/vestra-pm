@@ -33,7 +33,10 @@ pub fn spoken(message: &str) -> Option<bool> {
         ngga gak ga bukan belum sudah udah ada ini itu hari besok lusa kemarin minggu bulan tahun jam tugas catatan \
         catat proyek ingat ingetin ingatkan hapus cari cek dong deh sih nih ya halo hai terima kasih makasih selesai \
         semua saja aja lagi bisa mau harus jangan tiap setiap senin selasa rabu kamis jumat sabtu pagi siang sore malam \
-        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo ";
+        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo \
+        tulis tulisin tuliskan rapikan rapiin ringkas ringkasan jelaskan jelasin gambarkan carikan bandingkan tentang \
+        satu dua tiga sekarang nanti baru terbaru paling lebih kurang orang toko harga murah kerja laporan rapat menurut \
+        kita kami mereka dia sering masih pernah oleh pada dalam atas bawah antara karena supaya agar hanya cuma ";
     const EN: &str = " the a an is are was were what which when where who how why my me i you your to of in on for and \
         or with do does did can could please show make create add delete remind every today tomorrow yesterday week \
         this that it not don't all any hello hi hey thanks thank there have has from about at by if then ";
@@ -1089,9 +1092,18 @@ pub fn t(source: &str) -> &str {
         "The search pages turned the request away. Wait a minute, then try again." => {
             "Halaman pencarian menolak permintaan ini. Tunggu sebentar, lalu coba lagi."
         }
-        "Check this first: {0} is not on the pages Vestra read." => {
-            "Cek dulu: {0} tidak ada di halaman yang dibaca Vestra."
+        "A number with ≈ is an estimate by the bot. None of the pages Vestra read holds it." => {
+            "Angka bertanda ≈ perkiraan bot, karena tidak tertulis di halaman yang dibaca Vestra."
         }
+        "Open in Canvas" => "Buka di Canvas",
+        "Paste image" => "Tempel gambar",
+        "in use" => "dipakai",
+        "There is no picture or file on the clipboard." => "Tidak ada gambar atau file di clipboard.",
+        "Search files, notes, tasks, and projects" => "Cari file, catatan, tugas, dan proyek",
+        "This drawing cannot be taken apart into shapes, so it stays in the chat." => "Gambar ini tidak bisa dipecah jadi kotak-kotak, jadi tetap di chat.",
+        "It is on a new canvas now, {0}. You can move every shape there." => "Sudah masuk ke Canvas baru, {0}. Kotaknya bisa kamu geser di sana.",
+        "Search again with {0}" => "Cari lagi dengan {0}",
+        "Not sent, because it is yours" => "Tidak dikirim, karena milik kamu",
         "no date" => "tanpa tanggal",
         "Searching the web" => "Mencari di web",
         "Reading pages" => "Membaca halaman",
@@ -1674,7 +1686,6 @@ pub fn t(source: &str) -> &str {
         "project" => "project",
         "results · local" => "hasil · lokal",
         "Compact" => "Ringkas",
-        "Export Excel" => "Ekspor Excel",
         "Toggle page details" => "Tampilkan atau sembunyikan detail halaman",
         "amber" => "kuning tua",
         "emerald" => "hijau",
@@ -2606,12 +2617,13 @@ pub fn t(source: &str) -> &str {
         "Forget" => "Lupakan",
         "Delete bot" => "Hapus bot",
         "Delete {0}?" => "Hapus {0}?",
+        "Template" => "Template",
+        "Saved view" => "Tampilan tersimpan",
         "Delete {0}" => "Hapus {0}",
         "Its chats, memory, routines and reports are deleted for good. Tasks, notes and projects it made stay." => "Chat, ingatan, rutinitas, dan laporannya dihapus permanen. Tugas, catatan, dan proyek yang pernah dibuatnya tetap ada.",
         "Wait until this bot has answered, then delete it." => "Tunggu sampai bot ini selesai menjawab, lalu hapus.",
         "Ask a question, have something looked up, or tell me to make a task, a note or a routine." => "Tanya apa saja, minta dicarikan sesuatu, atau suruh aku membuat tugas, catatan, atau rutinitas.",
         "What it remembers" => "Yang diingat",
-        "A way of working you taught it" => "Cara kerja yang kamu ajarkan",
         "Nothing yet. It remembers what matters as you chat, or when you say “remember …”." => "Belum ada. Bot mengingat hal penting selama kalian chat, atau saat kamu bilang “ingat …”.",
         "What it may read on this computer" => "Yang boleh dibaca di komputer ini",
         "Nothing yet. It asks first when you want it to read a folder, a file or a page such as your router." => "Belum ada. Bot minta izin dulu saat kamu menyuruhnya membaca folder, file, atau halaman seperti router.",
@@ -2623,6 +2635,10 @@ pub fn t(source: &str) -> &str {
         "Routine" => "Rutinitas",
         "Routines: {0}" => "Rutinitas: {0}",
         "Face" => "Wajah",
+        "Bot type" => "Jenis bot",
+        "Orange" => "Oranye",
+        "Silver" => "Perak",
+        "Current color" => "Warna sekarang",
         "That time has already passed." => "Waktu itu sudah lewat.",
         "There is no project called “{0}”." => "Tidak ada proyek bernama “{0}”.",
         "One part of the answer could not be read, so it was not done." => "Satu bagian jawaban tidak terbaca, jadi tidak dikerjakan.",
@@ -2691,6 +2707,6 @@ pub fn t(source: &str) -> &str {
         "I will remember this." => "Aku akan mengingat ini.",
         "I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval." => "Aku bisa menjawab soal tugas, catatan, file, jadwal, dan waktu fokus, membuat dan mengubah tugas atau catatan, serta menjalankan pengecekan terjadwal. Setiap perubahan menunggu persetujuanmu.",
         "Attach the files first with the + button, then send this again." => "Lampirkan filenya dulu lewat tombol +, lalu kirim lagi.",
-        other => crate::i18n_routines::words(other),
+        other => crate::i18n_excel::words(other),
     }
 }

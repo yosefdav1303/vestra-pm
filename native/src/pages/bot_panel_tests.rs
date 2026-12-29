@@ -219,3 +219,36 @@ fn a_run_without_a_report_is_in_the_history_and_one_with_a_report_opens_it() {
     let costs: Vec<_> = history::of(db, id, 9).iter().map(detail::cost).collect();
     assert_eq!(costs, ["0 AI calls", "1 AI call · Tokens unknown"]);
 }
+
+#[test]
+fn a_change_is_written_in_words_and_shown_before_it_is_saved() {
+    let mut window = Window::open(WIDE_WINDOW);
+    let id = window.job("Morning scan").id;
+    change(window.app(), |f, db| f.enable_job(db, id, true)).unwrap();
+    window.click("bot-1");
+    window.click(&format!("panel-routine-{id}"));
+    window.click("routine-edit");
+    let words = |window: &mut Window, words: &str| {
+        let state = window.app().bot_ui.panel.detail.as_mut().unwrap();
+        detail::write(state, words);
+        window.rt.invalidate();
+        window.settle();
+    };
+    words(&mut window, "at 9, add Summit");
+    window.click("routine-wish-look");
+    assert_eq!(window.job("Morning scan").ask().unwrap().web.as_deref(), Some("IT Treasury"));
+    assert!(window.has("routine-shares-more"), "a new search is new sharing");
+    // Other words need another look before anything can be saved.
+    words(&mut window, "at 9");
+    assert!(!window.has("routine-wish-save"));
+    window.click("routine-wish-look");
+    assert!(!window.has("routine-shares-more"));
+    window.click("routine-wish-save");
+    let saved = window.job("Morning scan");
+    assert_eq!((saved.id, saved.when(), saved.enabled), (id, Some(When::Days(0b0011111, 540)), true));
+    assert!(window.has("routine-edit") && !window.has("routine-wish"));
+    // The complete form is still one press away.
+    window.click("routine-edit");
+    window.click("routine-form-open");
+    assert!(window.has("routine-form"));
+}

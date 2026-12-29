@@ -12,6 +12,11 @@ use url::Url;
 const LIMIT: u64 = 2 * 1024 * 1024;
 
 pub(super) fn public_url(raw: &str) -> Option<Url> {
+    // A browser also takes "https:example.com". Everything that looks for addresses in a text
+    // goes by "://", so only the full form counts as one.
+    if !raw.get(..8)?.eq_ignore_ascii_case("https://") {
+        return None;
+    }
     let url = Url::parse(raw).ok()?;
     let name = url.domain()?.trim_end_matches('.');
     if url.scheme() != "https"
@@ -332,9 +337,13 @@ mod tests {
             "https://printer.local",
             "https://[::1]",
             "javascript:alert(1)",
+            "https:example.com/a",
+            "https:/example.com/a",
+            "HTTPS:/example.com/a",
         ] {
             assert!(public_url(invalid).is_none(), "{invalid}");
         }
+        assert!(public_url("HTTPS://example.com/a").is_some());
         for invalid in [
             "127.0.0.1",
             "10.0.0.1",

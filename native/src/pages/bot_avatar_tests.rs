@@ -362,7 +362,7 @@ fn capture_face_pixels(animal: Animal, frame: Option<ThinkingFrame>, reduced_mot
                 .key("face-shot")
                 .size(32.0, 32.0)
                 .center()
-                .child(face(state.0, state.1.as_ref(), 24.0, state.2, &k))
+                .child(face(state.0, state.1.as_ref(), 24.0, state.2, None, &k))
         },
         (32.0, 32.0),
         env,
@@ -445,7 +445,7 @@ fn t03_face_receives_pop_overshoot_scale_above_1_05() {
             frame,
             |state, _cx| {
                 let k = rune_kit::Kit::neutral(true);
-                rune::el().size(48.0, 48.0).center().child(face(Animal::Bear, state.as_ref(), 24.0, false, &k))
+                rune::el().size(48.0, 48.0).center().child(face(Animal::Bear, state.as_ref(), 24.0, false, None, &k))
             },
             (48.0, 48.0),
             env,
@@ -490,7 +490,7 @@ fn t03_face_receives_pop_overshoot_scale_above_1_05() {
         |_, _| {
             let k = rune_kit::Kit::neutral(true);
             let f = ThinkingFrame { progress: 1.2, scale_x: 1.0, scale_y: 1.0, dots: [0.55; 3], status_index: 0 };
-            rune::el().size(48.0, 48.0).center().child(face(Animal::Bear, Some(&f), 24.0, true, &k))
+            rune::el().size(48.0, 48.0).center().child(face(Animal::Bear, Some(&f), 24.0, true, None, &k))
         },
         (48.0, 48.0),
         env,

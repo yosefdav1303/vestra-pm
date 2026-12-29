@@ -2374,7 +2374,6 @@ export const ID: Record<string, string> = {
   "The design is ready, but it could not be opened in Canvas.":
     "Desain sudah jadi, tetapi tidak bisa dibuka di Canvas.",
   "UI/UX design": "Desain UI/UX",
-  "{0} anti-slop skills installed": "{0} skill anti-slop terpasang",
   "Assistant skills": "Skill AI Assistant",
   "Install SKILL.md packs from GitHub. Vestra reads them as instructions only and never runs scripts from the repository.":
     "Pasang paket SKILL.md dari GitHub. Vestra hanya membacanya sebagai instruksi dan tidak pernah menjalankan script dari repository.",

@@ -3,10 +3,11 @@
 use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use rune::{El, Tx, col, row, spacer};
+use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Kit, Markdown};
 
 use super::assistant_view::tool;
+use super::parts::{Look, btn, face};
 use crate::App;
 use crate::i18n::t;
 use crate::ui;
@@ -220,6 +221,10 @@ pub(super) fn reply(words: &str, index: usize, room: f32, k: &Kit) -> El {
             Piece::Table { source, tsv } => {
                 let n = table;
                 table += 1;
+                let shown = match openings(&source) {
+                    Some(rows) => compared(rows, index, n, room, k),
+                    None => markdown(&source, k),
+                };
                 col()
                     .w_full()
                     .gap(2.0)
@@ -234,11 +239,134 @@ pub(super) fn reply(words: &str, index: usize, room: f32, k: &Kit) -> El {
                                 }),
                         ),
                     )
-                    .child(markdown(&source, k))
+                    .child(shown)
             }
         });
     }
     body
+}
+
+/// One row of a comparison of openings.
+#[derive(Debug, PartialEq)]
+struct Opening {
+    name: String,
+    place: String,
+    /// 3 is the best fit, 1 a weak one.
+    fit: u8,
+    says: String,
+    why: String,
+    posted: String,
+    /// The page it is from, which Vestra put there itself.
+    page: Option<String>,
+}
+
+/// The rows of a table that says how well each opening fits. None for any other table.
+fn openings(table: &str) -> Option<Vec<Opening>> {
+    let mut rows: Vec<Vec<(String, Option<String>)>> = Vec::new();
+    let mut quiet = false;
+    for event in Parser::new_ext(table, options()) {
+        match event {
+            Event::Start(Tag::TableRow | Tag::TableHead) => rows.push(Vec::new()),
+            Event::Start(Tag::TableCell) => rows.last_mut()?.push((String::new(), None)),
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let cell = rows.last_mut()?.last_mut()?;
+                cell.1.get_or_insert_with(|| dest_url.to_string());
+                quiet = true;
+            }
+            Event::End(TagEnd::Link) => quiet = false,
+            Event::Text(text) | Event::Code(text) if !quiet => {
+                if let Some(cell) = rows.last_mut().and_then(|row| row.last_mut()) {
+                    cell.0.push_str(&text);
+                }
+            }
+            _ => {}
+        }
+    }
+    let (head, body) = rows.split_first()?;
+    let heads = |at: usize, names: &[&str]| head.get(at).is_some_and(|(cell, _)| names.contains(&cell.trim().to_lowercase().as_str()));
+    if head.len() != 4 || !heads(1, &["cocok", "kecocokan", "fit"]) || !heads(3, &["terbit", "posted"]) || body.is_empty() {
+        return None;
+    }
+    let clean = |cell: &(String, Option<String>)| unnumbered(cell.0.trim()).trim().to_owned();
+    let when = clean(&head[3]);
+    body.iter()
+        .map(|row| {
+            let [name, fit, why, posted] = row.as_slice() else { return None };
+            let says = clean(fit);
+            let lower = says.to_lowercase();
+            let fits = match () {
+                () if ["paling", "best", "sangat"].iter().any(|word| lower.contains(word)) => 3,
+                () if ["mungkin", "maybe"].iter().any(|word| lower.contains(word)) => 2,
+                () if ["kurang", "weak", "tidak"].iter().any(|word| lower.contains(word)) => 1,
+                () => return None,
+            };
+            let whole = clean(name);
+            let (name_only, place) = whole.split_once(", ").map_or((whole.as_str(), ""), |(name, place)| (name, place));
+            let page = row.iter().find_map(|(_, page)| page.clone());
+            Some(Opening {
+                name: name_only.to_owned(),
+                place: place.to_owned(),
+                fit: fits,
+                says,
+                why: clean(why),
+                // "1 Des 2026" alone does not say what happened that day.
+                posted: Some(clean(posted)).filter(|date| !date.is_empty()).map(|date| format!("{when}: {date}")).unwrap_or_default(),
+                page: page.or_else(|| name.1.clone()),
+            })
+        })
+        .collect()
+}
+
+/// Openings under each other: what it is, how well it fits in three bars and in words, why, and
+/// a button to its page.
+fn compared(rows: Vec<Opening>, index: usize, table: usize, room: f32, k: &Kit) -> El {
+    let c = &k.c;
+    let faint = |words: String| text(words).font(face(12.5, 400.0).lh(18.0)).color(c.text_muted).wrap().w_full();
+    let last = rows.len() - 1;
+    let narrow = room < 520.0;
+    let lines = rows.into_iter().enumerate().map(|(n, row_)| {
+        let bars = row().gap(2.0).items_end().a11y_hidden().children((1..=3u8).map(|bar| {
+            let ink = if bar <= row_.fit { c.text_base } else { c.border_muted };
+            el().size(4.0, 5.0 + 3.0 * f32::from(bar)).radius(1.5).fill(ink)
+        }));
+        let fit = row()
+            .gap(7.0)
+            .center_y()
+            .child(bars)
+            .child(text(row_.says).font(face(12.5, 600.0).lh(18.0)).color(c.text_base));
+        let page = row_.page.filter(|page| safe(page));
+        let go = page.map(|page| {
+            btn(Some(&ui::EXTERNAL), t("Open"), Look::Outline, true, k)
+                .label(format!("{}: {}", t("Open"), row_.name))
+                .key(format!("chat-opening-{index}-{table}-{n}"))
+                .on_press_tx(move |_: &mut App, tx: &mut Tx| {
+                    tx.open_url(&page).ok();
+                })
+        });
+        let words = col()
+            .grow(1.0)
+            .w(0.0)
+            .gap(2.0)
+            .child(text(row_.name.clone()).font(face(14.0, 600.0).lh(20.0)).color(c.text_base).wrap().w_full())
+            .children((!row_.place.is_empty()).then(|| faint(row_.place.clone())))
+            .children((!row_.why.is_empty()).then(|| faint(row_.why.clone()).color(c.text_base)))
+            .children((!row_.posted.is_empty()).then(|| faint(row_.posted.clone())));
+        let side = if narrow { row().gap(10.0).center_y().child(fit).children(go) } else { col().gap(8.0).items_end().child(fit).children(go) };
+        let line = if narrow {
+            col().w_full().gap(8.0).child(row().w_full().child(words)).child(side)
+        } else {
+            row().w_full().gap(16.0).child(words).child(side)
+        };
+        let line = line.key(format!("chat-opening-row-{index}-{table}-{n}")).px(14.0).py(12.0);
+        if n < last { line.border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted) } else { line }
+    });
+    col().w_full().radius(12.0).border(1.0, c.border_muted).children(lines)
+}
+
+/// Whether an address may be opened with a press.
+fn safe(address: &str) -> bool {
+    url::Url::parse(address)
+        .is_ok_and(|url| matches!(url.scheme(), "https" | "http") && url.username().is_empty() && url.password().is_none())
 }
 
 /// The chat's markdown: wide tables keep their natural column widths and scroll sideways.
@@ -257,4 +385,27 @@ fn markdown(words: &str, k: &Kit) -> El {
             }
         })
         .build(k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE: &str = "| Lowongan | Cocok | Alasan | Terbit |\n|---|---|---|---|\n| **Treasury Dealer**, Bank Satu, Jakarta | Paling cocok | Bidangnya sama [\\[1\\]](https://a.example/dealer) | 1 Des 2026 |\n| **Treasury Sales**, Bank Dua | Kurang cocok | Minta 5 tahun | tidak ada |";
+
+    #[test]
+    fn openings_are_told_from_other_tables_and_keep_their_page() {
+        let rows = openings(TABLE).unwrap();
+        assert_eq!((rows[0].name.as_str(), rows[0].place.as_str(), rows[0].fit), ("Treasury Dealer", "Bank Satu, Jakarta", 3));
+        assert_eq!((rows[0].why.as_str(), rows[0].page.as_deref()), ("Bidangnya sama", Some("https://a.example/dealer")));
+        assert_eq!((rows[1].fit, rows[1].posted.as_str(), &rows[1].page), (1, "Terbit: tidak ada", &None));
+        for other in [
+            "| Aplikasi | Cocok | Harga | Catatan |\n|---|---|---|---|\n| Beepos | Toko | Rp1 | - |",
+            "| Lowongan | Cocok | Alasan | Terbit |\n|---|---|---|---|\n| Dealer | 80% | - | - |",
+            "| A | B |\n|---|---|\n| 1 | 2 |",
+        ] {
+            assert!(openings(other).is_none(), "{other}");
+        }
+        assert!(safe("https://a.example/x") && !safe("file:///C:/x") && !safe("https://u:p@a.example/") && !safe("javascript:alert(1)"));
+    }
 }
