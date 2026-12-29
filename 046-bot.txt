@@ -3,3 +3,4 @@ HIT ^Buat Gambar$ ()
 @@IMG 046-made
 box: Tulis pekerjaan untuk Gambar
 @@IMG 046-a
+answered after 5 s, busy False
