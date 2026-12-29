@@ -515,8 +515,8 @@ fn contents_header_does_not_scroll_out_of_sight_with_long_outline() {
     for _ in 0..90 {
         window.rt.frame(1.0 / 60.0);
     }
-    let shown = window.rt.elements().iter().find(|el| el.key.as_deref() == Some("toc-0") && !el.exiting);
-    assert!(shown.is_none_or(|el| el.rect[1] < first[1] - 20.0), "the outline itself scrolled");
+    let shown = window.rt.elements().iter().find(|el| el.key.as_deref() == Some("toc-0") && !el.exiting).map(|el| el.rect);
+    assert!(shown.is_none_or(|rect| rect[1] < first[1] - 20.0), "the outline itself scrolled");
     assert_eq!(rect(&window, "note-rail"), button, "header stays fixed when scrolling");
     window.click(button[0] + button[2] / 2.0, button[1] + button[3] / 2.0);
     assert!(window.rt.state.nv.rail_hidden);
