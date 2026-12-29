@@ -5,3 +5,4 @@ HIT ^Vestra Bot ()
 HIT Kabar sore ·  ()
 @@IMG 073-report
 box: Tulis pertanyaan lanjutan…
+@@IMG 073-a
