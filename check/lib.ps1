@@ -119,5 +119,5 @@ function Hit([string]$name, [string]$type = "", [int]$most = 12) {
   [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 90; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 1200
   "HIT $name ($($found.Current.Name))"
 }
-function Type([string]$words) { Set-Clipboard $words; [System.Windows.Forms.SendKeys]::SendWait("^v"); Start-Sleep -Milliseconds 600 }
+function Put([string]$words) { Set-Clipboard $words; [System.Windows.Forms.SendKeys]::SendWait("^v"); Start-Sleep -Milliseconds 600 }
 function Keys([string]$keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 900 }

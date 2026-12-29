@@ -6,7 +6,7 @@ python check/fill.py $db; if ($LASTEXITCODE) { throw "fill" }
 python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE settings SET value=? WHERE key=?',(sys.argv[2],'provider.model')); c.commit()" $db $Model
 function Last { python -c "import json,sqlite3,sys; v=json.loads(sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone()[0]); c=next(c for c in v['chats'] if c['id']==v['current']); print('TURNS',len(c['turns'])); print(('USER: ' if c['turns'][-1][0] else 'BOT: ')+c['turns'][-1][1])" $db }
 function Say([string]$tag, [string]$words, [int]$most = 260) {
-  Press 600 632; Type $words; Keys "{ENTER}"; $from = Get-Date; Start-Sleep 5; Shot "$tag-asked"
+  Press 600 632; Put $words; Keys "{ENTER}"; $from = Get-Date; Start-Sleep 5; Shot "$tag-asked"
   do { Start-Sleep 5; $busy = Seen | Where-Object { $_.Current.Name -match "^(Hentikan|Berhenti|Stop)" } } while ($busy -and ((Get-Date) - $from).TotalSeconds -lt $most)
   "SAY $tag took {0:N0} s" -f ((Get-Date) - $from).TotalSeconds; Rest 300 560; Shot $tag; Last
 }

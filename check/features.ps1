@@ -13,9 +13,9 @@ Hit "^Pengaturan$" "Button"; Rest 600 660; Shot "f-connectors"; Words "connector
 Hit "Hubungkan.*GitHub|GitHub"; Shot "f-connector-github"; Words "github"; Keys "{ESC}"
 Stop-Vestra; Open "assistant"
 # A routine in a plain sentence, without a model.
-Press 600 632; Type "setiap hari kerja jam 08.45 WIB cari lowongan IT Treasury di Indonesia dan kabari aku kalau ada yang baru"; Keys "{ENTER}"; Start-Sleep 4; Rest 600 560; Shot "f-routine-card"; Words "routine card"
-Press 600 632; Type "jam 9, tambah Summit"; Keys "{ENTER}"; Start-Sleep 3; Rest 600 560; Shot "f-routine-change"
-Press 600 632; Type "ya"; Keys "{ENTER}"; Start-Sleep 3; Rest 600 560; Shot "f-routine-on"; Words "routine on"
+Press 600 632; Put "setiap hari kerja jam 08.45 WIB cari lowongan IT Treasury di Indonesia dan kabari aku kalau ada yang baru"; Keys "{ENTER}"; Start-Sleep 4; Rest 600 560; Shot "f-routine-card"; Words "routine card"
+Press 600 632; Put "jam 9, tambah Summit"; Keys "{ENTER}"; Start-Sleep 3; Rest 600 560; Shot "f-routine-change"
+Press 600 632; Put "ya"; Keys "{ENTER}"; Start-Sleep 3; Rest 600 560; Shot "f-routine-on"; Words "routine on"
 python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('JOBS', [r for r in c.execute('SELECT * FROM bot_jobs')])" $db
 Hit "Buka di Canvas"; Start-Sleep 3; Rest 600 660; Shot "f-canvas"; Words "canvas"
 Stop-Vestra; Open "notes"; Rest 900 660; Shot "f-notes"; Words "notes"
