@@ -1253,6 +1253,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         root.on_paste_content(move |s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
             pages::paste_note(s, content, width)
         })
+    } else if s.page == Page::Canvas && s.detail.is_none() {
+        root.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
+            pages::paste_canvas(s, content)
+        })
     } else {
         root
     }
