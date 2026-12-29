@@ -1,2 +1,3 @@
 client 1264x792 at 48,30
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
+HIT ^Vestra Bot ()
