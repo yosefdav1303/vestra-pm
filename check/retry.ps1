@@ -164,18 +164,54 @@ function RetryCheck([string]$phase,[string]$prompt="") {
   python check/retry.py $db $phase $prompt
   if($LASTEXITCODE -ne 0){throw "Retry assertion failed: $phase"}
 }
+# The routine card's actual Run now button is the direct user entry point. Typed
+# natural language asks may go through the model, so they are not used as a retry surrogate.
+function Press-Run {
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  $ae=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+  $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,"Jalankan sekarang")
+  $buttons=$ae.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
+  $found=$null
+  foreach($b in $buttons) { $q=$b.Current; if(-not $q.IsOffscreen -and $q.BoundingRectangle.Width -gt 0 -and $q.BoundingRectangle.Height -gt 0){$found=$b;break} }
+  if(-not $found){throw "Actual routine Run now button missing"}
+  $rect=$found.Current.BoundingRectangle
+  "Run now button observed at $rect enabled=$($found.Current.IsEnabled)"
+  [W]::SetCursorPos([int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2)) | Out-Null
+  Start-Sleep -Milliseconds 350
+  [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 90; [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+  Start-Sleep -Seconds 2
+}
+function Has-BusyBanner {
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  $ae=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+  $all=$ae.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  foreach($node in $all) {
+    try { $name=$node.Current.Name; if($name -like "*Tunggu hingga selesai sebelum mencoba lagi*"){return $true} } catch {}
+  }
+  return $false
+}
+function Wait-Banner([bool]$expected) {
+  foreach($n in 1..15) {
+    $have=Has-BusyBanner
+    if($have -eq $expected) { "Observed busy banner: $have"; return }
+    Start-Sleep -Seconds 1
+  }
+  throw "Expected busy banner $expected but saw $have"
+}
 try {
   Open "assistant"
   Ask "tolong buat uat retry itu untukku"; RetryCheck "pending"
   Ask "ya aktifkan"; RetryCheck "scheduled"
-  Ask "jalankan rutinitas uat retry"; RetryCheck "first" "jalankan rutinitas uat retry"
-  Ask "tolong jalankan rutinitas uat retry"; RetryCheck "second" "tolong jalankan rutinitas uat retry"
-  Ask "jalankan rutinitas uat retry lagi"; RetryCheck "third" "jalankan rutinitas uat retry lagi"
-  Shot "upgrade-retry-busy"
+  Press-Run; Wait-Banner $true; RetryCheck "first"; Shot "upgrade-retry-first"
+  Press-Run; Wait-Banner $true; RetryCheck "second"; Shot "upgrade-retry-second"
+  Press-Run; Wait-Banner $true; RetryCheck "third"; Shot "upgrade-retry-busy"
   Wait-Report 1 180
-  RetryCheck "done"; Shot "upgrade-retry-done"
+  Wait-Banner $false; RetryCheck "done"; Shot "upgrade-retry-done"
   Stop-Vestra
-  "INSTALLED_ROUTINE_RETRY_UAT_PASS"
+  if($model -and -not $model.HasExited){Stop-Process -Id $model.Id -Force}
+  $reportCalls=@(Get-Content model.txt | Where-Object { $_ -match "^\d\d:\d\d:\d\d report " }).Count
+  if($reportCalls -ne 1){throw "Expected exactly one synthetic provider report call; found $reportCalls"}
+  "INSTALLED_ROUTINE_RETRY_UAT_PASS one report, one provider call, no stale banner"
 } finally {
   Stop-Vestra
   if($model -and -not $model.HasExited){Stop-Process -Id $model.Id -Force}
