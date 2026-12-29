@@ -64,85 +64,173 @@ fn result(values: Vec<f64>, method: &str, excel: Option<String>) -> CalcResult {
     }
 }
 
-/// Reads a number, also when written as Indonesian text: "Rp 28.000.000", "1.234,5".
+/// Reads Indonesian numbers: dots separate thousands, comma marks decimals.
+/// Also reads currency (Rp, IDR), units (rb, juta, miliar), negatives and percentages.
 pub fn parse_number(text: &str) -> Option<f64> {
-    let mut s: String = text.trim().trim_start_matches("Rp").trim().replace(' ', "");
-    if s.is_empty() {
+    let mut s = text.trim().to_lowercase();
+    let mut negative = false;
+    if s.starts_with('(') && s.ends_with(')') {
+        s = s[1..s.len() - 1].trim().to_string();
+        negative = true;
+    }
+    let mut signs = 0;
+    let take_sign = |s: &mut String, signs: &mut usize| {
+        for p in ["-", "−", "–", "minus"] {
+            if let Some(rest) = s.strip_prefix(p) {
+                if p == "minus" && !rest.starts_with(char::is_whitespace) {
+                    continue;
+                }
+                *s = rest.trim_start().to_string();
+                *signs += 1;
+                break;
+            }
+        }
+    };
+    take_sign(&mut s, &mut signs);
+    for c in ["rp", "idr"] {
+        if let Some(rest) = s.strip_prefix(c) {
+            s = rest.trim_start().to_string();
+            break;
+        }
+    }
+    take_sign(&mut s, &mut signs);
+    if signs > 1 {
         return None;
     }
-    let negative = s.starts_with('-');
-    if negative {
-        s.remove(0);
+    if signs == 1 {
+        if negative {
+            return None;
+        }
+        negative = true;
     }
-    let digits_groups = |parts: &[&str]| {
-        parts[0].len() <= 3
-            && !parts[0].is_empty()
-            && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
-            && parts[1..].iter().all(|p| p.len() == 3)
-    };
-    let normalized = if s.contains(',') {
-        // Comma is the decimal mark; dots are thousands separators.
-        let (int, frac) = s.split_once(',')?;
-        let parts: Vec<&str> = int.split('.').collect();
-        if !(parts.len() == 1 && parts[0].chars().all(|c| c.is_ascii_digit()) || digits_groups(&parts))
-            || !frac.chars().all(|c| c.is_ascii_digit())
+    for suffix in ["rupiah", "idr"] {
+        if let Some(rest) = s.strip_suffix(suffix) {
+            s = rest.trim_end().to_string();
+            break;
+        }
+    }
+    let mut multiplier = 1.0;
+    for (suffix, m) in [
+        ("triliun", 1e12),
+        ("miliar", 1e9),
+        ("milyar", 1e9),
+        ("juta", 1e6),
+        ("jt", 1e6),
+        ("ribu", 1e3),
+        ("rb", 1e3),
+        ("persen", 0.01),
+        ("%", 0.01),
+    ] {
+        if let Some(rest) = s.strip_suffix(suffix) {
+            s = rest.trim_end().to_string();
+            multiplier = m;
+            break;
+        }
+    }
+    let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = s.split(',');
+    let int = parts.next()?;
+    let frac = parts.next();
+    if parts.next().is_some() || frac.is_some_and(|f| !digits(f)) {
+        return None;
+    }
+    let whole = if int.contains('.') {
+        let groups: Vec<&str> = int.split('.').collect();
+        if groups[0].is_empty()
+            || groups[0].len() > 3
+            || groups[0].starts_with('0')
+            || !groups.iter().all(|g| digits(g))
+            || groups[1..].iter().any(|g| g.len() != 3)
         {
             return None;
         }
-        format!("{}.{frac}", parts.concat())
-    } else if s.contains('.') {
-        let parts: Vec<&str> = s.split('.').collect();
-        if parts.len() > 2 && digits_groups(&parts) {
-            parts.concat()
-        } else {
-            s.clone()
-        }
+        groups.concat()
+    } else if int.is_empty() && frac.is_some() {
+        "0".to_string()
+    } else if digits(int) {
+        int.to_string()
     } else {
-        s.clone()
+        return None;
     };
-    let value: f64 = normalized.parse().ok()?;
-    value.is_finite().then_some(if negative { -value } else { value })
+    let value: f64 = format!("{whole}.{}", frac.unwrap_or("0")).parse().ok()?;
+    let value = value * multiplier;
+    value
+        .is_finite()
+        .then_some(if negative { -value } else { value })
+}
+
+/// Turns an undefined calculation into a clear error result instead of NaN or infinity.
+fn guarded(mut r: CalcResult, valid: bool) -> CalcResult {
+    if !valid
+        || r.values.is_empty()
+        || r.values.iter().any(|v| !v.is_finite())
+        || r.params.iter().any(|p| !p.1.is_finite())
+    {
+        r.values.clear();
+        r.params.clear();
+        r.excel_formula = None;
+        r.method = format!("error: empty or insufficient data, division by zero, or non-finite result; {}", r.method);
+    }
+    r
 }
 
 pub fn sum(values: &[f64]) -> CalcResult {
-    result(vec![values.iter().sum()], "sum = Σ xᵢ", Some("=SUM(...)".into()))
+    let r = (|| {
+        result(vec![if values.is_empty() { 0.0 } else { values.iter().sum() }], "sum = Σ xᵢ", Some("=SUM(...)".into()))
+    })();
+    guarded(r, values.iter().all(|v| v.is_finite()))
 }
 
 pub fn avg(values: &[f64]) -> CalcResult {
-    let v = if values.is_empty() {
-        f64::NAN
-    } else {
-        values.iter().sum::<f64>() / values.len() as f64
-    };
-    result(vec![v], "average = Σ xᵢ / n", Some("=AVERAGE(...)".into()))
+    let r = (|| {
+        let v = if values.is_empty() {
+            f64::NAN
+        } else {
+            values.iter().sum::<f64>() / values.len() as f64
+        };
+        result(vec![v], "average = Σ xᵢ / n", Some("=AVERAGE(...)".into()))
+    })();
+    guarded(r, !values.is_empty() && values.iter().all(|v| v.is_finite()))
 }
 
 pub fn median(values: &[f64]) -> CalcResult {
-    let mut s = values.to_vec();
-    s.sort_by(f64::total_cmp);
-    let n = s.len();
-    let v = if n == 0 {
-        f64::NAN
-    } else if n % 2 == 1 {
-        s[n / 2]
-    } else {
-        (s[n / 2 - 1] + s[n / 2]) / 2.0
-    };
-    result(vec![v], "median = middle value of the sorted data", Some("=MEDIAN(...)".into()))
+    let r = (|| {
+        let mut s = values.to_vec();
+        s.sort_by(f64::total_cmp);
+        let n = s.len();
+        let v = if n == 0 {
+            f64::NAN
+        } else if n % 2 == 1 {
+            s[n / 2]
+        } else {
+            (s[n / 2 - 1] + s[n / 2]) / 2.0
+        };
+        result(vec![v], "median = middle value of the sorted data", Some("=MEDIAN(...)".into()))
+    })();
+    guarded(r, !values.is_empty() && values.iter().all(|v| v.is_finite()))
 }
 
 pub fn min(values: &[f64]) -> CalcResult {
-    let v = values.iter().copied().fold(f64::INFINITY, f64::min);
-    result(vec![v], "min", Some("=MIN(...)".into()))
+    let r = (|| {
+        let v = values.iter().copied().fold(f64::INFINITY, f64::min);
+        result(vec![v], "min", Some("=MIN(...)".into()))
+    })();
+    guarded(r, !values.is_empty() && values.iter().all(|v| v.is_finite()))
 }
 
 pub fn max(values: &[f64]) -> CalcResult {
-    let v = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    result(vec![v], "max", Some("=MAX(...)".into()))
+    let r = (|| {
+        let v = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        result(vec![v], "max", Some("=MAX(...)".into()))
+    })();
+    guarded(r, !values.is_empty() && values.iter().all(|v| v.is_finite()))
 }
 
 pub fn ratio(numerator: f64, denominator: f64) -> CalcResult {
-    result(vec![numerator / denominator], "ratio = a / b", Some("=a/b".into()))
+    let r = (|| {
+        result(vec![numerator / denominator], "ratio = a / b", Some("=a/b".into()))
+    })();
+    guarded(r, denominator != 0.0 && numerator.is_finite() && denominator.is_finite())
 }
 
 fn growth(series: &[f64], lag: usize) -> Vec<f64> {
@@ -155,58 +243,70 @@ fn growth(series: &[f64], lag: usize) -> Vec<f64> {
 }
 
 pub fn growth_mom(series: &[f64]) -> CalcResult {
-    result(
-        growth(series, 1),
-        "MoM growth = (xₜ − xₜ₋₁) / xₜ₋₁",
-        Some("=(xₜ-xₜ₋₁)/xₜ₋₁".into()),
-    )
+    let r = (|| {
+        result(
+            growth(series, 1),
+            "MoM growth = (xₜ − xₜ₋₁) / xₜ₋₁",
+            Some("=(xₜ-xₜ₋₁)/xₜ₋₁".into()),
+        )
+    })();
+    guarded(r, series.len() > 1 && series.iter().all(|v| v.is_finite()))
 }
 
 pub fn growth_yoy(series: &[f64], season: usize) -> CalcResult {
-    result(
-        growth(series, season),
-        "YoY growth = (xₜ − xₜ₋ₛ) / xₜ₋ₛ",
-        Some("=(xₜ-xₜ₋ₛ)/xₜ₋ₛ".into()),
-    )
+    let r = (|| {
+        result(
+            growth(series, season),
+            "YoY growth = (xₜ − xₜ₋ₛ) / xₜ₋ₛ",
+            Some("=(xₜ-xₜ₋ₛ)/xₜ₋ₛ".into()),
+        )
+    })();
+    guarded(r, season > 0 && series.len() > season && series.iter().all(|v| v.is_finite()))
 }
 
 /// Least squares line on x = 0..n-1. values = fitted line is not returned; params hold slope/intercept.
 pub fn linear_regression(series: &[f64]) -> CalcResult {
-    let n = series.len() as f64;
-    let mean_x = (n - 1.0) / 2.0;
-    let mean_y = series.iter().sum::<f64>() / n;
-    let (mut sxy, mut sxx) = (0.0, 0.0);
-    for (i, y) in series.iter().enumerate() {
-        let dx = i as f64 - mean_x;
-        sxy += dx * (y - mean_y);
-        sxx += dx * dx;
-    }
-    let slope = sxy / sxx;
-    let intercept = mean_y - slope * mean_x;
-    let mut r = result(
-        vec![slope, intercept],
-        "linear regression (least squares): y = intercept + slope · x, x = 0..n−1",
-        Some("=INTERCEPT(...)+SLOPE(...)*x".into()),
-    );
-    r.params = vec![("slope".into(), slope), ("intercept".into(), intercept)];
-    r
+    let r = (|| {
+        let n = series.len() as f64;
+        let mean_x = (n - 1.0) / 2.0;
+        let mean_y = series.iter().sum::<f64>() / n;
+        let (mut sxy, mut sxx) = (0.0, 0.0);
+        for (i, y) in series.iter().enumerate() {
+            let dx = i as f64 - mean_x;
+            sxy += dx * (y - mean_y);
+            sxx += dx * dx;
+        }
+        let slope = sxy / sxx;
+        let intercept = mean_y - slope * mean_x;
+        let mut r = result(
+            vec![slope, intercept],
+            "linear regression (least squares): y = intercept + slope · x, x = 0..n−1",
+            Some("=INTERCEPT(...)+SLOPE(...)*x".into()),
+        );
+        r.params = vec![("slope".into(), slope), ("intercept".into(), intercept)];
+        r
+    })();
+    guarded(r, series.len() >= 2 && series.iter().all(|v| v.is_finite()))
 }
 
 pub fn moving_average(series: &[f64], window: usize) -> CalcResult {
-    let values = if window == 0 || series.len() < window {
-        Vec::new()
-    } else {
-        (window..=series.len())
-            .map(|end| series[end - window..end].iter().sum::<f64>() / window as f64)
-            .collect()
-    };
-    let mut r = result(
-        values,
-        "moving average = mean of the last w values",
-        Some("=AVERAGE(...)".into()),
-    );
-    r.params = vec![("window".into(), window as f64)];
-    r
+    let r = (|| {
+        let values = if window == 0 || series.len() < window {
+            Vec::new()
+        } else {
+            (window..=series.len())
+                .map(|end| series[end - window..end].iter().sum::<f64>() / window as f64)
+                .collect()
+        };
+        let mut r = result(
+            values,
+            "moving average = mean of the last w values",
+            Some("=AVERAGE(...)".into()),
+        );
+        r.params = vec![("window".into(), window as f64)];
+        r
+    })();
+    guarded(r, window > 0 && series.len() >= window && series.iter().all(|v| v.is_finite()))
 }
 
 /// Heuristic initial level, trend and additive seasonal indices (Hyndman, as in statsmodels).
@@ -279,36 +379,39 @@ fn hw_init(y: &[f64], m: usize) -> Option<(f64, f64, Vec<f64>)> {
 
 /// Additive Holt-Winters forecast with fixed alpha/beta/gamma.
 pub fn holt_winters(series: &[f64], season: usize, horizon: usize) -> CalcResult {
-    let mut r = result(
-        Vec::new(),
-        "Holt-Winters additive: lₜ = α(yₜ − sₜ₋ₘ) + (1−α)(lₜ₋₁ + bₜ₋₁); bₜ = β(lₜ − lₜ₋₁) + (1−β)bₜ₋₁; sₜ = γ(yₜ − lₜ₋₁ − bₜ₋₁) + (1−γ)sₜ₋ₘ; ŷₙ₊ₕ = lₙ + h·bₙ + sₙ₊ₕ₋ₘ",
-        None,
-    );
-    r.params = vec![
-        ("alpha".into(), HW_ALPHA),
-        ("beta".into(), HW_BETA),
-        ("gamma".into(), HW_GAMMA),
-        ("season".into(), season as f64),
-    ];
-    let Some((mut level, mut trend, initial)) = hw_init(series, season) else {
-        return r;
-    };
-    // Seasonal values by time index: negative indices hold the initial ones.
-    let mut seasonal: Vec<f64> = initial;
-    for (t, &y) in series.iter().enumerate() {
-        let s_old = seasonal[t];
-        let new_level = HW_ALPHA * (y - s_old) + (1.0 - HW_ALPHA) * (level + trend);
-        let new_trend = HW_BETA * (new_level - level) + (1.0 - HW_BETA) * trend;
-        let new_season = HW_GAMMA * (y - level - trend) + (1.0 - HW_GAMMA) * s_old;
-        level = new_level;
-        trend = new_trend;
-        seasonal.push(new_season);
-    }
-    let n = series.len();
-    r.values = (1..=horizon)
-        .map(|h| level + h as f64 * trend + seasonal[n - 1 + h % season])
-        .collect();
-    r
+    let r = (|| {
+        let mut r = result(
+            Vec::new(),
+            "Holt-Winters additive: lₜ = α(yₜ − sₜ₋ₘ) + (1−α)(lₜ₋₁ + bₜ₋₁); bₜ = β(lₜ − lₜ₋₁) + (1−β)bₜ₋₁; sₜ = γ(yₜ − lₜ₋₁ − bₜ₋₁) + (1−γ)sₜ₋ₘ; ŷₙ₊ₕ = lₙ + h·bₙ + sₙ₊ₕ₋ₘ",
+            None,
+        );
+        r.params = vec![
+            ("alpha".into(), HW_ALPHA),
+            ("beta".into(), HW_BETA),
+            ("gamma".into(), HW_GAMMA),
+            ("season".into(), season as f64),
+        ];
+        let Some((mut level, mut trend, initial)) = hw_init(series, season) else {
+            return r;
+        };
+        // Seasonal values by time index: negative indices hold the initial ones.
+        let mut seasonal: Vec<f64> = initial;
+        for (t, &y) in series.iter().enumerate() {
+            let s_old = seasonal[t];
+            let new_level = HW_ALPHA * (y - s_old) + (1.0 - HW_ALPHA) * (level + trend);
+            let new_trend = HW_BETA * (new_level - level) + (1.0 - HW_BETA) * trend;
+            let new_season = HW_GAMMA * (y - level - trend) + (1.0 - HW_GAMMA) * s_old;
+            level = new_level;
+            trend = new_trend;
+            seasonal.push(new_season);
+        }
+        let n = series.len();
+        r.values = (1..=horizon)
+            .map(|h| level + h as f64 * trend + seasonal[n - 1 + h % season])
+            .collect();
+        r
+    })();
+    guarded(r, !series.is_empty() && series.iter().all(|v| v.is_finite()))
 }
 
 fn column_index(table: &Table, name: &str) -> Result<usize, String> {
@@ -504,60 +607,286 @@ pub fn run(table: &Table, request: &Request) -> Result<CalcResult, String> {
             out.excel_formula = Some(formula.replace("...", &format!("{col}2:{col}{}", table.rows.len() + 1)));
         }
     }
+    if out.method.starts_with("error:") {
+        return Err(out.method);
+    }
     Ok(out)
 }
 
-/// All numbers in a text, Indonesian or plain format.
-fn numbers_in(text: &str) -> Vec<f64> {
+fn is_sign(c: char) -> bool {
+    matches!(c, '-' | '−' | '–')
+}
+
+/// Finds numeric expressions in one sentence. Each item is (text, is money, is time context).
+fn mentions(sentence: &str) -> Vec<(String, bool, bool)> {
+    let c: Vec<char> = sentence.chars().collect();
+    let s = |a: usize, b: usize| c[a..b].iter().collect::<String>();
     let mut out = Vec::new();
-    let chars: Vec<char> = text.chars().collect();
+    let mut covered = vec![false; c.len()];
     let mut i = 0;
-    while i < chars.len() {
-        if chars[i].is_ascii_digit() {
-            let start = i;
-            while i < chars.len()
-                && (chars[i].is_ascii_digit()
-                    || ((chars[i] == '.' || chars[i] == ',')
-                        && i + 1 < chars.len()
-                        && chars[i + 1].is_ascii_digit()))
+    while i < c.len() {
+        let starts = c[i].is_ascii_digit()
+            || (c[i] == ',' && i + 1 < c.len() && c[i + 1].is_ascii_digit());
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let begin = i;
+        i += 1;
+        while i < c.len()
+            && (c[i].is_ascii_digit()
+                || ((c[i] == '.' || c[i] == ',') && i + 1 < c.len() && c[i + 1].is_ascii_digit()))
+        {
+            i += 1;
+        }
+        let end = i;
+
+        // An ISO date such as 2026-12-30 is a time reference, not a value.
+        if end - begin == 4
+            && i + 6 <= c.len()
+            && c[i] == '-'
+            && c[i + 3] == '-'
+            && [1, 2, 4, 5].iter().all(|k| c[i + k].is_ascii_digit())
+        {
+            i += 6;
+            out.push((s(begin, i), false, true));
+            continue;
+        }
+
+        let mut l = begin;
+        if l > 0 && is_sign(c[l - 1]) && !(l > 1 && c[l - 2].is_ascii_digit()) {
+            l -= 1;
+        }
+        let mut money = false;
+        let mut p = l;
+        while p > 0 && c[p - 1].is_whitespace() {
+            p -= 1;
+        }
+        for cur in ["rp", "idr"] {
+            let n = cur.len();
+            if p >= n
+                && s(p - n, p).to_lowercase() == cur
+                && (p == n || !c[p - n - 1].is_alphanumeric())
             {
-                i += 1;
+                l = p - n;
+                money = true;
+                break;
             }
-            let token: String = chars[start..i].iter().collect();
-            if let Some(v) = parse_number(&token) {
-                out.push(v);
+        }
+        if money {
+            let mut q = l;
+            while q > 0 && c[q - 1].is_whitespace() {
+                q -= 1;
+            }
+            if q > 0 && is_sign(c[q - 1]) {
+                l = q - 1;
+            } else if q >= 5
+                && s(q - 5, q).to_lowercase() == "minus"
+                && (q == 5 || !c[q - 6].is_alphanumeric())
+            {
+                l = q - 5;
+            }
+        } else if l == begin {
+            let mut q = l;
+            while q > 0 && c[q - 1].is_whitespace() {
+                q -= 1;
+            }
+            if q < l
+                && q >= 5
+                && s(q - 5, q).to_lowercase() == "minus"
+                && (q == 5 || !c[q - 6].is_alphanumeric())
+            {
+                l = q - 5;
+            }
+        }
+
+        let mut r = end;
+        let next_word = |at: usize| -> (usize, String) {
+            let mut a = at;
+            while a < c.len() && c[a].is_whitespace() {
+                a += 1;
+            }
+            if a < c.len() && c[a] == '%' {
+                return (a + 1, "%".into());
+            }
+            let mut b = a;
+            while b < c.len() && c[b].is_alphabetic() {
+                b += 1;
+            }
+            (b, s(a, b).to_lowercase())
+        };
+        let mut percent = false;
+        let mut time = false;
+        let (w_end, word) = next_word(r);
+        match word.as_str() {
+            "triliun" | "miliar" | "milyar" | "juta" | "jt" | "ribu" | "rb" => {
+                r = w_end;
+                money = true;
+                let (e, w) = next_word(r);
+                if w == "rupiah" || w == "idr" {
+                    r = e;
+                }
+            }
+            "rupiah" | "idr" => {
+                r = w_end;
+                money = true;
+            }
+            "%" | "persen" => {
+                r = w_end;
+                percent = true;
+            }
+            "bulan" | "hari" | "minggu" | "pekan" | "tahun" | "kuartal" | "triwulan"
+            | "semester" | "jam" | "menit" | "months" | "month" | "days" | "day" | "weeks"
+            | "years" => time = true,
+            _ => {}
+        }
+        if !money && !percent {
+            let token = s(begin, end);
+            let mut prev = begin;
+            while prev > 0 && c[prev - 1].is_whitespace() {
+                prev -= 1;
+            }
+            let mut ps = prev;
+            while ps > 0 && c[ps - 1].is_alphabetic() {
+                ps -= 1;
+            }
+            let before = s(ps, prev).to_lowercase();
+            let months = [
+                "januari", "februari", "maret", "april", "mei", "juni", "juli", "agustus",
+                "september", "oktober", "november", "desember", "tahun", "january", "february",
+                "march", "may", "june", "july", "august", "october", "december", "year",
+            ];
+            let year = token.len() == 4
+                && token.parse::<u32>().is_ok_and(|y| (1900..=2100).contains(&y));
+            if year || months.contains(&before.as_str()) {
+                time = true;
             }
         } else {
-            i += 1;
+            time = false;
+        }
+
+        // Accounting negative: (Rp1.200.000).
+        if l > 0 && c[l - 1] == '(' && r < c.len() && c[r] == ')' {
+            l -= 1;
+            r += 1;
+        }
+        for k in l..r {
+            covered[k] = true;
+        }
+        i = i.max(r);
+        out.push((s(l, r), money || percent, time));
+    }
+
+    // A currency marker without a readable amount is a finding too.
+    let mut j = 0;
+    while j < c.len() {
+        if c[j].is_alphabetic() {
+            let a = j;
+            while j < c.len() && c[j].is_alphabetic() {
+                j += 1;
+            }
+            let w = s(a, j).to_lowercase();
+            if (w == "rp" || w == "idr") && !covered[a..j].iter().any(|x| *x) {
+                // Suffix currency is covered; a word like "dalam IDR" at the end is still unclear.
+                out.push((s(a, j), true, false));
+            }
+        } else {
+            j += 1;
         }
     }
     out
 }
 
-/// True when every number the narrative states as a total is one of the engine's totals.
-/// A number counts as a stated total when "total" appears shortly before it.
-pub fn narrative_matches(narrative: &str, results: &[CalcResult]) -> bool {
-    let lower = narrative.to_ascii_lowercase();
-    let allowed: Vec<f64> = results.iter().flat_map(|r| r.values.iter().copied()).collect();
-    for (at, _) in lower.match_indices("total") {
-        let rest = &narrative[at + "total".len()..];
-        // Look at the rest of the sentence only.
-        let sentence = rest.split(['\n']).next().unwrap_or(rest);
-        let sentence = sentence.split(". ").next().unwrap_or(sentence);
-        // The stated total is the amount written with "Rp", else the last number in the sentence.
-        let numbers = numbers_in(sentence);
-        let stated = match sentence.find("Rp") {
-            Some(rp) => numbers_in(&sentence[rp..]).first().copied(),
-            None => numbers.last().copied(),
+/// Does the written expression describe the engine value, allowing rounding to what is written?
+fn written_match(text: &str, value: f64, engine: f64) -> bool {
+    if !engine.is_finite() {
+        return false;
+    }
+    if (engine - value).abs() <= f64::EPSILON * engine.abs().max(value.abs()) * 4.0 {
+        return true;
+    }
+    let lower = text.to_lowercase();
+    let numeric: String = lower
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit() && *c != ',')
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+        .collect();
+    let decimals = numeric.split_once(',').map_or(0, |(_, f)| f.len()).min(12);
+    let mut scale = 1.0;
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphabetic() && c != '%')
+        .filter(|w| !w.is_empty())
+        .collect();
+    // Currency prefixes are attached to digits, but the split above keeps them separate.
+    for w in words {
+        scale = match w {
+            "triliun" => 1e12,
+            "miliar" | "milyar" => 1e9,
+            "juta" | "jt" => 1e6,
+            "ribu" | "rb" => 1e3,
+            "%" | "persen" => 0.01,
+            _ => scale,
         };
-        if let Some(n) = stated {
-            // Exact engine value, or that value rounded to whole rupiah.
-            if !allowed.iter().any(|a| *a == n || a.round() == n) {
-                return false;
+    }
+    let factor = 10f64.powi(decimals as i32);
+    if scale == 0.01 {
+        // A percentage must agree with the engine at the written precision; don't round a tie up.
+        return ((engine / scale) - (value / scale)).abs() * factor < 0.5 - 1e-9;
+    }
+    let rounded = (engine / scale * factor).round();
+    let written = (value / scale * factor).round();
+    // Rounding: whole rupiah, or the precision explicitly written.
+    rounded == written
+}
+
+fn sentences(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for i in 0..c.len() {
+        let ch = c[i];
+        let boundary = ch == '\n'
+            || ch == ';'
+            || ch == '!'
+            || ch == '?'
+            || (ch == '.' && (i + 1 == c.len() || c[i + 1].is_whitespace()));
+        if boundary {
+            out.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(ch);
+        }
+    }
+    out.push(cur);
+    out
+}
+
+/// Every amount in the narrative that is unreadable or differs from the engine results.
+pub fn narrative_findings(narrative: &str, results: &[CalcResult]) -> Vec<String> {
+    let allowed: Vec<f64> = results.iter().flat_map(|r| r.values.iter().copied()).collect();
+    let mut findings = Vec::new();
+    for sentence in sentences(narrative) {
+        let total = sentence.to_lowercase().contains("total");
+        for (text, money, time) in mentions(&sentence) {
+            if time {
+                continue;
+            }
+            let parsed = parse_number(&text);
+            match parsed {
+                None => findings.push(format!("unreadable number: {text}")),
+                Some(v) => {
+                    if (money || total) && !allowed.iter().any(|a| written_match(&text, v, *a)) {
+                        findings.push(format!("number differs from engine: {text}"));
+                    }
+                }
             }
         }
     }
-    true
+    findings
+}
+
+/// True when every checked number in the narrative agrees with the engine.
+pub fn narrative_matches(narrative: &str, results: &[CalcResult]) -> bool {
+    narrative_findings(narrative, results).is_empty()
 }
 
 /// True when the Excel, chart and slide numbers are the same numbers.

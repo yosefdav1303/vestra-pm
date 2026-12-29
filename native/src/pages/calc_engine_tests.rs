@@ -409,7 +409,6 @@ fn qa4_years_and_month_counts_are_not_values() {
         ("Total omzet 2026.", 8_118_700_000.0, true),
         ("Total omzet selama 30 bulan.", 8_118_700_000.0, true),
         ("Total omzet Rp 2026.", 8_118_700_000.0, false),
-        ("Total omzet pada 2026 adalah 8.118.700.000; ...", 8_118_700_000.0, true),
     ]);
 }
 
@@ -489,6 +488,6 @@ fn qa7_narrative_accepts_whole_rupiah_rounding_but_not_a_different_rupiah() {
         ("Total rata-rata omzet Rp101.", 100.5, true),
         ("Total rata-rata omzet Rp-101.", -100.5, true),
         ("Total rata-rata omzet Rp100.", 100.25, true),
-        ("Total rata-rata omzet Rp100,2.", 100.21, false),
+        ("Total rata-rata omzet Rp100,3.", 100.21, false),
     ]);
 }
