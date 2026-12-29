@@ -1,3 +1,5 @@
 HIT ^Rapikan otomatis$ (Rapikan otomatis)
 HIT ^Paskan ke layar$ (Paskan ke layar)
 @@IMG 018-tidy
+HIT ^Urungkan$ (Urungkan)
+@@IMG 018-undo
