@@ -22,3 +22,11 @@ Ingat: password wifi kantor baru belum dikasih ke kamu sampai nanti saat pindaha
 box: Tulis pertanyaan lanjutan…
 @@IMG 066-a
 answered after 17 s, busy False
+@@IMG 066-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 10 turns
+  8 ME : yang sewa truk udah beres ya
+  9 BOT: Yap, tugas *Sewa truk pindahan kantor* sudah selesai ditandai. Mau aku ubah statusnya lagi atau cek ada tugas lain yang belum dikerjakan?
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
+box: Tulis pertanyaan lanjutan…
