@@ -1,1 +1,24 @@
 HIT ^Coba Vestra Bot$ ()
+@@IMG 004-bot
+@@WORDS bot
+Button: Pindah antara Vestra dan Vestra Bot
+Button: Cari bot
+Button: Tambah bot
+Button: Vestra
+Text: Belum ada chat
+Button: Pekerjaan saya
+Button: Settings
+Button: Profil bot
+Text: Vestra
+Button: Percakapan
+Button: Rutinitas dan aktivitas
+Button: Kecilkan
+Button: Maksimalkan
+Button: Tutup
+Text: Apa yang ingin kamu bereskan?
+Text: Tanya apa saja, minta dicarikan sesuatu, atau suruh aku membuat tugas, catatan, atau rutinitas.
+Button: File dan alat
+Edit: Tulis pekerjaan untuk Vestra
+Button: Hubungkan AI
+Button: Kirim
+@@END
