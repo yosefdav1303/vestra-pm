@@ -1,3 +1,20 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 111-a
 answered after 5 s, busy False
+@@IMG 111-b
+[native.chats] chat 4 'tolong bikinin flow proses order di toko bangunan saya, dari' of 1, 62 turns
+  60 ME : bikinin tampilan aplikasi absensi karyawan
+  61 BOT: Tiga layar cukup: Masuk, Absen, dan Riwayat. Gambar layarnya tidak bisa kubuat di chat ini.
+[native.chats.bot.1] chat 2 'jelasin cara nyimpen semen di gudang' of 2, 16 turns
+  14 ME : jelasin cara nyimpen keramik di gudang
+  15 BOT: - Berdirikan, jangan ditumpuk rata
+- Beri alas kayu
+- Pisahkan per nomor batch
+[native.chats.before-single-timeline] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 17 turns
+  15 ME : sewa truknya geser ke senin jam 8 ya
+  16 BOT: Sewa truk pindahan kantor pindah ke Senin, 4 Januari 2027 jam 08.00.
+Traceback (most recent call last):
+  File "D:\a\vestra-pm\vestra-pm\kit\last.py", line 5, in <module>
+    for c in v["chats"]:
+             ~^^^^^^^^^
+KeyError: 'chats'
