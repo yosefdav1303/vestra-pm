@@ -40,3 +40,4 @@ Ada bagian yang tidak bisa digambar dalam alur ini: waktu estimasi kirim ke pela
 [native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
   4 ME : halo, lagi apa?
   5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
+box: Tulis pertanyaan lanjutan…
