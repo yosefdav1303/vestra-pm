@@ -140,7 +140,9 @@ $model = Start-Process python -ArgumentList "check/upgrade-model.py" -PassThru -
 try {
   Open "assistant"; Check "after"; Shot "upgrade-new"
   Ask "tolong atur tiga hal itu untukku"
-  Check "scheduled"
+  Check "pending"; Shot "upgrade-pending"
+  Ask "ya aktifkan"
+  Check "scheduled"; Shot "upgrade-scheduled"
   $main = [W]::Main(); [N]::ShowWindow($main, 6) | Out-Null
   [W]::SetCursorPos(300, 500) | Out-Null
   Wait-Report 1 240

@@ -87,9 +87,14 @@ def check():
     assert get("native.chats")["archived"]==[] and get(other_key)["archived"]==[]
     if phase=="after":
         assert first["turns"]==main_turns
+    if phase=="pending":
+        assert db.execute("SELECT count(*) FROM bot_jobs WHERE bot=0").fetchone()[0]==0, "routine must not start before explicit approval"
+        pending=[out for out in first.get("outcomes",[]) if out.get("pending") and out.get("job")]
+        assert len(pending)==1,(pending,first)
+        assert len(first["turns"])==len(main_turns)+2,first["turns"]
     if phase in ("scheduled","report","restart","closed"):
         jobs=db.execute("SELECT id,bot FROM bot_jobs WHERE bot=0").fetchall()
-        assert len(jobs)==1,[list(j) for j in jobs]
+        assert len(jobs)==1,([list(j) for j in jobs],first)
         assert any("tolong atur tiga hal itu untukku" in words for mine,words in first["turns"] if mine),first
     if phase in ("report","restart","closed"):
         reports=db.execute("SELECT id,bot,title FROM bot_runs WHERE bot=0").fetchall()
