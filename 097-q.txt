@@ -1,0 +1,3 @@
+['id', 'request', 'words', 'lesson']
+(1, 'jelasin cara nyimpen semen di gudang', 'terlalu panjang, bikin poin singkat', None)
+(2, 'jelasin cara nyimpen cat di gudang', 'terlalu panjang, bikin poin singkat', None)
