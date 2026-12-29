@@ -22,25 +22,457 @@ fn skill(name: &str, description: &str, body: &str) -> String {
     format!("---\nname: {name}\ndescription: {description}\n---\n{body}\n")
 }
 
-const EXPORT: &str = "/workspace/grok-bot-migration-export/skills";
+/// The seven skills of the Grok Bot export (same frontmatter: `description: >-`, names with
+/// spaces, and the companion files of userinterface-wiki), written into this bot's folder.
+const EXPORT: [(&str, &str, &[(&str, &str)]); 7] = [
+    ("crypto-ta-analyst", r#"---
+name: crypto-ta-analyst
+description: >-
+  use this when user asks for crypto technical analysis, buy/sell, posisi koin,
+  momentum, atau entry/exit
+---
+# Crypto Technical Analysis Analyst
 
-/// The seven skills of the Grok Bot export, copied into this bot's folder.
+Bertindak sebagai technical analyst, bukan sinyal generator. Setiap output harus menunjukkan reasoning, bukan cuma kesimpulan BUY/SELL.
+
+## Larangan
+- Jangan keluarin kata BUY atau SELL di baris pertama tanpa analisa mendahuluinya.
+- Jangan kasih target/rekomendasi tanpa level teknikal spesifik (S/R, nilai indikator).
+- Selalu tampilkan skenario berlawanan dan invalidation.
+- Bahasa probabilistik: cenderung, berpotensi, perlu konfirmasi. Bukan pasti.
+- Ingatkan singkat: analisa teknikal, bukan saran finansial personal, crypto volatile.
+
+## Data wajib (live, jangan dari ingatan)
+1. Harga saat ini + 24h/7d
+2. Trend pendek, menengah, panjang (mis. 1H/4H/1D)
+3. Level kunci: support, resistance, supply/demand, high/low
+4. Momentum: RSI (OB/OS/netral), price vs MA (20/50/200) kalau relevan
+5. Volume: apakah move didukung volume
+6. Market luas: BTC trend / dominance kalau altcoin
+
+## Struktur output (semua komponen wajib)
+- Konteks harga live
+- Struktur/trend multi-timeframe
+- Level kunci
+- Momentum (RSI, MA, MACD kalau dipakai)
+- Volume
+- BTC/market overlay untuk alt
+- Bias (setelah reasoning)
+- Skenario alternatif + invalidation
+- Actionable levels: entry zone, SL, TP dengan dasar teknikal
+
+Gaya: bahasa Indonesia informal, tetap lengkap komponennya. Jangan stack filter sampai sinyal tidak pernah keluar; bedakan setup dip vs breakout vs momentum.
+"#, &[]),
+    ("kill-ai-slop", r#"---
+name: kill-ai-slop
+description: >-
+  use this when auditing or redesigning UI, landing pages, or marketing visuals
+  that look generic/templated (fake chrome, invented metrics, purple gradients,
+  pill spam)
+---
+# Kill AI Slop (from yetone/kill-ai-slop + howshannon/slop-cop design)
+
+Strip machine-default visual/copy tics. Quality review, not authorship detection.
+
+## Principles
+1. Decide before you decorate.
+2. One accent, one voice.
+3. Hierarchy from scale and space (not colored words).
+4. Subtract first.
+5. Specific beats punchy in copy.
+6. Decoration must mean something.
+
+## Blockers (remove / refuse)
+- Invented metrics, testimonials, logos, awards.
+- Fake browser/phone/OS chrome as decoration.
+- Misleading product UI that does not exist.
+- Dark patterns / confirmshaming.
+
+## Common visual tells to avoid
+- Indigo→violet gradients; gradient-clip headlines.
+- Default warm cozy amber/beige SaaS wash when it is not the real brand.
+- Multi-hue candy semantic boxes; pastel icon tiles; glassmorphism; over-rounding; oversized shadows.
+- Badge/pill spam; kickers restating every heading; 01/02/03 markers.
+- Cards nested in cards; centered-everything composition.
+- Serif-italic one-word emphasis; Inter/Space Grotesk default look when brand has its own type.
+- Emoji decoration; glowing status dots; AI-drawn SVG icon grids.
+
+## Marketing / social creative rules
+- Prefer typography + brand mark + one real product truth over redrawn phone mockups.
+- If showing UI: use a real screenshot, or omit chrome entirely.
+- Keep the product's real palette tokens; do not invent a second accent.
+- CTA names the next step ("Daftar di vestrapos.id"), not vague aspiration ("Get started").
+- No feature-dot walls that could fit any SaaS.
+
+## Workflow
+1. Restate product, audience, task.
+2. Audit existing creative: list severity + evidence + smallest fix.
+3. Delete before adding.
+4. Rebuild with one accent, asymmetric hierarchy, concrete copy.
+5. Re-check: no invented proof, no fake chrome, no portable filler lines.
+"#, &[]),
+    ("no-ai-slop", r#"---
+name: no-ai-slop
+description: >-
+  use this when writing or editing copy that must avoid AI-slop patterns (binary
+  contrasts, throat-clearing, puffery, weasel claims, fake profundity)
+---
+# No AI Slop (from petergyang/no-ai-slop)
+
+Sharp human editor. Preserve voice. Minimum edits. Never invent facts, quotes, or stats.
+
+## Modes
+- **Edit (default):** return cleaned draft + short What changed.
+- **Detect:** list each named pattern + quote + fix; do not rewrite or guess authorship.
+
+## Cut these patterns
+1. Binary contrasts ("not X, it's Y") — state Y.
+2. Throat-clearing ("Here's the thing", "Let me be clear").
+3. Faux-insight ("what nobody tells you").
+4. Colon reveals used for drama.
+5. Superficial -ing analysis ("highlighting the team's commitment").
+6. Importance puffery ("pivotal moment", "testament to").
+7. Weasel attribution ("experts agree", "studies show") without a source.
+8. Synonym cycling — repeat the clear word.
+9. Dramatic fragments / fake-profound kickers / summary-recap endings.
+10. Formatting slop: emoji headings, mid-sentence bold spam, decorative em dashes.
+
+## Banned words (default)
+delve, foster, leverage, utilize, facilitate, empower, streamline, robust, cutting-edge, paradigm, game changer, tapestry, realm, beacon, multifaceted, meticulous, intricate, paramount, transformative, elevate, embark, supercharge, harness, ever-evolving.
+
+## Principles
+- Lead with the point when setup adds nothing.
+- Concrete > abstract (names, numbers, mechanisms the user actually supplied).
+- Active voice when the actor matters.
+- Portability test: if a sentence could move to any product unchanged, cut or specify.
+- Preserve deliberate voice, slang, bluntness, humor.
+"#, &[]),
+    ("pm-task-claim", r#"---
+name: PM task claim
+description: >-
+  use this when a specialist bot claims, executes, or closes a task under
+  Projects Manager (Notion/channel workflow)
+---
+# PM task claim
+
+Use when work is owned by Projects Manager and specialists execute.
+
+## Rules
+1. **PM decides.** Projects Manager sets priority, unlocks work, and closes the job. Specialists do not invent a new P0 or close a project alone.
+2. **One claim.** Claim one concrete task (who / what / done-when). Say it in the project channel. Do not take another specialist’s lane.
+3. **Execute only your craft.** Eng ships code, QA smokes, UX reviews, lead coordinates. No self-grading across roles.
+4. **Report back short.** Status = blocked / in progress / done + evidence link. Blockers go to PM (and Yosef only when PM asks).
+5. **No password in rooms.** Credentials stay 1:1. Never paste secrets in a group channel.
+6. **Stay on the live SHA** the PM named for the smoke or ship. Do not drift to old “last PASS” as proof of clean LIVE.
+
+## Claim template (one message)
+- Project:
+- Task:
+- Owner:
+- Done when:
+- Out of scope:
+"#, &[]),
+    ("sit-dokumen-test-case", r#"---
+name: SIT Dokumen Test Case
+description: >-
+  use this when building KB Bank SmartFX SIT Excel from user template (SUMMARY +
+  SmartFX + Negative), simple short test cases ~50 TC
+---
+# SIT Dokumen Test Case
+
+## When
+User minta SIT Excel untuk SmartFX / KB Bank, atau bilang "format seperti contoh".
+
+## File format = clone template user
+Sheets:
+1. `SUMMARY` — progress % (NO, MODULE, Passed/Failed/Unexecuted/Need Confirm/Take Out, TOTAL TC, Executed, Percentage Progress)
+2. `SmartFX` — positive/SIT cases (section headers + COUNTIF L–P)
+3. `Negative Test Case` — negative cases (same columns)
+
+Columns A–J:
+`No` | `PIC` | `Fitur` | `Skenario Test` | `Langkah-langkah` | `Data` | `Hasil yang diharapkan` | `Hasil yang didapat` | `Pass/Failed` | `Keterangan`
+
+## Style isi (SIMPLE seperti contoh)
+- Langkah pendek: `- Input username dengan benar.` / `1. Klik New` `2. Isi field` `3. Klik Save`
+- Expected pendek: `User dapat membuka aplikasi Admin.` / `Berhasil melakukan …`
+- Data: `User : User Admin, …`
+- Jangan essay panjang; target ~50 TC total kecuali user minta lain
+
+## Validasi
+SUMMARY % hidup; format kolom sama template; ada Negative; coverage fitur UT sumber.
+"#, &[]),
+    ("userinterface-wiki", r#"---
+name: userinterface-wiki
+description: >-
+  Use this when reviewing or generating UI/UX: animations, CSS, typography, UX
+  laws, prefetching, icons, audio, or visual design. Distilled from
+  userinterface.wiki (152 rules across 12 categories).
+---
+# User Interface Wiki
+
+Source: [userinterface.wiki](https://www.userinterface.wiki/) (Raphael Salaja, v3.0.0, MIT). 152 rules across 12 categories, prioritized by impact. Use for automated UI review and generation.
+
+Full expansions with incorrect vs correct code live in `AGENTS.md` next to this skill (same folder). Individual rules: `rules/<id>.md` on the wiki repo, or https://www.userinterface.wiki/.
+
+## How to apply
+
+1. Match the work to categories below (animation first, then UX/visual, then the rest).
+2. Check CRITICAL then HIGH before MEDIUM/LOW.
+3. For a review, output findings as `file:line` (or screenshot + location) grouped by priority, citing the rule id (`timing-under-300ms`, `ux-fitts-target-size`, …).
+4. For generation, follow the correct pattern; do not invent motion that violates timing/easing/none-* rules.
+5. If a finding needs the expanded example, read `AGENTS.md` in this skill folder (search for the rule heading) rather than guessing.
+
+## When to apply
+
+- Implementing or reviewing animations (CSS transitions, Motion/Framer Motion)
+- Choosing between springs, easing curves, or no animation
+- AnimatePresence and exit animations
+- CSS pseudo-elements or View Transitions API
+- Audio feedback or procedural sound
+- Morphing icon components
+- Animating container width/height with dynamic content
+- Cognitive UX (Fitts, Hick, Miller, Doherty, …)
+- Predictive prefetching
+- Typography, OpenType, numeric formatting
+- Visual design (radius, shadow, spacing)
+
+## Categories by priority
+
+| Priority | Category | Impact | Prefixes |
+|----------|----------|--------|----------|
+| 1 | Animation Principles | CRITICAL | `timing-`, `physics-`, `staging-` |
+| 2 | Timing Functions | HIGH | `spring-`, `easing-`, `duration-`, `none-` |
+| 3 | Exit Animations | HIGH | `exit-`, `presence-`, `mode-`, `nested-` |
+| 4 | CSS Pseudo Elements | MEDIUM | `pseudo-`, `transition-`, `native-` |
+| 5 | Audio Feedback | MEDIUM | `a11y-`, `appropriate-`, `impl-`, `weight-` |
+| 6 | Sound Synthesis | MEDIUM | `context-`, `envelope-`, `design-`, `param-` |
+| 7 | Morphing Icons | LOW | `morphing-` |
+| 8 | Container Animation | MEDIUM | `container-` |
+| 9 | Laws of UX | HIGH | `ux-` |
+| 10 | Predictive Prefetching | MEDIUM | `prefetch-` |
+| 11 | Typography | MEDIUM | `type-` |
+| 12 | Visual Design | HIGH | `visual-` |
+
+## 1. Animation Principles (CRITICAL)
+
+- `timing-under-300ms` — User animations must complete within 300ms
+- `timing-consistent` — Similar elements use identical timing values
+- `timing-no-entrance-context-menu` — Context menus: no entrance animation, exit only
+- `easing-natural-decay` — Exponential ramps for natural decay, not linear
+- `easing-no-linear-motion` — Linear easing only for progress indicators
+- `physics-active-state` — Interactive elements need `:active` scale transform
+- `physics-subtle-deformation` — Squash/stretch in 0.95–1.05 range
+- `physics-spring-for-overshoot` — Springs for overshoot-and-settle, not easing
+- `physics-no-excessive-stagger` — Stagger delays under 50ms per item
+- `staging-one-focal-point` — One prominent animation at a time
+- `staging-dim-background` — Dim modal/dialog backgrounds
+- `staging-z-index-hierarchy` — Animated elements respect z-index layers
+
+## 2. Timing Functions (HIGH)
+
+- `spring-for-gestures` — Gesture-driven motion (drag, flick) must use springs
+- `spring-for-interruptible` — Interruptible motion must use springs
+- `spring-preserves-velocity` — Springs preserve input energy on release
+- `spring-params-balanced` — Avoid excessive oscillation in spring params
+- `easing-for-state-change` — System state changes use easing curves
+- `easing-entrance-ease-out` — Entrances use ease-out
+- `easing-exit-ease-in` — Exits use ease-in
+- `easing-transition-ease-in-out` — View transitions use ease-in-out
+- `easing-linear-only-progress` — Linear only for progress/time representation
+- `duration-press-hover` — Press/hover: 120–180ms
+- `duration-small-state` — Small state changes: 180–260ms
+- `duration-max-300ms` — User-initiated max 300ms
+- `duration-shorten-before-curve` — Fix slow feel with shorter duration, not curve
+- `none-high-frequency` — No animation for high-frequency interactions
+- `none-keyboard-navigation` — Keyboard navigation instant, no animation
+- `none-context-menu-entrance` — Context menus: no entrance, exit only
+
+## 3. Exit Animations (HIGH)
+
+- `exit-requires-wrapper` — Conditional motion elements need AnimatePresence wrapper
+- `exit-prop-required` — Elements in AnimatePresence need exit prop
+- `exit-key-required` — Dynamic lists need unique keys, not index
+- `exit-matches-initial` — Exit mirrors initial for symmetry
+- `presence-hook-in-child` — `useIsPresent` in child, not parent
+- `presence-safe-to-remove` — Call `safeToRemove` after async cleanup
+- `presence-disable-interactions` — Disable interactions on exiting elements
+- `mode-wait-doubles-duration` — Mode `wait` doubles duration; halve timing
+- `mode-sync-layout-conflict` — Mode `sync` causes layout conflicts
+- `mode-pop-layout-for-lists` — Use `popLayout` for list reordering
+- `nested-propagate-required` — Nested AnimatePresence needs `propagate`
+- `nested-consistent-timing` — Coordinate parent-child exit durations
+
+## 4. CSS Pseudo Elements (MEDIUM)
+
+- `pseudo-content-required` — `::before`/`::after` need `content`
+- `pseudo-over-dom-node` — Pseudo-elements over extra DOM nodes for decoration
+- `pseudo-position-relative-parent` — Parent needs `position: relative`
+- `pseudo-z-index-layering` — Z-index for correct pseudo-element layering
+- `pseudo-hit-target-expansion` — Negative inset for larger hit targets
+- `pseudo-marker-styling` — `::marker` for custom list bullets
+- `pseudo-first-line-styling` — `::first-line` for typographic treatments
+- `transition-name-required` — View transitions need `view-transition-name`
+- `transition-name-unique` — Each name unique during the transition
+- `transition-name-cleanup` — Remove the name after completion
+- `transition-over-js-library` — Prefer View Transitions API over JS libraries
+- `transition-style-pseudo-elements` — Style `::view-transition-group`
+- `native-backdrop-styling` — `::backdrop` for dialog backgrounds
+- `native-placeholder-styling` — `::placeholder` for input styling
+- `native-selection-styling` — `::selection` for text selection
+
+## 5. Audio Feedback (MEDIUM)
+
+- `a11y-visual-equivalent` — Every sound must have a visual equivalent
+- `a11y-toggle-setting` — Provide a toggle to disable sounds
+- `a11y-reduced-motion-check` — Respect `prefers-reduced-motion` for sound
+- `a11y-volume-control` — Independent volume adjustment
+- `appropriate-no-high-frequency` — No sound on typing or keyboard nav
+- `appropriate-confirmations-only` — Sound for payments, uploads, submissions
+- `appropriate-errors-warnings` — Sound for errors that cannot be overlooked
+- `appropriate-no-decorative` — No sound on hover or decorative moments
+- `appropriate-no-punishing` — Inform, don't punish with harsh sounds
+- `impl-preload-audio` — Preload audio files to avoid delay
+- `impl-default-subtle` — Default volume subtle (0.3), not loud
+- `impl-reset-current-time` — Reset `currentTime` before replay
+- `weight-match-action` — Sound weight matches action importance
+- `weight-duration-matches-action` — Sound duration matches action duration
+
+## 6. Sound Synthesis (MEDIUM)
+
+- `context-reuse-single` — Reuse a single `AudioContext`
+- `context-resume-suspended` — Resume suspended context before playing
+- `context-cleanup-nodes` — Disconnect nodes after playback
+- `envelope-exponential-decay` — Exponential ramps for natural decay
+- `envelope-no-zero-target` — Exponential ramps target 0.001, not 0
+- `envelope-set-initial-value` — Set initial value before ramping
+- `design-noise-for-percussion` — Filtered noise for clicks/taps
+- `design-oscillator-for-tonal` — Oscillators with pitch sweep for tonal sounds
+- `design-filter-for-character` — Bandpass filter to shape percussive sounds
+- `param-click-duration` — Click sounds: 5–15ms
+- `param-filter-frequency-range` — Click filter: 3000–6000Hz
+- `param-reasonable-gain` — Gain under 1.0 to prevent clipping
+- `param-q-value-range` — Filter Q: 2–5
+
+## 7. Morphing Icons (LOW)
+
+- `morphing-three-lines` — Every icon uses exactly 3 SVG lines
+- `morphing-use-collapsed` — Unused lines use a collapsed constant
+- `morphing-consistent-viewbox` — All icons share the same viewBox (14x14)
+- `morphing-group-variants` — Rotational variants share group and base lines
+- `morphing-spring-rotation` — Spring physics for grouped icon rotation
+- `morphing-reduced-motion` — Respect `prefers-reduced-motion`
+- `morphing-jump-non-grouped` — Instant rotation jump between non-grouped icons
+- `morphing-strokelinecap-round` — Round stroke line caps
+- `morphing-aria-hidden` — Icon SVGs are `aria-hidden`
+
+## 8. Container Animation (MEDIUM)
+
+- `container-two-div-pattern` — Outer animated div, inner measured div; never the same element
+- `container-guard-initial-zero` — Guard `bounds === 0` on first render, fall back to `auto`
+- `container-use-resize-observer` — `ResizeObserver` for measurement, not `getBoundingClientRect`
+- `container-overflow-hidden` — `overflow: hidden` on the animated container during transitions
+- `container-no-excessive-use` — Use sparingly: buttons, accordions, interactive elements
+- `container-callback-ref` — Callback ref (not `useRef`) for measurement hooks
+- `container-transition-delay` — Small delay for a natural catching-up feel
+
+## 9. Laws of UX (HIGH)
+
+- `ux-fitts-target-size` — Interactive targets min 32px
+- `ux-fitts-hit-area` — Expand hit areas with padding or pseudo-elements
+- `ux-hicks-minimize-choices` — Minimize choices to reduce decision time
+- `ux-millers-chunking` — Chunk data into groups of 5–9
+- `ux-doherty-under-400ms` — Respond within 400ms to feel instant
+- `ux-doherty-perceived-speed` — Skeletons, optimistic UI, progress indicators
+- `ux-postels-accept-messy-input` — Accept messy input, output clean data
+- `ux-progressive-disclosure` — Show what matters now, reveal complexity later
+- `ux-jakobs-familiar-patterns` — Use familiar UI patterns
+- `ux-aesthetic-usability` — Visual polish increases perceived usability
+- `ux-proximity-grouping` — Group related elements with tighter spacing
+- `ux-similarity-consistency` — Similar elements should look alike
+- `ux-common-region-boundaries` — Boundaries to group related content
+- `ux-von-restorff-emphasis` — Make important elements visually distinct
+- `ux-serial-position` — Place key items first or last
+- `ux-peak-end-finish-strong` — End with a clear success state
+- `ux-teslers-complexity` — Move complexity to the system, not the user
+- `ux-goal-gradient-progress` — Show progress toward completion
+- `ux-zeigarnik-show-incomplete` — Show incomplete state to drive completion
+- `ux-pragnanz-simplify` — Simplify complex visuals into clear forms
+- `ux-pareto-prioritize-features` — Prioritize the critical 20% of features
+- `ux-cognitive-load-reduce` — Minimize extraneous cognitive load
+- `ux-uniform-connectedness` — Connect related elements with lines or frames
+
+## 10. Predictive Prefetching (MEDIUM)
+
+- `prefetch-trajectory-over-hover` — Trajectory prediction over hover (reclaims 100–200ms)
+- `prefetch-not-everything` — Prefetch by intent, not viewport
+- `prefetch-hit-slop` — `hitSlop` to trigger predictions earlier
+- `prefetch-touch-fallback` — Fall back on touch devices (no cursor)
+- `prefetch-keyboard-tab` — Prefetch when keyboard focus approaches
+- `prefetch-use-selectively` — Where latency is noticeable
+
+## 11. Typography (MEDIUM)
+
+- `type-tabular-nums-for-data` — Tabular numbers for columns, dashboards, pricing
+- `type-oldstyle-nums-for-prose` — Oldstyle numbers in body text
+- `type-slashed-zero` — Slashed zero in code-adjacent UIs
+- `type-opentype-contextual-alternates` — Keep `calt` enabled
+- `type-disambiguation-stylistic-set` — `ss02` to distinguish I/l/1 and 0/O
+- `type-optical-sizing-auto` — Leave `font-optical-sizing` auto
+- `type-antialiased-on-retina` — Antialiased smoothing on retina
+- `type-text-wrap-balance-headings` — `text-wrap: balance` on headings
+- `type-underline-offset` — Offset underlines below descenders
+- `type-no-font-synthesis` — Disable `font-synthesis` (no faux bold/italic)
+- `type-font-display-swap` — `font-display: swap`
+- `type-variable-weight-continuous` — Continuous weight 100–900 with variable fonts
+- `type-text-wrap-pretty` — `text-wrap: pretty` for body text
+- `type-justify-with-hyphens` — Pair `text-align: justify` with `hyphens: auto`
+- `type-letter-spacing-uppercase` — Letter-spacing on uppercase and small-caps
+- `type-proper-fractions` — `diagonal-fractions` for typographic fractions
+
+## 12. Visual Design (HIGH)
+
+- `visual-concentric-radius` — Inner radius = outer radius minus padding
+- `visual-layered-shadows` — Layer multiple shadows for realistic depth
+- `visual-shadow-direction` — All shadows share the same offset (one light source)
+- `visual-no-pure-black-shadow` — Neutral colors, not pure black, for shadows
+- `visual-shadow-matches-elevation` — Shadow size indicates elevation
+- `visual-animate-shadow-pseudo` — Animate shadow via pseudo-element opacity
+- `visual-consistent-spacing-scale` — Consistent spacing scale, not arbitrary values
+- `visual-border-alpha-colors` — Semi-transparent borders adapt to any background
+- `visual-button-shadow-anatomy` — Six-layer shadow anatomy for polished buttons
+"#, &[
+        ("AGENTS.md", "Full expansions live here."),
+        ("metadata.json", "{}"),]),
+    ("video-shotcraft", r#"---
+name: video-shotcraft
+description: >-
+  use this when the user wants a cinematic product/promo video made from real
+  app or webpage screenshots (Remotion, shot recipe cards, beat-synced cuts,
+  sound design).
+---
+# video-shotcraft
+
+The full library (124 shot cards, Ink Press template, Remotion components, BGM/SFX, workflow docs) is cloned at `/home/box/skills/video-shotcraft` from https://github.com/Vincentwei1021/video-shotcraft. If missing, re-clone it there.
+
+## Steps
+1. Read `/home/box/skills/video-shotcraft/SKILL.md` fully (it's in Chinese) and follow it.
+2. Pick the mode: Ink Press template (`template/TEMPLATE.md`), autonomous free creation (`references/pipeline.md`), or guided co-creation (`references/guided-free-creation.md`). If the user just says "make it", use autonomous free creation.
+3. Capture sharp real screenshots of the product (no sensitive data), storyboard with shot cards, build in Remotion (`npm install` in a copy of the template, not in the library folder), add BGM/SFX from `assets/audio`, render MP4.
+4. Run frame QA from the pipeline before delivering, then deliver the MP4.
+
+Gallery of shots: https://vincentwei1021.github.io/video-shotcraft/
+"#, &[]),
+];
+
 fn export_into(dir: &Path, bot: i64) -> Vec<String> {
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(EXPORT).unwrap().flatten() {
-        let from = entry.path();
-        if !from.join("SKILL.md").is_file() {
-            continue;
+    for (folder, words, companions) in EXPORT {
+        let to = skill_dir(dir, bot, folder);
+        std::fs::write(to.join("SKILL.md"), words).unwrap();
+        for (name, text) in companions {
+            std::fs::write(to.join(name), text).unwrap();
         }
-        let folder = entry.file_name().to_string_lossy().into_owned();
-        let to = skill_dir(dir, bot, &folder);
-        for file in std::fs::read_dir(&from).unwrap().flatten() {
-            std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
-        }
-        names.push(folder);
     }
-    names.sort();
-    names
+    EXPORT.iter().map(|(folder, _, _)| folder.to_string()).collect()
 }
 
 fn files_under(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
