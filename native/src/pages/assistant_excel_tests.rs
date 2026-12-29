@@ -172,3 +172,74 @@ fn finance_saved_formulas_are_uncalculated_and_no_copy_overwritten() {
     assert_eq!(std::fs::read(&target.path).unwrap(), original);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn finance_company_workbook_native_attachment_planner_and_edited_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("synthetic_company.xlsx");
+    let mut book = umya_spreadsheet::new_file();
+    book.active_sheet_mut().set_name("Transactions");
+    book.new_sheet("Invoice_Register").unwrap();
+    book.new_sheet("Monthly_Summary").unwrap();
+    let headers = ["Invoice_ID","Date","Month","Customer","Units","Unit_Price_USD","Revenue_USD","COGS_USD"];
+    for name in ["Transactions","Invoice_Register"] {
+        let sheet = book.sheet_by_name_mut(name).unwrap();
+        for (column, header) in headers.iter().enumerate() {
+            sheet.cell_mut((column as u32+1,1)).set_value_string(*header);
+        }
+        let mut row = 2u32;
+        for month in 1..=6 {
+            let rev = 100_000 + (month-1)*10_000;
+            for invoice in 1..=2 {
+                if name=="Transactions" && month==6 && invoice==2 { continue; }
+                let amount = rev * if invoice==1 { 6 } else { 4 } / 10;
+                let id = format!("INV-{month:02}-{invoice:02}");
+                let repeats = if name=="Transactions" && month==5 && invoice==2 { 2 } else { 1 };
+                for _ in 0..repeats {
+                    sheet.cell_mut((1,row)).set_value_string(id.clone());
+                    sheet.cell_mut((2,row)).set_value_string(format!("2026-{month:02}-20"));
+                    sheet.cell_mut((3,row)).set_value_string(format!("2026-{month:02}"));
+                    sheet.cell_mut((4,row)).set_value_string("Synthetic customer");
+                    sheet.cell_mut((5,row)).set_value_number(f64::from(amount / 1000));
+                    sheet.cell_mut((6,row)).set_value_number(1000);
+                    if !(name=="Transactions" && month==4 && invoice==2) {
+                        sheet.cell_mut((7,row)).set_value_number(f64::from(amount));
+                    }
+                    sheet.cell_mut((8,row)).set_value_number(f64::from(amount*6/10));
+                    row += 1;
+                }
+            }
+        }
+    }
+    let summary = book.sheet_by_name_mut("Monthly_Summary").unwrap();
+    summary.cell_mut("E5").set_value_number(58_000);
+    summary.cell_mut("E5").set_formula("B5-D5");
+    summary.cell_mut("F7").set_value_number(56_000);
+    summary.cell_mut("F7").set_formula("E7+D7");
+    umya_spreadsheet::writer::xlsx::write(&book, &path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let doc = super::assistant_attach::read(&path).unwrap();
+    let transactions = doc.text.split("# Invoice_Register").next().unwrap();
+    assert_eq!(transactions.matches("INV-05-02").count(), 2);
+    assert!(!transactions.contains("INV-06-02"));
+    let row = transactions.lines().find(|row| row.contains("INV-04-02")).unwrap();
+    let cells: Vec<_> = row.split('\t').collect();
+    assert_eq!(cells[0], "Row 9");
+    assert_eq!(cells[7], "");
+    assert_eq!(cells[8], "31200");
+    assert!(doc.text.contains("E5 FORMULA =B5-D5; result NOT VERIFIED"));
+    assert!(doc.text.contains("F7 FORMULA =E7+D7; result NOT VERIFIED"));
+    let target = Target{name:doc.name, path:path.clone()};
+    let prompt = super::assistant_excel::planner_input(&target, "Benerin Excel ini").unwrap();
+    assert!(prompt.contains("INV-06-02") && prompt.contains("NOT VERIFIED"));
+    // A deterministic supplied test plan; not a real model answer. Register oracle
+    // H1 revenue 750,000; Q3 linear revenue 510,000. These totals are not verified by the host.
+    let plan = r#"{"summary":"Forecast verified 510000","operations":[{"type":"set_cell","sheet":"Monthly_Summary","cell":"E5","value":"=B5-C5"},{"type":"set_cell","sheet":"Monthly_Summary","cell":"F7","value":"=E7-D7"},{"type":"create_sheet","name":"Forecast_Q3"},{"type":"set_row","sheet":"Forecast_Q3","row":1,"values":["Revenue","EBITDA"]},{"type":"set_row","sheet":"Forecast_Q3","row":2,"values":["=160000","=44000"]}]}"#;
+    let answer = finish(&target, plan).unwrap();
+    assert!(answer.contains("NOT VERIFIED") && !answer.contains("Forecast verified 510000"));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let copy = super::assistant_attach::read(&dir.path().join("synthetic_company_vestra.xlsx")).unwrap();
+    assert!(copy.text.contains("E5 FORMULA =B5-C5; result NOT VERIFIED"));
+    assert!(copy.text.contains("F7 FORMULA =E7-D7; result NOT VERIFIED"));
+    assert!(copy.text.contains("A2 FORMULA =160000; result NOT VERIFIED"));
+}

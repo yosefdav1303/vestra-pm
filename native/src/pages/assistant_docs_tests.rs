@@ -100,3 +100,12 @@ fn finance_duplicate_ids_and_missing_row_are_not_silently_normalized() {
     assert!(out.contains("Row 11\t") && out.contains("Row 12\t") && out.contains("Row 14\t"));
     assert!(!out.contains("Row 13\t"));
 }
+
+#[test]
+fn finance_450_data_rows_are_not_misrepresented_as_399() {
+    let mut xml = "<worksheet><sheetData>".to_owned();
+    for row in 1..=451 { xml.push_str(&format!(r#"<row r="{row}"><c r="A{row}"><v>{row}</v></c></row>"#)); }
+    xml.push_str("</sheetData></worksheet>");
+    let error = xlsx(custom_book(&xml)).unwrap_err();
+    assert!(error.contains("451 rows") && error.contains("maximum 400"));
+}
