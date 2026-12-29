@@ -1,8 +1,8 @@
 name: Linux tests
 on:
   push:
-    branches: ["diag/merge-check"]
-concurrency: { group: linux-tests, cancel-in-progress: true }
+    branches: ["diag/bench"]
+concurrency: { group: bench, cancel-in-progress: true }
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -17,11 +17,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: app/native, cache-on-failure: true }
-      - name: Test
+      - name: Bench
         working-directory: app/native
-        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
-        run: xvfb-run -a cargo test --color never --locked --no-fail-fast 2>&1 | grep -v "^test .* ok$" | tail -400; exit ${PIPESTATUS[0]}
-      - name: Core tests
-        if: always()
-        working-directory: app/core
-        run: cargo test --locked 2>&1 | tail -30
+        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_PROFILE_TEST_OPT_LEVEL: "2" }
+        run: |
+          cat ../../diag/check/bench.rs >> src/pages/notes_live_tests.rs
+          xvfb-run -a cargo test --color never --locked --bin vestra-native zz_bench -- --nocapture 2>&1 | grep -v "^warning\|^  " | tail -60
