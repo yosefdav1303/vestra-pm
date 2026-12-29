@@ -1,2 +1,3 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 012-a
+answered after 10 s, busy False
