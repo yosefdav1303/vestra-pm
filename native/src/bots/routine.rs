@@ -50,7 +50,7 @@ impl Ask {
 }
 
 /// When a routine runs, as the form shows it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum When {
     Days(u8, u32),
     Every(u32),
