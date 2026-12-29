@@ -519,6 +519,7 @@ pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
     };
     if query.chat_id != s.chat.current {
         s.chat.connector_waiting = None;
+        super::assistant_queue::finished(s, false);
         return true;
     }
     let p = query.provider;
@@ -531,6 +532,7 @@ pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
         Err(_) => Err("Provider could not be reached or returned an error."),
     };
     s.chat.connector_waiting = None;
+    let success = result.is_ok();
     if let Err(e) = result {
         let status = &mut s.bot_ui.connectors.statuses[p.index()];
         status.verified = false;
@@ -540,6 +542,7 @@ pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
         .thread
         .push((false, result.unwrap_or_else(|e| t(e).to_owned())));
     assistant::save_chats(s);
+    super::assistant_queue::finished(s, success);
     true
 }
 
@@ -857,6 +860,47 @@ mod tests {
         assistant::switch_bot(&mut app, 0);
         assert_eq!(app.chat.current, original);
         assert!(app.chat.thread.last().unwrap().1.contains("fixture result"));
+    }
+    #[test]
+    fn successful_connector_delivery_releases_queue_but_failure_does_not() {
+        use crate::pages::test_model as model;
+        for ok in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let mut app = crate::test_app(root.path());
+            bot_view::load(&mut app);
+            assistant::load_chats(&mut app);
+            bot_view::enter(&mut app, true);
+            let (base, inbox) = model::receiver();
+            for (key, value) in [
+                ("provider.kind", "ollama"), ("provider.name", "QA"),
+                ("provider.url", base.as_str()), ("provider.model", "test"),
+            ] {
+                model::write(&mut app, key, value);
+            }
+            model::give(&mut app, 0, &base, "test");
+            app.chat.thread.push((true, "/connector github".into()));
+            assistant::save_chats(&mut app);
+            let original = app.chat.current.unwrap();
+            let (sender, receiver) = mpsc::channel();
+            app.chat.connector_waiting = Some(Query {
+                provider: Provider::GitHub, chat_id: Some(original), receiver,
+            });
+            app.chat.prompt = TextEdit::new("Hello from queue");
+            super::super::assistant_view::ask_latest(&mut app, &mut Tx::default(), false);
+            sender.send(if ok { Ok("Fixture result.".into()) } else { Err("Fixture failed.") }).unwrap();
+            assistant::poll_chat(&mut app, &mut Tx::default());
+            assert_eq!(app.chat.current, Some(original));
+            if ok {
+                let call = model::next(&inbox);
+                assert!(call.prompt().contains("Hello from queue"));
+                model::answer(&mut app, &call, "Done.");
+                assert_eq!(app.chat.queue.count(original), 0);
+            } else {
+                model::nothing(&inbox);
+                assert_eq!(app.chat.queue.count(original), 1);
+                assert!(!app.chat.busy());
+            }
+        }
     }
     #[test]
     fn connector_state_never_assumes_stored_credentials_are_verified() {

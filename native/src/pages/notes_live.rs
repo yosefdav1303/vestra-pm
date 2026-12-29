@@ -526,7 +526,7 @@ fn object(s: &App, part: &Part, line: usize, index: usize, k: &Kit) -> El {
                                 });
                             }),
                     ).child(
-                        super::assistant_view::tool(&ui::COPY, t("Copy"), k)
+                        super::assistant_view::tool(&ui::COPY, t("Copy editable diagram"), k)
                             .key(format!("note-flow-copy-{index}"))
                             .preserve_focus_on_press(true)
                             .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(stored.clone())),

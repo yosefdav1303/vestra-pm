@@ -245,6 +245,7 @@ pub fn open_note(s: &mut App, id: i64) {
     s.nv.source = None;
     s.nv.extract = None;
     s.note = Some(id);
+    super::notes_table::load(s, id);
     (s.nv.block, s.nv.cell, s.nv.titling) = (None, None, false);
     s.nv.font = super::notes_page::Font::saved(s);
     s.nv.tools.history = None;
@@ -271,6 +272,7 @@ pub(super) fn close_note(s: &mut App) {
 }
 
 pub(super) fn edited(s: &mut App) {
+    super::notes_table::prune(s);
     s.note_dirty = Some(Instant::now());
 }
 

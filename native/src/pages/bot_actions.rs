@@ -96,6 +96,11 @@ fn visible(note: &Note, scope: Option<i64>) -> bool {
         && note.folder != super::ARCHIVE_FOLDER
 }
 
+/// The queue must not answer a review card with a previously typed message.
+pub(super) fn awaits_review(held: &Draft) -> bool {
+    matches!(held.state, State::Review)
+}
+
 fn changed() -> String {
     t("The source or Tasks changed. Check again before continuing.").into()
 }

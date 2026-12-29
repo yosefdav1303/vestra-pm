@@ -517,10 +517,7 @@ fn routine(s: &mut App, names: &Names, ask: Routine, request: &str, alone: bool)
     let id = bot_view::change(s, |f, db| f.save_job(db, &job))
         .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())?;
     if ask.run {
-        super::bot_routine::run_now(s, id);
-        if let Some(error) = s.bot_ui.error.take() {
-            return Err(error);
-        }
+        super::bot_routine::request_now(s, id)?;
     }
     let old = held.and_then(|job| serde_json::to_value(job).ok()).map(Box::new);
     Ok(Planned::Made(job.short(), Kind::Routine(id, old), note))

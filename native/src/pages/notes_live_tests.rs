@@ -16,6 +16,10 @@ struct Window {
 
 impl Window {
     fn open(body: &str) -> Self {
+        Self::open_sized(body, (1440.0, 2400.0))
+    }
+
+    fn open_sized(body: &str, size: (f32, f32)) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut app = crate::test_app(root.path());
         assert_eq!(app.store.error, None);
@@ -41,7 +45,7 @@ impl Window {
         app.page = Page::Notes;
         crate::pages::open_note(&mut app, id);
         let env = Env::new(true, 1.0);
-        let rt = Runtime::new(app, crate::view, (1440.0, 2400.0), env);
+        let rt = Runtime::new(app, crate::view, size, env);
         let mut window = Self {
             rt,
             _root: root,
@@ -448,4 +452,148 @@ fn a_rendered_flow_can_still_be_edited_as_its_original_markdown() {
     window.click(x, y);
     assert_eq!(window.saved(), body.replace("After", "Done"));
     assert!(window.rt.find("note-flow-1").is_some());
+}
+
+#[test]
+fn contents_toggle_stays_at_the_right_edge_open_or_closed_even_in_a_narrow_window() {
+    let body = "## First heading\nKeep these bytes intact.\n## Second heading";
+    for size in [(1440.0, 860.0), (800.0, 600.0), (640.0, 600.0)] {
+        let mut window = Window::open_sized(body, size);
+        let rect = |window: &Window, key: &str| {
+            window.rt.elements().iter()
+                .find(|el| el.key.as_deref() == Some(key) && !el.exiting)
+                .map(|el| el.rect)
+                .unwrap_or_else(|| panic!("missing {key} at {size:?}"))
+        };
+        let exists = |window: &Window, key: &str| {
+            window.rt.elements().iter().any(|el| el.key.as_deref() == Some(key) && !el.exiting)
+        };
+        let [px, py, pw, _] = rect(&window, "note-details");
+        let [bx, by, bw, bh] = rect(&window, "note-rail");
+        assert!(bx >= px && bx + bw <= px + pw + 1.0, "button outside panel: {size:?}");
+        assert!(by >= py && by + bh <= py + 42.0, "button belongs in panel header, below window toolbar");
+        assert!((px + pw - size.0).abs() < 2.0, "panel stays at window's right edge");
+        assert_eq!(window.rt.elements().iter().filter(|el| !el.exiting && el.key.as_deref() == Some("note-rail")).count(), 1);
+        let editor_width = rect(&window, "notes-main")[2];
+
+        window.click(bx + bw / 2.0, by + bh / 2.0);
+        assert!(window.rt.state.nv.rail_hidden, "click hides Contents");
+        assert!(!exists(&window, "note-details"));
+        assert!(!exists(&window, "toc-0"), "outline headings are hidden");
+        let [cx, cy, cw, _] = rect(&window, "note-details-collapsed");
+        let [rx, ry, rw, rh] = rect(&window, "note-rail");
+        assert!(cw <= 44.0 + 1.0 && rx >= cx && rx + rw <= cx + cw + 1.0);
+        assert!(ry >= cy && (ry - by).abs() < 2.0 && (rx - bx).abs() < 2.0, "reopen at the same edge");
+        assert!(rect(&window, "notes-main")[2] > editor_width, "editor regains width");
+
+        window.click(rx + rw / 2.0, ry + rh / 2.0);
+        assert!(!window.rt.state.nv.rail_hidden);
+        assert!(exists(&window, "note-details") && exists(&window, "toc-0"));
+        assert!(!exists(&window, "note-details-collapsed"));
+        assert_eq!(rect(&window, "notes-main")[2], editor_width);
+        assert_eq!(window.body(), body);
+        assert!(window.rt.state.note_dirty.is_none(), "layout toggles do not edit the note");
+        assert_eq!(window.saved(), body);
+    }
+}
+
+#[test]
+fn contents_header_does_not_scroll_out_of_sight_with_long_outline() {
+    let body = (0..120).map(|i| format!("## Heading {i}\nDetails")).collect::<Vec<_>>().join("\n");
+    let mut window = Window::open_sized(&body, (1440.0, 600.0));
+    let rect = |window: &Window, key: &str| {
+        window.rt.elements().iter()
+            .find(|el| el.key.as_deref() == Some(key) && !el.exiting)
+            .map(|el| el.rect)
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let button = rect(&window, "note-rail");
+    let first = rect(&window, "toc-0");
+    let [x, y, w, h] = rect(&window, "note-contents-scroll");
+    assert!(h > 200.0, "the outline has a usable viewport");
+    window.rt.wheel(x + w / 2.0, y + h / 2.0, -1800.0);
+    for _ in 0..90 {
+        window.rt.frame(1.0 / 60.0);
+    }
+    let shown = window.rt.elements().iter().find(|el| el.key.as_deref() == Some("toc-0") && !el.exiting).map(|el| el.rect);
+    assert!(shown.is_none_or(|rect| rect[1] < first[1] - 20.0), "the outline itself scrolled");
+    assert_eq!(rect(&window, "note-rail"), button, "header stays fixed when scrolling");
+    window.click(button[0] + button[2] / 2.0, button[1] + button[3] / 2.0);
+    assert!(window.rt.state.nv.rail_hidden);
+    assert_eq!(window.body(), body);
+}
+
+
+#[test]
+fn note_table_resize_preserves_markdown_and_survives_reopening_and_edits() {
+    let body = "| No. | Functionality |\n| --- | --- |\n| 1 | Create project |\n| 2 | Review budget |\n\n| A | B |\n| --- | --- |\n| X | Y |";
+    let mut window = Window::open(body);
+    let width = |w: &Window, key: &str| w.rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap().rect[2];
+    let before = width(&window, "cell-0-0");
+    assert!(before < width(&window, "cell-0-1") / 2.0);
+    let other = width(&window, "cell-5-0");
+    let (x, y) = window.rt.find("table-resize-0-0").unwrap();
+    window.rt.pointer_move(x, y);
+    window.rt.pointer_down(x, y);
+    window.rt.pointer_move(x + 90.0, y);
+    window.settle();
+    window.rt.pointer_up(x + 90.0, y);
+    window.settle();
+    let after = width(&window, "cell-0-0");
+    assert!(after > before + 40.0, "expected drag to expand left column: {before} -> {after}");
+    assert!((width(&window, "cell-5-0") - other).abs() < 2.0);
+    assert_eq!(window.body(), body);
+    let id = window.id;
+    crate::pages::open_note(&mut window.rt.state, id);
+    window.settle();
+    assert!((width(&window, "cell-0-0") - after).abs() < 2.0);
+    super::super::notes_table::edit_cell(&mut window.rt.state, 2, 1);
+    window.rt.state.nv.line.text = "Create a new project".to_owned();
+    assert!(super::super::notes_table::typed(&mut window.rt.state));
+    window.saved();
+    crate::pages::open_note(&mut window.rt.state, id);
+    window.settle();
+    assert!((width(&window, "cell-0-0") - after).abs() < 2.0);
+    super::super::notes_table::add_column(&mut window.rt.state, 0);
+    super::super::notes_table::remove_column(&mut window.rt.state, 0);
+    window.saved();
+    crate::pages::open_note(&mut window.rt.state, id);
+    window.settle();
+    assert!((width(&window, "cell-0-0") - after).abs() < 3.0);
+    assert!((width(&window, "cell-5-0") - other).abs() < 2.0);
+}
+
+#[test]
+fn note_export_word_saves_live_snapshot_and_never_overwrites() {
+    use std::io::Read;
+    let mut window = Window::open("Old text in database");
+    let body = "## In scope\n**Critical** decision\n- Action one\n| No. | Functionality |\n| --- | --- |\n| 1 | Create project |\n\n```mermaid\nflowchart TD\n A --> B\n```";
+    window.rt.state.note_title.text = "BRD v2".into();
+    window.rt.state.note_body.text = body.into();
+    window.rt.click("note-export-word");
+    window.settle();
+    let (_, options) = window.rt.file_dialog().expect("native Word save dialog");
+    assert_eq!(options.file_name.as_deref(), Some("BRD v2.docx"));
+    let path = window._root.path().join("BRD");
+    window.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    window.settle();
+    let path = path.with_extension("docx");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    assert!(xml.contains("BRD v2"));
+    assert!(!xml.contains("Old text in database"));
+    for expected in ["Heading2", "Critical", "<w:b/>", "<w:tbl>", "<w:tc>", "Create project", "Action one", "flowchart TD", " A --&gt; B"] {
+        assert!(xml.contains(expected), "missing {expected}");
+    }
+    assert_eq!(window.body(), body);
+    window.rt.click("note-export-close");
+    window.settle();
+    window.rt.click("note-export-word");
+    window.settle();
+    window.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    window.settle();
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
 }

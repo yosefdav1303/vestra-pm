@@ -5,6 +5,7 @@ mod archive;
 #[cfg(test)]
 mod audit_tests;
 mod assistant;
+mod assistant_queue;
 mod chat_migration;
 #[cfg(test)]
 mod migration_gate_tests;
@@ -95,6 +96,7 @@ mod calendar_drag;
 #[cfg(test)]
 mod calendar_drag_tests;
 mod canvas;
+mod canvas_clipboard;
 #[cfg(test)]
 mod canvas_tests;
 mod canvas_layout;
@@ -200,6 +202,7 @@ pub use archive::{LibraryView, archive};
 pub use assistant::{Chat, load_chats, poll_chat};
 pub use bot_view::assistant;
 pub use calendar::{CalendarView, calendar};
+pub use canvas_clipboard::paste as paste_canvas;
 pub use canvas::{Board, PRESET_SETTING, canvas, commit_editing, show_canvas};
 pub use desk_widget_cards::view as widget_view;
 pub use desk_widgets::{Widget, WidgetView};

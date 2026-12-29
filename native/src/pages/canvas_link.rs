@@ -76,6 +76,7 @@ pub fn ends(from: Frame, to: Frame) -> ((f32, f32), (f32, f32)) {
 type Point = (f32, f32);
 
 pub(super) struct Route {
+    pub id: i64,
     pub points: Vec<Point>,
     pub arrow: bool,
     pub caption: Caption,
@@ -303,6 +304,7 @@ pub(super) fn routes(items: &[CanvasItem], frame: impl Fn(&CanvasItem) -> Frame)
             continue;
         };
         result.push(Route {
+            id: link.id,
             points: path(*a, *b, &boxes, &result),
             arrow: link.text.starts_with(ARROW),
             caption: Caption::link(&link.text),
@@ -353,6 +355,7 @@ mod tests {
                     .all(|p| !overlaps(span(p[0], p[1]), obstacle, 0.))
             );
             paths.push(Route {
+                id: 0,
                 points,
                 arrow: true,
                 caption: Caption::link("→rekening tujuan invalid"),
@@ -386,24 +389,68 @@ impl Route {
             .collect()
     }
 
-    pub fn view(&self, pan: Point, z: f32, k: &Kit) -> Vec<El> {
+    pub fn view(&self, pan: Point, z: f32, k: &Kit, selected: bool, selectable: bool) -> Vec<El> {
         let at = |p: Point| (pan.0 + p.0 * z, pan.1 + p.1 * z);
-        let line = |p, q| segment(at(p), at(q), 1.5, k.c.icon_faint);
-        let mut parts: Vec<_> = self.points.windows(2).map(|p| line(p[0], p[1])).collect();
+        let ink = if selected {
+            k.c.text_base
+        } else {
+            k.c.icon_faint
+        };
+        let line = |p, q| segment(at(p), at(q), if selected { 2.5 } else { 1.5 }, ink);
+        let id = self.id;
+        let mut parts: Vec<_> = self
+            .points
+            .windows(2)
+            .enumerate()
+            .flat_map(|(index, p)| {
+                let visible = line(p[0], p[1]);
+                let mut out = vec![visible];
+                // A narrow hit target makes an otherwise thin line selectable without changing
+                // its geometry. In drawing/link tools it remains inert.
+                if selectable {
+                    out.push(
+                        segment(at(p[0]), at(p[1]), 10.0, rune::Color::TRANSPARENT)
+                            .key(format!("connector-{id}-{index}"))
+                            .role("button")
+                            .label(crate::i18n::t("Select connector"))
+                            .on_press_tx(move |s: &mut crate::App, tx: &mut rune::Tx| {
+                                super::canvas::pick_connector(s, id, tx)
+                            }),
+                    );
+                }
+                out
+            })
+            .collect();
         for wing in self.wings() {
             parts.push(line(wing, *self.points.last().unwrap()));
         }
         if !self.caption.lines.is_empty() {
             let (x, y, w, h) = self.label;
             let (left, top) = at((x, y));
-            parts.push(
-                el().absolute(left, top)
-                    .size(w * z, h * z)
-                    .radius(4.0 * z)
-                    .fill(k.c.page)
-                    .center()
-                    .child(self.caption.view(z, k.c.text_weak)),
-            );
+            let mut label = el()
+                .absolute(left, top)
+                .key(format!("connector-label-{id}"))
+                .size(w * z, h * z)
+                .radius(4.0 * z)
+                .fill(k.c.page)
+                .center()
+                .child(self.caption.view(
+                    z,
+                    if selected {
+                        k.c.text_base
+                    } else {
+                        k.c.text_weak
+                    },
+                ));
+            if selectable {
+                label = label
+                    .role("button")
+                    .label(crate::i18n::t("Select connector"))
+                    .on_press_tx(move |s: &mut crate::App, tx: &mut rune::Tx| {
+                        super::canvas::pick_connector(s, id, tx)
+                    });
+            }
+            parts.push(label);
         }
         parts
     }

@@ -377,6 +377,9 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let words = job.ask().is_some();
     let running = s.bot_ui.fleet.running(id, chrono::Local::now());
     let mut body = col().w_full().gap(14.);
+    if let Some(notice) = &s.bot_ui.routine_notice {
+        body = body.child(text(notice.words(s.bot_ui.active)).font(face(12., 400.).lh(17.)).color(k.c.text_muted).wrap().w_full());
+    }
     if let Some(error) = &s.bot_ui.error {
         body = body.child(text(error.clone()).font(face(12., 400.).lh(17.)).color(k.c.danger.fg).wrap().w_full());
     }
