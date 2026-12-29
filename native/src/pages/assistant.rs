@@ -12,6 +12,7 @@ use super::assistant_attach::{self as attach, Doc, DocRef};
 use super::assistant_make::Want;
 use super::bot_model::{self, Line, Shut};
 use super::bot_requests::{self, Outcome};
+use super::bot_turn::hand::{self, Help};
 use super::bot_work::{Step, Work};
 use super::{bot_do, bot_fold, bot_learn, bot_turn, bot_view, bot_voice, show_canvas};
 use crate::bots::Builtin;
@@ -36,6 +37,9 @@ pub struct Answer {
     pub(super) halt: Option<Box<bot_turn::Halt>>,
     /// Said below the answer.
     pub(super) note: Option<String>,
+    /// What other bots did for it, and what their models used by provider.
+    pub(super) helped: Vec<Help>,
+    pub(super) spent: Vec<(&'static str, u64)>,
 }
 
 impl Answer {
@@ -65,6 +69,8 @@ pub struct Chat {
     pub outcomes: Vec<Outcome>,
     /// What the bot did for each answer, with what is needed to take it back.
     pub(super) deeds: Vec<bot_do::Deed>,
+    /// The parts other bots did for an answer, or that this bot did for Vestra.
+    pub(super) helped: Vec<Help>,
     /// A request that waits for the user's permission.
     pub(super) halt: Option<Box<bot_turn::Halt>>,
     /// The older part of this conversation in short, and how many turns it stands for.
@@ -136,6 +142,7 @@ impl Default for Chat {
             drafts: Vec::new(),
             outcomes: Vec::new(),
             deeds: Vec::new(),
+            helped: Vec::new(),
             halt: None,
             summary: String::new(),
             folded: 0,
@@ -180,6 +187,7 @@ pub struct SavedChat {
     pub(super) drafts: Vec<super::bot_actions::Draft>,
     pub outcomes: Vec<Outcome>,
     pub(super) deeds: Vec<bot_do::Deed>,
+    pub(super) helped: Vec<Help>,
     pub(super) summary: String,
     pub(super) folded: usize,
     pub id: i64,
@@ -309,6 +317,7 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
                     drafts: serde_json::from_value(chat["drafts"].clone()).unwrap_or_default(),
                     outcomes: serde_json::from_value(chat["outcomes"].clone()).unwrap_or_default(),
                     deeds: serde_json::from_value(chat["deeds"].clone()).unwrap_or_default(),
+                    helped: serde_json::from_value(chat["helped"].clone()).unwrap_or_default(),
                     summary: chat["summary"].as_str().unwrap_or_default().to_owned(),
                     folded: chat["folded"].as_u64().unwrap_or_default() as usize,
                     id: chat["id"].as_i64().unwrap_or_default(),
@@ -392,6 +401,7 @@ pub(super) fn save_chats(s: &mut App) {
                 chat.drafts = s.chat.drafts.clone();
                 chat.outcomes = s.chat.outcomes.clone();
                 chat.deeds = s.chat.deeds.clone();
+                chat.helped = s.chat.helped.clone();
                 chat.documents = s.chat.documents.clone();
                 chat.summary = s.chat.summary.clone();
                 chat.folded = s.chat.folded;
@@ -425,6 +435,7 @@ pub(super) fn save_chats(s: &mut App) {
                         drafts: s.chat.drafts.clone(),
                         outcomes: s.chat.outcomes.clone(),
                         deeds: s.chat.deeds.clone(),
+                        helped: s.chat.helped.clone(),
                         documents: s.chat.documents.clone(),
                         summary: s.chat.summary.clone(),
                         folded: s.chat.folded,
@@ -461,6 +472,7 @@ impl Chat {
         self.drafts.clear();
         self.outcomes.clear();
         self.deeds.clear();
+        self.helped.clear();
         self.documents.clear();
         self.preview = None;
         self.used.clear();
@@ -665,6 +677,7 @@ fn converse(s: &mut App, line: Line, prompt: String) {
     let system = bot_turn::system(s, &prompt);
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs);
+    let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
     let known = begin(s, prompt, docs, false);
     bot_turn::launch(s, trip, known);
 }
@@ -916,7 +929,7 @@ impl SavedChat {
         serde_json::json!({ "id": self.id, "title": self.title, "folder": self.folder,
             "turns": self.turns, "acts": self.acts, "attachments": self.attachments,
             "context_used": self.context_used, "context_size": self.context_size,
-            "slots": self.slots, "outcomes": self.outcomes, "drafts": self.drafts, "deeds": self.deeds, "documents": self.documents,
+            "slots": self.slots, "outcomes": self.outcomes, "drafts": self.drafts, "deeds": self.deeds, "helped": self.helped, "documents": self.documents,
             "summary": self.summary, "folded": self.folded })
     }
 }
@@ -941,7 +954,29 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     }
     bot_fold::poll(s);
     bot_learn::poll(s);
-    poll_reply(s, tx) || changed
+    changed |= poll_reply(s, tx);
+    if !s.bot_ui.mail.is_empty() {
+        changed |= hand::deliver(s);
+    }
+    changed
+}
+
+/// Runs `work` with the chat of `bot` in front, and leaves the open bot open.
+pub(super) fn within<T>(s: &mut App, bot: i64, work: impl FnOnce(&mut App) -> T) -> T {
+    let open = s.bot_ui.active;
+    switch_bot(s, bot);
+    let made = work(s);
+    switch_bot(s, open);
+    made
+}
+
+/// Whether the open conversation ends in something that waits for the user, which has to stay
+/// its last turn.
+pub(super) fn waits(s: &App) -> bool {
+    s.chat.thread.last().is_some_and(|(mine, _)| {
+        let turn = s.chat.thread.len() - 1;
+        *mine || bot_requests::asks(s, turn) || s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, turn))
+    })
 }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
@@ -965,6 +1000,9 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     let quotes = std::mem::take(&mut s.chat.quotes);
     let counted = s.chat.counted.take();
     if let Ok(answer) = &reply {
+        for (id, tokens) in &answer.spent {
+            super::settings_usage::count(s, id, Some(*tokens).filter(|tokens| *tokens > 0));
+        }
         if let Some(id) = counted {
             super::settings_usage::count(s, id, answer.tokens);
         }
@@ -990,6 +1028,7 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
             let turn = s.chat.thread.len();
             s.chat.thread.push((false, text));
             s.chat.said = answer.note;
+            hand::landed(s, turn, answer.helped);
             if want == Want::Document && super::bot_documents::word_output(&asked) {
                 super::bot_documents::deliver(s, turn);
             }

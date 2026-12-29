@@ -261,6 +261,7 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                         .grow(1.0)
                         .w(0.0)
                         .gap(8.0)
+                        .children(super::bot_turn::hand::card(s, index, k))
                         .child(super::assistant_tables::reply(&said.shown(), index, room, k))
                         .children(super::bot_do::card(s, index, k))
                         .children(super::bot_turn::card(s, index, k))

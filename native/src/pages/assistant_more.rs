@@ -39,6 +39,7 @@ pub(super) fn reopen(s: &mut App, id: i64) -> bool {
     s.chat.drafts = chat.drafts.clone();
     s.chat.outcomes = chat.outcomes.clone();
     s.chat.deeds = chat.deeds.clone();
+    s.chat.helped = chat.helped.clone();
     s.chat.documents = chat.documents.clone();
     (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
     s.chat.web_terms = TextEdit::new(

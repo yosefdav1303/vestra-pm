@@ -1,6 +1,7 @@
 //! What a bot is doing with the current request. Every step is something that happened in the
 //! app or that the provider reported; nothing is estimated and no reasoning is shown.
 
+use super::bot_turn::hand::{self, Help};
 use super::parts::face;
 use crate::App;
 use crate::i18n::t;
@@ -21,6 +22,8 @@ pub enum Step {
     Reading(Vec<String>),
     /// A folder, a file or a page of the user's own.
     Looking(String),
+    /// How far another bot is with the part it was given.
+    Help(Box<Help>),
     Starting,
     Session,
     Waiting(String),
@@ -32,13 +35,14 @@ pub enum Step {
 
 impl Step {
     /// What the line beside the face says while this is the latest step.
-    fn now(&self) -> String {
+    pub(super) fn now(&self) -> String {
         match self {
             Step::Files(_) => t("Reading your files").into(),
             Step::Sources(_) => t("Looking through your notes and tasks").into(),
             Step::Searching(_) | Step::Kept(_) => t("Searching the web").into(),
             Step::Reading(_) => t("Reading pages").into(),
             Step::Looking(name) => t("Reading {0}").replace("{0}", name),
+            Step::Help(help) => t("{0} is working on it").replace("{0}", &help.name),
             Step::Writing | Step::Answered => t("Writing the answer").into(),
             _ => t("Thinking").into(),
         }
@@ -63,13 +67,15 @@ pub struct Work {
     inbox: Receiver<Step>,
     /// Where the answer landed, once it is there.
     turn: Option<usize>,
+    /// The other bots that work on a part, each as far as it is.
+    helped: Vec<Help>,
 }
 
 impl Work {
     pub fn start(known: impl IntoIterator<Item = Step>) -> (Self, Sender<Step>) {
         let (report, inbox) = channel();
         let steps = known.into_iter().collect();
-        (Work { steps, inbox, turn: None }, report)
+        (Work { steps, inbox, turn: None, helped: Vec::new() }, report)
     }
 
     /// Takes in what was reported. True when there is something new to show.
@@ -79,6 +85,10 @@ impl Work {
         }
         let mut changed = false;
         for step in self.inbox.try_iter() {
+            if let Step::Help(help) = step {
+                changed |= hand::seen(&mut self.helped, *help);
+                continue;
+            }
             // Agents repeat a state for every piece of text. After another search or file the
             // same states count again.
             let since = self.steps.iter().rposition(|held| held.detail().is_some()).unwrap_or(0);
@@ -125,6 +135,11 @@ impl Work {
             }
         }
         out
+    }
+
+    #[cfg(test)]
+    pub(super) fn names(&self) -> Vec<&str> {
+        self.helped.iter().map(|help| help.name.as_str()).collect()
     }
 
     /// The words of the user's own that no search for this answer took along.
@@ -197,8 +212,10 @@ pub(super) fn detail((name, words): (&'static str, String), k: &Kit) -> El {
 /// The bot at work, in one quiet line. A press shows what it read so far.
 pub(super) fn live(s: &App, k: &Kit) -> El {
     let work = s.chat.work.as_ref().filter(|_| s.chat.local_search.is_none());
+    let helped = work.map(|work| work.helped.as_slice()).unwrap_or_default();
     let words = match work.and_then(|work| work.steps.last()) {
         _ if s.chat.local_search.is_some() => t("Searching your notes and files").to_owned(),
+        _ if helped.iter().any(Help::works) => hand::waiting(helped),
         Some(step) => step.now(),
         None => t("Thinking").to_owned(),
     };
@@ -235,6 +252,7 @@ pub(super) fn live(s: &App, k: &Kit) -> El {
                 .w(0.0)
                 .gap(6.0)
                 .child(row().w_full().child(line))
+                .children((!helped.is_empty()).then(|| hand::rows(s, helped, k)))
                 .children(open.then(|| {
                     let rows = read.into_iter().map(|each| detail(each, k));
                     col().key("bot-process-steps").w_full().gap(4.0).children(rows)

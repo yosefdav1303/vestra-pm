@@ -23,6 +23,8 @@ pub struct BotUi {
     pub fleet: Fleet,
     pub active: i64,
     pub parked: HashMap<i64, super::assistant::Chat>,
+    /// What bots did for Vestra, on its way to their own chats.
+    pub(super) mail: Vec<super::bot_turn::hand::Help>,
     pub tools: bool,
     /// The search behind the + of the composer.
     pub(super) plus: super::assistant_plus::Plus,
@@ -58,6 +60,8 @@ pub struct BotUi {
     /// The pointer rests on the switcher at the top left, which then says what its number counts.
     pub(super) tip: bool,
     pub(super) unfolded: Option<usize>,
+    /// The answer that shows which bots helped with it.
+    pub(super) helped: Option<usize>,
     /// The bot under the right-click menu and where it was pressed, and the one about to be deleted.
     row_menu: Option<(i64, f32, f32)>,
     /// The text of the chat message under the right-click Copy menu, taken when it opened,
@@ -91,6 +95,7 @@ impl Default for BotUi {
             fleet: Fleet::default(),
             active: 0,
             parked: HashMap::new(),
+            mail: Vec::new(),
             tools: false,
             plus: Default::default(),
             previous: None,
@@ -115,6 +120,7 @@ impl Default for BotUi {
             details: None,
             tip: false,
             unfolded: None,
+            helped: None,
             row_menu: None,
             msg_menu: None,
             deleting: None,
@@ -342,7 +348,7 @@ pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.menu = false;
     s.bot_ui.history = false;
     s.bot_ui.row_menu = None;
-    (s.bot_ui.details, s.bot_ui.unfolded) = (None, None);
+    (s.bot_ui.details, s.bot_ui.unfolded, s.bot_ui.helped) = (None, None, None);
     (s.bot_ui.expanded, s.bot_ui.pages, s.bot_ui.peek) = (None, None, None);
     s.bot_ui.removing = None;
     s.bot_ui.error = None;
