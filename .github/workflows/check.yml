@@ -1,0 +1,45 @@
+name: Release check
+on: { push: { branches: ["diag/release-next"] } }
+permissions: { contents: read, actions: read }
+env: { GH_TOKEN: "${{ github.token }}" }
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["update v0.10.0", "update v0.9.2", "notice", "features", "ai"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the builds
+        shell: pwsh
+        run: |
+          $id = (Get-Content check/run.txt).Trim()
+          if ("${{ matrix.what }}" -like "update*") { gh release download ("${{ matrix.what }}" -split " ")[1] --pattern "*_x64-setup.exe" --dir old }
+          if ("${{ matrix.what }}" -eq "ai") {
+            choco install ollama --yes --no-progress | Select-Object -Last 3
+            $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+            $env:OLLAMA_CONTEXT_LENGTH = "12288"; $env:OLLAMA_KEEP_ALIVE = "3h"
+            Get-Process ollama* -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Process ollama -ArgumentList serve -WindowStyle Hidden; Start-Sleep 6; ollama pull qwen2.5:3b 2>&1 | Select-Object -Last 1
+            Measure-Command { ollama run qwen2.5:3b "Jawab satu kalimat: apa itu semen?" | Out-Host } | Select-Object TotalSeconds
+          }
+          while ((gh run view $id --json status --jq .status) -ne "completed") { Start-Sleep -Seconds 15 }
+          if ((gh run view $id --json conclusion --jq .conclusion) -ne "success") { throw "the build failed" }
+          gh run download $id --name vestra-rune-windows-x64 --dir new
+          Get-ChildItem old, new -Recurse -Filter *.exe -ErrorAction SilentlyContinue | Get-FileHash | Format-List
+      - name: Try
+        shell: pwsh
+        run: |
+          $new = (Get-ChildItem new -Recurse -Filter *.exe)[0].FullName
+          switch -wildcard ("${{ matrix.what }}") {
+            "update*" { check\run.ps1 (Get-ChildItem old -Recurse -Filter *.exe)[0].FullName $new }
+            "notice" { check\notice.ps1 $new new }
+            "features" { check\features.ps1 $new }
+            "ai" {
+              if (-not (Get-Process ollama -ErrorAction SilentlyContinue)) { $env:OLLAMA_CONTEXT_LENGTH = "12288"; $env:OLLAMA_KEEP_ALIVE = "3h"; $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User"); Start-Process ollama -ArgumentList serve -WindowStyle Hidden; Start-Sleep 6 }
+              check\ai.ps1 $new "qwen2.5:3b"
+            }
+          }
+          exit 0
