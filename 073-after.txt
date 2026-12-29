@@ -3,3 +3,5 @@ HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 @@IMG 073-open
 HIT Kabar sore ·  ()
+@@IMG 073-report
+box: Tulis pertanyaan lanjutan…
