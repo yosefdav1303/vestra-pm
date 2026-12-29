@@ -430,6 +430,19 @@ pub(super) fn note(s: &App, turn: usize) -> String {
     given.map(|help| format!("[For Vestra, which asked: {}]\n", help.task)).unwrap_or_default()
 }
 
+/// What the bots know whose answers stand in this chat. A later search from here must not take
+/// it along any more than the bot itself would.
+pub(super) fn known(s: &App) -> String {
+    let mut bots: Vec<i64> = s.chat.helped.iter().map(|help| if help.given { 0 } else { help.bot }).collect();
+    bots.sort_unstable();
+    bots.dedup();
+    let facts = bots.into_iter().flat_map(|bot| {
+        let saved = s.store.setting(&bot_key(assistant_side::MEMORY, bot)).unwrap_or_default();
+        assistant_side::parse(&saved).into_iter().map(|fact| fact.words)
+    });
+    facts.collect::<Vec<_>>().join("\n")
+}
+
 /// The names in one line: "Riset dan Penulis".
 fn names(helped: &[Help]) -> String {
     let mut names: Vec<&str> = helped.iter().map(|help| help.name.as_str()).collect();

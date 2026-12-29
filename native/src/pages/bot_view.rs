@@ -581,7 +581,7 @@ fn skill(s: &App, bot: &Bot) -> String {
     }
     match opening(&bot.instructions) {
         words if !words.is_empty() => words,
-        _ if bot.id == 0 => t("Helps with everything, and shares the work").into(),
+        _ if bot.id == 0 => t("Helps with everything").into(),
         _ => t("Helps with anything").into(),
     }
 }

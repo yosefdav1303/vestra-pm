@@ -246,13 +246,15 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
     }
     for (index, (mine, words)) in s.chat.thread.iter().enumerate().skip(from) {
         if *mine {
+            // Beside it stands the button that copies it.
+            let bubble = (space - 2.0 * SIDE - 34.0).clamp(120.0, 578.0);
             let bubble = el()
                 .key(format!("chat-mine-{index}"))
                 .on_secondary_press(move |s: &mut App, at, _| {
                     s.bot_ui.msg_menu = super::assistant_more::message_copy_text(&s.chat.thread, index)
                         .map(|words| (words, at.x, at.y));
                 })
-                .max_w(578.0)
+                .max_w(bubble)
                 .shrink()
                 .min_w(0.0)
                 .px(14.0)
@@ -264,7 +266,7 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                         .font(face(14.0, 400.0).lh(20.0))
                         .color(ink)
                         .wrap()
-                        .max_w(550.0)
+                        .max_w(bubble - 28.0)
                         .min_w(0.0),
                 );
             list = list.child(

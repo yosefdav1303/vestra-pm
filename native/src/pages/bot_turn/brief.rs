@@ -205,5 +205,6 @@ pub(super) fn own_words(s: &App, asked: &str) -> String {
     let recalled = assistant_ctx::recall(s, asked);
     let said: Vec<&str> = recalled.lines().filter(|line| line.starts_with("User: ")).collect();
     let taught = super::super::bot_learn::words(s, asked).unwrap_or_default();
-    web::spelled(&[names, told, used, said.join("\n"), taught, assistant_side::context(s, asked)].join("\n"))
+    let shared = super::hand::known(s);
+    web::spelled(&[names, told, used, said.join("\n"), taught, shared, assistant_side::context(s, asked)].join("\n"))
 }

@@ -17,7 +17,7 @@ pub(super) fn words(source: &str) -> &str {
         "Do it alone" => "Kerjakan sendiri",
         "I want to ask your other bots for help with this." => "Aku mau minta bantuan bot lain untuk ini.",
         "Vestra could not write one answer out of these, so here is what each bot found." => "Vestra belum bisa merangkumnya, jadi ini hasil dari tiap bot.",
-        "Helps with everything, and shares the work" => "Bantu semua hal, dan membagi kerjaan",
+        "Helps with everything" => "Bantu semua hal",
         "Helps with anything" => "Bantu apa saja",
         "About {0}" => "Tentang {0}",
         "About this bot" => "Tentang bot ini",

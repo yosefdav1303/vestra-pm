@@ -247,3 +247,27 @@ fn a_greeting_and_the_other_bots_give_nothing_on() {
     answer(&mut app, &call, "Kopi enak.");
     assert!(app.chat.helped.is_empty());
 }
+
+/// What another bot remembers can stand in its answer, so later searches from here leave it out.
+#[test]
+fn the_memory_of_a_bot_that_helped_stays_out_of_later_searches() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let id = bot(&mut app, "Riset", "Cari di web.");
+    alone(&mut app, id, |s| assistant_side::keep(s, "Pemasok kopi langganan adalah Zambrudin").map(|_| ())).unwrap();
+    let web = Web::pages(vec![("kopi", COFFEE)]);
+    submit(&mut app, "tulis dua kalimat soal pemasok kopi");
+    next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Sebut pemasok kopi"}"#)).unwrap();
+    let call = next(&inbox);
+    assert!(call.prompt().contains("Zambrudin"));
+    call.reply.send("Pemasoknya Zambrudin.".into()).unwrap();
+    let whole = next(&inbox);
+    answer(&mut app, &whole, "Pemasok kopinya Zambrudin.");
+    submit(&mut app, "tulis lagi soal tren kopi di Jakarta");
+    next(&inbox).reply.send(block(r#"{"do":"search","words":["tren kopi Jakarta Zambrudin"]}"#)).unwrap();
+    let call = next(&inbox);
+    assert_eq!(web.asked(), ["tren kopi Jakarta"]);
+    answer(&mut app, &call, "Naik 40% [1].");
+}
