@@ -4,3 +4,73 @@ HIT ^Indonesia$ (Indonesia)
 HIT ^(Mulai|Start using|Gunakan) (Mulai pakai Vestra)
 @@IMG 003-home
 HIT ^Vestra Bot$ (Vestra Bot)
+@@IMG 003-bot
+@@WORDS bot
+Button: Pindah antara Vestra dan Vestra Bot
+Button: Ciutkan sidebar
+Text: Vestra Bot
+Text: Baru
+Text: Tanya soal pekerjaan, cari di web, atau pasang pengingat. Buka kapan saja dari menu di kiri atas.
+Button: Coba Vestra Bot
+Button: Nanti
+Button: Search
+Text: Ctrl K
+Button: Home
+Button: Notes
+Button: Hari ini
+Text: Halaman
+Button: Halaman baru
+Text: Kerja
+Button: Project
+Button: Tasks
+Button: Calendar
+Button: Canvas
+Button: Focus
+Text: Pustaka
+Button: Files
+Button: Archive & Trash
+Button: Templates
+Button: Settings
+Text: Home
+Button: Sembunyikan notch
+Button: Light mode
+Button: Baru
+Button: Kecilkan
+Button: Maksimalkan
+Button: Tutup
+Text: Selasa, 29 Desember
+Text: Selamat pagi, David. Tidak ada tenggat hari ini.
+Button: Atur tampilan
+Button: Jatuh tempo hari ini 0 Tidak ada yang telat
+Text: Jatuh tempo hari ini
+Text: 0
+Text: Tidak ada yang telat
+Text: Kosong sebelum 18:00
+Text: 8j 32m
+Text: Belum ada durasi untuk hari ini
+Button: Fokus hari ini 0m 0 dari 4 sesi selesai
+Text: Fokus hari ini
+Text: 0m
+Text: 0 dari 4 sesi selesai
+Text: Tugasmu
+Edit: Tambah tugas
+Button: Tambah sebagai: /task
+Button: Semua task
+Text: Task
+Text: Prioritas
+Text: Tenggat
+Text: Belum ada task berjatuh tempo. Beri tanggal dari Tasks atau Calendar.
+Text: Belum ada halaman atau file.
+Text: Sprint
+Text: Belum ada sprint. Buat di Scrum untuk melihat progresnya di sini.
+Button: Buat sprint
+Text: Agenda
+Hyperlink: Calendar
+Text: Belum ada yang akan datang.
+Hyperlink: Buka
+Button: Rangkum sprint aktif
+Button: Apa yang perlu ditinjau?
+Button: Buat draf retro
+Edit: Tanya tentang workspace…
+Button: Minta bantuan Vestra
+@@END

@@ -1,2 +1,4 @@
 writing manifest [K
 success [K
+NAME          ID              SIZE      MODIFIED     
+qwen3.5:4b    d8b0f5e9760c    3.3 GB    1 second ago    
