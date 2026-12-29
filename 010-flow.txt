@@ -8,3 +8,5 @@ HIT ^claude-tester$ (claude-tester)
 ('provider.models', '{"kind":"ollama","models":[{"context":null,"id":"claude-tester","name":"claude-tester"}],"url":"http://localhost:11434"}')
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 @@IMG 010-menu
+HIT ^Vestra Bot ()
+@@IMG 010-bot
