@@ -141,7 +141,7 @@ fn earlier(s: &App) -> String {
             format!("User: {}", cut(words, MESSAGE))
         } else {
             let said = assistant_side::listed(&bot_requests::full_text(s, turn, words));
-            let mark = if said.pages.is_empty() && !super::web_report(s, turn) { String::new() } else { format!("{PUBLIC}\n") };
+            let mark = if said.pages.is_empty() && !super::web_report(s, turn) && !super::hand::outside(s, turn) { String::new() } else { format!("{PUBLIC}\n") };
             let did = bot_do::told(s, turn).map(|did| format!("\n[Vestra: {did}]")).unwrap_or_default();
             format!("You: {}{mark}{}{did}", super::hand::note(s, turn), cut(&said.text, MESSAGE))
         };
@@ -206,5 +206,9 @@ pub(super) fn own_words(s: &App, asked: &str) -> String {
     let said: Vec<&str> = recalled.lines().filter(|line| line.starts_with("User: ")).collect();
     let taught = super::super::bot_learn::words(s, asked).unwrap_or_default();
     let shared = super::hand::known(s);
-    web::spelled(&[names, told, used, said.join("\n"), taught, shared, assistant_side::context(s, asked)].join("\n"))
+    // The summary of the older part names people and figures the user typed long ago. What the
+    // chat is about stays free to be looked up.
+    let named = |word: &&str| word.trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit());
+    let older = s.chat.summary.split_whitespace().filter(named).collect::<Vec<_>>().join(" ");
+    web::spelled(&[names, told, used, said.join("\n"), taught, shared, older, assistant_side::context(s, asked)].join("\n"))
 }

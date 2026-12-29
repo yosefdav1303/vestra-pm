@@ -78,6 +78,8 @@ pub(super) struct Trip {
     reported: bool,
     /// What connected services wrote into this chat. No address in it counts as given.
     posted: String,
+    /// What passed between bots in this chat. No address in it counts as given either.
+    passed: String,
     /// Notes, tasks, a way of working or an earlier answer from the web go along. Any of them can
     /// hold text that someone else wrote.
     mixed: bool,
@@ -168,7 +170,7 @@ impl Trip {
         let plain = !words.is_empty() && !tells(asked) && s.chat.docs.is_empty();
         let at_once = web && plain && (public || web::wants(asked) || web::reads(asked));
         let posted = super::bot_connectors::results(s);
-        let reported = (0..s.chat.thread.len()).any(|turn| web_report(s, turn));
+        let reported = s.chat.helped.iter().any(|help| help.outside) || (0..s.chat.thread.len()).any(|turn| web_report(s, turn));
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
@@ -184,8 +186,9 @@ impl Trip {
             reach: reach(s, bot),
             read: !posted.is_empty(),
             posted,
+            passed: hand::passed(s),
             reported,
-            mixed: reported || !s.chat.used.is_empty() || from_pages(s) || super::bot_learn::words(s, asked).is_some(),
+            mixed: reported || !s.chat.helped.is_empty() || !s.chat.used.is_empty() || from_pages(s) || super::bot_learn::words(s, asked).is_some(),
             looked: false,
             shelf: Shelf::default(),
             found: Vec::new(),
@@ -446,7 +449,7 @@ impl Trip {
     fn given(&self, address: &str) -> bool {
         web::stands(address, &self.typed)
             || web::stands(address, &self.shelf.prompt())
-            || self.mixed && web::stands(address, &self.prompt) && !web::stands(address, &self.posted)
+            || self.mixed && web::stands(address, &self.prompt) && ![&self.posted, &self.passed].iter().any(|text| web::stands(address, text))
     }
 
     /// Whether these words may tell a site something the user did not type.
@@ -822,9 +825,10 @@ impl Trip {
     }
 }
 
-/// Everything the user typed in this chat, with the message at the end.
+/// What the user typed in the part of this chat that still goes along, with the message at the
+/// end. The chat of a bot never ends, so words of long ago are no leave to search for them now.
 pub(super) fn typed(s: &App, asked: &str) -> String {
-    let mine = s.chat.thread.iter().filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
+    let mine = s.chat.thread.iter().skip(s.chat.folded).filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
     mine.chain([asked]).collect::<Vec<_>>().join("\n")
 }
 

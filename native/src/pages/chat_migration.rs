@@ -1,5 +1,5 @@
 //! Convert active conversations into a timeline only after preserving their original raw record.
-use super::assistant::read_chats;
+use super::assistant::{SavedChat, read_chats};
 use serde_json::{Value, json};
 
 const INDEXED: [&str; 6] = ["slots", "drafts", "outcomes", "deeds", "acts", "helped"];
@@ -7,17 +7,13 @@ const INDEXED: [&str; 6] = ["slots", "drafts", "outcomes", "deeds", "acts", "hel
 const TIMES: usize = 20;
 const ERROR: &str = "Chat history could not be safely combined. Original history is unchanged.";
 
-// A serialization round-trip must retain every original field (including nested metadata).
-// Added default fields are fine; unknown or malformed fields require a newer migration.
-fn retains(old: &Value, new: &Value) -> bool {
-    match (old, new) {
-        (Value::Object(a), Value::Object(b)) => a
-            .iter()
-            .all(|(k, v)| b.get(k).is_some_and(|n| retains(v, n))),
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(v, n)| retains(v, n))
-        }
-        _ => old == new,
+/// Whether every word of a conversation is there after reading it. Older versions wrote fields that
+/// no longer exist, and a newer one may add some. Those do not keep the user out of the chat: this
+/// version could not use them anyway, and the original record stays beside the timeline.
+fn whole(raw: &Value, row: &SavedChat) -> bool {
+    match &raw["turns"] {
+        Value::Null => row.turns.is_empty(),
+        turns => *turns == json!(row.turns),
     }
 }
 
@@ -35,28 +31,18 @@ pub(super) fn combine(saved: &Value) -> Result<Option<(Value, Value)>, String> {
     {
         return Err(ERROR.into());
     }
-    if root
-        .keys()
-        .any(|k| !matches!(k.as_str(), "chats" | "current" | "folders" | "archived"))
-    {
-        return Err(ERROR.into());
-    }
     let mut rows = read_chats(saved);
     if rows.len() != chats.len()
         || chats
             .iter()
             .zip(&rows)
-            .any(|(raw, row)| !retains(raw, &row.json()))
+            .any(|(raw, row)| !whole(raw, row))
     {
         return Err(ERROR.into());
     }
     // IDs were assigned monotonically on creation. Use them to keep the sequence even if
     // a restored conversation moved to the head of the list. Never invent message timestamps.
     rows.sort_by_key(|row| row.id);
-    let mut ids = std::collections::HashSet::new();
-    if rows.iter().any(|r| r.id <= 0 || !ids.insert(r.id)) {
-        return Err(ERROR.into());
-    }
     let selected = saved["current"]
         .as_i64()
         .and_then(|id| {
@@ -102,7 +88,11 @@ pub(super) fn combine(saved: &Value) -> Result<Option<(Value, Value)>, String> {
         let offset = turns.len();
         let record = row.json();
         let count = row.turns.len();
-        origins.insert(row.id.to_string(), json!({"offset":offset,"count":count}));
+        let name = match origins.contains_key(&row.id.to_string()) {
+            true => format!("{}-{i}", row.id),
+            false => row.id.to_string(),
+        };
+        origins.insert(name, json!({"offset":offset,"count":count}));
         for key in INDEXED {
             for source in record[key].as_array().ok_or(ERROR)? {
                 let mut item = source.clone();
@@ -224,14 +214,14 @@ pub(super) fn persist(
             if vestra_core::read_setting(db, key)?.as_deref() != raw {
                 return Err(ERROR.into());
             }
-            let mut free = None;
-            for (backup, map) in (1..=TIMES).map(&places) {
+            // Past the last place the newest original gives way, and never the first ones.
+            let (mut backup, mut map) = places(1);
+            for time in 2..=TIMES {
                 if vestra_core::read_setting(db, &backup)?.is_none() && vestra_core::read_setting(db, &map)?.is_none() {
-                    free = Some((backup, map));
                     break;
                 }
+                (backup, map) = places(time);
             }
-            let (backup, map) = free.ok_or(ERROR)?;
             vestra_core::write_setting(db, &backup, &original)?;
             vestra_core::write_setting(db, &map, &mapping.to_string())?;
             vestra_core::write_setting(db, key, &data)
@@ -480,25 +470,59 @@ mod tests {
     }
 
     #[test]
-    fn unknown_and_unreadable_records_are_not_overwritten() {
+    fn unreadable_records_are_not_overwritten() {
         let root = tempfile::tempdir().unwrap();
         let mut app = crate::test_app(root.path());
-        let mut future = fixture();
-        future["chats"][0]["new_metadata"] = json!({"important":true});
-        let raw = future.to_string();
-        for input in [&raw, "{unreadable"] {
-            app.store
-                .write(|db| vestra_core::write_setting(db, assistant::CHATS, input))
-                .unwrap();
+        let mut odd = fixture();
+        odd["chats"][0]["turns"][0][1] = json!(7);
+        let odd = odd.to_string();
+        for input in [odd.as_str(), "{unreadable"] {
+            app.store.write(|db| vestra_core::write_setting(db, assistant::CHATS, input)).unwrap();
             assistant::load_chats(&mut app);
             assert!(app.chat.history_locked);
             assistant::save_chats(&mut app);
             assert_eq!(app.store.setting(assistant::CHATS).as_deref(), Some(input));
-            assert!(
-                app.store
-                    .setting("native.chats.before-single-timeline")
-                    .is_none()
-            );
+            assert!(app.store.setting("native.chats.before-single-timeline").is_none());
         }
+    }
+
+    /// 0.8.41 and 0.8.42 wrote fields that later versions dropped. Their chats join like any
+    /// other, and what is no longer known stays in the original.
+    #[test]
+    fn chats_with_fields_of_another_version_join_too() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        let outcome = json!({"turn":1,"pending":false,"sources":[],"files":true,"skill":false,"next":["Lagi"],"run":null,"written":false});
+        let old = json!({"folders":[],"archived":[],"later":1,"chats":[
+            {"id":2,"title":"Dua","folder":"","turns":[[true,"kedua"],[false,"Siap."]],"acts":[],"attachments":[],"slots":[],"drafts":[],"marks":[{"turn":1,"kind":"later"}],"outcomes":[outcome],"context_used":null,"context_size":null},
+            {"id":1,"title":"Satu","folder":"","turns":[[true,"pertama"],[false,"Siap."]],"marks":[],"outcomes":[],"new_metadata":{"important":true}}
+        ]});
+        let raw = old.to_string();
+        app.store.write(|db| vestra_core::write_setting(db, assistant::CHATS, &raw)).unwrap();
+        assistant::load_chats(&mut app);
+        assert!(!app.chat.history_locked, "{:?}", app.chat.error);
+        let said: Vec<_> = app.chat.thread.iter().map(|(_, words)| words.as_str()).collect();
+        assert_eq!(said, ["pertama", "Siap.", "kedua", "Siap."]);
+        assert_eq!(app.chat.outcomes[0].turn, 3);
+        assert_eq!(app.store.setting("native.chats.before-single-timeline").as_deref(), Some(raw.as_str()));
+    }
+
+    /// An archived chat comes back into the one conversation, before what was said since.
+    #[test]
+    fn an_archived_chat_joins_the_timeline_again() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        let raw = json!({"chats":[{"id":4,"title":"Sekarang","turns":[[true,"baru"],[false,"Oke."]]}],
+            "archived":[{"id":2,"title":"Resep","turns":[[true,"resep soto"],[false,"Kunyit dan serai."]]}],"current":4,"folders":[]});
+        app.store.write(|db| vestra_core::write_setting(db, assistant::CHATS, &raw.to_string())).unwrap();
+        assistant::load_chats(&mut app);
+        app.chat.prompt = rune::TextEdit::new("belum terkirim");
+        crate::pages::assistant_more::rejoin(&mut app, 2);
+        let said: Vec<_> = app.chat.thread.iter().map(|(_, words)| words.as_str()).collect();
+        assert_eq!(said, ["resep soto", "Kunyit dan serai.", "baru", "Oke."]);
+        assert!(app.chat.archived.is_empty() && app.chat.chats.len() == 1);
+        assert_eq!((app.chat.prompt.text.as_str(), app.chat.reveal), ("belum terkirim", Some(0)));
+        assistant::load_chats(&mut app);
+        assert_eq!(app.chat.thread.len(), 4);
     }
 }

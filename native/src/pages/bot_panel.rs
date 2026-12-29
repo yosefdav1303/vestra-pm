@@ -325,7 +325,7 @@ fn sharing(s: &App, k: &Kit) -> Option<El> {
             .on_press(move |s: &mut App| hand::set_mode(s, mode))
     });
     let about = match now {
-        Mode::Auto => "Vestra gives a part to the bot that is good at it, and puts the answers together. Each bot uses its own AI.",
+        Mode::Auto => "Vestra gives a part to the bot that is good at it, and puts the answers together. Each bot uses its own AI, and gets the files you attach.",
         Mode::Ask => "Vestra asks you before a part goes to another bot.",
         Mode::Off => "Vestra does everything by itself.",
     };
@@ -337,6 +337,32 @@ fn sharing(s: &App, k: &Kit) -> Option<El> {
             .child(row().w_full().child(segments(k).children(choices)))
             .child(hint(t(about), k)),
     )
+}
+
+/// Chats that were put away in an older version, each a press away from the conversation.
+fn archived(s: &App, k: &Kit) -> Option<El> {
+    if s.chat.archived.is_empty() {
+        return None;
+    }
+    let rows = s.chat.archived.iter().map(|chat| {
+        let id = chat["id"].as_i64().unwrap_or_default();
+        let title = chat["title"].as_str().filter(|title| !title.trim().is_empty()).unwrap_or(t("Untitled")).to_owned();
+        row()
+            .w_full()
+            .h(36.)
+            .gap(10.)
+            .center_y()
+            .child(text(title).font(face(13., 400.)).color(k.c.text_muted).truncate().grow(1.).w(0.))
+            .child(
+                btn(None, t("Restore"), Look::Outline, true, k)
+                    .key(format!("panel-restore-{id}"))
+                    .on_press(move |s: &mut App| {
+                        close(s);
+                        super::assistant_more::rejoin(s, id);
+                    }),
+            )
+    });
+    Some(col().w_full().gap(4.).child(section(t("Archived chats"), None, k)).children(rows))
 }
 
 /// What the card shows, whether it stands beside the chat or lies over it.
@@ -389,7 +415,8 @@ pub(super) fn body(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(super::assistant_view::model_picker(s, k, layer).map(|picker| {
             col().w_full().gap(4.).child(section(t("AI model"), None, k)).child(row().w_full().child(picker))
         }))
-        .children(activity(s, k));
+        .children(activity(s, k))
+        .children(archived(s, k));
     col().w_full().grow(1.).min_h(0.).child(list).child(
         row()
             .key("panel-settings")

@@ -111,8 +111,22 @@ fn archive(s: &mut App, id: i64) {
     save_chats(s);
 }
 
+/// Brings an archived chat back into the conversation of the bot, where its words stood in time.
+pub(super) fn rejoin(s: &mut App, id: i64) {
+    if s.chat.busy() || s.chat.history_locked {
+        return;
+    }
+    let before = s.chat.chats.iter().filter(|chat| chat.id < id).map(|chat| chat.turns.len()).sum();
+    if !restore(s, id) {
+        return;
+    }
+    let unsent = (std::mem::take(&mut s.chat.prompt), std::mem::take(&mut s.chat.docs));
+    super::assistant::load_chats(s);
+    (s.chat.prompt, s.chat.docs) = unsent;
+    super::assistant_view::go_to(s, before);
+}
+
 /// Puts an archived chat back at the top of the list. False when it is not in the archive.
-#[cfg(test)]
 pub fn restore(s: &mut App, id: i64) -> bool {
     let Some(at) = s
         .chat

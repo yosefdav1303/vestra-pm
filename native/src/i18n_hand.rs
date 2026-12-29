@@ -22,7 +22,7 @@ pub(super) fn words(source: &str) -> &str {
         "About {0}" => "Tentang {0}",
         "About this bot" => "Tentang bot ini",
         "Share work with other bots" => "Bagi kerjaan ke bot lain",
-        "Vestra gives a part to the bot that is good at it, and puts the answers together. Each bot uses its own AI." => "Vestra menitip bagian ke bot yang ahlinya, lalu merangkum jawabannya. Tiap bot memakai AI-nya sendiri.",
+        "Vestra gives a part to the bot that is good at it, and puts the answers together. Each bot uses its own AI, and gets the files you attach." => "Vestra menitip bagian ke bot yang ahlinya, lalu merangkum jawabannya. Tiap bot memakai AI-nya sendiri dan ikut menerima file yang kamu lampirkan.",
         "Vestra asks you before a part goes to another bot." => "Vestra tanya kamu dulu sebelum menitip ke bot lain.",
         "Vestra does everything by itself." => "Vestra mengerjakan semuanya sendiri.",
         "Search this chat" => "Cari di chat ini",

@@ -720,7 +720,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         .iter()
         .enumerate()
         .map(|(turn, (user, words))| {
-            let public = !user && s.chat.outcomes.iter().any(|o| o.turn == turn && o.public());
+            let public = !user && (hand::outside(s, turn) || s.chat.outcomes.iter().any(|o| o.turn == turn && o.public()));
             (*user, if public { format!("{PUBLIC}\n{words}") } else { words.clone() })
         })
         .collect();

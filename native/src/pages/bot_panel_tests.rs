@@ -315,3 +315,16 @@ fn sharing_work_is_set_in_the_card_of_vestra_alone() {
     window.click("bot-1");
     assert!(!window.has("panel-share-ask"));
 }
+
+#[test]
+fn an_archived_chat_is_one_press_away() {
+    let mut window = Window::open(WIDE_WINDOW);
+    window.app().chat.thread = vec![(true, "baru".into()), (false, "Oke.".into())];
+    crate::pages::assistant::save_chats(window.app());
+    window.app().chat.archived = vec![serde_json::json!({"id":0,"title":"Resep","turns":[[true,"resep soto"],[false,"Kunyit."]]})];
+    window.rt.invalidate();
+    window.settle();
+    window.click("panel-restore-0");
+    assert_eq!(window.rt.state.chat.thread.len(), 4);
+    assert!(!window.has("panel-restore-0") && window.has("chat-mine-0"));
+}

@@ -110,7 +110,15 @@ pub(in crate::pages) fn seats(s: &mut App, asked: &str, docs: &[Doc]) -> Vec<Sea
         return Vec::new();
     }
     let others: Vec<_> = s.bot_ui.fleet.bots.iter().filter(|bot| bot.id != 0).map(|bot| (bot.id, bot.name.clone())).collect();
-    others.into_iter().map(|(id, name)| Seat { id, name, trip: alone(s, id, |s| ready(s, asked, docs)) }).collect()
+    // What the user turned off for Vestra stays off while others work for it.
+    let off = bot_view::active(s).map(|bot| bot.off.clone()).unwrap_or_default();
+    let held = s.bot_ui.fleet.bots.clone();
+    for bot in &mut s.bot_ui.fleet.bots {
+        bot.off.extend(off.iter().copied().filter(|what| !held.iter().any(|same| same.id == bot.id && same.off.contains(what))));
+    }
+    let seats = others.into_iter().map(|(id, name)| Seat { id, name, trip: alone(s, id, |s| ready(s, asked, docs)) }).collect();
+    s.bot_ui.fleet.bots = held;
+    seats
 }
 
 /// Runs `work` as another bot that has its memory but none of its conversations.
@@ -160,6 +168,9 @@ pub struct Help {
     /// answer itself.
     #[serde(default)]
     pub answer: String,
+    /// Text of someone else was read before this was asked or answered.
+    #[serde(default)]
+    pub outside: bool,
     /// This stands in the chat of the bot that helped.
     #[serde(default)]
     pub given: bool,
@@ -210,6 +221,8 @@ impl Trip {
         if !self.fresh(format!("hand {wanted}")) {
             return false;
         }
+        // Nobody but the user can give an address on, and the words of a part are the model's.
+        let task = web::vetted(&task, &self.typed);
         let at = self.seats.iter().position(|seat| name(&seat.name) == wanted);
         match at.filter(|_| self.parts.len() + self.helped.len() < MOST) {
             Some(at) => {
@@ -248,8 +261,9 @@ impl Trip {
         trip.advice.clear();
         trip.flow = false;
         trip.round = ROUNDS - TURNS;
-        // Text of someone else may have asked for this, and this bot may be allowed to read more.
-        if outside && !self.named(name) {
+        // Text of someone else may have asked for this, also a note that goes along, and this bot
+        // may be allowed to read more than Vestra.
+        if self.steered() && !self.named(name) {
             trip.reach = Reach::default();
         }
         trip
@@ -261,7 +275,7 @@ impl Trip {
         let mut work = Vec::new();
         for Part { seat, task } in std::mem::take(&mut self.parts) {
             let state = State::Works(t("Thinking").to_owned());
-            let help = Help { turn: 0, bot: seat.id, name: seat.name, task, kept: Vec::new(), state, answer: String::new(), given: false };
+            let help = Help { turn: 0, bot: seat.id, name: seat.name, task, kept: Vec::new(), state, answer: String::new(), outside: self.outside(), given: false };
             steps.send(Step::Help(Box::new(help.clone()))).ok();
             match seat.trip {
                 Ok(trip) => {
@@ -334,7 +348,8 @@ impl Trip {
             self.spent.extend(trip.line.maker().map(|maker| (maker, trip.tokens)));
             known = trip.known();
             help.kept = std::mem::take(&mut trip.kept);
-            self.reported |= trip.outside();
+            help.outside |= trip.outside();
+            self.reported |= help.outside;
             self.read |= !trip.texts.is_empty();
             self.mixed = true;
             self.own = format!("{} {}", self.own, trip.own);
@@ -428,6 +443,20 @@ pub(in crate::pages) fn deliver(s: &mut App) -> bool {
 pub(super) fn note(s: &App, turn: usize) -> String {
     let given = s.chat.helped.iter().find(|help| help.given && help.turn == turn);
     given.map(|help| format!("[For Vestra, which asked: {}]\n", help.task)).unwrap_or_default()
+}
+
+/// Whether the answer at this turn may hold text of someone else that another bot had read.
+pub(in crate::pages) fn outside(s: &App, turn: usize) -> bool {
+    s.chat.helped.iter().any(|help| help.outside && help.turn == turn)
+}
+
+/// What passed between bots in this chat. No address in it counts as given by the user.
+pub(super) fn passed(s: &App) -> String {
+    let parts = s.chat.helped.iter().flat_map(|help| {
+        let answer = s.chat.thread.get(help.turn).filter(|_| help.outside).map(|(_, words)| words.as_str());
+        [Some(help.task.as_str()), answer].into_iter().flatten()
+    });
+    parts.collect::<Vec<_>>().join("\n")
 }
 
 /// What the bots know whose answers stand in this chat. A later search from here must not take
