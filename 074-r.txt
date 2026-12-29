@@ -1,1 +1,2 @@
 HIT ^Ringkasan pagi$ ()
+HIT ^Jalankan sekarang$ (Sedang berjalan)
