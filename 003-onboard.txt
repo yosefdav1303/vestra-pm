@@ -1,3 +1,4 @@
 HIT ^Your name$ (Your name)
 HIT ^Indonesia$ (Indonesia)
 @@IMG 003-id
+HIT ^(Mulai|Start using|Gunakan) (Mulai pakai Vestra)
