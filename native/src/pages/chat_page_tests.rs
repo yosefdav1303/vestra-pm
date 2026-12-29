@@ -833,3 +833,32 @@ fn a_save_never_drops_a_conversation_that_is_stored() {
     assert_eq!(app.store.setting("native.chats.unreadable").as_deref(), Some("{rusak"));
     assert_eq!(app.chat.chats.len(), 2);
 }
+
+#[test]
+fn busy_composer_queues_click_and_enter_without_losing_stop() {
+    let (_dir, mut rt) = page(&[(true, "First work")]);
+    let (_tx, rx) = std::sync::mpsc::channel();
+    rt.state.chat.waiting = Some((rx, super::assistant_make::Want::Chat));
+    rt.state.chat.prompt = rune::TextEdit::new("Queued via click");
+    rt.set_viewport((760., 700.), 1.0);
+    frames(&mut rt);
+    for key in ["ask", "bot-stop"] {
+        let [x, _, w, _] = rect(&rt, key).expect(key);
+        assert!(x >= 0. && x + w <= 760.);
+    }
+    press(&mut rt, "ask");
+    let chat = rt.state.chat.current.expect("saved original chat");
+    assert_eq!(rt.state.chat.queue.count(chat), 1);
+    assert!(rt.state.chat.prompt.text.is_empty());
+    rt.state.chat.prompt = rune::TextEdit::new("Queued via enter");
+    rt.state.chat.prompt.focused = true;
+    frames(&mut rt);
+    press(&mut rt, "chat-input");
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    frames(&mut rt);
+    assert_eq!(rt.state.chat.queue.count(chat), 2);
+    assert_eq!(rt.state.chat.thread.len(), 1);
+    press(&mut rt, "chat-queue-remove-1");
+    assert_eq!(rt.state.chat.queue.count(chat), 1);
+    assert!(rect(&rt, "bot-stop").is_some());
+}

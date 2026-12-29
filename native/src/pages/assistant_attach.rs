@@ -16,7 +16,7 @@ const BUDGET: usize = 24_000;
 const TURNS: usize = 8;
 const TURN_CHARS: usize = 2_000;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Doc {
     pub name: String,
     pub text: String,

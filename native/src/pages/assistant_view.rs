@@ -167,7 +167,11 @@ pub(super) fn history(s: &App, k: &Kit, find: &str, mut list: El) -> El {
 }
 
 pub(super) fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
-    ask(s, design);
+    if super::assistant_queue::should_queue(s) {
+        super::assistant_queue::enqueue(s, design);
+    } else {
+        ask(s, design);
+    }
     if s.palette.open {
         tx.focus("palette-input", false);
     }
@@ -640,6 +644,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         } else {
             connect("chat-connect", k)
         })
+        .children(s.chat.busy().then(|| stop_button(k)))
         .child(send(s, k));
     // Its own line, so a long project name never pushes Send out of a narrow window.
     let project = project.map(|picker| row().w_full().child(picker));
@@ -655,6 +660,7 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .border(1.0, c.border_base)
         // By night the field stands out by its shade, by day by its line and shadow.
         .fill(if ui::theme().light { c.layer_01 } else { c.layer_02 })
+        .children(super::assistant_queue::panel(s, k))
         .children(super::assistant_attach::chips(s, k))
         .children(skill_hints(s, k))
         .children(project)
@@ -662,28 +668,36 @@ fn composer(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     col().w_full().px(20.0).pb(20.0).child(card)
 }
 
-/// The round button that sends the message, and stops the bot while it works.
+/// Stop remains separate from Send while the bot works.
+fn stop_button(k: &Kit) -> El {
+    let c = &k.c;
+    el().size(32.0, 32.0)
+        .radius(16.0)
+        .center()
+        .fill(c.layer_02)
+        .border(1.0, c.border_base)
+        .role("button")
+        .label(t("Stop"))
+        .key("bot-stop")
+        .focusable(true)
+        .press_on_return()
+        .child(el().size(10.0, 10.0).radius(2.5).fill(c.text_base))
+        .on_press(super::assistant::stop)
+}
+
+/// The round button always sends the composer, or queues it during an active turn.
 fn send(s: &App, k: &Kit) -> El {
     let c = &k.c;
-    let busy = s.chat.busy();
-    let ready = busy || !s.chat.prompt.text.trim().is_empty() || !s.chat.docs.is_empty();
-    let button = el()
+    let ready = !s.chat.prompt.text.trim().is_empty() || !s.chat.docs.is_empty();
+    el()
         .size(32.0, 32.0)
         .radius(16.0)
         .center()
         .fill(if ready { c.bg_contrast } else { ui::blend(c.layer_02, c.text_base, 0.08) })
         .role("button")
         .focusable(true)
-        .press_on_return();
-    if busy {
-        return button
-            .label(t("Stop"))
-            .key("bot-stop")
-            .child(el().size(10.0, 10.0).radius(2.5).fill(c.text_contrast))
-            .on_press(super::assistant::stop);
-    }
-    button
-        .label(t("Send"))
+        .press_on_return()
+        .label(t(if super::assistant_queue::should_queue(s) { "Queue message" } else { "Send" }))
         .key("ask")
         .child(icon(&ui::ARROW_UP, 15.0).color(if ready { c.text_contrast } else { c.text_muted }))
         .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false))
