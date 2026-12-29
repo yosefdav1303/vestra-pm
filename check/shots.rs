@@ -12,7 +12,7 @@ mod shots {
     }
 
     fn help(bot: i64, name: &str, task: &str, state: State) -> Help {
-        Help { turn: 3, bot, name: name.into(), task: task.into(), kept: Vec::new(), state, answer: "x".into(), given: false }
+        Help { turn: 3, bot, name: name.into(), task: task.into(), kept: Vec::new(), state, answer: "x".into(), outside: false, given: false }
     }
 
     #[test]
