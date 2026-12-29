@@ -317,3 +317,178 @@ fn excel_chart_and_slide_numbers_come_from_the_same_engine_result() {
     assert!(!consistent(&excel, &chart, &wrong), "a changed slide number is inconsistent");
     let _: &CalcResult = &f;
 }
+
+
+fn checked(cases: &[(&str, f64, bool)]) {
+    let mut wrong = Vec::new();
+    for &(text, value, want) in cases {
+        let results = [CalcResult { values: vec![value], ..Default::default() }];
+        let got = narrative_matches(text, &results);
+        if got != want {
+            wrong.push(format!("{text:?} with engine {value}: got {got}, want {want}"));
+        }
+    }
+    assert!(wrong.is_empty(), "narrative mismatches:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn qa1_narrative_reads_units_negatives_percentages_and_decimals() {
+    assert_eq!(parse_number("1,2 juta"), Some(1_200_000.0));
+    assert_eq!(parse_number("1,2 jt"), Some(1_200_000.0));
+    assert_eq!(parse_number("2 miliar"), Some(2_000_000_000.0));
+    assert_eq!(parse_number("50 rb"), Some(50_000.0));
+    assert_eq!(parse_number("-Rp1.200.000"), Some(-1_200_000.0));
+    assert_eq!(parse_number("minus Rp1.200.000"), Some(-1_200_000.0));
+    assert_eq!(parse_number("(Rp1.200.000)"), Some(-1_200_000.0));
+    assert_eq!(parse_number("12,5%"), Some(0.125));
+    assert_eq!(parse_number(",33"), Some(0.33));
+    checked(&[
+        ("Total omzet Rp1,2 juta.", 1_200_000.0, true),
+        ("Total omzet 1,2 jt.", 1_200_000.0, true),
+        ("Total omzet Rp8,1 miliar.", 8_118_700_000.0, true),
+        ("Total omzet 50 rb.", 50_000.0, true),
+        ("Total omzet 60 rb.", 50_000.0, false),
+        ("Total selisih -Rp1.200.000.", -1_200_000.0, true),
+        ("Total selisih −Rp1.200.000.", -1_200_000.0, true),
+        ("Total selisih Rp-1.200.000.", -1_200_000.0, true),
+        ("Total selisih minus Rp1.200.000.", -1_200_000.0, true),
+        ("Total selisih (Rp1.200.000).", -1_200_000.0, true),
+        ("Total selisih -Rp1,2 juta.", -1_200_000.0, true),
+        ("Total selisih -Rp1.200.000.", 1_200_000.0, false),
+        ("Total selisih Rp1.200.000.", -1_200_000.0, false),
+        ("Total margin 12,5%.", 0.125, true),
+        ("Total margin 14%.", 0.125, false),
+        ("Total margin ,33.", 0.33, true),
+        ("Total margin ,34%.", 0.0034, true),
+    ]);
+}
+
+#[test]
+fn qa2_unreadable_english_numbers_are_rejected_not_skipped() {
+    for text in ["9,999,999", "IDR 9,999,999", "Rp 1,200,000", "1,200,000 IDR"] {
+        assert_eq!(parse_number(text), None, "{text}");
+    }
+    let t = Table {
+        headers: vec!["Nilai".into()],
+        rows: vec![vec!["IDR 9,999,999".into()]],
+    };
+    let err = column(&t, "Nilai", None);
+    assert!(err.is_err(), "unreadable cell must be reported: {err:?}");
+    checked(&[
+        ("Total omzet IDR 9,999,999.", 1_200_000.0, false),
+        ("Total omzet 9,999,999.", 1_200_000.0, false),
+        ("Total omzet Rp 9,999,999.", 1_200_000.0, false),
+        ("Total omzet IDR 1,200,000.", 1_200_000.0, false),
+        ("Omzet bulan ini IDR 9,999,999.", 1_200_000.0, false),
+        ("Total omzet 30 bulan IDR 8,118,700,000 dan Rp 8.118.700.000.", 8_118_700_000.0, false),
+    ]);
+}
+
+#[test]
+fn qa3_every_sentence_with_money_is_checked() {
+    checked(&[
+        ("Omzet bulan ini Rp 8.118.700.000.", 8_118_700_000.0, true),
+        ("Omzet bulan ini Rp 8.200.000.000.", 8_118_700_000.0, false),
+        ("Omzet bulan ini IDR 8.200.000.000.", 8_118_700_000.0, false),
+        ("Omzet bulan ini 8.200.000.000 rupiah.", 8_118_700_000.0, false),
+        ("Omzet bulan ini 8,2 miliar.", 8_118_700_000.0, false),
+        ("Omzet 8.118.700.000 IDR. Penjualan naik jadi Rp 9.000.000.000.", 8_118_700_000.0, false),
+        ("Omzet Rp 8.118.700.000 dan lagi Rp 8.200.000.000.", 8_118_700_000.0, false),
+        ("Omzet meningkat dan pelanggan cukup puas.", 8_118_700_000.0, true),
+    ]);
+}
+
+#[test]
+fn qa4_years_and_month_counts_are_not_values() {
+    checked(&[
+        ("Total omzet 8.118.700.000 pada 2026.", 8_118_700_000.0, true),
+        ("Total omzet 8.118.700.000 selama 30 bulan.", 8_118_700_000.0, true),
+        ("Total omzet pada 2026 adalah 8.118.700.000.", 8_118_700_000.0, true),
+        ("Total omzet 2024-2026 adalah 8.118.700.000 dalam 30 bulan.", 8_118_700_000.0, true),
+        ("Total omzet Desember 2026 adalah 8.200.000.000 selama 30 bulan.", 8_118_700_000.0, false),
+        ("Total omzet 2026.", 8_118_700_000.0, true),
+        ("Total omzet selama 30 bulan.", 8_118_700_000.0, true),
+        ("Total omzet Rp 2026.", 8_118_700_000.0, false),
+        ("Total omzet pada 2026 adalah 8.118.700.000; ...", 8_118_700_000.0, true),
+    ]);
+}
+
+#[test]
+fn qa5_indonesian_thousands_and_decimal_separators_are_distinguished() {
+    assert_eq!(parse_number("1.200"), Some(1200.0));
+    assert_eq!(parse_number("1,200"), Some(1.2));
+    assert_eq!(parse_number("1,2"), Some(1.2));
+    assert_eq!(parse_number("Rp 1.200"), Some(1200.0));
+    assert_eq!(parse_number("-5.000"), Some(-5000.0));
+    assert_eq!(parse_number("1.200.000,50"), Some(1_200_000.5));
+    assert_eq!(parse_number("1,200.00"), None);
+    checked(&[
+        ("Harga satuan Rp 1.200.", 1200.0, true),
+        ("Harga satuan Rp 1.200.", 1.2, false),
+        ("Total Rp 1,200.", 1.2, true),
+        ("Total Rp 1,200.", 1200.0, false),
+    ]);
+}
+
+#[test]
+fn qa6_empty_input_and_division_by_zero_never_give_nan_or_infinity() {
+    let empty: [f64; 0] = [];
+    let cases = [
+        ("sum", sum(&empty)),
+        ("avg", avg(&empty)),
+        ("median", median(&empty)),
+        ("min", min(&empty)),
+        ("max", max(&empty)),
+        ("ratio", ratio(5.0, 0.0)),
+        ("ratio 0/0", ratio(0.0, 0.0)),
+        ("mom", growth_mom(&[0.0, 10.0])),
+        ("yoy", growth_yoy(&[0.0, 1.0, 10.0], 2)),
+        ("linear", linear_regression(&empty)),
+        ("linear one", linear_regression(&[3.0])),
+        ("moving", moving_average(&empty, 3)),
+        ("holt", holt_winters(&empty, 12, 3)),
+    ];
+    let mut bad = Vec::new();
+    for (name, r) in &cases {
+        if r.values.iter().chain(r.params.iter().map(|p| &p.1)).any(|v| !v.is_finite()) {
+            bad.push(format!("{name}: non-finite {r:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    for (name, r) in cases.iter().filter(|(n, _)| *n != "sum") {
+        assert!(r.values.is_empty(), "{name}: {r:?}");
+        assert!(r.method.contains("error"), "{name} explains the error: {r:?}");
+    }
+    assert!(cases[0].1.values == vec![0.0] && cases[0].1.values[0].is_sign_positive(), "{:?}", cases[0].1);
+
+    for (op, rows) in [
+        ("avg", vec![]),
+        ("growth_mom", vec!["0", "10"]),
+        ("ratio", vec!["5", "0"]),
+    ] {
+        let t = Table {
+            headers: vec!["A".into(), "B".into()],
+            rows: rows.iter().map(|v| vec![v.to_string(), "0".into()]).collect(),
+        };
+        let out = run(&t, &Request { op: op.into(), column: "A".into(), other_column: Some("B".into()), ..Default::default() });
+        assert!(out.is_err(), "{op}: {out:?}");
+    }
+    assert_eq!(avg(&[2.0, 4.0]).values, vec![3.0]);
+    assert_eq!(ratio(6.0, 3.0).values, vec![2.0]);
+}
+
+#[test]
+fn qa7_narrative_accepts_whole_rupiah_rounding_but_not_a_different_rupiah() {
+    let a = avg(&[270_623_333.0, 270_623_333.0, 270_623_334.0]);
+    assert_eq!(a.values.len(), 1);
+    checked(&[
+        ("Total rata-rata omzet Rp270.623.333.", a.values[0], true),
+        ("Total rata-rata omzet Rp 270.623.333,33.", a.values[0], true),
+        ("Total rata-rata omzet Rp270.623.334.", a.values[0], false),
+        ("Total rata-rata omzet Rp100,5.", 100.5, true),
+        ("Total rata-rata omzet Rp101.", 100.5, true),
+        ("Total rata-rata omzet Rp-101.", -100.5, true),
+        ("Total rata-rata omzet Rp100.", 100.25, true),
+        ("Total rata-rata omzet Rp100,2.", 100.21, false),
+    ]);
+}
