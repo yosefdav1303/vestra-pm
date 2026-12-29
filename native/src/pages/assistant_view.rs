@@ -5,7 +5,9 @@ use rune_kit::{Kit, Markdown, SelectOption, TextArea, TextInput};
 
 use super::ai::MAKERS;
 use super::assistant::{ask, save_chats};
-use super::assistant_more::{answer_tools, archived, chat_row};
+use super::assistant_more::answer_tools;
+#[cfg(test)]
+use super::assistant_more::{archived, chat_row};
 use super::parts::{Look, btn, face};
 use crate::i18n::t;
 use crate::ui::{self, Finish};
@@ -22,6 +24,7 @@ pub(super) fn tool(glyph: &'static rune::Icon, label: &str, k: &Kit) -> El {
         .child(icon(glyph, 15.0).color(k.c.text_faint))
 }
 
+#[cfg(test)]
 pub(super) fn new_chat(s: &mut App) {
     // An answer on its way belongs to the open conversation, so it stays open until then.
     if s.chat.busy() {
@@ -33,6 +36,7 @@ pub(super) fn new_chat(s: &mut App) {
     super::bot_view::show_chat(s);
 }
 
+#[cfg(test)]
 fn add_folder(s: &mut App, _: &mut Tx) {
     let name = s.chat.folder.text.trim().to_owned();
     if name.is_empty() || s.chat.folders.contains(&name) {
@@ -44,6 +48,7 @@ fn add_folder(s: &mut App, _: &mut Tx) {
 }
 
 /// The open bot's conversations whose title or words contain `find`.
+#[cfg(test)]
 pub(super) fn history(s: &App, k: &Kit, find: &str, mut list: El) -> El {
     let c = &k.c;
     let find = find.trim().to_lowercase();
@@ -792,6 +797,20 @@ fn skill_hints(s: &App, k: &Kit) -> Vec<El> {
 
 /// The conversation in `space` points of width.
 pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, space: f32) -> El {
+    if s.chat.history_locked {
+        // Read-only recovery: never expose action cards or a composer if the migration could not
+        // be committed. The original stored histories and archive remain untouched.
+        let mut history = col().w_full().grow(1.).min_h(0.).gap(12.).px(20.).py(18.).scroll(rune::ScrollSpec::default());
+        history = history.child(text(t("Chat history could not be safely combined. Original history is unchanged.")).wrap().color(k.c.danger.fg));
+        for chat in s.chat.chats.iter().rev() {
+            for (mine, words) in &chat.turns {
+                let copy = words.clone();
+                history = history.child(text(words.clone()).wrap().color(if *mine { k.c.text_base } else { k.c.text_muted })
+                    .on_secondary_press(move |s: &mut App, at, _| { s.bot_ui.msg_menu = Some((copy.clone(), at.x, at.y)); }));
+            }
+        }
+        return history.key("chat-history-read-only");
+    }
     let empty = s.chat.thread.is_empty() && !s.chat.busy() && s.chat.error.is_none();
     let page = col().key("assistant").w_full().grow(1.).min_h(0.);
     if empty {

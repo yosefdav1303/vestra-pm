@@ -84,6 +84,7 @@ pub(super) fn deliver(s: &mut App, turn: usize) -> bool {
 }
 
 pub(super) fn follow_up(s: &mut App, prompt: &str) -> bool {
+    let context=super::chat_migration::context_start(s);
     let lower = prompt.to_lowercase();
     let words: Vec<_> = lower
         .split(|c: char| !c.is_alphanumeric())
@@ -119,7 +120,7 @@ pub(super) fn follow_up(s: &mut App, prompt: &str) -> bool {
             || words.contains(&"mana")
                 && s.chat
                     .thread
-                    .iter()
+                    .iter().skip(context)
                     .rev()
                     .find(|(mine, _)| *mine)
                     .is_some_and(|(_, q)| mentions(&q.to_lowercase())))
@@ -130,7 +131,7 @@ pub(super) fn follow_up(s: &mut App, prompt: &str) -> bool {
         .chat
         .thread
         .iter()
-        .enumerate()
+        .enumerate().skip(context)
         .rev()
         .find(|(i, (mine, body))| {
             if *mine || body.trim().is_empty() || s.chat.documents.values().any(|name| name == body)
@@ -152,7 +153,7 @@ pub(super) fn follow_up(s: &mut App, prompt: &str) -> bool {
                     || body.chars().count() >= 100)
         })
         .map(|(i, _)| i);
-    let Some(turn) = prior.or_else(|| s.chat.documents.keys().next_back().copied()) else {
+    let Some(turn) = prior.or_else(|| s.chat.documents.range(context..).next_back().map(|(turn,_)|*turn)) else {
         return false;
     };
     if deliver(s, turn) {
