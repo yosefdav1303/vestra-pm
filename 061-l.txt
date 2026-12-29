@@ -6,3 +6,37 @@ HIT ^Chat baru$ ()
 box: Tulis pekerjaan untuk Vestra
 @@IMG 061-a
 answered after 53 s, busy False
+@@IMG 061-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 2 turns
+  0 ME : tolong bikinin flow proses order di toko bangunan saya, dari pelanggan datang atau chat WA, cek stok, bayar, sampai barang dikirim
+  1 BOT: Proses pesanan Anda berjalan dari dua pintu masuk�kunjung ke toko atau chat WhatsApp�lalu bertemu di pemeriksaan stok; jika stok ada, langsung bayar dan kirim, kalau kosong, pesan dulu ke supplier sebelum menginformasikan estimasi waktu kepada pelanggan.
+
+```mermaid
+flowchart LR
+  subgraph S1["Order masuk"]
+    a["Pelanggan datang"]
+    b["Chat WhatsApp"]
+    c["Catat order & alamat"]
+  end
+  subgraph S2["Cek Stok Toko"]
+    d{"Stok ada?"}
+  end
+  subgraph S3["Toko Langsung"]
+    e["Bayar pelanggan"]
+    f["Kirim barang"]
+  end
+  subgraph S4["Supplier"]
+    g["Pesan ke supplier jika habis"]
+    h["Estimasi kirim ke pelanggannya"]
+  end
+  c --> d
+  d -->|Ya| e
+  e --> f
+  d -->|Tidak| g
+  g --> h
+```
+
+Ada bagian yang tidak bisa digambar dalam alur ini: waktu estimasi kirim ke pelanggan dan notifikasi WhatsApp. Mau saya tambahkan langkah notifikasi di diagram nanti?
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
