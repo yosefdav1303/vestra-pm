@@ -30,3 +30,4 @@ Button: Jalankan sekarang
 Button: Buka rutinitas
 Button: Salin jawaban
 box: Tulis pertanyaan lanjutan…
+@@IMG 110-a
