@@ -8,3 +8,10 @@ HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 070-a
 answered after 8 s, busy False
+@@IMG 070-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 14 turns
+  12 ME : tiap hari jam 17.03 kasih tau harga emas antam sama tugas gue yang belum kelar
+  13 BOT: Siap, tiap hari jam 17.03 gue kasih harga emas Antam dan tugas yang belum kelar. Tinggal aktifkan di bawah.
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
