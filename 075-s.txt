@@ -5,3 +5,4 @@ HIT Ringkasan pagi · Selasa NOT FOUND
 HIT ^Gambar$ NOT FOUND
 no box found
 @@IMG 075-a
+answered after 3 s, busy False
