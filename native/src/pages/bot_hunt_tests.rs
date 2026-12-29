@@ -339,6 +339,32 @@ fn days_out_of_reach_are_told_once_and_the_list_stays() {
     assert_eq!((told(&app), runs(&app)[0].came), (1, Came::Quiet));
 }
 
+/// Closing the computer in the middle of a run costs neither the list nor a new job.
+#[test]
+fn a_run_that_was_cut_off_is_done_again_as_a_whole() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _dir = fixture_workspace();
+    let mut app = start();
+    app.chat.close();
+    let sites = Sites::serve();
+    let mut urls = monday(&sites);
+    sites.find(&strs(&urls));
+    order(&mut app);
+    assert!(due(&mut app, at(28, 8, 45)));
+    assert_eq!(runs(&app)[0].came, Came::Running);
+    morning(&mut app, at(28, 9, 30), None);
+    assert_eq!((list(&app).len(), told(&app), runs(&app)[0].came), (8, 0, Came::First), "{}", runs(&app)[0].words);
+    // The next day a new job is there, and the first try is cut off once more.
+    let fresh = "https://karier.bankbaru.example/ba-104";
+    sites.put(fresh, job("BA-104", "Treasury Business Analyst", "Bank Baru", "2099-01-05", "2026-12-29", APPLY));
+    urls.push(fresh.to_owned());
+    sites.find(&strs(&urls));
+    assert!(due(&mut app, at(29, 8, 45)));
+    morning(&mut app, at(29, 9, 30), None);
+    assert_eq!((list(&app).len(), told(&app)), (9, 1));
+    assert_eq!((runs(&app)[0].came, runs(&app)[0].words.as_str()), (Came::Sent, "1 baru"));
+}
+
 #[test]
 fn a_site_that_forbids_programs_is_skipped_named_and_does_not_hold_up_the_rest() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());

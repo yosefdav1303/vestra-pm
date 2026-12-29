@@ -64,6 +64,8 @@ pub struct Claim {
     period: Option<String>,
     lease: i64,
     tries: i64,
+    /// Whether the try before it was cut off, by closing Vestra or the computer.
+    cut: bool,
     /// Its row in the history.
     log: i64,
     /// What it took from the user's AI, set by the page before the run is settled.
@@ -73,9 +75,10 @@ pub struct Claim {
 }
 
 impl Claim {
-    /// Whether this is another try of a run that could not reach everything.
+    /// Whether this is another try of a run that could not reach everything. A try that was cut
+    /// off wrote nothing down, so the next one does all of it.
     pub fn again(&self) -> bool {
-        self.tries > 1
+        self.tries > 1 && !self.cut
     }
 }
 
@@ -453,6 +456,7 @@ fn start(
         period,
         lease,
         tries,
+        cut: false,
         log,
         cost: Cost::NONE,
         spare,
@@ -574,7 +578,9 @@ impl Fleet {
                 continue;
             }
             let tries = if again { state.tries + 1 } else { 1 };
-            claim = Some(start(&tx, job, Some(period), tries, now)?);
+            // A try that ended says when the next one is.
+            let cut = again && state.next == 0;
+            claim = Some(Claim { cut, ..start(&tx, job, Some(period), tries, now)? });
             break;
         }
         tx.commit().map_err(err)?;
