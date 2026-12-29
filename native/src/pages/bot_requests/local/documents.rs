@@ -135,7 +135,12 @@ pub(in crate::pages) fn poll_search(s: &mut App, tx: &mut Tx) -> bool {
         Err(mpsc::TryRecvError::Disconnected) => None,
         Ok(v) => Some(v),
     };
+    let success = results.is_some();
+    let before = s.chat.thread.len();
     settle(s, results);
+    // The worker may be stale even when it succeeded, so require the expected answer turn.
+    let landed = s.chat.thread.len() == before + 1;
+    crate::pages::assistant_queue::finished(s, success && landed);
     true
 }
 

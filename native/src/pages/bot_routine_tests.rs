@@ -140,3 +140,62 @@ fn a_routine_run_from_the_tray_uses_the_ai_chosen_after_vestra_started() {
     call.reply.send("## Kurs dolar\nRp16.250 [1]".into()).unwrap();
     assert_eq!(report(&mut app, id).extra, Extra::Answer);
 }
+
+#[test]
+fn retries_while_a_routine_is_running_are_not_queued_and_the_notice_clears() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let _web = pages();
+    let first = saved(&mut app, &["Kurs dolar"], &["kurs dolar rupiah"]);
+    let second = saved(&mut app, &["Harga cabai"], &["harga cabai rawit"]);
+    let history = app.chat.thread.clone();
+
+    run_now(&mut app, first);
+    let call = next(&inbox); // Deliberately blocked until we send the reply below.
+    assert!(busy());
+    assert_eq!(app.bot_ui.routine_notice.as_ref().unwrap().id, first);
+    assert!(app.bot_ui.error.is_none());
+
+    run_now(&mut app, first);
+    run_now(&mut app, second);
+    run_now(&mut app, second);
+    assert!(app.bot_ui.error.is_none(), "busy is not a persistent red error");
+    assert!(request_now(&mut app, first).is_err());
+    assert!(request_now(&mut app, second).is_err());
+    assert!(!app.bot_ui.fleet.running(second, Local::now()));
+    assert_eq!(app.bot_ui.routine_notice.as_ref().unwrap().id, first);
+    nothing(&inbox);
+
+    let stale_notice = app.bot_ui.routine_notice.clone();
+    app.bot_ui.error = Some("Unrelated error".into());
+    run_now(&mut app, second);
+    assert_eq!(app.bot_ui.error.as_deref(), Some("Unrelated error"));
+    call.reply.send("## Kurs dolar\nRp16.250 [1]".into()).unwrap();
+    assert_eq!(report(&mut app, first).extra, Extra::Answer);
+    assert!(!busy());
+    assert!(app.bot_ui.routine_notice.is_none());
+    assert_eq!(app.bot_ui.error.as_deref(), Some("Unrelated error"));
+
+    // A second window can retain the previous snapshot after another window
+    // handles completion. Poll must refresh it even when there is no worker.
+    app.bot_ui.routine_notice = stale_notice;
+    assert!(poll(&mut app, &mut Tx::default()));
+    assert!(app.bot_ui.routine_notice.is_none());
+    assert_eq!(app.bot_ui.error.as_deref(), Some("Unrelated error"));
+    assert_eq!(app.bot_ui.fleet.runs.iter().filter(|run| run.job == Some(first)).count(), 1);
+    assert!(!app.bot_ui.fleet.runs.iter().any(|run| run.job == Some(second)));
+    nothing(&inbox);
+
+    // It is safe to retry now. The blocked attempts did not consume a lease.
+    run_now(&mut app, second);
+    let call = next(&inbox);
+    assert!(call.prompt().contains("Harga cabai"));
+    call.reply.send("## Harga cabai\nRp48.500 [1]".into()).unwrap();
+    assert_eq!(report(&mut app, second).extra, Extra::Answer);
+    assert!(app.bot_ui.routine_notice.is_none());
+    assert_eq!(app.bot_ui.fleet.runs.iter().filter(|run| run.job == Some(second)).count(), 1);
+    assert_eq!(app.chat.thread, history);
+    nothing(&inbox);
+}

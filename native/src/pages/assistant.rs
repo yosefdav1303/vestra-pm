@@ -60,6 +60,7 @@ struct Sent {
 }
 
 pub struct Chat {
+    pub(super) queue: super::assistant_queue::Queue,
     pub(super) connector_waiting: Option<super::bot_connectors::Query>,
     pub(super) documents: super::bot_documents::Documents,
     pub(super) preview: Option<usize>,
@@ -136,6 +137,7 @@ pub struct Chat {
 impl Default for Chat {
     fn default() -> Self {
         Chat {
+            queue: Default::default(),
             documents: Default::default(),
             preview: None,
             sent: None,
@@ -327,6 +329,7 @@ pub fn load_chats(s: &mut App) {
     if let Some(id) = target {
         super::assistant_more::reopen(s, id);
     }
+    super::assistant_queue::load(s);
     super::bot_hunt_view::deliver(s);
 }
 
@@ -921,6 +924,7 @@ fn quoted(s: &mut App, answer: &str) {
 }
 
 pub(super) fn stop(s: &mut App) {
+    super::assistant_queue::stop(s);
     // Closing the request here cannot take back what the provider already started.
     let asked = s.chat.waiting.is_some()
         && match s.chat.web_cancel {
@@ -987,7 +991,7 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     if !s.bot_ui.mail.is_empty() {
         changed |= hand::deliver(s);
     }
-    changed
+    changed | super::assistant_queue::dispatch_ready(s, tx)
 }
 
 /// Runs `work` with the chat of `bot` in front, and leaves the open bot open.
@@ -1009,7 +1013,9 @@ pub(super) fn waits(s: &App) -> bool {
 }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
-    if s.chat.connector_waiting.is_some() { return super::bot_connectors::poll_query(s, tx); }
+    if s.chat.connector_waiting.is_some() {
+        return super::bot_connectors::poll_query(s, tx);
+    }
     if s.chat.local_search.is_some() {
         return bot_requests::poll_search(s, tx);
     }
@@ -1038,10 +1044,11 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         (s.chat.context_used, s.chat.context_size) = (answer.context_used, answer.context_size);
     }
     let mut halt = None;
+    let mut success = reply.is_ok();
     match reply {
         Ok(answer) if want == Want::Diagram => match super::assistant_make::draw(s, &answer.text) {
             Ok(drawn) => s.chat.thread.push((false, drawn)),
-            Err(error) => s.chat.thread.push((false, format!("{error}\n\n{}", answer.text))),
+            Err(error) => { success = false; s.chat.thread.push((false, format!("{error}\n\n{}", answer.text))); },
         },
         Ok(answer) if want == Want::Design => match draw(s, &answer.text) {
             Ok(()) => s.chat.thread.push((false, t("Drawn on a new canvas.").to_owned())),
@@ -1092,6 +1099,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         bot_learn::landed(s, turn, typed.map(|sent| sent.prompt).as_deref());
         bot_fold::start(s);
     }
+    // Only now are the answer's permission cards and learning prompts installed.
+    super::assistant_queue::finished(s, success);
     true
 }
 

@@ -102,6 +102,10 @@ fn archive(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
     }
+    if s.chat.queue.count(id) != 0 {
+        s.chat.error = Some(t("Remove queued messages before archiving this chat.").into());
+        return;
+    }
     if let Some(at) = s.chat.chats.iter().position(|chat| chat.id == id) {
         let chat = s.chat.chats.remove(at);
         s.chat.archived.insert(0, chat.json());
@@ -199,6 +203,11 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
                     .w_full(),
             ),
     );
+    let queued = s.chat.queue.count(id);
+    if queued != 0 {
+        item = item.child(text(t("Queued: {0}").replace("{0}", &queued.to_string()))
+            .font(face(11., 400.)).color(k.c.text_muted));
+    }
     if !on {
         return item;
     }

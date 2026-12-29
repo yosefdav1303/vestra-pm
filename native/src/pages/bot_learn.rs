@@ -229,6 +229,12 @@ fn question(noted: &[Correction]) -> String {
         .replace("{1}", &words.join(", "))
 }
 
+/// Whether a lesson question still waits for fresh input from this user.
+pub(super) fn awaits_lesson(s: &App, answer: &str) -> bool {
+    s.store.read(|db| s.bot_ui.fleet.asked_lesson(db, s.bot_ui.active, answer))
+        .map_or(true, |held| held.is_some())
+}
+
 /// "Iya" and "ga usah" typed under that question decide it. Any other message goes past it.
 pub(super) fn replied(s: &mut App, prompt: &str) -> bool {
     let Some(yes) = learn::agreed(prompt) else { return false };

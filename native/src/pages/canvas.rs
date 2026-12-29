@@ -31,6 +31,10 @@ pub struct Board {
     pan_moved: bool,
     pub zoom: f32,
     pub pick: Option<i64>,
+    /// Other selected items, used together with the primary pick.
+    pub(super) selected: Vec<i64>,
+    /// A Shift-drag on empty board space, in board viewport points.
+    marquee: Option<((f32, f32), (f32, f32))>,
     /// The item whose inline text editor is open.
     pub editing: Option<i64>,
     /// The item the keyboard stands on.
@@ -57,6 +61,8 @@ impl Default for Board {
             pan_moved: false,
             zoom: 1.0,
             pick: None,
+            selected: Vec::new(),
+            marquee: None,
             editing: None,
             at: None,
             grab: None,
@@ -233,6 +239,60 @@ pub(super) fn past_drag_slop(dx: f32, dy: f32) -> bool {
     dx.abs() + dy.abs() > 3.0
 }
 
+pub(super) fn clear_selection(s: &mut App) {
+    s.board.pick = None;
+    s.board.selected.clear();
+}
+pub(super) fn selected_ids(s: &App) -> Vec<i64> {
+    let mut ids = s.board.selected.clone();
+    if let Some(id) = s.board.pick && !ids.contains(&id) { ids.push(id); }
+    ids.retain(|id| s.store.canvas_items.iter().any(|item| item.id == *id && item.kind != "connector"));
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+fn is_selected(s: &App, id: i64) -> bool {
+    s.board.pick == Some(id) || s.board.selected.contains(&id)
+}
+pub(super) fn set_selection(s: &mut App, ids: Vec<i64>) {
+    if let Some(first) = ids.first().copied() {
+        pick(s, first);
+        s.board.selected = ids.into_iter().filter(|id| *id != first).collect();
+    } else {
+        clear_selection(s);
+    }
+}
+fn select_all(s: &mut App, tx: &mut Tx) {
+    if !commit_editing(s) { return; }
+    tools::pick_tool(s, Tool::Select);
+    let ids = s.store.canvas_items.iter().filter(|item| item.kind != "connector").map(|item| item.id).collect();
+    set_selection(s, ids);
+    s.board.tools.said = None;
+    tx.focus("board", false);
+}
+fn toggle_item(s: &mut App, id: i64) {
+    let mut ids = selected_ids(s);
+    if ids.contains(&id) { ids.retain(|held| *held != id); } else { ids.push(id); }
+    set_selection(s, ids);
+}
+fn moving(s: &App, id: i64) -> Vec<i64> {
+    if !is_selected(s, id) { return carried(s, id); }
+    let mut ids: Vec<_> = selected_ids(s).into_iter().flat_map(|id| carried(s, id)).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+fn in_marquee(s: &App, from: (f32, f32), to: (f32, f32)) -> Vec<i64> {
+    let (left, top, right, bottom) = (from.0.min(to.0), from.1.min(to.1), from.0.max(to.0), from.1.max(to.1));
+    let z = s.board.zoom;
+    s.store.canvas_items.iter().filter(|item| {
+        if item.kind == "connector" { return false; }
+        let x = item.x as f32 * z + s.board.pan.0;
+        let y = item.y as f32 * z + s.board.pan.1;
+        x < right && x + item.w as f32 * z > left && y < bottom && y + height(item) as f32 * z > top
+    }).map(|item| item.id).collect()
+}
+
 fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
     // While its editor is open, presses inside the item belong to the text field.
     if s.board.editing == Some(id) {
@@ -244,26 +304,29 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
         Phase::Down if s.board.erasing => tools::delete(s, id),
         Phase::Down if s.board.tools.tool == Tool::Link => tools::link(s, id),
         Phase::Down => {
-            if s.board.editing.is_some_and(|open| open != id) {
-                commit_editing(s);
+            if s.board.editing.is_some_and(|open| open != id) && !commit_editing(s) { return; }
+            let mods = drag.press_mods();
+            if mods.shift || mods.cmd || mods.ctrl {
+                toggle_item(s, id);
+            } else if !is_selected(s, id) {
+                pick(s, id);
             }
-            pick(s, id);
+            s.board.tools.said = None;
             tx.focus(format!("item-{id}"), false);
         }
         Phase::Move if s.board.erasing || s.board.tools.tool == Tool::Link => {}
         Phase::Move => {
-            if s.board.grab.is_none() && !past_drag_slop(drag.dx, drag.dy) {
-                return;
-            }
-            s.board.grab = Some((carried(s, id), moved.0, moved.1));
+            if !is_selected(s, id) { return; }
+            if s.board.grab.is_none() && !past_drag_slop(drag.dx, drag.dy) { return; }
+            let ids = s.board.grab.as_ref().map(|grab| grab.0.clone()).unwrap_or_else(|| moving(s, id));
+            s.board.grab = Some((ids, moved.0, moved.1));
             tx.instant();
         }
         Phase::Up => {
-            let held = s.board.grab.take().is_some();
-            if held && !drag.cancelled() && moved != (0.0, 0.0) {
+            let held = s.board.grab.take();
+            if let Some((ids, _, _)) = held && !drag.cancelled() && moved != (0.0, 0.0) {
                 // Read again first: the desktop app may have moved or deleted items since.
                 s.store.reload();
-                let ids = carried(s, id);
                 let moves: Vec<(i64, f64, f64)> = s
                     .store
                     .canvas_items
@@ -277,7 +340,7 @@ fn drag_item(s: &mut App, id: i64, drag: &mut Drag, tx: &mut Tx) {
                         )
                     })
                     .collect();
-                tools::before_set(s, &ids);
+                tools::before_move(s, &ids);
                 s.store
                     .write(|connection| vestra_core::move_canvas_items(connection, &moves));
             }
@@ -310,31 +373,64 @@ fn pick(s: &mut App, id: i64) {
         .canvas_items
         .iter()
         .find(|item| item.id == id)
-        .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text"));
-    s.board.words = TextEdit::new(plain.map_or(String::new(), |item| item.text.clone()));
+        .filter(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text" | "connector"));
+    s.board.words = TextEdit::new(plain.map_or(String::new(), |item| {
+        if item.kind == "connector" { item.text.strip_prefix('→').unwrap_or(&item.text).to_owned() }
+        else { item.text.clone() }
+    }));
     s.board.pick = Some(id);
+    s.board.selected.clear();
+}
+
+/// Select the native connector itself so its label can be edited or it can be deleted
+/// without removing either endpoint. Lines are not movable independently of their nodes.
+pub(super) fn pick_connector(s: &mut App, id: i64, tx: &mut Tx) {
+    if s.board.tools.tool != Tool::Select || s.board.erasing || !commit_editing(s) { return; }
+    if s.store.canvas_items.iter().any(|item| item.id == id && item.kind == "connector") {
+        pick(s, id);
+        s.board.tools.said = None;
+        tx.focus("board", false);
+    }
 }
 
 fn drag_board(s: &mut App, drag: &mut Drag, tx: &mut Tx) {
     match drag.phase {
         Phase::Down => {
-            commit_editing(s);
+            if !commit_editing(s) { return; }
+            tx.focus("board", false);
             s.board.pan_from = s.board.pan;
             s.board.pan_moved = false;
-            (s.board.pick, s.board.menu) = (None, false);
+            s.board.menu = false;
             (s.board.tools.fly, s.board.tools.link_from) = (None, None);
             s.board.tools.said = None;
+            if drag.press_mods().shift && s.board.tools.tool == Tool::Select && !s.board.erasing {
+                let point = (drag.x, drag.y);
+                s.board.marquee = Some((point, point));
+            } else {
+                clear_selection(s);
+            }
         }
         Phase::Move => {
-            if !s.board.pan_moved && !past_drag_slop(drag.dx, drag.dy) {
+            if let Some((from, to)) = &mut s.board.marquee {
+                *to = (from.0 + drag.dx, from.1 + drag.dy);
+                tx.instant();
                 return;
             }
+            if !s.board.pan_moved && !past_drag_slop(drag.dx, drag.dy) { return; }
             s.board.pan_moved = true;
             s.board.pan = (s.board.pan_from.0 + drag.dx, s.board.pan_from.1 + drag.dy);
             tx.instant();
         }
-        Phase::Up if drag.cancelled() => s.board.pan = s.board.pan_from,
-        Phase::Up => {}
+        Phase::Up => {
+            if let Some((from, _)) = s.board.marquee.take() {
+                if !drag.cancelled() && past_drag_slop(drag.dx, drag.dy) {
+                    let ids = in_marquee(s, from, (from.0 + drag.dx, from.1 + drag.dy));
+                    set_selection(s, ids);
+                }
+            } else if drag.cancelled() {
+                s.board.pan = s.board.pan_from;
+            }
+        }
     }
 }
 
@@ -363,6 +459,7 @@ pub(super) fn add(s: &mut App, kind: &str, w: f64, h: f64, words: &str) {
     if let Some(item) = s.store.write(|connection| {
         vestra_core::create_canvas_item(connection, canvas, kind, placement, None, None)
     }) {
+        s.board.selected.clear();
         s.board.pick = Some(item.id);
         s.board.words = TextEdit::new(words);
         tools::made(s, item.id);
@@ -395,7 +492,11 @@ fn save_words(s: &mut App, _: &mut Tx) {
         y: item.y,
         w: item.w,
         h: item.h,
-        text: s.board.words.text.clone(),
+        text: if item.kind == "connector" && item.text.starts_with('→') {
+            format!("→{}", s.board.words.text)
+        } else {
+            s.board.words.text.clone()
+        },
         color: item.color.clone(),
     };
     let id = item.id;
@@ -467,6 +568,7 @@ fn start_editing(s: &mut App, id: i64, tx: &mut Tx) {
     draft.focused = true;
     s.board.draft = draft;
     s.board.editing = Some(id);
+    s.board.selected.clear();
     s.board.pick = Some(id);
     tx.focus(format!("edit-{id}"), false);
 }
@@ -552,15 +654,27 @@ fn canvas_keys(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    let Some(id) = s.board.pick else {
-        return false;
-    };
+    if key.is_command('a') {
+        select_all(s, tx);
+        return true;
+    }
+    if key.is_command('c') {
+        super::canvas_clipboard::copy(s, tx);
+        return true;
+    }
+    if matches!(key.key, rune::Key::Escape) && s.board.pick.is_some() {
+        clear_selection(s);
+        return true;
+    }
+    let Some(id) = s.board.pick else { return false };
     if matches!(key.key, rune::Key::Backspace | rune::Key::Delete) {
-        tools::delete(s, id);
+        // Group movement does not implicitly authorize bulk destructive deletion.
+        if s.board.selected.is_empty() { tools::delete(s, id); }
+        else { s.board.tools.said = Some(t("Select one item to delete it.").to_owned()); }
         return true;
     }
     // The other keys belong to the toolbar when the keyboard stands there.
-    if s.board.at != Some(id) {
+    if s.board.at != Some(id) && s.board.selected.is_empty() {
         return false;
     }
     let step = match key.key {
@@ -569,10 +683,11 @@ fn canvas_keys(s: &mut App, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
         rune::Key::Up => (0.0, -1.0),
         rune::Key::Down => (0.0, 1.0),
         rune::Key::Escape => {
-            s.board.pick = None;
+            clear_selection(s);
             return true;
         }
         rune::Key::Enter => {
+            if !s.board.selected.is_empty() { return false; }
             let task = s
                 .store
                 .canvas_items
@@ -601,7 +716,7 @@ fn nudge(s: &mut App, id: i64, (x, y): (f64, f64), resize: bool) {
     };
     let (x, y) = (x * NUDGE, y * NUDGE);
     if resize {
-        if item.kind == "stroke" {
+        if item.kind == "stroke" || !s.board.selected.is_empty() {
             return;
         }
         let place = CanvasPlacement {
@@ -617,7 +732,7 @@ fn nudge(s: &mut App, id: i64, (x, y): (f64, f64), resize: bool) {
             .write(|connection| vestra_core::update_canvas_item(connection, id, place));
         return;
     }
-    let ids = carried(s, id);
+    let ids = moving(s, id);
     let moves: Vec<(i64, f64, f64)> = s
         .store
         .canvas_items
@@ -625,7 +740,7 @@ fn nudge(s: &mut App, id: i64, (x, y): (f64, f64), resize: bool) {
         .filter(|item| ids.contains(&item.id))
         .map(|item| (item.id, item.x + x, item.y + y))
         .collect();
-    tools::before_set(s, &ids);
+    tools::before_move(s, &ids);
     s.store
         .write(|connection| vestra_core::move_canvas_items(connection, &moves));
 }
@@ -919,6 +1034,7 @@ fn board(s: &App, k: &Kit) -> El {
         .key("board")
         .absolute(0.0, 0.0)
         .size(BOARD.0, BOARD.1)
+        .focusable(true)
         .on_drag(drag_board)
         .on_wheel(wheel_zoom);
     // The dot grid thins out when zoomed far out. It draws as one repeating tile so
@@ -973,13 +1089,13 @@ fn board(s: &App, k: &Kit) -> El {
             .label(item_name(s, item))
             .focusable(true)
             // Tab walks through the items; the one it stands on is the one the keys act on.
-            .on_focus_change(move |s: &mut App, focused, _| {
+            .on_focus_change(move |s: &mut App, focused, tx| {
                 if focused {
                     s.board.at = Some(id);
                 } else if s.board.at == Some(id) {
                     s.board.at = None;
                 }
-                if focused && s.board.editing.is_none() && s.board.pick != Some(id) {
+                if focused && s.board.editing.is_none() && !is_selected(s, id) && tx.focus_visible() {
                     pick(s, id);
                 }
             })
@@ -996,19 +1112,26 @@ fn board(s: &App, k: &Kit) -> El {
                 holder = holder.on_double_press(move |s: &mut App| s.edit_task(task_id));
             }
         }
-        if s.board.pick == Some(id) {
+        if is_selected(s, id) {
             holder = holder
                 .radius(corner(item) * z)
                 .border(1.5, k.c.text_base);
         }
         surface = surface.child(holder);
-        if s.board.pick == Some(id) && item.kind != "stroke" {
+        if s.board.pick == Some(id) && s.board.selected.is_empty() && item.kind != "stroke" {
             let corner = (x + item.w as f32 * z, y + height(item) as f32 * z);
             surface = surface.child(tools::handle(id, corner, k));
         }
     }
     for route in routes {
-        surface = surface.children(route.view(s.board.pan, z, k));
+        surface = surface.children(route.view(s.board.pan, z, k, s.board.pick == Some(route.id),
+            s.board.tools.tool == Tool::Select && !s.board.erasing));
+    }
+    if let Some((from, to)) = s.board.marquee {
+        surface = surface.child(el().key("canvas-marquee")
+            .absolute(from.0.min(to.0), from.1.min(to.1))
+            .size((from.0-to.0).abs().max(1.0), (from.1-to.1).abs().max(1.0))
+            .fill(k.alpha(k.c.text_base, 0.07)).border(1.0, k.c.text_base).inert());
     }
     surface
 }
@@ -1290,7 +1413,7 @@ fn rail(s: &App, k: &Kit) -> El {
         .gap(2.0)
         .radius(11.0)
         .child(
-            hold(&ui::MOUSE, t("Select"), plain, k)
+            hold(&ui::MOUSE, t("Select (Shift-drag for multiple, Ctrl+A for all)"), plain, k)
                 .key("tool-select")
                 .on_press(|s: &mut App| tools::pick_tool(s, Tool::Select)),
         )
@@ -1366,10 +1489,10 @@ fn rail(s: &App, k: &Kit) -> El {
 }
 
 fn bottom(s: &App, k: &Kit) -> El {
-    let pick = s
-        .board
-        .pick
+    let pick = s.board.pick
+        .filter(|_| s.board.selected.is_empty())
         .and_then(|id| s.store.canvas_items.iter().find(|item| item.id == id));
+    let selected = selected_ids(s).len();
     let count = s
         .store
         .canvas_items
@@ -1380,6 +1503,7 @@ fn bottom(s: &App, k: &Kit) -> El {
     let note = match pick {
         _ if s.board.tools.said.is_some() => s.board.tools.said.clone().unwrap_or_default(),
         None if s.board.tools.tool == Tool::Link => t("Click two items to connect them").to_owned(),
+        _ if selected > 1 => format!("{selected} {}", t("selected")),
         Some(_) => t("1 selected").to_owned(),
         None if count == 1 => format!("1 {}", t("item")),
         None => format!("{count} {}", t("items")),
@@ -1389,7 +1513,7 @@ fn bottom(s: &App, k: &Kit) -> El {
         .px(8.0)
         .gap(6.0)
         .radius(9.0)
-        .child(text(note).font(face(12.0, 500.0)).color(k.c.text_faint));
+        .child(text(note).font(face(12.0, 500.0)).color(k.c.text_faint).max_w(300.0).wrap());
     let tinted =
         pick.filter(|item| matches!(item.kind.as_str(), "sticky" | "text" | "shape" | "stroke"));
     if tinted.is_some() || (pick.is_none() && pen) {
@@ -1420,16 +1544,17 @@ fn bottom(s: &App, k: &Kit) -> El {
             );
         }
     }
-    if pick.is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text")) {
+    if pick.is_some_and(|item| matches!(item.kind.as_str(), "sticky" | "frame" | "text" | "connector")) {
+        let link = pick.is_some_and(|item| item.kind == "connector");
         bar = bar
             .child(
                 row().w(150.0).child(
                     TextInput::new(&s.board.words)
-                        .placeholder(t("Text of the selected item"))
+                        .placeholder(if link { t("Connector label") } else { t("Text of the selected item") })
                         .width(None)
                         .on_edit(|s: &mut App| &mut s.board.words)
                         .on_submit(save_words)
-                        .build(k),
+                        .build(k).key("canvas-selected-text"),
                 ),
             )
             .child(
@@ -1444,7 +1569,17 @@ fn bottom(s: &App, k: &Kit) -> El {
         Some(id) => bin.on_press(move |s: &mut App| tools::delete(s, id)),
         None => bin.opacity(0.4),
     };
-    bar.child(
+    bar.children((selected == 0 && pick.is_none() && count > 0).then(|| {
+        btn(None, t("Select all"), Look::Outline, true, k)
+            .key("canvas-select-all").on_press_tx(select_all)
+    })).child(
+        tool(&ui::COPY, t("Copy diagram to Notes or Canvas"), false, k)
+            .key("canvas-copy-diagram").opacity(if selected > 0 { 1.0 } else { 0.4 })
+            .on_press_tx(super::canvas_clipboard::copy)
+    ).child(
+        tool(&ui::DOWNLOAD, t("Paste editable diagram"), false, k)
+            .key("canvas-paste-diagram").on_press_tx(super::canvas_clipboard::request)
+    ).child(
         btn(None, t("Auto layout"), Look::Outline, true, k)
             .key("auto-layout")
             .on_press(tools::auto_layout),
