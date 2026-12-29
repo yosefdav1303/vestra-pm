@@ -2624,7 +2624,6 @@ pub fn t(source: &str) -> &str {
         "Wait until this bot has answered, then delete it." => "Tunggu sampai bot ini selesai menjawab, lalu hapus.",
         "Ask a question, have something looked up, or tell me to make a task, a note or a routine." => "Tanya apa saja, minta dicarikan sesuatu, atau suruh aku membuat tugas, catatan, atau rutinitas.",
         "What it remembers" => "Yang diingat",
-        "A way of working you taught it" => "Cara kerja yang kamu ajarkan",
         "Nothing yet. It remembers what matters as you chat, or when you say “remember …”." => "Belum ada. Bot mengingat hal penting selama kalian chat, atau saat kamu bilang “ingat …”.",
         "What it may read on this computer" => "Yang boleh dibaca di komputer ini",
         "Nothing yet. It asks first when you want it to read a folder, a file or a page such as your router." => "Belum ada. Bot minta izin dulu saat kamu menyuruhnya membaca folder, file, atau halaman seperti router.",

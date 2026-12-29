@@ -411,6 +411,13 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
                 }),
         );
     }
+    if let Some((id, name)) = super::bot_learn::used(s, index) {
+        line = line.child(
+            btn(Some(&ui::BOOK), &t("Skill: {0}").replace("{0}", name), Look::Ghost, true, k)
+                .key(format!("chat-skill-{index}"))
+                .on_press(move |s: &mut App| super::bot_learn::show(s, id)),
+        );
+    }
     let open = s.bot_ui.details == Some(index);
     let grounded = super::assistant_side::grounded(s, index, said);
     if grounded {

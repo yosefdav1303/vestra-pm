@@ -106,6 +106,6 @@ pub(super) fn words(source: &str) -> &str {
         "Send the quote to Toko Maju" => "Kirim penawaran ke Toko Maju",
         "Website launch" => "Peluncuran website",
         "Include delivery to Bandung." => "Sertakan ongkos kirim ke Bandung.",
-        other => crate::i18n_routines::words(other),
+        other => crate::i18n_learn::words(other),
     }
 }

@@ -190,6 +190,7 @@ pub fn paste(s: &mut App, content: &rune::ClipboardContent) -> bool {
         add_paths(s, content.files());
         return true;
     }
+    super::bot_learn::pasted(s, content.text());
     false
 }
 

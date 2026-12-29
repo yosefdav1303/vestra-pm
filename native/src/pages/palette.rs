@@ -394,6 +394,8 @@ fn run(s: &mut App, action: Run, tx: &mut Tx) {
         }
         Run::Ask => {
             s.chat.prompt = rune::TextEdit::new(&needle);
+            // The search field does not know what was pasted into it.
+            super::bot_learn::pasted(s, &needle);
             super::bot_view::enter(s, true);
         }
     }

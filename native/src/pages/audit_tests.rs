@@ -571,9 +571,9 @@ fn fixed_words_are_translated_and_hold_no_em_dash() {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut table = std::fs::read_to_string(root.join("i18n.rs")).unwrap();
-    // Excel and the routines panel keep their Indonesian in tables of their own, which
+    // Excel, learning and the routines panel keep their Indonesian in tables of their own, which
     // `i18n.rs` asks last.
-    for more in ["i18n_excel.rs", "i18n_routines.rs"] {
+    for more in ["i18n_excel.rs", "i18n_learn.rs", "i18n_routines.rs"] {
         table.push_str(&std::fs::read_to_string(root.join(more)).unwrap());
     }
     let mut files = Vec::new();

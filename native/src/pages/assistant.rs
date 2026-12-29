@@ -13,7 +13,7 @@ use super::assistant_make::Want;
 use super::bot_model::{self, Line, Shut};
 use super::bot_requests::{self, Outcome};
 use super::bot_work::{Step, Work};
-use super::{bot_do, bot_fold, bot_turn, bot_view, bot_voice, show_canvas};
+use super::{bot_do, bot_fold, bot_learn, bot_turn, bot_view, bot_voice, show_canvas};
 use crate::bots::Builtin;
 use crate::bots::orders::Order;
 use crate::i18n::{speaking, spoken, t};
@@ -70,6 +70,7 @@ pub struct Chat {
     pub(super) summary: String,
     pub(super) folded: usize,
     pub(super) folding: Option<bot_fold::Folding>,
+    pub(super) learning: bot_learn::Learning,
     /// What happened during the latest model request.
     pub(super) work: Option<super::bot_work::Work>,
     pub(super) web_terms: TextEdit,
@@ -137,6 +138,7 @@ impl Default for Chat {
             summary: String::new(),
             folded: 0,
             folding: None,
+            learning: Default::default(),
             work: None,
             web_terms: TextEdit::new(""),
             web_cancel: None,
@@ -542,7 +544,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if bare && super::bot_documents::follow_up(s, &prompt) {
         return;
     }
-    if bare && bot_turn::replied(s, &prompt) {
+    if bare && (bot_turn::replied(s, &prompt) || bot_learn::replied(s, &prompt)) {
         return;
     }
     // Any other message goes past the question the bot asked.
@@ -701,6 +703,11 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         None if want == Want::Design => design_prompt(design_preset(&s.preset)),
         None => bot_turn::told(s, &asked),
     };
+    if want == Want::Document
+        && let Some(rule) = bot_learn::rule(s, &asked)
+    {
+        system = format!("{system}\n\n{rule}");
+    }
     let mut task = task.to_owned();
     let mut called_skill = None;
     if let Some((skill, rest)) = super::skills::called(&s.set.pack.skills, &task) {
@@ -913,7 +920,7 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     if let Some(turn) = s.chat.reveal.take() {
         tx.scroll_into_view(format!("chat-turn-{turn}"));
     }
-    let working = |chat: &Chat| chat.busy() || chat.folding.is_some();
+    let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy();
     let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
     let background: Vec<_> = parked.collect();
     let mut changed = false;
@@ -922,10 +929,12 @@ pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         changed |= poll_reply(s, tx);
         bot_fold::poll(s);
+        bot_learn::poll(s);
         std::mem::swap(&mut s.chat, s.bot_ui.parked.get_mut(&id).unwrap());
         s.bot_ui.active = old;
     }
     bot_fold::poll(s);
+    bot_learn::poll(s);
     poll_reply(s, tx) || changed
 }
 
@@ -1002,7 +1011,10 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         held.place(s.chat.thread.len() - 1, s.chat.current);
         s.chat.halt = Some(held);
     } else if s.chat.error.is_none() {
-        s.chat.sent = None;
+        // A file that came along may hold the words of someone else.
+        let typed = s.chat.sent.take().filter(|sent| matches!(want, Want::Chat | Want::Document) && sent.docs.is_empty());
+        let turn = s.chat.thread.len() - 1;
+        bot_learn::landed(s, turn, typed.map(|sent| sent.prompt).as_deref());
         bot_fold::start(s);
     }
     true

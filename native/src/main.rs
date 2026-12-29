@@ -10,6 +10,7 @@ mod hotkey;
 mod desk;
 mod i18n;
 mod i18n_excel;
+mod i18n_learn;
 mod i18n_routines;
 mod illus;
 mod look;
