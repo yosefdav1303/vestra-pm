@@ -2,3 +2,4 @@ installed C:\Users\runneradmin\AppData\Local\Programs\Vestra Rune\Vestra.exe ver
 client 1264x792 at 48,30
 @@IMG 110-home
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
+HIT ^Vestra Bot ()
