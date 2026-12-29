@@ -451,6 +451,9 @@ mod tests {
     const FLOW: &str = "```mermaid\nflowchart TD\n  a[\"Receive request\"] --> b{\"Approved?\"}\n  b -->|Yes| c((\"Done\"))\n```";
 
     fn settle(rt: &mut Runtime<App>) {
+        // Synthetic setup changes state without dispatching an event. Render that state
+        // before sending a user gesture, just as the real window does after navigation.
+        rt.invalidate();
         for _ in 0..5 {
             rt.frame(1.0 / 60.0);
         }
@@ -512,6 +515,7 @@ mod tests {
         let (note, destination, canvas_id) = app
             .store
             .write(|db| {
+                vestra_core::write_setting(db, "native.onboarded", "1")?;
                 let original = vestra_core::create_note(
                     db,
                     "Flow".into(),
@@ -534,18 +538,27 @@ mod tests {
                 Ok((original.id, next.id, canvas.id))
             })
             .unwrap();
+        canvas::show_canvas(&mut app, canvas_id);
         app.page = Page::Notes;
         crate::pages::open_note(&mut app, note);
         let mut rt = Runtime::new(app, crate::view, (1280.0, 900.0), Env::new(true, 1.0));
         settle(&mut rt);
         let copied = copy_from_ui(&mut rt, "note-flow-copy-0");
         assert_eq!(copied, FLOW);
-        rt.state.page = Page::Canvas;
-        canvas::show_canvas(&mut rt.state, canvas_id);
+        rt.click("Canvas");
         settle(&mut rt);
+        assert!(rt.state.page == Page::Canvas);
+        assert_eq!(rt.state.store.canvas, canvas_id);
+        assert!(rt.find("board").is_some());
         rt.paste(copied);
         settle(&mut rt);
-        assert_eq!(nodes(&rt.state).len(), 3);
+        assert_eq!(
+            nodes(&rt.state).len(),
+            3,
+            "Canvas {canvas_id}: {:?}; store error {:?}",
+            rt.state.board.tools.said,
+            rt.state.store.error
+        );
         assert_eq!(
             rt.state
                 .store
@@ -679,7 +692,9 @@ mod tests {
         assert_eq!(packet.edges.len(), 2);
         assert!(packet.edges.iter().any(|edge| edge.text == "→Accepted"));
 
-        rt.state.page = Page::Notes;
+        rt.click("Notes");
+        settle(&mut rt);
+        assert!(rt.state.page == Page::Notes);
         crate::pages::open_note(&mut rt.state, destination);
         settle(&mut rt);
         rt.paste(copied.clone());
@@ -694,9 +709,11 @@ mod tests {
         crate::pages::flush_note(&mut rt.state);
         // Reopen persisted edited source, then paste on the same canvas. The original nodes
         // remain intact, copied nodes carry exactly their selected geometry and colour.
-        rt.state.page = Page::Canvas;
+        rt.click("Canvas");
         canvas::show_canvas(&mut rt.state, canvas_id);
         settle(&mut rt);
+        assert!(rt.state.page == Page::Canvas);
+        assert!(rt.find("board").is_some());
         rt.paste(copied);
         settle(&mut rt);
         assert_eq!(nodes(&rt.state).len(), 6);
@@ -750,6 +767,7 @@ mod tests {
         let id = app
             .store
             .write(|db| {
+                vestra_core::write_setting(db, "native.onboarded", "1")?;
                 let canvas = vestra_core::create_canvas(db, "Marquee")?;
                 let mut ids = vec![];
                 for x in [80.0, 260.0, 720.0] {
@@ -796,6 +814,8 @@ mod tests {
         rt.state.board.pan = (130.0, 90.0);
         settle(&mut rt);
         let before = nodes(&rt.state);
+        assert!(rt.find("board").is_some());
+        assert_eq!(before.len(), 3);
         let (ax, ay) = rt.find(&format!("item-{}", before[0].0)).unwrap();
         let (bx, by) = rt.find(&format!("item-{}", before[1].0)).unwrap();
         let (x0, y0, x1, y1) = (
