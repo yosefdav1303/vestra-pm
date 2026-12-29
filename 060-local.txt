@@ -3,3 +3,7 @@
 TotalSeconds : 5.4072815
 
 Semen adalah bahan baku bangunan yang berbentuk bubuk berwarna abu-abu yang apabila dicampurkan dengan air dan agregat akan mengeras menjadi beton.
+
+Name                      : AMD EPYC 9V45 96-Core Processor                
+NumberOfLogicalProcessors : 4
+
