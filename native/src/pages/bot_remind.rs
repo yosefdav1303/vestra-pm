@@ -1,7 +1,6 @@
 //! The reminder about tasks left behind: its card, its settings in My work, and opening
 //! a report from a notification or a list.
 
-use super::assistant::SavedChat;
 use super::bot_requests::{self, Outcome};
 use super::bot_view::{self, change, hint, label};
 use super::parts::{Look, btn, face};
@@ -462,29 +461,12 @@ pub(super) fn open(s: &mut App, id: i64) {
         change(s, |f, db| f.seen(db, id));
     }
     // An answer on its way keeps its conversation open.
-    if s.chat.busy() {
+    if s.chat.history_locked || s.chat.busy() {
         return bot_view::show_work(s, Some(id));
     }
-    let talks = |chat: &SavedChat| chat.turns.iter().any(|(mine, _)| *mine);
-    let place = |chat: &SavedChat| {
-        let turn = chat.outcomes.iter().find(|out| out.run == Some(id))?.turn;
-        Some((chat.id, turn))
-    };
-    // Older versions made a chat of the report alone, which says nothing of the conversation.
-    let held = s.chat.chats.iter().filter(|chat| talks(chat)).find_map(place);
-    if let Some((chat, turn)) = held {
-        return reveal(s, Some(chat), turn);
-    }
-    if !s.chat.thread.is_empty() && !s.chat.thread.iter().any(|(mine, _)| *mine) {
-        let latest = s.chat.chats.iter().find(|chat| talks(chat)).map(|chat| chat.id);
-        if let Some(chat) = latest {
-            super::assistant_more::open(s, chat);
-        }
-    }
-    if !s.chat.thread.iter().any(|(mine, _)| *mine)
-        && let Some((chat, turn)) = s.chat.chats.iter().find_map(place)
-    {
-        return reveal(s, Some(chat), turn);
+    // Once a bot has a timeline, a report never opens a different conversation.
+    if let Some(turn) = s.chat.outcomes.iter().find(|out| out.run == Some(id)).map(|out| out.turn) {
+        return reveal(s, turn);
     }
     // A question that waits for the user stays the last one of its conversation.
     let turn = s.chat.thread.len();
@@ -507,14 +489,11 @@ pub(super) fn open(s: &mut App, id: i64) {
         }
         super::assistant::save_chats(s);
     }
-    reveal(s, None, turn);
+    reveal(s, turn);
 }
 
 /// Shows this answer of a conversation, from its first line.
-fn reveal(s: &mut App, chat: Option<i64>, turn: usize) {
-    if let Some(chat) = chat.filter(|chat| s.chat.current != Some(*chat)) {
-        super::assistant_more::open(s, chat);
-    }
+fn reveal(s: &mut App, turn: usize) {
     bot_view::show_chat(s);
     s.chat.reveal = Some(turn);
 }

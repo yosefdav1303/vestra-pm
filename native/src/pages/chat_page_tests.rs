@@ -623,17 +623,63 @@ fn a_report_joins_the_conversation_and_never_takes_its_place() {
 /// front of them, and nothing of either is lost.
 #[test]
 fn a_conversation_that_a_report_covered_comes_back() {
-    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    let (dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
     crate::pages::assistant::save_chats(&mut rt.state);
     let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    // Legacy fixture: a report was opened as its own conversation before upgrading.
     crate::pages::assistant_view::new_chat(&mut rt.state);
     crate::pages::bot_remind::open_report(&mut rt.state, run);
-    // In a chat the user just started the report stands alone, under its own title.
-    assert_eq!((rt.state.chat.thread.len(), rt.state.chat.chats[0].title.as_str()), (1, "Lowongan"));
-    crate::pages::bot_remind::open_report(&mut rt.state, run);
-    settle(&mut rt);
-    assert_eq!(rt.state.chat.thread, [(true, "halo".to_owned()), (false, "Halo.".to_owned()), (false, JOBS.to_owned())]);
     assert_eq!(rt.state.chat.chats.len(), 2);
+    drop(rt);
+    let mut app = crate::test_app(dir.path());
+    crate::pages::bot_view::load(&mut app);
+    crate::pages::load_chats(&mut app);
+    assert_eq!(app.chat.thread, [(true, "halo".to_owned()), (false, "Halo.".to_owned()), (false, JOBS.to_owned())]);
+    assert_eq!(app.chat.chats.len(), 1);
+    let chat = app.chat.current;
+    crate::pages::bot_remind::open_report(&mut app, run);
+    assert_eq!(app.chat.current, chat);
+    assert_eq!(app.chat.thread.len(), 3, "opening an already imported report must not duplicate it");
+}
+
+/// Two reports arriving during a live answer do not replace or duplicate that timeline.
+#[test]
+fn two_reports_wait_while_busy_and_join_the_same_timeline_after_restart() {
+    use crate::pages::assistant_make::Want;
+    let (dir, mut rt) = page(&[(true, "first question"), (false, "first answer"), (true, "working question")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let original = rt.state.chat.current;
+    let before = rt.state.chat.thread.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    rt.state.chat.waiting = Some((receiver, Want::Chat));
+    let first = finished(&mut rt, 0, "First report", "Report one body");
+    let second = finished(&mut rt, 0, "Second report", "Report two body");
+    for run in [first, second] {
+        crate::pages::bot_remind::open_report(&mut rt.state, run);
+        assert_eq!(rt.state.chat.current, original);
+        assert_eq!(rt.state.chat.thread, before);
+        assert!(rt.state.chat.busy());
+    }
+    sender.send(Ok(crate::pages::assistant::Answer::plain("working answer".into()))).unwrap();
+    crate::pages::assistant::poll_chat(&mut rt.state, &mut rune::Tx::default());
+    assert_eq!(rt.state.chat.thread.last().unwrap().1, "working answer");
+    drop(rt);
+    let mut app = crate::test_app(dir.path());
+    crate::pages::bot_view::load(&mut app);
+    crate::pages::load_chats(&mut app);
+    assert_eq!(app.chat.current, original);
+    for run in [first, second, first, second] {
+        crate::pages::bot_remind::open_report(&mut app, run);
+        assert_eq!(app.chat.current, original);
+    }
+    assert_eq!(app.chat.chats.len(), 1);
+    assert_eq!(app.chat.thread.len(), 6);
+    for run in [first, second] {
+        assert_eq!(app.chat.outcomes.iter().filter(|out| out.run == Some(run)).count(), 1);
+    }
+    crate::pages::load_chats(&mut app);
+    assert_eq!(app.chat.thread.len(), 6);
+    assert_eq!(app.chat.current, original);
 }
 
 /// Another bot's report opens in that bot's conversation, and the one it was opened from stays.
@@ -682,32 +728,28 @@ fn a_long_report_starts_at_its_top() {
     assert!((0.0..500.0).contains(&y), "the report starts at {y}");
 }
 
-/// New chat puts the conversation away and drops nothing: every one of them stays in the list,
-/// also after many of them and a restart.
+/// Old conversations join one timeline at restart without repeating messages.
 #[test]
-fn a_new_chat_keeps_every_earlier_conversation() {
+fn old_chat_history_becomes_one_timeline() {
     use crate::pages::bot_requests::{Outcome, answer};
     let (dir, mut rt) = page(&[(true, "Obrolan 0"), (false, "Siap.")]);
     crate::pages::assistant::save_chats(&mut rt.state);
-    for n in 1..60 {
-        press(&mut rt, "chat-history");
-        press(&mut rt, "chat-new");
-        assert!(rt.state.chat.thread.is_empty());
+    // Construct legacy separate chats using the old internal helper; no UI creates them now.
+    for n in 1..6 {
+        crate::pages::assistant_view::new_chat(&mut rt.state);
         answer(&mut rt.state, &format!("Obrolan {n}"), "Siap.", Outcome::default());
-        rt.set_viewport((1280.0 + (n % 2) as f32, 860.0), 1.0);
-        frames(&mut rt);
     }
-    press(&mut rt, "chat-history");
-    press(&mut rt, "chat-new");
-    press(&mut rt, "chat-history");
-    let titles = |app: &crate::App| app.chat.chats.iter().map(|chat| chat.title.clone()).collect::<Vec<_>>();
-    let all: Vec<_> = (0..60).rev().map(|n| format!("Obrolan {n}")).collect();
-    assert_eq!(titles(&rt.state), all);
-    assert!(rect(&rt, "chat-open-60").is_some(), "the latest one stands in the list");
     drop(rt);
     let mut app = crate::test_app(dir.path());
     crate::pages::load_chats(&mut app);
-    assert_eq!((titles(&app), app.chat.thread[0].1.as_str()), (all, "Obrolan 59"));
+    assert_eq!(app.chat.chats.len(), 1);
+    assert_eq!(app.chat.thread.len(), 12);
+    for (n, (mine, words)) in app.chat.thread.iter().filter(|(mine,_)| *mine).enumerate() {
+        assert!(*mine);
+        assert_eq!(words, &format!("Obrolan {n}"));
+    }
+    crate::pages::load_chats(&mut app);
+    assert_eq!(app.chat.thread.len(), 12);
 }
 
 /// Chats that could not be read at the start come back with the next save instead of being
