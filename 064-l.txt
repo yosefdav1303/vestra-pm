@@ -32,3 +32,14 @@ answered after 17 s, busy False
 box: Tulis pertanyaan lanjutan…
 @@IMG 067-a
 answered after 132 s, busy False
+@@IMG 067-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 12 turns
+  10 ME : harga besi beton 10mm sekarang berapa ya?
+Traceback (most recent call last):
+  File "D:\a\vestra-pm\vestra-pm\kit\last.py", line 8, in <module>
+    for at, (mine, words) in list(enumerate(c["turns"]))[-int(sys.argv[2]):]: print(f"  {at} {'ME ' if mine else 'BOT'}: {words}")
+                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u2248' in position 365: character maps to <undefined>
