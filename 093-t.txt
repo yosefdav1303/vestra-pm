@@ -1,1 +1,2 @@
 box: Tulis pekerjaan untuk Gambar
+@@IMG 093-a
