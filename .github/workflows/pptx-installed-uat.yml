@@ -1,0 +1,63 @@
+name: Installed integrated PPTX UAT
+on:
+  push:
+    branches: [diag/pptx-installed-uat]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 65
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Wait for exact combined Windows SIT and installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $deadline=(Get-Date).AddMinutes(45)
+          do {
+            $run=gh api repos/${{ github.repository }}/actions/runs/52579103779 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) {throw "run lookup failed"}
+            if ($run.head_sha -ne "b2fe3be681456e777c2a50cc7190586cb514caab") {throw "wrong candidate SHA"}
+            if ($run.status -eq "completed") {break}
+            if ((Get-Date) -gt $deadline) {throw "SIT timed out"}
+            Start-Sleep -Seconds 30
+          } while ($true)
+          if ($run.conclusion -ne "success") {throw "SIT not successful: $($run.conclusion)"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52579103779/artifacts | ConvertFrom-Json
+          $installer=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($installer.Count -ne 1 -or $installer[0].expired) {throw "missing exact installer artifact"}
+          "Exact SIT head=$($run.head_sha) artifact id=$($installer[0].id) digest=$($installer[0].digest)"
+      - uses: actions/download-artifact@v4
+        with:
+          name: vestra-rune-windows-x64
+          path: candidate
+          run-id: 52579103779
+          github-token: ${{ github.token }}
+      - name: Installed native Windows composer and export UAT
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          python -m pip install python-pptx openpyxl
+          if ($LASTEXITCODE -ne 0) {throw "package install failed"}
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          Get-FileHash $setup[0].FullName
+          ./check/pptx-installed.ps1 -NewSetup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-pptx-uat-evidence
+          path: |
+            *.jpg
+            *.pptx
+            *.docx
+            forecast-sha.txt
+            model.txt
+            modelerr.txt
