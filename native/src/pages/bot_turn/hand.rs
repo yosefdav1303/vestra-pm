@@ -409,7 +409,7 @@ pub(in crate::pages) fn deliver(s: &mut App) -> bool {
             continue;
         }
         let kept = assistant::within(s, help.bot, |s| {
-            if s.chat.busy() || assistant::waits(s) || s.chat.error.is_some() {
+            if s.chat.busy() || s.chat.history_locked || assistant::waits(s) || s.chat.error.is_some() {
                 return Some(help);
             }
             let turn = s.chat.thread.len();

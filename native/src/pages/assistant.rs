@@ -94,6 +94,7 @@ pub struct Chat {
     pub thread: Vec<(bool, String)>,
     /// Saved conversations, newest first: id, title, folder, turns.
     pub chats: Vec<SavedChat>,
+    pub(super) history_locked: bool,
     /// Archived conversations, kept as saved so they can be restored.
     pub archived: Vec<serde_json::Value>,
     pub current: Option<i64>,
@@ -159,6 +160,7 @@ impl Default for Chat {
             thread: Vec::new(),
             reveal: None,
             chats: Vec::new(),
+            history_locked: false,
             archived: Vec::new(),
             current: None,
             folder: TextEdit::new(""),
@@ -276,9 +278,23 @@ pub fn load_chats(s: &mut App) {
         .filter(|value| matches!(value.as_str(), "off" | "low" | "medium" | "high"))
         .unwrap_or_else(|| "off".to_owned());
     super::assistant_side::load(s);
-    let saved = history(id, s.store.setting(&bot_key(CHATS, id)), || {
-        super::assistant_old::read(s.store.root.as_deref()?)
-    });
+    let key = bot_key(CHATS, id);
+    let raw = s.store.read(|db| vestra_core::read_setting(db, &key));
+    let raw = match raw {
+        Ok(raw) => raw,
+        Err(e) => { s.chat.history_locked = true; s.chat.error = Some(e); return; }
+    };
+    // Unreadable data must not be replaced with an empty chat.
+    if raw.as_ref().is_some_and(|r| serde_json::from_str::<serde_json::Value>(r).is_err()) {
+        s.chat.history_locked = true;
+        s.chat.error = Some(t("Chat history could not be safely combined. Original history is unchanged.").into());
+        return;
+    }
+    let saved = history(id, raw.clone(), || super::assistant_old::read(s.store.root.as_deref()?));
+    let saved = match super::chat_migration::persist(s, &key, raw.as_deref(), &saved) {
+        Ok(merged) => merged,
+        Err(e) => { s.chat.history_locked = true; s.chat.error = Some(t(&e).to_owned()); saved }
+    };
     s.chat.folders = saved["folders"]
         .as_array()
         .map(|names| {
@@ -380,6 +396,7 @@ fn keep_stored(s: &mut App, key: &str) -> bool {
 
 /// Writes the open conversation back into the saved list and stores the list.
 pub(super) fn save_chats(s: &mut App) {
+    if s.chat.history_locked { return; }
     let key = bot_key(CHATS, s.bot_ui.active);
     let safe = keep_stored(s, &key);
     if !s.chat.thread.is_empty() {
@@ -464,6 +481,7 @@ pub(super) fn save_chats(s: &mut App) {
 impl Chat {
     /// Puts the open conversation away, so another one can take its place. A draft, a failed
     /// request and a question of the bot stay with the conversation they belong to.
+    #[cfg(test)]
     pub(super) fn close(&mut self) {
         (self.thread, self.current) = (Vec::new(), None);
         (self.error, self.said, self.work, self.connect) = (None, None, None, false);
@@ -482,6 +500,7 @@ impl Chat {
         (self.context_used, self.context_size) = (None, None);
     }
 
+    #[cfg(test)]
     pub(super) fn switch_draft(&mut self, next: Option<i64>) {
         if self.current == next {
             return;
@@ -547,6 +566,7 @@ pub(super) fn model(s: &App) -> Option<crate::bots::ModelRef> {
 
 /// Sends the composer.
 pub(super) fn ask(s: &mut App, design: bool) {
+    if s.chat.history_locked { return; }
     let mut prompt = s.chat.prompt.text.trim().to_owned();
     if prompt.is_empty() && !s.chat.docs.is_empty() {
         prompt = t("Please read the attached file.").to_owned();
@@ -1158,7 +1178,8 @@ mod tests {
         let saved = r#"{"folders":[],"current":3,"chats":[{"id":3,"title":"Task reminder","turns":[[false,"4 tasks need your attention."]]},{"id":2,"title":"Flow","turns":[[true,"Bikin flow"],[false,"Siap."]]}],"archived":[]}"#;
         app.store.write(|db| vestra_core::write_setting(db, CHATS, saved)).unwrap();
         load_chats(&mut app);
-        assert_eq!((app.chat.current, app.chat.chats.len()), (Some(2), 2));
+        assert_eq!((app.chat.current, app.chat.chats.len()), (Some(4), 1));
+        assert_eq!(app.chat.thread.len(), 3);
     }
 
     #[test]
@@ -1174,27 +1195,15 @@ mod tests {
             .unwrap();
 
         load_chats(&mut app);
-        assert_eq!(app.chat.current, Some(2));
-        assert_eq!(
-            app.chat.thread,
-            vec![(true, "Bikin flow".to_owned()), (false, "Siap.".to_owned())]
-        );
+        assert_eq!(app.chat.current, Some(3));
+        assert_eq!(app.chat.thread, vec![(true,"Halo".into()),(false,"Hai.".into()),(true,"Bikin flow".into()),(false,"Siap.".into())]);
         assert!(!app.chat.prompt.focused);
-
-        // Saving while on an older chat restores that exact chat after the next restart.
-        super::super::assistant_more::open(&mut app, 1);
         app.chat.thread.push((true, "Lanjut".to_owned()));
         save_chats(&mut app);
         app.page = Page::Home;
         load_chats(&mut app);
-        assert_eq!(app.chat.current, Some(1));
-        assert_eq!(
-            app.chat.thread,
-            vec![
-                (true, "Halo".to_owned()),
-                (false, "Hai.".to_owned()),
-                (true, "Lanjut".to_owned()),
-            ]
-        );
+        assert_eq!(app.chat.current, Some(3));
+        assert_eq!(app.chat.thread.len(), 5);
+        assert_eq!(app.chat.thread.last().unwrap().1, "Lanjut");
     }
 }

@@ -67,6 +67,7 @@ pub(super) fn reopen(s: &mut App, id: i64) -> bool {
     true
 }
 
+#[cfg(test)]
 pub(super) fn open(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
@@ -81,6 +82,7 @@ pub(super) fn open(s: &mut App, id: i64) {
     }
 }
 
+#[cfg(test)]
 fn rename(s: &mut App, _: &mut Tx) {
     let Edit::Rename(id, name) = std::mem::take(&mut s.chat.edit) else {
         return;
@@ -95,6 +97,7 @@ fn rename(s: &mut App, _: &mut Tx) {
     save_chats(s);
 }
 
+#[cfg(test)]
 fn archive(s: &mut App, id: i64) {
     if s.chat.busy() {
         return;
@@ -109,6 +112,7 @@ fn archive(s: &mut App, id: i64) {
 }
 
 /// Puts an archived chat back at the top of the list. False when it is not in the archive.
+#[cfg(test)]
 pub fn restore(s: &mut App, id: i64) -> bool {
     let Some(at) = s
         .chat
@@ -128,6 +132,7 @@ pub fn restore(s: &mut App, id: i64) -> bool {
     true
 }
 
+#[cfg(test)]
 pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
     let c = &k.c;
     let on = s.chat.current == Some(id);
@@ -278,6 +283,7 @@ pub fn chat_row(s: &App, id: i64, title: &str, k: &Kit) -> El {
 }
 
 /// The archived chats under the list, each with a restore button.
+#[cfg(test)]
 pub fn archived(s: &App, k: &Kit) -> Option<El> {
     if s.chat.archived.is_empty() {
         return None;

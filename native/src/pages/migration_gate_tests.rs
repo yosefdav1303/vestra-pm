@@ -61,7 +61,7 @@ fn old_data(db: &Connection) -> [Rows; 7] {
         rows(db, "SELECT * FROM notes ORDER BY id"),
         rows(
             db,
-            "SELECT * FROM settings WHERE key NOT LIKE 'native.chats.bot.%' ORDER BY key",
+            "SELECT * FROM settings WHERE key NOT LIKE 'native.chats%' ORDER BY key",
         ),
         rows(db, "SELECT * FROM projects ORDER BY id"),
         rows(db, "SELECT * FROM workspace_meta ORDER BY key"),
@@ -105,14 +105,7 @@ fn said(text: &str) -> (String, String, Vec<(bool, String)>) {
 }
 
 fn old_vestra_chats() -> Chats {
-    vec![
-        chat(
-            "Launch plan",
-            "Weekly",
-            &[(true, "Plan the launch"), (false, "Here is a plan.")],
-        ),
-        chat("Greeting", "", &[(true, "Hello"), (false, "Hi there.")]),
-    ]
+    vec![chat("Greeting", "", &[(true, "Plan the launch"), (false, "Here is a plan."), (true, "Hello"), (false, "Hi there.")])]
 }
 
 pub(super) fn add_bot(app: &mut App, name: &str) -> i64 {
@@ -147,6 +140,7 @@ fn migration_keeps_old_workspace_data_and_is_idempotent() {
     let dir = fixture_workspace();
     let path = vestra_core::database_path(dir.path());
     let before = old_data(&Connection::open(&path).unwrap());
+    let raw_chat = vestra_core::read_setting(&Connection::open(&path).unwrap(), "native.chats").unwrap().unwrap();
     assert_eq!(before[0].len(), 3);
     assert_eq!(before[1].len(), 2);
     assert_eq!(before[3].len(), 1, "fixture has a project");
@@ -158,6 +152,8 @@ fn migration_keeps_old_workspace_data_and_is_idempotent() {
     for _ in 0..3 {
         let app = start();
         let db = app.store.reader().unwrap();
+        assert_eq!(vestra_core::read_setting(db, "native.chats.before-single-timeline").unwrap().as_deref(), Some(raw_chat.as_str()));
+        assert_eq!(chats(&app), old_vestra_chats());
         assert_eq!(
             old_data(db),
             before,
@@ -263,8 +259,10 @@ fn old_chat_stays_with_vestra_and_bot_chats_stay_separate() {
         keys,
         [
             vec!["native.chats".to_owned()],
+            vec!["native.chats.before-single-timeline".to_owned()],
             vec![format!("native.chats.bot.{a}")],
             vec![format!("native.chats.bot.{b}")],
+            vec!["native.chats.single-timeline-map".to_owned()],
         ]
     );
 }

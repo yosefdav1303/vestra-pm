@@ -224,34 +224,20 @@ fn the_list_shows_words_and_no_marks() {
 
 #[cfg(test)]
 #[test]
-fn a_new_chat_starts_from_the_conversations_and_leaves_the_old_ones_there() {
+fn one_chat_has_no_conversation_drawer_or_new_chat_button() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = crate::test_app(dir.path());
     load(&mut app);
     app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
     enter(&mut app, true);
-    app.chat.thread = vec![(true, "berapa tinggi monas?".into()), (false, "132 meter.".into())];
+    app.chat.thread = vec![(true, "halo".into()), (false, "Halo.".into())];
     super::assistant::save_chats(&mut app);
     let mut rt = rune::Runtime::new(app, crate::view, (1280., 860.), rune::Env::new(true, 1.0));
-    let press = |rt: &mut rune::Runtime<App>, key: &str| {
-        (0..6).for_each(|_| drop(rt.frame(1.0 / 60.0)));
-        let el = rt.elements().into_iter().find(|el| el.key.as_deref() == Some(key));
-        let [x, y, w, h] = el.unwrap_or_else(|| panic!("{key} is drawn")).rect;
-        rt.pointer_move(x + w / 2., y + h / 2.);
-        rt.pointer_down(x + w / 2., y + h / 2.);
-        rt.pointer_up(x + w / 2., y + h / 2.);
-        (0..6).for_each(|_| drop(rt.frame(1.0 / 60.0)));
-    };
-    let shows = |rt: &rune::Runtime<App>, key: &str| rt.elements().iter().any(|el| el.key.as_deref() == Some(key) && !el.exiting);
     (0..6).for_each(|_| drop(rt.frame(1.0 / 60.0)));
-    assert!(!shows(&rt, "chat-new"), "no button in the title bar that makes a conversation seem gone");
-    press(&mut rt, "chat-history");
-    press(&mut rt, "chat-new");
-    assert!(rt.state.chat.thread.is_empty() && !rt.state.bot_ui.history);
-    assert_eq!(rt.state.chat.chats.len(), 1, "the old conversation is still there");
-    press(&mut rt, "chat-history");
-    press(&mut rt, "chat-open-1");
-    assert_eq!(rt.state.chat.thread.len(), 2);
+    assert!(rt.find("chat-new").is_none());
+    assert!(rt.find("chat-history").is_none());
+    assert!(rt.find("bot-search").is_some());
+    assert!(rt.find("chat-thread-scroll").is_some());
 }
 
 pub fn load(s: &mut App) {
@@ -847,17 +833,7 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
                     s.chat.preview = s.chat.preview.is_none().then_some(last);
                 }));
         }
-        bar = bar
-            .child(
-                tool(&ui::HISTORY, t("Conversations"), s.bot_ui.history, k)
-                    .key("chat-history")
-                    .on_press(|s: &mut App| {
-                        s.bot_ui.history = !s.bot_ui.history;
-                        s.bot_ui.menu = false;
-                        s.bot_ui.find = TextEdit::new("");
-                    }),
-            )
-            .child(super::bot_panel::button(s, width - if docked { RAIL } else { 0. }, k));
+        bar = bar.child(super::bot_panel::button(s, width - if docked { RAIL } else { 0. }, k));
     }
     bar.child(controls)
 }
@@ -900,6 +876,7 @@ fn scrim(key: &'static str, close: fn(&mut App)) -> El {
         .on_press(close)
 }
 
+#[cfg(test)]
 fn conversations(s: &App, wide: f32, k: &Kit) -> El {
     let list = col()
         .w_full()
@@ -1558,10 +1535,6 @@ pub fn assistant(
         page = page
             .child(scrim("bot-profile-scrim", show_chat))
             .child(super::bot_profile::panel(s, panel, k));
-    } else if s.bot_ui.history {
-        page = page
-            .child(scrim("chat-history-scrim", |s| s.bot_ui.history = false))
-            .child(conversations(s, width, k));
     } else if let Some(report) = peeked(s, width, k) {
         page = page.child(scrim("report-scrim", peek_close)).child(report);
     }

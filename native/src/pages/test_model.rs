@@ -86,10 +86,11 @@ pub(super) fn open_with(dir: &tempfile::TempDir, base: &str, model: &str) -> App
     ] {
         vestra_core::write_setting(&db, key, value).unwrap();
     }
+    // This is a fresh synthetic model test workspace, not a history migration fixture.
+    // Its starting timeline is empty; history migration has dedicated tests.
+    db.execute("DELETE FROM settings WHERE key = 'native.chats'", []).unwrap();
     std::mem::drop(db);
-    let mut app = start();
-    app.chat.close();
-    app
+    start()
 }
 
 pub(super) fn give(app: &mut App, bot: i64, base: &str, model: &str) {
