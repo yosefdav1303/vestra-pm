@@ -1,0 +1,27 @@
+name: Linux tests
+on:
+  push:
+    branches: ["diag/main-bot"]
+concurrency: { group: main-bot-tests, cancel-in-progress: true }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: diag }
+      - id: ref
+        run: echo "sha=$(cat diag/check/ref.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with: { ref: "${{ steps.ref.outputs.sha }}", path: app }
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb x11-utils libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libdbus-1-dev libgtk-3-dev mesa-vulkan-drivers libgl1-mesa-dri
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app/native, cache-on-failure: true }
+      - name: Test
+        working-directory: app/native
+        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
+        run: xvfb-run -a cargo test --color never --locked --no-fail-fast 2>&1 | grep -v "^test .* ok$" | tail -400; exit ${PIPESTATUS[0]}
+      - name: Core tests
+        if: always()
+        working-directory: app/core
+        run: cargo test --locked 2>&1 | tail -30
