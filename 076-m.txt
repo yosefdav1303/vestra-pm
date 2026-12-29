@@ -1,3 +1,4 @@
 @@IMG 076-0
 HIT ^Gambar$ (Gambar)
 box: Tulis pertanyaan lanjutan…
+@@IMG 076-a
