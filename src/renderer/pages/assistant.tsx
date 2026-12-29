@@ -81,7 +81,6 @@ import {
   allAssistantSkills,
   detectSkill,
   type GeneratedDocument,
-  installGithubSkills,
   matchSkills,
   type Skill,
   skillTask,
@@ -884,21 +883,6 @@ export function AssistantPage() {
     window.addEventListener(ASSISTANT_SKILLS_EVENT, reload);
     return () => window.removeEventListener(ASSISTANT_SKILLS_EVENT, reload);
   }, []);
-
-  // anti-slop adalah skill default: pasang sekali dari GitHub di latar belakang.
-  // Kegagalan jaringan tidak mengganggu Assistant dan dicoba lagi di sesi berikutnya.
-  useEffect(() => {
-    if (availableSkills.some((skill) => skill.id === "antislop")) return;
-    if (sessionStorage.getItem("vestra.antislop.install-attempted")) return;
-    sessionStorage.setItem("vestra.antislop.install-attempted", "1");
-    installGithubSkills("miqdadbadjuber/anti-slop")
-      .then((installed) => {
-        setAvailableSkills(allAssistantSkills());
-        if (installed.length)
-          toast.success(t("{0} anti-slop skills installed", installed.length));
-      })
-      .catch(() => undefined);
-  }, [availableSkills]);
 
   const [question, setQuestion] = useState(seed || params.get("q") || "");
   const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);

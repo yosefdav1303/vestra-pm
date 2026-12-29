@@ -326,7 +326,6 @@ fn workspace(notch: bool) -> App {
     pages::load_chats(&mut app);
     pages::load_ai(&mut app);
     pages::load_skills(&mut app);
-    pages::auto_install(&mut app);
     if let Some(id) = app.note {
         // The page the window starts on reads as any opened page does, pictures included.
         pages::open_note(&mut app, id);
