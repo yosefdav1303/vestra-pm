@@ -27,3 +27,4 @@ ListItem: Tempel gambar
 ListItem: Desain di Canvas
 ListItem: Skill dan panduan
 @@END
+@@IMG 031-pick
