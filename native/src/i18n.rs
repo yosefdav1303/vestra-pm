@@ -1686,7 +1686,6 @@ pub fn t(source: &str) -> &str {
         "project" => "project",
         "results · local" => "hasil · lokal",
         "Compact" => "Ringkas",
-        "Export Excel" => "Ekspor Excel",
         "Toggle page details" => "Tampilkan atau sembunyikan detail halaman",
         "amber" => "kuning tua",
         "emerald" => "hijau",
@@ -2707,6 +2706,6 @@ pub fn t(source: &str) -> &str {
         "I will remember this." => "Aku akan mengingat ini.",
         "I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval." => "Aku bisa menjawab soal tugas, catatan, file, jadwal, dan waktu fokus, membuat dan mengubah tugas atau catatan, serta menjalankan pengecekan terjadwal. Setiap perubahan menunggu persetujuanmu.",
         "Attach the files first with the + button, then send this again." => "Lampirkan filenya dulu lewat tombol +, lalu kirim lagi.",
-        other => crate::i18n_learn::words(other),
+        other => crate::i18n_excel::words(other),
     }
 }
