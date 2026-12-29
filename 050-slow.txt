@@ -1,2 +1,11 @@
 HIT ^Coba lagi$ ()
 box: Tulis pertanyaan lanjutan…
+@@IMG 050-busy
+Text: Gudang
+Text: halo, lagi apa?
+Text: Sedang berpikir
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Hentikan
+@@END
