@@ -1,0 +1,9 @@
+{
+ "model": "qwen3.5:4b",
+ "messages": [
+  {
+   "content": "Jawab satu kalimat: apa itu semen?",
+   "role": "user"
+  }
+ ]
+}
