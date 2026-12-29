@@ -1,0 +1,43 @@
+name: Installed Windows upgrade smoke
+on:
+  push:
+    branches: ["diag/upgrade-0110-smoke"]
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $build = gh run view 52455784295 --json headSha,conclusion,status | ConvertFrom-Json
+          if ($build.headSha -ne "1045fef2a62bb627c3d7294e14ec21a5fe99cea5" -or $build.conclusion -ne "success" -or $build.status -ne "completed") { throw "wrong candidate run" }
+          $arts = gh api repos/yosefdav1303/vestra-pm/actions/runs/52455784295/artifacts | ConvertFrom-Json
+          $art = $arts.artifacts | Where-Object { $_.id -eq 18118257073 -and $_.name -eq "vestra-rune-windows-x64" -and -not $_.expired }
+          if (-not $art) { throw "wrong candidate artifact" }
+          gh release download v0.10.0 --pattern "*_x64-setup.exe" --dir old-setup
+          if ($LASTEXITCODE) { throw "old installer download failed" }
+          gh run download 52455784295 --name vestra-rune-windows-x64 --dir new-setup
+          if ($LASTEXITCODE) { throw "candidate installer download failed" }
+          Get-ChildItem old-setup,new-setup -Recurse -Filter *.exe | Get-FileHash | Format-List
+      - shell: pwsh
+        run: |
+          $old = @(Get-ChildItem old-setup -Recurse -Filter *.exe)
+          $new = @(Get-ChildItem new-setup -Recurse -Filter *.exe)
+          if ($old.Count -ne 1 -or $new.Count -ne 1) { throw "expected exactly one installer each" }
+          check\upgrade.ps1 $old[0].FullName $new[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-upgrade-smoke-evidence
+          path: |
+            upgrade-*.jpg
+            baseline.json
+            model.txt
+            modelerr.txt
+          if-no-files-found: ignore
