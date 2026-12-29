@@ -129,12 +129,10 @@ Ask "tolong atur tiga hal itu untukku"; Rest 600 560; Shot "$Tag-2-scheduled"; R
 [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
 Wait-Report 1 260; Notch "$Tag-3-notch"; Press-Notch
 "minimized after the press $([N]::IsIconic($main))"; Place; Rest 600 560; Shot "$Tag-4-opened"; Runs "opened 1"
-# 2. The bot is still answering when the card of the second one is pressed.
+# 2. The second one comes while Vestra is minimized again, now under a long chat.
 [N]::ShowWindow($main, 6) | Out-Null; [W]::SetCursorPos(300, 500) | Out-Null
-Wait-Report 2 260; [N]::ShowWindow($main, 9) | Out-Null; Place
-Ask "ceritakan satu hal pelan pelan"; Rest 600 560; Shot "$Tag-5-answering"
-Press-Notch; Place; Rest 300 560; Shot "$Tag-6-while-answering"; Runs "opened 2"
-Start-Sleep 32; Shot "$Tag-6b-answered"; [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 2; Shot "$Tag-6c-after-escape"; Runs "answered"
+Wait-Report 2 260; Press-Notch; Place; Rest 600 560; Shot "$Tag-5-long-chat"; Runs "opened 2"
+Ask "ceritakan satu hal pelan pelan"; Start-Sleep 36; Rest 600 560; Shot "$Tag-6-goes-on"; Runs "answered"
 # 3. The app is started again.
 Stop-Vestra; Open "assistant"; Rest 600 560; Shot "$Tag-7-restarted"; Runs "restarted"
 # 4. The window is closed, and only the Notch runs, when the third one comes.
