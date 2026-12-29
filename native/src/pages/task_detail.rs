@@ -1144,12 +1144,7 @@ pub fn detail_dialog(s: &App, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             tool(&ui::TRASH, t("Move to trash"), false, k)
                 .key("detail-trash")
                 .on_press(move |s: &mut App| {
-                    if s.store
-                        .write(|connection| vestra_core::delete_task(connection, id))
-                        .is_some()
-                    {
-                        dismiss(s);
-                    }
+                    super::notes_tools::ask_delete(s, super::notes_tools::PendingDelete::Task(id));
                 }),
         )
         .child(

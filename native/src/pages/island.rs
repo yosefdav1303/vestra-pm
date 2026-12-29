@@ -39,6 +39,8 @@ const EAR: (f32, f32) = (9.0, 16.0);
 /// The bar's bottom corners, collapsed and open.
 const ROUND: (f32, f32) = (15.0, 26.0);
 const MARGIN: f32 = 12.0;
+/// Seconds the pill takes to grow for a bot.
+const GROW: f32 = 0.28;
 const TUCK_AFTER: Duration = Duration::from_millis(2500);
 const OPEN_AFTER: Duration = Duration::from_millis(350);
 const RESUME_TAB_FOR: Duration = Duration::from_secs(30);
@@ -99,6 +101,8 @@ pub struct Prefs {
     pub overdue: bool,
     pub focus: bool,
     pub agenda: bool,
+    /// Vestra Bot's face while it thinks and when it is done.
+    pub bot: bool,
     pub lyrics: bool,
     pub lyrics_lock: bool,
 }
@@ -170,6 +174,7 @@ impl Prefs {
             overdue: reminders && on("notch.pill_overdue"),
             focus: on("notch.pill_focus"),
             agenda: reminders && on("notch.pill_agenda"),
+            bot: on("notch.pill_bot"),
             lyrics: on("notch.pill_lyrics"),
             lyrics_lock: setting("notch.media_lyrics_lock").as_deref() == Some("true"),
         }
@@ -201,6 +206,9 @@ impl Prefs {
     }
 }
 
+/// Extra height below the pill when a thinking status caption is shown (T01/T02).
+pub const BOT_CAPTION_HEIGHT: f32 = 24.0;
+
 /// What the pill says, most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pill {
@@ -215,6 +223,8 @@ pub enum Pill {
         today: usize,
     },
     Focus,
+    /// Bots that think, are done or need the user, this many points wide, and whether a status caption hangs below.
+    Bot(u16, bool),
     Lyric,
     /// The clock with the weather beside it.
     Sky,
@@ -230,6 +240,10 @@ pub struct Told {
     /// Something waits to be closed; true when its words are long.
     pub alert: Option<bool>,
     pub level: bool,
+    /// How wide the pill is with the bots there are to show.
+    pub bot: Option<u16>,
+    /// True when a thinking bot has a real status caption to show below the pill.
+    pub bot_caption: bool,
     pub overdue: usize,
     pub today: usize,
     pub timing: bool,
@@ -245,6 +259,8 @@ impl Pill {
             Pill::Alert(long)
         } else if told.level {
             Pill::Level
+        } else if let Some(wide) = told.bot {
+            Pill::Bot(wide, told.bot_caption)
         } else if prefs.overdue && told.overdue > 0 {
             Pill::Tasks {
                 overdue: told.overdue,
@@ -298,6 +314,7 @@ impl Pill {
             Pill::Tasks { .. } => 262.0,
             Pill::Level => 230.0,
             Pill::Focus => 248.0,
+            Pill::Bot(wide, _) => f32::from(wide),
             Pill::Lyric => 312.0,
         }
     }
@@ -307,6 +324,14 @@ impl Pill {
             Pill::Alert(false) => CARD.1,
             Pill::Alert(true) => CARD.2,
             _ => PILL.1,
+        }
+    }
+
+    /// Extra window height below the pill for the thinking status caption (T01/T02).
+    pub(super) fn caption_height(self) -> f32 {
+        match self {
+            Pill::Bot(_, true) => BOT_CAPTION_HEIGHT,
+            _ => 0.0,
         }
     }
 }
@@ -353,6 +378,9 @@ pub struct Shell {
     /// Logical display width, independent of the user's requested zoom.
     pub display_width: f32,
     transition: Option<Expansion>,
+    /// The width a pill grows from when a bot comes into it, and when that began.
+    growth: Option<(f32, Instant)>,
+    pill_width: f32,
     summoned: bool,
     hovered: bool,
     /// Closest approach to the top edge and when the pointer reached it.
@@ -364,7 +392,8 @@ pub struct Shell {
     panel_height: f32,
     /// The Ask chat waits for an outside click instead of following the pointer closed.
     pinned: bool,
-    /// The card of a reminder shows. It keeps its place until the user closes it.
+    /// The card of a reminder shows, until the user closes it, or a bot just stopped thinking.
+    /// The pill keeps its place.
     ringing: bool,
     /// The taller height a just-shrunk panel came from, while the pointer is still below the
     /// smaller panel because it clicked a tab in the bottom rail.
@@ -391,6 +420,8 @@ impl Default for Shell {
             prefs: Prefs::default(),
             display_width: f32::INFINITY,
             transition: None,
+            growth: None,
+            pill_width: 0.0,
             summoned: false,
             hovered: false,
             approach: None,
@@ -479,9 +510,35 @@ impl Shell {
         }
     }
 
+    /// How far a pill that grows for a bot has come: 1 at its full width.
+    fn grown(&self) -> f32 {
+        self.growth.map_or(1.0, |(_, at)| (at.elapsed().as_secs_f32() / GROW).min(1.0))
+    }
+
+    /// How much of the pill's words shows while it grows.
+    pub fn settled(&self) -> f32 {
+        ((self.grown() - 0.46) / 0.54).clamp(0.0, 1.0)
+    }
+
+    /// Notes how wide the pill is now. Only a bot makes it grow in steps, and only while the
+    /// pill is what shows: everything else changes at once, as it always has.
+    fn measure(&mut self, pill: Pill, still: bool) {
+        let width = pill.width(&self.prefs);
+        let from = std::mem::replace(&mut self.pill_width, width);
+        if width == from {
+            return;
+        }
+        let grows = matches!(pill, Pill::Bot(..)) && from > 0.0 && width > from;
+        let rests = self.mode == Mode::Pill && self.transition.is_none() && !self.minimized;
+        self.growth = (grows && rests && !still).then(|| (from, Instant::now()));
+    }
+
     pub fn visible_size(&self, pill: Pill) -> (f32, f32) {
         let t = self.expansion();
-        let width = PANEL.0 - (PANEL.0 - pill.width(&self.prefs)) * (1.0 - t).powi(3);
+        let full = pill.width(&self.prefs);
+        let left = (1.0 - self.grown()).powi(3);
+        let full = self.growth.map_or(full, |(from, _)| full - (full - from) * left);
+        let width = PANEL.0 - (PANEL.0 - full) * (1.0 - t).powi(3);
         let h = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
         let height = pill.height() + (self.panel_height - pill.height()) * h * h * (3.0 - 2.0 * h);
         (width, height)
@@ -690,7 +747,7 @@ impl Shell {
             Mode::Tucked => (PILL.0 * zoom, TUCKED_HEIGHT),
             Mode::Pill => (
                 (pill.width(&self.prefs) + ears(0.0)) * zoom,
-                (pill.height() + gap) * zoom,
+                (pill.height() + pill.caption_height() + gap) * zoom,
             ),
         }
     }
@@ -807,6 +864,8 @@ fn told(s: &App) -> Told {
     Told {
         alert: s.island.card.alert().map(super::notch_alert::Alert::long),
         level: desk.level.is_some(),
+        bot: super::notch_bot::width(s),
+        bot_caption: super::notch_bot::status_caption(s).is_some(),
         overdue,
         today,
         timing: s.timer.running.is_some(),
@@ -896,7 +955,7 @@ fn apply(s: &mut App, event: Event, tx: &mut Tx, what: &str) {
     let before = s.island.shell.mode;
     let from = s.island.shell.expansion();
     s.island.shell.pinned = ask_chat_open(s) || lyrics_locked(s);
-    s.island.shell.ringing = s.island.card.alert().is_some();
+    s.island.shell.ringing = s.island.card.alert().is_some() || super::notch_bot::fresh(s);
     s.island.shell.step(event, pill.idle());
     if before != s.island.shell.mode {
         let shell = &mut s.island.shell;
@@ -1103,6 +1162,8 @@ pub fn fit(s: &mut App, tx: &mut Tx) {
     }
     sync_panel_height(s);
     let pill = pill_of(s);
+    let still = s.island.reduced_motion.get();
+    s.island.shell.measure(pill, still);
     let frame = s.island.shell.frame(pill);
     let shell = &s.island.shell;
     let before = shell.shape;
@@ -1220,6 +1281,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         tx.focus("notch-ask-input", false);
     }
     let card_changed = super::notch_alert::tick(s, tx);
+    let bots_changed = super::notch_bot::tick(s, tx);
     let desk = crate::desk::read();
     let desk_changed = desk != s.island.desk;
     if desk_changed {
@@ -1231,7 +1293,7 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         None => {}
     }
     let redraw = std::mem::take(&mut s.island.shell.redraw);
-    let mut changed = redraw || desk_changed || card_changed;
+    let mut changed = redraw || desk_changed || card_changed || bots_changed;
     if let Some((center, top, _)) = s.island.anchor {
         crate::corners::hang_notch(&s.island.key, center, top);
     }
@@ -1253,6 +1315,15 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    if shell.growth.is_some() {
+        if shell.grown() < 1.0 {
+            tx.wake_after(Duration::from_millis(16));
+        } else {
+            s.island.shell.growth = None;
+        }
+        changed = true;
+    }
+    let shell = &s.island.shell;
     let show_lyrics = match shell.mode {
         Mode::Open => s.island.tab == 3 && s.island.detail.is_none(),
         Mode::Pill | Mode::Tucked => shell.prefs.lyrics,

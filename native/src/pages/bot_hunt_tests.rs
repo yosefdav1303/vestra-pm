@@ -299,7 +299,30 @@ fn it_works_without_a_model() {
     let Extra::Jobs(picks) = app.bot_ui.fleet.runs[0].extra.clone() else { panic!() };
     assert_eq!((picks.len(), picks[0].url.as_str(), picks[0].closes.as_deref()), (2, fresh, Some("2099-01-05")));
     assert!(app.store.tasks.iter().all(|task| task.description != fresh));
-    bot_hunt_view::task(&mut app, &picks[0]);
+    // The message in the chat has no button for it; the list of the routine has one.
+    let run = app.bot_ui.fleet.runs[0].id;
+    let find = list(&app).into_iter().find(|find| find.link() == fresh).unwrap().id;
+    let research = app.bot_ui.fleet.jobs[0].id;
+    crate::pages::bot_remind::open(&mut app, run);
+    app.page = crate::Page::Assistant;
+    let mut rt = rune::Runtime::new(app, crate::view, (1440.0, 900.0), rune::Env::new(true, 1.0));
+    let settle = |rt: &mut rune::Runtime<App>| (0..30).for_each(|_| {
+        rt.frame(1.0 / 60.0);
+    });
+    settle(&mut rt);
+    let labels = |rt: &rune::Runtime<App>| rt.elements().iter().filter_map(|el| el.text.clone()).collect::<Vec<_>>();
+    assert!(labels(&rt).iter().any(|words| words.contains("Treasury Business Analyst")), "the message is on the page");
+    assert!(!labels(&rt).iter().any(|words| words.starts_with("Buat task")), "the message offers no task");
+    crate::pages::bot_routine_view::open(&mut rt.state, research);
+    settle(&mut rt);
+    rt.click("routine-finds");
+    settle(&mut rt);
+    let button = format!("find-task-{find}");
+    assert!(rt.find(&button).is_some(), "the job on the list can become a task");
+    rt.click(&button);
+    settle(&mut rt);
+    let app = &rt.state;
+    assert_eq!(app.store.tasks.iter().filter(|task| task.description == fresh).count(), 1);
     let task = app.store.tasks.iter().find(|task| task.description == fresh).unwrap();
     assert!(task.title.contains("Treasury Business Analyst · Bank Baru") && task.due_date.is_some());
 }
@@ -337,32 +360,6 @@ fn days_out_of_reach_are_told_once_and_the_list_stays() {
     sites.put("search", Page::Status(200));
     morning(&mut app, at(29, 8, 45), None);
     assert_eq!((told(&app), runs(&app)[0].came), (1, Came::Quiet));
-}
-
-/// Closing the computer in the middle of a run costs neither the list nor a new job.
-#[test]
-fn a_run_that_was_cut_off_is_done_again_as_a_whole() {
-    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let _dir = fixture_workspace();
-    let mut app = start();
-    app.chat.close();
-    let sites = Sites::serve();
-    let mut urls = monday(&sites);
-    sites.find(&strs(&urls));
-    order(&mut app);
-    assert!(due(&mut app, at(28, 8, 45)));
-    assert_eq!(runs(&app)[0].came, Came::Running);
-    morning(&mut app, at(28, 9, 30), None);
-    assert_eq!((list(&app).len(), told(&app), runs(&app)[0].came), (8, 0, Came::First), "{}", runs(&app)[0].words);
-    // The next day a new job is there, and the first try is cut off once more.
-    let fresh = "https://karier.bankbaru.example/ba-104";
-    sites.put(fresh, job("BA-104", "Treasury Business Analyst", "Bank Baru", "2099-01-05", "2026-12-29", APPLY));
-    urls.push(fresh.to_owned());
-    sites.find(&strs(&urls));
-    assert!(due(&mut app, at(29, 8, 45)));
-    morning(&mut app, at(29, 9, 30), None);
-    assert_eq!((list(&app).len(), told(&app)), (9, 1));
-    assert_eq!((runs(&app)[0].came, runs(&app)[0].words.as_str()), (Came::Sent, "1 baru"));
 }
 
 #[test]

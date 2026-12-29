@@ -68,6 +68,8 @@ pub struct Island {
     /// The reminder or report that waits to be closed.
     pub(super) card: super::notch_alert::Card,
     pub(super) tray: super::notch_tray::Tray,
+    /// The bots that think, are done or need the user.
+    pub(super) bots: super::notch_bot::Bots,
     pub tab: usize,
     pub detail: Option<Detail>,
     pub frame: usize,
@@ -131,6 +133,7 @@ impl Default for Island {
             shell: Shell::default(),
             card: Default::default(),
             tray: Default::default(),
+            bots: Default::default(),
             tab: 0,
             detail: None,
             frame: 0,
@@ -1041,7 +1044,7 @@ fn told_task(s: &App, overdue: bool) -> Option<(&Task, String)> {
 /// The forecast's code for rain, for the icon that announces it.
 const RAIN: i64 = 61;
 
-fn pill(s: &App) -> El {
+fn pill(s: &App, k: &Kit) -> El {
     if let Some(alert) = s.island.card.alert() {
         return super::notch_alert::card(s, alert);
     }
@@ -1059,7 +1062,10 @@ fn pill(s: &App) -> El {
                 line = level_line(level, !s.island.reduced_motion.get(), 114.0);
             }
         }
-        Pill::Focus => {
+        Pill::Bot(..) if super::notch_bot::beside_timer(s, k).is_none() => {
+            line = super::notch_bot::line(s, k);
+        }
+        Pill::Focus | Pill::Bot(..) => {
             let title = s
                 .timer
                 .task
@@ -1075,7 +1081,8 @@ fn pill(s: &App) -> El {
                         .color(ui::rgb(clock_tone(s))),
                 )
                 .child(el().grow(1.0).min_w(0.0).child(small(title).truncate()))
-                .child(row().w(50.0).child(meter(done, ui::rgb(phase_tone(s)))));
+                .child(row().w(50.0).child(meter(done, ui::rgb(phase_tone(s)))))
+                .children(super::notch_bot::beside_timer(s, k));
         }
         Pill::Tasks { overdue, today } => {
             let late = overdue > 0;
@@ -1149,9 +1156,15 @@ fn pill(s: &App) -> El {
         .px(if state.idle() { 8.0 } else { 14.0 })
         .center()
         .role("button")
-        .label(t("Open the notch panel"))
+        .label(match state {
+            Pill::Bot(..) => super::notch_bot::label(s),
+            _ => t("Open the notch panel").to_owned(),
+        })
         .child(line)
-        .on_press_tx(island::toggle_panel)
+        .on_press_tx(|s: &mut App, tx| match super::notch_bot::waiting(s) {
+            Some(bot) if !s.island.shell.open() => super::notch_bot::open(bot, tx),
+            _ => island::toggle_panel(s, tx),
+        })
 }
 
 /// Focus counts in the accent; a break is quiet.
@@ -2930,12 +2943,40 @@ pub fn notch(s: &App, k: &Kit) -> El {
             let contents = if shell.open() {
                 panel(s, k).opacity(((progress - 0.46) / 0.54).clamp(0.0, 1.0))
             } else {
-                pill(s).opacity((1.0 - progress * 3.0).max(0.0))
+                pill(s, k).opacity((1.0 - progress * 3.0).max(0.0) * shell.settled())
             };
             let body = row().size(w, h).center().child(contents);
             let keyed = s.island.anchor.is_some() && crate::corners::keyed_notch();
             let hung = shell_shape(body, &shell.prefs, (w, h), progress, keyed);
-            el().h(h + gap).pt(gap).child(hung)
+            let caption = (!shell.open())
+                .then(|| super::notch_bot::status_caption(s))
+                .flatten()
+                .map(|words| {
+                    let cap_max_w = (w + 2.0 * shell.prefs.ear(0.0) - 8.0).max(w);
+                    row()
+                        .key("notch-bot-status")
+                        .w_full()
+                        .justify_center()
+                        .pt(4.0)
+                        .child(
+                            el().max_w(cap_max_w)
+                                .px(8.0)
+                                .py(2.0)
+                                .radius(8.0)
+                                .fill(Color::BLACK.alpha(0.82))
+                                .child(
+                                    text(words.to_owned())
+                                        .font(face(10.5, 500.0))
+                                        .color(ink(0.88))
+                                        .truncate(),
+                                ),
+                        )
+                });
+            col()
+                .h(h + gap + if caption.is_some() { island::BOT_CAPTION_HEIGHT } else { 0.0 })
+                .pt(gap)
+                .child(hung)
+                .children(caption)
         }
     };
     #[cfg(not(windows))]

@@ -28,7 +28,7 @@ impl Animal {
     ];
 
     /// Vestra is the fox; other bots take turns until the user picks.
-    fn default_for(id: i64) -> Self {
+    pub(crate) fn default_for(id: i64) -> Self {
         match id {
             0 => Self::Fox,
             _ => Self::ALL[1 + (id - 1).rem_euclid(5) as usize].0,
@@ -104,7 +104,7 @@ pub struct ModelRef {
 }
 
 pub(super) fn migrate(db: &Connection) -> Result<(), String> {
-    for column in ["model", "animal", "motion", "builtins_off"] {
+    for column in ["model", "animal", "motion", "builtins_off", "color"] {
         let present: bool = db
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bots') WHERE name=?)",
@@ -167,6 +167,21 @@ impl Fleet {
                 id_of(&Animal::ALL, &animal),
                 id_of(&Motion::ALL, &motion)
             ],
+        )
+    }
+
+    /// `None` gives the bot back its animal's colour.
+    pub fn set_color(
+        &mut self,
+        db: &mut Connection,
+        id: i64,
+        color: Option<[u8; 3]>,
+    ) -> Result<(), String> {
+        let raw = color.map(super::color::to_hex);
+        self.change_bot(
+            db,
+            "UPDATE bots SET color=?2 WHERE id=?1 AND archived=0",
+            params![id, raw],
         )
     }
 

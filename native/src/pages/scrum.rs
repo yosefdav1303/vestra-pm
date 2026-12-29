@@ -745,6 +745,34 @@ fn ribbon(s: &App, all: &[&Task], k: &Kit) -> El {
     )
 }
 
+/// Whether the owner and project chosen above the board let the task through.
+fn seen(view: &ScrumView, task: &Task) -> bool {
+    view.owner.as_ref().is_none_or(|owner| &task.owner == owner)
+        && view.project.is_none_or(|id| task.project_id == id)
+}
+
+/// Whether the task stands in the Backlog tab.
+fn waits(view: &ScrumView, task: &Task) -> bool {
+    task.sprint_id.is_none() && task.status != "done" && seen(view, task)
+}
+
+/// The tasks of the open tab: the backlog, or else the board column by column.
+pub(super) fn shown(s: &App) -> Vec<&Task> {
+    let sprint = current(s).map(|sprint| sprint.id);
+    let mut tasks: Vec<&Task> = s
+        .store
+        .tasks
+        .iter()
+        .filter(|task| task.status != "cancelled")
+        .filter(|task| match s.scrum.tab {
+            1 => waits(&s.scrum, task),
+            _ => sprint.is_none_or(|id| task.sprint_id == Some(id)) && seen(&s.scrum, task),
+        })
+        .collect();
+    tasks.sort_by_key(|task| ui::STATUSES.iter().position(|status| *status == task.status));
+    tasks
+}
+
 pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let view = &s.scrum;
@@ -760,11 +788,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .filter(|task| sprint.is_none_or(|sprint| task.sprint_id == Some(sprint.id)))
         .copied()
         .collect();
-    let seen = |task: &&&Task| {
-        view.owner.as_ref().is_none_or(|owner| &task.owner == owner)
-            && view.project.is_none_or(|id| task.project_id == id)
-    };
-    let visible: Vec<&Task> = in_sprint.iter().filter(seen).copied().collect();
+    let visible: Vec<&Task> = in_sprint.iter().filter(|task| seen(view, task)).copied().collect();
     let done: Vec<&Task> = in_sprint
         .iter()
         .filter(|task| task.status == "done")
@@ -777,8 +801,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     let mut backlog: Vec<&Task> = all
         .iter()
-        .filter(|task| task.sprint_id.is_none() && task.status != "done")
-        .filter(seen)
+        .filter(|task| waits(view, task))
         .copied()
         .collect();
     backlog.sort_by_key(|task| {
@@ -964,6 +987,7 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 .gap(8.0)
                 .pb(5.0)
                 .center_y()
+                .child(super::task_excel::button(s, k, layer, super::task_excel::Place::Board))
                 .child(
                     button(&ui::USER, owner, true, k)
                         .key("owner")
@@ -1055,7 +1079,10 @@ pub fn scrum(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    page = page.child(ribbon(s, &all, k)).child(tabs);
+    page = page
+        .child(ribbon(s, &all, k))
+        .child(tabs)
+        .children(super::task_excel::notice(s, k));
     let list_card = || ui::bezel(k).w_full();
     let empty = |words: &'static str| {
         el().px(14.0)

@@ -346,8 +346,8 @@ fn repeatable(s: &App, index: usize) -> bool {
         && super::bot_do::told(s, index).is_none()
 }
 
-/// Whether an answer is something to keep as a file: a report, a document the user asked for, or
-/// a longer text. A greeting, one line of facts and an error are not.
+/// Whether an answer is something to keep as a file: a report the model wrote, a document the
+/// user asked for, or a longer text. A greeting, a short list of tasks and an error are not.
 fn worth_a_file(s: &App, index: usize, words: &str) -> bool {
     const LONG: usize = 60;
     let words = words.trim();
@@ -359,7 +359,7 @@ fn worth_a_file(s: &App, index: usize, words: &str) -> bool {
     if words.is_empty() || failed.iter().any(|said| words.starts_with(said)) {
         return false;
     }
-    let report = s.chat.outcomes.iter().any(|out| out.turn == index && out.run.is_some());
+    let report = s.chat.outcomes.iter().any(|out| out.turn == index && out.run.is_some() && out.written);
     let asked = asked(&s.chat.thread, index).is_some_and(|at| {
         let prompt = s.chat.thread[at].1.to_lowercase();
         super::assistant_make::wanted(&prompt).0 == super::assistant_make::Want::Document || prompt.contains("docx")
@@ -409,6 +409,13 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
                     super::bot_documents::deliver(s, index);
                     save_chats(s);
                 }),
+        );
+    }
+    if let Some((id, name)) = super::bot_learn::used(s, index) {
+        line = line.child(
+            btn(Some(&ui::BOOK), &t("Skill: {0}").replace("{0}", name), Look::Ghost, true, k)
+                .key(format!("chat-skill-{index}"))
+                .on_press(move |s: &mut App| super::bot_learn::show(s, id)),
         );
     }
     let open = s.bot_ui.details == Some(index);

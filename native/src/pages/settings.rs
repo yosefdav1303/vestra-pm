@@ -712,6 +712,18 @@ fn notch(s: &App, k: &Kit) -> El {
             k,
         ))
         .child(line(
+            t("Vestra Bot in the pill"),
+            t("Its face while it thinks, and five seconds when it is done"),
+            Some(switch(
+                s,
+                "notch.pill_bot",
+                true,
+                t("Show Vestra Bot in the pill"),
+                k,
+            )),
+            k,
+        ))
+        .child(line(
             t("Lyrics while music plays"),
             t("LRCLIB, only title and artist are sent"),
             Some(switch(

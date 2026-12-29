@@ -1,6 +1,6 @@
 [package]
 name = "vestra-native"
-version = "0.9.3"
+version = "0.10.1"
 build = "build.rs"
 edition = "2024"
 description = "Vestra native frontend on Rune (no webview)"
@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [features]
 dev-install = []
+# The Microsoft Store (MSIX) build: the Store updates the app, so it never checks GitHub.
+store = []
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "2bf132a94b371bb2d2657555952eedc1f541d433", features = ["native-file-dialog"] }
@@ -68,6 +70,7 @@ windows-core = "0.61"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 windows = { version = "0.61", features = [
   "ApplicationModel",
+  "ApplicationModel_Activation",
   "ApplicationModel_DataTransfer",
   "Devices_Enumeration",
   "Foundation",

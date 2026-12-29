@@ -107,8 +107,6 @@ pub(super) fn words(source: &str) -> &str {
         "Could not be read" => "Tidak bisa dibaca",
         "The task could not be saved. Try again." => "Tugasnya tidak bisa disimpan. Coba lagi.",
         "Apply: {0}" => "Lamar: {0}",
-        "Open task: {0}" => "Buka tugas: {0}",
-        "Create task: {0}" => "Buat tugas: {0}",
         "For several planned checks in a row, Vestra could not reach {0}. The last checked list is kept and nothing was marked as closed because of this. Vestra keeps trying at the planned times." => "Beberapa jadwal berturut-turut Vestra tidak bisa membuka {0}. Daftar terakhir yang sudah diperiksa tetap disimpan dan tidak ada lowongan yang dianggap tutup karena ini. Vestra tetap mencoba sesuai jadwal.",
         "1 new" => "1 baru",
         "{0} new" => "{0} baru",

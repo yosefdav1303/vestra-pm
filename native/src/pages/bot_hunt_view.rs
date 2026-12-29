@@ -1,11 +1,11 @@
-//! Where a job research shows up: its message in the conversation it was made in, a task about
-//! one of its jobs, and the list with the sites it read.
+//! Where a job research shows up: its message in the conversation it was made in, and the list
+//! with the sites it read, where a job can become a task.
 
 use super::bot_requests::{Outcome, Source};
 use super::bot_view::{change, hint, label};
-use super::parts::{Look, btn, face};
+use super::parts::face;
 use crate::bots::hunt::{self, Find, State};
-use crate::bots::{Extra, Job, Pick, Run};
+use crate::bots::{Extra, Job, Pick};
 use crate::i18n::t;
 use crate::{App, Page, ui};
 use rune::{El, Tx, col, icon, row, text};
@@ -79,7 +79,7 @@ fn seen(s: &mut App) -> bool {
 }
 
 /// The task about a job, made only when the user presses for it.
-pub(super) fn task(s: &mut App, pick: &Pick) {
+fn task(s: &mut App, pick: &Pick) {
     let title = match pick.org.is_empty() {
         true => t("Apply: {0}").replace("{0}", &pick.title),
         false => format!("{} · {}", t("Apply: {0}").replace("{0}", &pick.title), pick.org),
@@ -104,25 +104,21 @@ fn made(s: &App, pick: &Pick) -> Option<i64> {
     s.store.tasks.iter().find(|task| task.description.trim() == pick.url).map(|task| task.id)
 }
 
-/// One button for each of the best jobs of a report. Nothing is made before it is pressed.
-pub(super) fn buttons(s: &App, run: &Run, k: &Kit) -> Vec<El> {
-    let Extra::Jobs(picks) = &run.extra else { return Vec::new() };
-    let one = picks.len() == 1;
-    let button = |(at, pick): (usize, &Pick)| {
-        let key = format!("job-task-{}-{at}", run.id);
-        let short = match pick.title.char_indices().nth(28) {
-            Some((at, _)) => format!("{}…", pick.title[..at].trim_end()),
-            None => pick.title.clone(),
-        };
-        if let Some(id) = made(s, pick) {
-            let words = if one { t("Open task").to_owned() } else { t("Open task: {0}").replace("{0}", &short) };
-            return btn(Some(&ui::CHECK), &words, Look::Outline, false, k).key(key).on_press(move |s: &mut App| Source::Task(id).open(s));
-        }
-        let words = if one { t("Create task").to_owned() } else { t("Create task: {0}").replace("{0}", &short) };
-        let pick = pick.clone();
-        btn(Some(&ui::PLUS), &words, Look::Outline, false, k).key(key).on_press(move |s: &mut App| task(s, &pick))
-    };
-    picks.iter().enumerate().map(button).collect()
+/// Makes the task about a job on the list, or opens the one there is. The message in the chat
+/// has no such button: it only tells what changed.
+fn task_tool(s: &App, find: &Find, k: &Kit) -> El {
+    let pick = Pick { title: find.title.clone(), org: find.org.clone(), url: find.link().to_owned(), closes: find.closes.clone() };
+    let key = format!("find-task-{}", find.id);
+    match made(s, &pick) {
+        Some(id) => super::assistant_view::tool(&ui::CHECK, t("Open task"), k)
+            .key(key)
+            .press_on_return()
+            .on_press(move |s: &mut App| Source::Task(id).open(s)),
+        None => super::assistant_view::tool(&ui::PLUS, t("Create task"), k)
+            .key(key)
+            .press_on_return()
+            .on_press(move |s: &mut App| task(s, &pick)),
+    }
 }
 
 fn finds(s: &App, job: i64) -> Vec<Find> {
@@ -168,6 +164,7 @@ pub(super) fn list(s: &App, job: &Job, k: &Kit) -> El {
         if find.tried > find.verified {
             when.push(t("No answer since then").to_owned());
         }
+        let tool = task_tool(s, &find, k);
         let url = find.link().to_owned();
         let ink = if open { k.c.text_base } else { k.c.text_muted };
         let mut item = row()
@@ -195,6 +192,7 @@ pub(super) fn list(s: &App, job: &Job, k: &Kit) -> El {
                     .children((!facts.is_empty()).then(|| faint(facts.join(" · "), k)))
                     .child(faint(when.join(" · "), k)),
             )
+            .children(open.then_some(tool))
             .child(row().h(18.).center_y().child(icon(&ui::EXTERNAL, 13.).color(k.c.text_faint)));
         if at + 1 < count {
             item = item.border_sides([0., 0., 1., 0.], k.c.border_muted);

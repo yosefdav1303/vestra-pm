@@ -1,5 +1,5 @@
-//! Procedures an earlier version let a bot learn: one owner, one scope, numbered versions and
-//! at most one version in force. They are still used, shown and deleted; none are added.
+//! Ways of working a bot learned from the user: one owner, one scope, numbered versions and at
+//! most one version in force.
 
 use super::{Fleet, err};
 use crate::i18n::t;
@@ -16,6 +16,7 @@ pub struct Procedure {
     pub steps: Vec<String>,
     #[serde(default)]
     pub limits: Vec<String>,
+    #[serde(default)]
     pub stops: Vec<String>,
 }
 
@@ -154,6 +155,28 @@ fn live(db: &Connection, bot: i64) -> Result<Option<i64>, String> {
     .ok_or_else(|| t("Bot not found").into())
 }
 
+fn write_version(
+    db: &Connection,
+    skill: i64,
+    number: i64,
+    body: &Procedure,
+    origin: &Origin,
+    base: Option<i64>,
+) -> Result<(), String> {
+    db.execute(
+        "INSERT INTO bot_skill_versions(skill,version,body,origin,approved,base,at) VALUES(?1,?2,?3,?4,1,?5,unixepoch())",
+        params![
+            skill,
+            number,
+            serde_json::to_string(body).map_err(err)?,
+            serde_json::to_string(origin).map_err(err)?,
+            base
+        ],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 impl Fleet {
     pub fn skills(&self, db: &Connection, bot: i64) -> Result<Vec<Skill>, String> {
         read(db, bot)
@@ -175,6 +198,71 @@ impl Fleet {
             skill.in_force().is_some() && (skill.project.is_none() || skill.project == project)
         });
         Ok(skills)
+    }
+
+    /// Keeps a way of working, in force from now on.
+    pub fn add_skill(
+        &mut self,
+        db: &mut Connection,
+        bot: i64,
+        project: Option<i64>,
+        body: &Procedure,
+        origin: &Origin,
+    ) -> Result<i64, String> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        live(&tx, bot)?;
+        tx.execute("INSERT INTO bot_skills(bot,project,active,next) VALUES(?1,?2,1,2)", params![bot, project]).map_err(err)?;
+        let id = tx.last_insert_rowid();
+        write_version(&tx, id, 1, body, origin, None)?;
+        tx.commit().map_err(err)?;
+        Ok(id)
+    }
+
+    /// Adds a version and puts it in force. The older ones stay to go back to.
+    pub fn revise_skill(
+        &mut self,
+        db: &mut Connection,
+        bot: i64,
+        id: i64,
+        body: &Procedure,
+        origin: &Origin,
+    ) -> Result<i64, String> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let held = owned(&tx, bot, id)?;
+        let number: i64 = tx.query_row("SELECT next FROM bot_skills WHERE id=?", [id], |r| r.get(0)).map_err(err)?;
+        write_version(&tx, id, number, body, origin, held.active)?;
+        tx.execute("UPDATE bot_skills SET active=?1,next=?1+1 WHERE id=?2", [number, id]).map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok(number)
+    }
+
+    /// Better words for a version that was just made. `false` when it changed meanwhile.
+    pub fn reword_skill(&mut self, db: &mut Connection, id: i64, from: &Procedure, to: &Procedure) -> Result<bool, String> {
+        let [from, to] = [from, to].map(|body| serde_json::to_string(body).map_err(err));
+        let done = db
+            .execute(
+                "UPDATE bot_skill_versions SET body=?1 WHERE skill=?2 AND version=1 AND body=?3
+                    AND (SELECT active=1 AND next=2 FROM bot_skills WHERE id=?2)",
+                params![to?, id, from?],
+            )
+            .map_err(err)?;
+        Ok(done == 1)
+    }
+
+    /// Puts an approved version in force, or none, which forgets the way of working.
+    pub fn use_version(&mut self, db: &mut Connection, bot: i64, id: i64, number: Option<i64>) -> Result<(), String> {
+        let held = owned(db, bot, id)?;
+        if number.is_some_and(|number| !held.version(number).is_some_and(|version| version.approved)) {
+            return Err(t("Skill not found").into());
+        }
+        db.execute("UPDATE bot_skills SET active=?1 WHERE id=?2", params![number, id]).map_err(err)?;
+        Ok(())
+    }
+
+    pub fn pause_skill(&mut self, db: &mut Connection, bot: i64, id: i64, paused: bool) -> Result<(), String> {
+        owned(db, bot, id)?;
+        db.execute("UPDATE bot_skills SET paused=?1 WHERE id=?2", params![paused, id]).map_err(err)?;
+        Ok(())
     }
 
     pub fn delete_skill(&mut self, db: &mut Connection, bot: i64, id: i64) -> Result<(), String> {
@@ -273,5 +361,42 @@ pub(super) mod tests {
         assert!(fleet.usable_skills(&db, bot, None).is_err());
         let left: i64 = db.query_row("SELECT COUNT(*) FROM bot_skill_versions", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn versions_are_added_and_older_ones_can_come_back() {
+        let (mut db, mut fleet, bot) = start();
+        let body = |step: &str| Procedure {
+            name: "Queries".into(),
+            triggers: vec!["last balance".into()],
+            steps: vec![step.into()],
+            ..Procedure::default()
+        };
+        let mine = Origin { manual: true, ..Origin::default() };
+        let id = fleet.add_skill(&mut db, bot, None, &body("One"), &mine).unwrap();
+        assert!(fleet.reword_skill(&mut db, id, &body("One"), &body("One line")).unwrap());
+        assert!(!fleet.reword_skill(&mut db, id, &body("One"), &body("Late")).unwrap(), "the words are not the ones it knew");
+        assert_eq!(fleet.revise_skill(&mut db, bot, id, &body("Two"), &mine).unwrap(), 2);
+        assert!(!fleet.reword_skill(&mut db, id, &body("One line"), &body("Late")).unwrap(), "it moved on");
+        let step = |fleet: &Fleet, db: &Connection| {
+            let skills = fleet.usable_skills(db, bot, None).unwrap();
+            skills.first().and_then(|skill| skill.in_force()).map(|version| version.body.steps[0].clone())
+        };
+        assert_eq!(step(&fleet, &db).as_deref(), Some("Two"));
+        fleet.use_version(&mut db, bot, id, Some(1)).unwrap();
+        assert_eq!(step(&fleet, &db).as_deref(), Some("One line"));
+        assert_eq!(fleet.revise_skill(&mut db, bot, id, &body("Three"), &mine).unwrap(), 3);
+        let base = fleet.skills(&db, bot).unwrap()[0].version(3).unwrap().base;
+        assert_eq!(base, Some(1));
+        assert!(fleet.use_version(&mut db, bot, id, Some(9)).is_err());
+        assert!(fleet.use_version(&mut db, 0, id, Some(1)).is_err(), "another bot has no say");
+        fleet.pause_skill(&mut db, bot, id, true).unwrap();
+        assert_eq!(step(&fleet, &db), None);
+        fleet.pause_skill(&mut db, bot, id, false).unwrap();
+        fleet.use_version(&mut db, bot, id, None).unwrap();
+        assert_eq!(step(&fleet, &db), None);
+        // One that was never approved cannot be put in force.
+        let waiting = stored(&db, bot, None, "Tasks first", false);
+        assert!(fleet.use_version(&mut db, bot, waiting, Some(1)).is_err());
     }
 }

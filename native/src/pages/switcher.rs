@@ -4,7 +4,7 @@ use super::parts::{Look, btn, face};
 use crate::i18n::t;
 use crate::ui::{self, Finish};
 use crate::{App, Page};
-use rune::{El, HasPopup, Tx, col, el, icon, row, spacer, text};
+use rune::{El, HasPopup, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
 
 /// The value of `App::open` while the menu is shown.
@@ -148,6 +148,21 @@ fn go(s: &mut App, bot: bool) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A bot subtitle set by a test, so a long one can be drawn without changing the menu.
+    pub(crate) static TEST_BOT_SUBTITLE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// The bot row's subtitle: the usual words, or in tests the ones a test set.
+fn bot_subtitle() -> &'static str {
+    #[cfg(test)]
+    if let Some(words) = TEST_BOT_SUBTITLE.with(|slot| slot.get()) {
+        return words;
+    }
+    "Ask, search and automate"
+}
+
 /// The menu itself, over the page.
 pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let c = &k.c;
@@ -193,13 +208,14 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .child(mark(bot, 22.0, k))
             .child(
                 col()
+                    .grow(1.0)
+                    .w(0.0)
                     .gap(1.0)
                     .child(text(name).font(face(13.0, 650.0)).color(c.text_base))
-                    .child(text(t(about)).font(face(12.0, 400.0)).color(c.text_muted)),
+                    .child(text(t(about)).font(face(12.0, 400.0)).color(c.text_muted).truncate().w_full()),
             )
-            .child(spacer())
             .children((news > 0).then(|| count(news, k)))
-            .children(here.then(|| icon(&ui::CHECK, 13.0).color(c.text_base)))
+            .children(here.then(|| icon(&ui::CHECK, 13.0).color(c.text_base).key("switch-here")))
             .on_press(move |s: &mut App| go(s, bot))
     };
     let top = match () {
@@ -210,14 +226,14 @@ pub fn menu(s: &App, k: &Kit, layer: &mut Vec<El>) {
     layer.push(
         col()
             .key("app-switch-menu")
-            .w(248.0)
+            .w(284.0)
             .padding(4.0)
             .gap(1.0)
             .radius(10.0)
             .floating(k)
             .absolute(8.0, top)
             .child(item("switch-vestra", "Vestra", "Notes, tasks and projects", false))
-            .child(item("switch-bot", "Vestra Bot", "Ask, search and automate", true)),
+            .child(item("switch-bot", "Vestra Bot", bot_subtitle(), true)),
     );
 }
 

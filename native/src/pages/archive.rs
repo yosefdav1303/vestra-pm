@@ -25,7 +25,7 @@ pub struct LibraryView {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum What {
+pub(super) enum What {
     Page,
     Task,
     Project,
@@ -139,7 +139,7 @@ fn restore(s: &mut App, what: What, id: i64) {
 }
 
 /// Moves an archived item to Trash. A project stays, because its tasks belong to it.
-fn remove(s: &mut App, what: What, id: i64) {
+pub(super) fn remove(s: &mut App, what: What, id: i64) {
     s.store.write(|connection| match what {
         What::Page => vestra_core::delete_note(connection, id),
         What::Task => vestra_core::delete_task(connection, id),
@@ -336,7 +336,12 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
             });
         let delete = if !trash {
             let (look, words) = (Look::Ghost, t("Delete"));
-            btn(None, words, look, true, k).on_press(move |s: &mut App| remove(s, what, id))
+            btn(None, words, look, true, k).on_press(move |s: &mut App| {
+                super::notes_tools::ask_delete(
+                    s,
+                    super::notes_tools::PendingDelete::Archived(note, id),
+                )
+            })
         } else if s.confirm.as_deref() == Some(&key) {
             btn(None, t("Really delete permanently?"), Look::Danger, true, k)
                 .on_focus_change(|s: &mut App, focused, _| {
@@ -431,10 +436,15 @@ pub fn archive(s: &App, k: &Kit, body: El) -> El {
                 btn(Some(&ui::TRASH), t("Move to trash"), Look::Outline, true, k)
                     .key("bulk-trash")
                     .on_press(move |s: &mut App| {
-                        for (what, id) in &again {
-                            remove(s, *what, *id);
-                        }
-                        s.lib.picked.clear();
+                        let items = again
+                            .iter()
+                            .filter(|(what, _)| *what != What::Project)
+                            .map(|(what, id)| (*what == What::Page, *id))
+                            .collect();
+                        super::notes_tools::ask_delete(
+                            s,
+                            super::notes_tools::PendingDelete::ArchivedMany(items),
+                        );
                     }),
             );
         }

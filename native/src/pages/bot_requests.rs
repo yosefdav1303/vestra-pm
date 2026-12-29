@@ -987,7 +987,6 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
         body = body.children(super::bot_remind::live(s, run, k));
         if !super::bot_remind::is_reminder(run) {
             actions = actions.children(bot_view::keep_buttons(run, k));
-            actions = actions.children(super::bot_hunt_view::buttons(s, run, k));
         }
     }
     if let Some(job) = out.job.as_ref().filter(|_| out.drawn) {

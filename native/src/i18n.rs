@@ -33,7 +33,10 @@ pub fn spoken(message: &str) -> Option<bool> {
         ngga gak ga bukan belum sudah udah ada ini itu hari besok lusa kemarin minggu bulan tahun jam tugas catatan \
         catat proyek ingat ingetin ingatkan hapus cari cek dong deh sih nih ya halo hai terima kasih makasih selesai \
         semua saja aja lagi bisa mau harus jangan tiap setiap senin selasa rabu kamis jumat sabtu pagi siang sore malam \
-        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo ";
+        tambah tambahin ubah ganti pindah pindahin isi isiin lihat liat kasih jadi juga jg yg utk dgn sama kalau kalo \
+        tulis tulisin tuliskan rapikan rapiin ringkas ringkasan jelaskan jelasin gambarkan carikan bandingkan tentang \
+        satu dua tiga sekarang nanti baru terbaru paling lebih kurang orang toko harga murah kerja laporan rapat menurut \
+        kita kami mereka dia sering masih pernah oleh pada dalam atas bawah antara karena supaya agar hanya cuma ";
     const EN: &str = " the a an is are was were what which when where who how why my me i you your to of in on for and \
         or with do does did can could please show make create add delete remind every today tomorrow yesterday week \
         this that it not don't all any hello hi hey thanks thank there have has from about at by if then ";
@@ -67,6 +70,40 @@ pub fn t(source: &str) -> &str {
         return source;
     }
     match source {
+        "Disconnect removes the token from this computer. Revoke it at the provider separately." => "Putuskan koneksi untuk menghapus token dari komputer ini. Cabut token di penyedia secara terpisah.",
+        "Connectors" => "Konektor",
+        "Back to chat" => "Kembali ke chat",
+        "Read recent email metadata" => "Baca metadata email terbaru",
+        "List recently updated repositories" => "Lihat repositori yang baru diperbarui",
+        "Read upcoming calendar events" => "Baca agenda kalender mendatang",
+        "List public channels" => "Lihat kanal publik",
+        "Custom servers (transport not implemented)" => "Server khusus (transport belum tersedia)",
+        "Connect a service to read its data on request. No external writes are enabled." => "Hubungkan layanan untuk membaca data saat diminta. Tidak ada akses tulis eksternal.",
+        "To read results in chat, type /connector gmail, /connector github, /connector calendar or /connector slack. Results enter chat history; later AI requests may use that history." => "Untuk membaca hasil di chat, ketik /connector gmail, /connector github, /connector calendar atau /connector slack. Hasil masuk ke riwayat chat; permintaan AI berikutnya dapat memakai riwayat tersebut.",
+        "Use a manually issued access token with only the following read permission. OAuth sign-in and automatic refresh are not available." => "Gunakan token akses yang diterbitkan manual dengan izin baca berikut saja. Login OAuth dan pembaruan otomatis belum tersedia.",
+        "Verification contacts only this provider. A successful token is saved in the operating system credential store. It is never sent to an AI model." => "Verifikasi hanya menghubungi penyedia ini. Token yang berhasil disimpan di penyimpanan kredensial sistem operasi. Token tidak pernah dikirim ke model AI.",
+        "Paste access token" => "Tempel token akses",
+        "Verify and connect" => "Verifikasi dan hubungkan",
+        "Verify saved token" => "Verifikasi token tersimpan",
+        "Saved; verify again" => "Tersimpan; verifikasi ulang",
+        "Not connected" => "Belum terhubung",
+        "Verifying…" => "Memverifikasi…",
+        "Credential store is unavailable." => "Penyimpanan kredensial tidak tersedia.",
+        "Token is invalid or expired." => "Token tidak valid atau kedaluwarsa.",
+        "The token does not have the required read permission." => "Token tidak memiliki izin baca yang diperlukan.",
+        "Provider rate limit reached. Try again later." => "Batas permintaan penyedia tercapai. Coba lagi nanti.",
+        "Provider could not be reached or returned an error." => "Penyedia tidak dapat dihubungi atau mengembalikan kesalahan.",
+        "Provider returned an unexpected response." => "Penyedia mengembalikan respons yang tidak diharapkan.",
+        "Provider response could not be read." => "Respons penyedia tidak dapat dibaca.",
+        "Provider response was too large." => "Respons penyedia terlalu besar.",
+        "Connector is not available." => "Konektor belum tersedia.",
+        "Slack rejected the token or required read permission." => "Slack menolak token atau izin baca yang diperlukan.",
+        "Enter a valid access token." => "Masukkan token akses yang valid.",
+        "Use /connector gmail, github, calendar or slack." => "Gunakan /connector gmail, github, calendar atau slack.",
+        "Connectors are unavailable to project-limited bots." => "Konektor tidak tersedia untuk bot yang terbatas pada proyek.",
+        "Verify this connector in Settings first." => "Verifikasi konektor ini di Settings terlebih dahulu.",
+        "Read-only results (up to 5)." => "Hasil baca saja (maksimal 5).",
+        "No results were returned." => "Tidak ada hasil yang dikembalikan.",
         "Could not find {host}. Check your internet connection or the provider address in Settings, then try again." => "{host} tidak ditemukan. Periksa koneksi internet atau alamat provider di Settings, lalu coba lagi.",
         "No work here yet. Ask for recurring work in chat to add some." => "Belum ada pekerjaan di sini. Minta pekerjaan rutin lewat chat untuk menambahkannya.",
         "This is already in My work." => "Pekerjaan ini sudah ada di Pekerjaan saya.",
@@ -251,6 +288,7 @@ pub fn t(source: &str) -> &str {
         "1 task needs your attention." => "1 tugas perlu perhatian.",
         "{0} tasks need your attention." => "{0} tugas perlu perhatian.",
         "Task reminder" => "Pengingat tugas",
+        "Not moving" => "Tidak bergerak",
         "1 other task is waiting. See the rest in Tasks." => "1 tugas lain menunggu. Lihat sisanya di Tasks.",
         "{0} other tasks are waiting. See the rest in Tasks." => "{0} tugas lain menunggu. Lihat sisanya di Tasks.",
         "{0} new reports in Vestra Bot" => "{0} laporan baru di Vestra Bot",
@@ -810,6 +848,13 @@ pub fn t(source: &str) -> &str {
         "Time left in the running session" => "Sisa waktu sesi yang sedang berjalan",
         "Today's agenda in the pill" => "Agenda hari ini",
         "Number of tasks due today" => "Jumlah tugas yang jatuh tempo hari ini",
+        "Vestra Bot in the pill" => "Vestra Bot di pil",
+        "Its face while it thinks, and five seconds when it is done" => "Wajahnya selama berpikir, dan lima detik saat selesai",
+        "Show Vestra Bot in the pill" => "Tampilkan Vestra Bot di pil",
+        "{0} is thinking" => "{0} sedang berpikir",
+        "{0} is done" => "{0} sudah selesai",
+        "{0} could not answer" => "{0} gagal menjawab",
+        "{0} needs your answer" => "{0} butuh jawabanmu",
         "Lyrics while music plays" => "Lirik saat musik diputar",
         "LRCLIB, only title and artist are sent" => "Hanya judul dan nama artis yang dikirim ke LRCLIB",
         "Notch style" => "Bentuk Notch",
@@ -1081,9 +1126,18 @@ pub fn t(source: &str) -> &str {
         "The search pages turned the request away. Wait a minute, then try again." => {
             "Halaman pencarian menolak permintaan ini. Tunggu sebentar, lalu coba lagi."
         }
-        "Check this first: {0} is not on the pages Vestra read." => {
-            "Cek dulu: {0} tidak ada di halaman yang dibaca Vestra."
+        "A number with ≈ is an estimate by the bot. None of the pages Vestra read holds it." => {
+            "Angka bertanda ≈ perkiraan bot, karena tidak tertulis di halaman yang dibaca Vestra."
         }
+        "Open in Canvas" => "Buka di Canvas",
+        "Paste image" => "Tempel gambar",
+        "in use" => "dipakai",
+        "There is no picture or file on the clipboard." => "Tidak ada gambar atau file di clipboard.",
+        "Search files, notes, tasks, and projects" => "Cari file, catatan, tugas, dan proyek",
+        "This drawing cannot be taken apart into shapes, so it stays in the chat." => "Gambar ini tidak bisa dipecah jadi kotak-kotak, jadi tetap di chat.",
+        "It is on a new canvas now, {0}. You can move every shape there." => "Sudah masuk ke Canvas baru, {0}. Kotaknya bisa kamu geser di sana.",
+        "Search again with {0}" => "Cari lagi dengan {0}",
+        "Not sent, because it is yours" => "Tidak dikirim, karena milik kamu",
         "no date" => "tanpa tanggal",
         "Searching the web" => "Mencari di web",
         "Reading pages" => "Membaca halaman",
@@ -1247,6 +1301,9 @@ pub fn t(source: &str) -> &str {
         "Version" => "Versi",
         "is ready to install" => "siap dipasang",
         "Vestra is up to date" => "Vestra sudah versi terbaru",
+        "The Microsoft Store keeps this version of Vestra up to date." => {
+            "Microsoft Store menjaga versi Vestra ini tetap terbaru."
+        }
         "Not checked yet" => "Belum dicek",
         "Check for updates" => "Cek update",
         "Checking…" => "Mengecek…",
@@ -1666,7 +1723,6 @@ pub fn t(source: &str) -> &str {
         "project" => "project",
         "results · local" => "hasil · lokal",
         "Compact" => "Ringkas",
-        "Export Excel" => "Ekspor Excel",
         "Toggle page details" => "Tampilkan atau sembunyikan detail halaman",
         "amber" => "kuning tua",
         "emerald" => "hijau",
@@ -2598,12 +2654,13 @@ pub fn t(source: &str) -> &str {
         "Forget" => "Lupakan",
         "Delete bot" => "Hapus bot",
         "Delete {0}?" => "Hapus {0}?",
+        "Template" => "Template",
+        "Saved view" => "Tampilan tersimpan",
         "Delete {0}" => "Hapus {0}",
         "Its chats, memory, routines and reports are deleted for good. Tasks, notes and projects it made stay." => "Chat, ingatan, rutinitas, dan laporannya dihapus permanen. Tugas, catatan, dan proyek yang pernah dibuatnya tetap ada.",
         "Wait until this bot has answered, then delete it." => "Tunggu sampai bot ini selesai menjawab, lalu hapus.",
         "Ask a question, have something looked up, or tell me to make a task, a note or a routine." => "Tanya apa saja, minta dicarikan sesuatu, atau suruh aku membuat tugas, catatan, atau rutinitas.",
         "What it remembers" => "Yang diingat",
-        "A way of working you taught it" => "Cara kerja yang kamu ajarkan",
         "Nothing yet. It remembers what matters as you chat, or when you say “remember …”." => "Belum ada. Bot mengingat hal penting selama kalian chat, atau saat kamu bilang “ingat …”.",
         "What it may read on this computer" => "Yang boleh dibaca di komputer ini",
         "Nothing yet. It asks first when you want it to read a folder, a file or a page such as your router." => "Belum ada. Bot minta izin dulu saat kamu menyuruhnya membaca folder, file, atau halaman seperti router.",
@@ -2615,6 +2672,10 @@ pub fn t(source: &str) -> &str {
         "Routine" => "Rutinitas",
         "Routines: {0}" => "Rutinitas: {0}",
         "Face" => "Wajah",
+        "Bot type" => "Jenis bot",
+        "Orange" => "Oranye",
+        "Silver" => "Perak",
+        "Current color" => "Warna sekarang",
         "That time has already passed." => "Waktu itu sudah lewat.",
         "There is no project called “{0}”." => "Tidak ada proyek bernama “{0}”.",
         "One part of the answer could not be read, so it was not done." => "Satu bagian jawaban tidak terbaca, jadi tidak dikerjakan.",
@@ -2683,6 +2744,6 @@ pub fn t(source: &str) -> &str {
         "I will remember this." => "Aku akan mengingat ini.",
         "I can answer questions about your tasks, notes, files, calendar and focus time, create and change tasks and notes, and run scheduled checks. Every change waits for your approval." => "Aku bisa menjawab soal tugas, catatan, file, jadwal, dan waktu fokus, membuat dan mengubah tugas atau catatan, serta menjalankan pengecekan terjadwal. Setiap perubahan menunggu persetujuanmu.",
         "Attach the files first with the + button, then send this again." => "Lampirkan filenya dulu lewat tombol +, lalu kirim lagi.",
-        other => crate::i18n_routines::words(other),
+        other => crate::i18n_excel::words(other),
     }
 }
