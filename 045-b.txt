@@ -3,3 +3,4 @@ HIT ^Buka di Canvas$ NOT FOUND
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 box: Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.
+@@IMG 045-a
