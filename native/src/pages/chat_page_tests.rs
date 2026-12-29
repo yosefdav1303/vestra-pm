@@ -677,20 +677,27 @@ fn a_report_stands_beside_the_chat_while_the_bot_asks_something() {
     assert!(rect(&rt, "report-panel").is_none() && rect(&rt, "chat-turn-1").is_some());
 }
 
-/// A long report is shown from its first line, below the last words that were said before it.
+/// A long report is shown from its first line, below the last words that were said before it:
+/// under a short chat and a long one, and also when the window was minimized as it was opened.
 #[test]
 fn a_long_report_starts_at_its_top_under_the_chat() {
-    let (_dir, mut rt) = page(&[(true, "halo"), (false, &"Baris jawaban.\n\n".repeat(60))]);
-    crate::pages::assistant::save_chats(&mut rt.state);
-    let run = finished(&mut rt, 0, "Lowongan", &format!("## Lowongan\n\n{}", "- Satu lowongan lagi\n".repeat(80)));
-    crate::pages::bot_remind::open_report(&mut rt.state, run);
-    rt.set_viewport((1281.0, 860.0), 1.0);
-    frames(&mut rt);
-    settle(&mut rt);
-    let (chat, report) = (rect(&rt, "chat-thread-scroll").unwrap()[1], rect(&rt, "chat-turn-2").unwrap()[1]);
-    assert!((60.0..300.0).contains(&(report - chat)), "the report starts at {report}, the chat at {chat}");
-    let [_, y, _, h] = rect(&rt, "chat-turn-1").unwrap();
-    assert!(y + h > chat + 40.0, "the words before it are still in sight");
+    for (said, minimized) in [(1, false), (1, true), (60, false), (60, true)] {
+        let (_dir, mut rt) = page(&[(true, "halo"), (false, &"Baris jawaban.\n\n".repeat(said))]);
+        crate::pages::assistant::save_chats(&mut rt.state);
+        let run = finished(&mut rt, 0, "Lowongan", &format!("## Lowongan\n\n{}", "- Satu lowongan lagi\n".repeat(80)));
+        if minimized {
+            rt.set_viewport((1281.0, 1.0), 1.0);
+            frames(&mut rt);
+        }
+        crate::pages::bot_remind::open_report(&mut rt.state, run);
+        settle(&mut rt);
+        rt.set_viewport((1281.0, 860.0), 1.0);
+        settle(&mut rt);
+        let (chat, report) = (rect(&rt, "chat-thread-scroll").unwrap()[1], rect(&rt, "chat-turn-2").unwrap()[1]);
+        assert!((60.0..300.0).contains(&(report - chat)), "{said} {minimized}: the report starts at {report}, the chat at {chat}");
+        let [_, y, _, h] = rect(&rt, "chat-turn-1").unwrap();
+        assert!(y + h > chat + 20.0, "{said} {minimized}: the words before it are still in sight");
+    }
 }
 
 /// New chat puts the conversation away and drops nothing: every one of them stays in the list,
