@@ -3,3 +3,29 @@ client 1264x792 at 48,30
 @@IMG 110-home
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
+@@IMG 110-bot
+@@WORDS bot
+Button: Pindah antara Vestra dan Vestra Bot
+Button: Cari bot
+Button: Tambah bot
+Button: Vestra
+Text: Bantu semua hal
+Image: Laporan baru: 1
+Text: 1
+Button: Gambar
+Text: Bantu saya menggambar alur dan rancangan toko. Jawab singkat.
+Button: Settings
+Button: Tentang Vestra
+Button: Dokumen
+Button: Kecilkan
+Button: Maksimalkan
+Button: Tutup
+Text: Laporan baru
+Button: Tandai semua sudah dibaca
+Button: Ringkasan pagi · Selasa 29 Des, 17:05
+Image: Belum dibaca
+Text: Siap, tiap hari jam 17.03 gue kasih harga emas Antam dan tugas yang belum kelar. Tinggal aktifkan di bawah.
+Text: “Kabar sore” sudah aktif.
+Button: Jalankan sekarang
+Button: Buka rutinitas
+Button: Salin jawaban
