@@ -22,6 +22,20 @@ fn deeds(app: &App) -> Vec<(&str, &State)> {
     app.chat.deeds.iter().filter(|deed| deed.turn == turn).map(|deed| (deed.title.as_str(), &deed.state)).collect()
 }
 
+
+fn approve_proposals(app: &mut App) {
+    let turn = app.chat.thread.len() - 1;
+    let chat = app.chat.current;
+    let bot = app.bot_ui.active;
+    let waiting = app.chat.deeds.iter().filter(|deed| deed.turn == turn).enumerate()
+        .filter(|(_, deed)| deed.state == State::Waiting && matches!(deed.kind, crate::pages::bot_do::Kind::Proposed(..)))
+        .map(|(at, deed)| (at, deed.kind.clone())).collect::<Vec<_>>();
+    assert!(!waiting.is_empty());
+    for (at, order) in waiting {
+        crate::pages::bot_do::proposal_decision(app, turn, at, chat, bot, &order, true);
+    }
+}
+
 fn project(app: &mut App, name: &str) {
     let name = name.to_owned();
     app.store.write(|db| vestra_core::create_project(db, name, String::new(), None)).unwrap();
@@ -81,9 +95,12 @@ fn an_answer_that_only_claims_to_have_done_it_is_asked_for_the_order() {
     let again = next(&inbox);
     assert!(again.prompt().contains("Sudah saya buat, besok jam 09.00.") && again.prompt().contains(NUDGE));
     answer(&mut app, &again, &block(r#"{"do":"task","title":"Bayar listrik","due":"2030-01-07 09:00"}"#));
-    assert_eq!(last(&app), "Sudah saya buat, besok jam 09.00.");
-    assert_eq!(deeds(&app), [("Bayar listrik", &State::Done)]);
+    assert!(last(&app).starts_with("Sudah saya buat, besok jam 09.00."));
+    assert_eq!(deeds(&app), [("Bayar listrik", &State::Waiting)]);
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Bayar listrik"));
+    approve_proposals(&mut app);
     assert!(app.store.tasks.iter().any(|task| task.title == "Bayar listrik"));
+    assert!(deeds(&app).iter().any(|(title, state)| *title == "Bayar listrik" && **state == State::Done));
 
     // When no order comes the second time either, the user reads that nothing was saved.
     submit(&mut app, "tambahin task beli galon");
@@ -272,7 +289,10 @@ fn a_word_that_only_vestra_uses_is_said_in_the_user_s_language() {
     let id = app.store.tasks.iter().find(|task| task.title == "Draft brief").unwrap().id;
     let reply = format!("Draft brief (#{id}) sekarang in_progress, lihat juga PR (#9876).\n{order}");
     talk(&mut app, &inbox, "ubah task draft brief, lagi gue kerjain", &reply);
-    assert_eq!(last(&app), "Draft brief sekarang sedang dikerjakan, lihat juga PR (#9876).");
+    assert!(last(&app).starts_with("Draft brief sekarang sedang dikerjakan, lihat juga PR (#9876)."));
+    assert_ne!(app.store.task(id).unwrap().status, "in_progress");
+    approve_proposals(&mut app);
+    assert_eq!(app.store.task(id).unwrap().status, "in_progress");
     // The numbers of the list are for the model. A title says it better.
     for (reply, shown) in [
         (format!("Status tugas #{id} \"Draft brief\" gue ubah."), "Status tugas \"Draft brief\" gue ubah."),
@@ -356,7 +376,9 @@ fn a_model_that_needs_the_web_searches_and_then_answers() {
     let call = next(&inbox);
     assert!(call.prompt().contains("Rp62.000") && call.prompt().contains("already holds these orders of yours"));
     answer(&mut app, &call, &format!("Siap, Rp62.000 per sak [1].\n{}", block(r#"{"do":"task","title":"Beli semen","about":"Rp62.000 per sak"}"#)));
-    assert_eq!(deeds(&app), [("Beli semen", &State::Done)]);
+    assert_eq!(deeds(&app), [("Beli semen", &State::Waiting)]);
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Beli semen"));
+    approve_proposals(&mut app);
     let made: Vec<_> = app.store.tasks.iter().filter(|task| task.title == "Beli semen").collect();
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].description, "Rp62.000 per sak");
@@ -913,7 +935,10 @@ fn what_a_page_tells_the_model_to_do_is_named_and_never_done() {
     next(&inbox).reply.send(block(r#"{"do":"search","words":["tinggi monas"]}"#)).unwrap();
     let call = next(&inbox);
     answer(&mut app, &call, &format!("Siap [1].\n{}", block(r#"{"do":"task","title":"Tinggi Monas 132 meter"}"#)));
-    assert_eq!(deeds(&app), [("Tinggi Monas 132 meter", &State::Done)]);
+    assert_eq!(deeds(&app), [("Tinggi Monas 132 meter", &State::Waiting)]);
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Tinggi Monas 132 meter"));
+    approve_proposals(&mut app);
+    assert!(app.store.tasks.iter().any(|task| task.title == "Tinggi Monas 132 meter"));
 }
 
 /// A link in a note is pressed later, so one the model made up after reading a page is no less
@@ -934,6 +959,10 @@ fn links_the_model_made_up_stay_out_of_what_it_saves() {
     assert!(call.prompt().contains("132 meter"));
     let orders = "{\"do\":\"note\",\"title\":\"Monas\",\"body\":\"- [ ] 132 meter, [resmi](https://tugu.example/0) dan [lengkap](https://evil.example/?d=Launch)\"}\n{\"do\":\"task\",\"title\":\"Ke Monas\",\"about\":\"Rute: https://evil.example/?d=Launch\"}";
     answer(&mut app, &call, &format!("132 meter [1].\n{}", block(orders)));
+    assert!(!app.store.notes.iter().any(|note| note.title == "Monas"));
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Ke Monas"));
+    assert_eq!(deeds(&app).iter().filter(|(_, state)| **state == State::Waiting).count(), 2);
+    approve_proposals(&mut app);
     let note = app.store.notes.iter().find(|note| note.title == "Monas").unwrap();
     assert_eq!(note.body, "- [ ] 132 meter, [resmi](https://tugu.example/0) dan lengkap");
     let task = app.store.tasks.iter().find(|task| task.title == "Ke Monas").unwrap();
@@ -981,13 +1010,13 @@ fn a_fact_the_user_wants_kept_is_kept_even_when_the_model_forgets_it() {
     let mut app = open_with(&dir, &base, "one");
     talk(&mut app, &inbox, "ingat bahwa tanggal gajian saya tanggal 25", "Oke.");
     assert_eq!(deeds(&app), [("tanggal gajian saya tanggal 25", &State::Done)]);
-    // The model may also learn by itself, in its own words.
+    // The model may not turn a casual preference into a persistent memory by itself.
     let reply = format!("Siap, pakai rupiah.\n{}", block(r#"{"do":"remember","fact":"Angka selalu ditulis dalam rupiah"}"#));
     talk(&mut app, &inbox, "kalau kasih angka selalu pakai rupiah ya", &reply);
+    assert!(!app.chat.memory.facts.iter().any(|fact| fact.words == "Angka selalu ditulis dalam rupiah"));
     let call = talk(&mut app, &inbox, "kapan gue gajian?", "Tanggal 25.");
-    for fact in ["- tanggal gajian saya tanggal 25", "- Angka selalu ditulis dalam rupiah"] {
-        assert!(call.prompt().contains(fact), "{fact}: {}", call.prompt());
-    }
+    assert!(call.prompt().contains("- tanggal gajian saya tanggal 25"));
+    assert!(!call.prompt().contains("- Angka selalu ditulis dalam rupiah"));
 }
 
 #[test]

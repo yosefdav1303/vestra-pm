@@ -149,15 +149,23 @@ pub(super) fn record_skill(s: &mut App, turn: usize, title: String, kind: Kind, 
 /// Host authorization is based on the current typed request, never a model's claim, a file
 /// name, attachment text, earlier reply or a queued "yes". Only literal simple task creation
 /// can be automatic; other recognized write requests preview each complete model order.
-fn write_request(typed: &str) -> Option<String> {
+fn write_requests(typed: &str) -> Vec<String> {
     let words: Vec<String> = typed.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
     // Conservative: a negated or advice-only request cannot authorize workspace writes.
     if typed.contains('?') || words.iter().any(|w| matches!(w.as_str(),
         "jangan" | "tanpa" | "tidak" | "nggak" | "ngga" | "gak" | "not" | "never" | "without" | "dont" | "don" | "no" |
         "saran" | "rekomendasi" | "recommend" | "recommendation" | "advice" | "advisory" | "triase" | "triage" |
         "jelaskan" | "explain" | "contoh" | "example" | "fictional" | "fiktif" | "simulasi" | "simulation" | "hanya" | "only")) {
-        return None;
+        return Vec::new();
     }
+    // Only explicit, leading action clauses count; a noun buried in an explanation does not.
+    typed.split([',', ';', '\n']).flat_map(|clause| {
+        let words: Vec<String> = clause.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+        words.split(|w| matches!(w.as_str(), "dan" | "sama" | "terus" | "lalu" | "kemudian" | "and" | "then")).filter_map(write_clause).collect::<Vec<_>>()
+    }).collect()
+}
+
+fn write_clause(words: &[String]) -> Option<String> {
     let mut words = words.iter().map(String::as_str).skip_while(|w| matches!(*w, "tolong" | "please" | "bro" | "vestra" | "mohon"));
     let verb = words.next()?;
     if matches!(verb, "ingat" | "remember") { return Some("remember".into()); }
@@ -172,11 +180,11 @@ fn write_request(typed: &str) -> Option<String> {
         "jadwalkan" | "schedule" | "pause" | "jeda" => "routine",
         _ => return None,
     };
-    let item = words.find(|w| !matches!(*w, "a" | "an" | "the" | "satu" | "baru" | "new"));
+    let item = words.find(|w| !matches!(*w, "a" | "an" | "the" | "satu" | "baru" | "new" | "di" | "ke" | "jadi" | "sebagai" | "as" | "in" | "into"));
     let kind = match item {
         Some("task" | "tasks" | "tugas" | "todo") => "task",
         Some("note" | "notes" | "catatan") => "note",
-        Some("project" | "proyek" | "projects") => "project",
+        Some("project" | "proyek" | "projek" | "projects") => "project",
         Some("bot") => "bot",
         Some("routine" | "rutin" | "rutinitas" | "routines") => "routine",
         Some("reminder" | "pengingat") => "remind",
@@ -213,7 +221,7 @@ fn order_kind(order: &Order) -> Option<&'static str> {
 }
 
 pub(super) fn can_draw(typed: Option<&str>) -> bool {
-    typed.and_then(write_request).as_deref() == Some("diagram")
+    typed.is_some_and(|words| write_requests(words).iter().any(|intent| intent == "diagram"))
 }
 
 fn literal_task(typed: &str, order: &Order) -> bool {
@@ -274,10 +282,26 @@ fn freeze_order(s: &App, order: &mut Order) -> Result<String, String> {
     }
 }
 
+
+fn literal_memory(typed: &str, order: &Order) -> bool {
+    // This is the existing deterministic extraction of a fact the user explicitly dictates,
+    // not an inferred model memory. It never authorizes an extra or reformulated fact.
+    matches!(order, Order::Remember(words) if memory::stated(typed).iter().any(|fact| fact == words))
+}
+
+fn order_ability(order: &Order) -> Option<Builtin> {
+    match order {
+        Order::Task(_) | Order::Note { .. } | Order::Project { .. } | Order::Change { .. }
+        | Order::Delete { what: Item::Task | Item::Note | Item::Project, .. } => Some(Builtin::Workspace),
+        Order::Routine(_) | Order::Remind { .. } | Order::Delete { what: Item::Routine, .. } => Some(Builtin::Schedules),
+        _ => None,
+    }
+}
+
 /// Receives model orders at the native reply boundary. This does not trust the provider to
 /// classify intent and applies equally to structured and fallback-parsed response formats.
 pub(super) fn model_orders(s: &mut App, turn: usize, orders: Vec<Order>, typed: Option<&str>, attachments: bool) {
-    let intent = typed.and_then(write_request);
+    let intents = typed.map(write_requests).unwrap_or_default();
     let writes = orders.iter().filter(|order| order_kind(order).is_some()).count();
     let mut ready = Vec::new();
     let mut held = false;
@@ -288,10 +312,15 @@ pub(super) fn model_orders(s: &mut App, turn: usize, orders: Vec<Order>, typed: 
             continue;
         };
         let title = order.title();
-        if intent.as_deref() != Some(kind) {
+        if let Some(ability) = order_ability(&order).filter(|ability| !allows(s, *ability)) {
+            denied = true;
+            s.chat.deeds.push(Deed { turn, title, kind: Kind::None, state: State::Failed(asks::off_words(ability)), note: None });
+            continue;
+        }
+        if !intents.iter().any(|intent| intent == kind) {
             denied = true;
             s.chat.deeds.push(Deed { turn, title, kind: Kind::None, state: State::Failed(t("Not done: this workspace action was not requested in your current message.").to_owned()), note: None });
-        } else if writes == 1 && !attachments && (typed.is_some_and(|words| literal_task(words, &order))
+        } else if writes == 1 && !attachments && (typed.is_some_and(|words| literal_task(words, &order) || literal_memory(words, &order))
             // Preserve the existing, non-executing review card for one explicitly requested new routine.
             || matches!(&order, Order::Routine(ask) if ask.id.is_none() && !ask.run && ask.on != Some(false))) {
             ready.push(order);
@@ -315,7 +344,7 @@ pub(super) fn model_orders(s: &mut App, turn: usize, orders: Vec<Order>, typed: 
         let notice = if held {
             t("Workspace proposals below have not been executed. Only approve the specific action you want.")
         } else {
-            t("Vestra did not perform the unrequested workspace actions below.")
+            t("Vestra did not perform the blocked workspace actions below.")
         };
         if let Some((false, text)) = s.chat.thread.get_mut(turn) {
             text.push_str("\n\n");
@@ -340,6 +369,11 @@ pub(super) fn proposal_decision(s: &mut App, turn: usize, at: usize, chat: Optio
     let Kind::Proposed(order, picked, limit, destination) = &deed.kind else { return; };
     if deed.state != State::Waiting { return; }
     let order = order.as_ref().clone();
+    if yes && order_ability(&order).is_some_and(|ability| !allows(s, ability)) {
+        s.chat.deeds[index].state = State::Failed(t("This ability was turned off. Nothing was executed.").to_owned());
+        super::assistant::save_chats(s);
+        return;
+    }
     if yes && (*picked != memory::project(s) || *limit != scope(s) || proposal_destination(s, &order).ok() != Some(*destination)) {
         s.chat.deeds[index].state = State::Failed(t("Workspace destination changed. Request this action again.").to_owned());
         super::assistant::save_chats(s);
