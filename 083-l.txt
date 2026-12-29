@@ -1,0 +1,17 @@
+@@IMG 083
+['id', 'request', 'words', 'lesson']
+['id', 'bot', 'question', 'state', 'skill', 'at']
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Kirim
+Text: Tentang
+Text: Bantu saya menggambar alur dan rancangan toko. Jawab singkat.
+Text: Rutinitas
+Button: Rutinitas baru
+Text: Belum ada rutinitas.
+Button: Tambah rutinitas
+Text: Pengingat tugas
+Text: Nonaktif
+Button: Pengingat tugas
+Button: Pengaturan bot
+@@END
