@@ -53,3 +53,10 @@ answered after 40 s, busy False
 box: Tulis pertanyaan lanjutan…
 @@IMG 063-a
 answered after 51 s, busy False
+@@IMG 063-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 5 turns
+  3 BOT: Siap, setiap Senin sampai Jumat jam 07.30 aku sudah atur untuk kumpulkan tugas belum selesai dan cek harga semen terbaru. Tinggal aktifkan di bawah.
+  4 ME : bikin ui ux aplikasi kasir buat toko bangunan saya, yang simpel buat karyawan
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
