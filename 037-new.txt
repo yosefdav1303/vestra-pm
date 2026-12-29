@@ -1,3 +1,5 @@
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
 HIT ^Vestra Bot ()
 @@IMG 037-bot
+HIT ^Percakapan$ ()
+@@IMG 037-list
