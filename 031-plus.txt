@@ -1,3 +1,29 @@
 HIT ^Rutinitas dan aktivitas$ (Rutinitas dan aktivitas)
 HIT ^File dan alat$ (File dan alat)
 @@IMG 031-plus
+@@IMG 031-search
+Text: Paling cocok
+Button: Buka: Officer Treasury Jasum
+Text: Banking Staff
+Text: Bank Mandiri, Jakarta
+Text: Lowongan bank, bukan khusus treasury, tutup 31 Desember 2026
+Text: Terbit: 15 Desember 2026
+Text: Mungkin cocok
+Button: Buka: Banking Staff
+Text: Gajinya tidak dicantumkan, dan beberapa situs lowongan membatasi akses jadi belum terbaca.
+Button: Buat ulang
+Text: Sumber: karir.jakarta.go.id, idntimes.com
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Kirim
+Window: File dan alat
+Edit: Cari file, catatan, tugas, dan proyek
+List: File dan alat
+ListItem: Beli semen dan besi
+Text: Task
+ListItem: Dari komputer
+ListItem: Tempel gambar
+ListItem: Desain di Canvas
+ListItem: Skill dan panduan
+@@END
