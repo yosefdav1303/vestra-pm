@@ -1,0 +1,18 @@
+Button: Salin jawaban
+Button: Buat ulang
+Button: Pratinjau
+Button: Sumber
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Kirim
+Text: Dokumen
+Button: Penawaran Renovasi Gudang.docx
+Text: Pratinjau
+Button: Tampilkan di folder
+Button: Buka file
+@@END
+
+FullName : C:\Users\runneradmin\AppData\Roaming\com.vestra.productivity\workspace\Exports\Penawaran Renovasi Gudang.docx
+Length   : 2412
+
