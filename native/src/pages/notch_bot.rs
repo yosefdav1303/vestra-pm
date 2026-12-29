@@ -469,6 +469,7 @@ pub(crate) fn show_for_test(s: &mut App, bot: i64) {
         stage: Stage::Done,
         since: mascot::clock(),
         seen: false,
+        steps: Vec::new(),
     };
     s.island.bots.shown = vec![mark.clone()];
     if let Ok(mut marks) = MARKS.lock() {
