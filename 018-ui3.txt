@@ -4,3 +4,4 @@ HIT ^Paskan ke layar$ (Paskan ke layar)
 HIT ^Urungkan$ (Urungkan)
 @@IMG 018-undo
 HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
+HIT ^Vestra Bot ()
