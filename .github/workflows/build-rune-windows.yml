@@ -11,6 +11,11 @@ on:
 jobs:
   build-rune-windows:
     runs-on: windows-latest
+    env:
+      VESTRA_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VESTRA_GOOGLE_OAUTH_CLIENT_ID }}
+      VESTRA_SLACK_OAUTH_CLIENT_ID: ${{ vars.VESTRA_SLACK_OAUTH_CLIENT_ID }}
+      VESTRA_GITHUB_APP_CLIENT_ID: ${{ vars.VESTRA_GITHUB_APP_CLIENT_ID }}
+      VESTRA_GITHUB_APP_SLUG: ${{ vars.VESTRA_GITHUB_APP_SLUG }}
     steps:
       - uses: actions/checkout@v4
 
