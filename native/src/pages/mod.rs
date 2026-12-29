@@ -37,6 +37,7 @@ pub mod switcher;
 mod bot_web;
 mod bot_work;
 mod mascot;
+pub(crate) mod bot_avatar;
 mod assistant_act;
 #[cfg(test)]
 mod assistant_act_tests;
