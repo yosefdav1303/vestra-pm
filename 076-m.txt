@@ -1,1 +1,2 @@
 @@IMG 076-0
+HIT ^Gambar$ (Gambar)
