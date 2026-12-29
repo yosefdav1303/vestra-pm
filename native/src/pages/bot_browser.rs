@@ -513,7 +513,18 @@ mod tests {
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
-        assert!(rt.find("vestra-browser").is_some());
+        assert!(
+            rt.find("vestra-browser").is_none(),
+            "idle composer stays compact"
+        );
+        rt.click("bot-tools");
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+        assert!(
+            rt.find("vestra-browser").is_some(),
+            "browser is in the existing tools menu"
+        );
         rt.click("vestra-browser");
         for _ in 0..20 {
             rt.frame(1. / 60.);

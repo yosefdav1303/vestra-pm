@@ -40,6 +40,7 @@ enum Pick {
     Paste,
     Design,
     Skills,
+    Browser,
 }
 
 struct Row {
@@ -97,6 +98,7 @@ fn actions() -> Vec<Row> {
         (Pick::Paste, &ui::IMAGE, "Paste image"),
         (Pick::Design, &ui::CANVAS, "Design on Canvas"),
         (Pick::Skills, &ui::BOOK, "Skills and guides"),
+        (Pick::Browser, &ui::MARK_GLOBE, "Browser"),
     ]
     .into_iter()
     .map(|(pick, glyph, name)| Row { pick, glyph, name: t(name).to_owned(), kind: "" })
@@ -168,6 +170,7 @@ fn take(s: &mut App, pick: Pick, tx: &mut Tx) {
             super::open_palette(s, tx);
             s.query = TextEdit::new("/");
         }
+        Pick::Browser => super::bot_browser::show(s),
     }
 }
 
@@ -234,7 +237,7 @@ pub(super) fn button(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let line = |n: usize, item: Row| {
         let pick = item.pick;
         row()
-            .key(format!("chat-plus-{n}"))
+            .key(if pick == Pick::Browser { "vestra-browser".to_owned() } else { format!("chat-plus-{n}") })
             .w_full()
             .h(32.0)
             .px(8.0)

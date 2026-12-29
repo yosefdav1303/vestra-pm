@@ -2,7 +2,7 @@
 
 This draft adds a visible, dedicated Microsoft Edge or Chrome/Chromium window with a temporary, separate profile for the open bot conversation. It is not the user's regular browser, a background scraper, or an autonomous model agent. No browser extension or account access is required. The browser session ends when the conversation is closed, the app exits, or **Close browser** is pressed. Switch tabs in the real browser or with the commands below; only tabs explicitly opened through Vestra are controlled. Login, passwords, OTPs and other sensitive data must be entered directly in the visible browser; the app never sends them to the model.
 
-Use the small **Browser** button in the composer for help. Commands can be typed directly even without an AI connected:
+Open the existing composer **+ (Files and tools) → Browser** menu for help; the idle composer remains one row. Commands can be typed directly even without an AI connected:
 
 - `buka browser https://example.com` / `open browser https://example.com` / `/browser open https://example.com`
 - Open another address to create another Vestra tab (maximum eight).
