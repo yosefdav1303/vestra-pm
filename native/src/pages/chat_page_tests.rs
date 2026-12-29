@@ -539,14 +539,97 @@ fn a_conversation_that_a_report_covered_comes_back() {
     let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
     crate::pages::assistant::save_chats(&mut rt.state);
     let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    // What an older version left behind: a chat of the report, in front of the conversation.
     crate::pages::assistant_view::new_chat(&mut rt.state);
-    crate::pages::bot_remind::open_report(&mut rt.state, run);
-    // In a chat the user just started the report stands alone, under its own title.
-    assert_eq!((rt.state.chat.thread.len(), rt.state.chat.chats[0].title.as_str()), (1, "Lowongan"));
+    crate::pages::bot_requests::answer(&mut rt.state, "", JOBS, crate::pages::bot_requests::Outcome::report(run, true));
+    assert_eq!((rt.state.chat.thread.len(), rt.state.chat.chats.len()), (1, 2));
     crate::pages::bot_remind::open_report(&mut rt.state, run);
     settle(&mut rt);
     assert_eq!(rt.state.chat.thread, [(true, "halo".to_owned()), (false, "Halo.".to_owned()), (false, JOBS.to_owned())]);
     assert_eq!(rt.state.chat.chats.len(), 2);
+}
+
+/// After New chat nothing is said yet, so a report brings back the conversation the user knows
+/// instead of standing there alone. Without any conversation it opens one of its own.
+#[test]
+fn a_report_after_new_chat_brings_the_conversation_back() {
+    let (_dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    crate::pages::assistant_view::new_chat(&mut rt.state);
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    settle(&mut rt);
+    assert_eq!((rt.state.chat.thread.len(), rt.state.chat.chats.len()), (3, 1));
+    assert!(rect(&rt, "chat-mine-0").is_some() && rect(&rt, "chat-turn-2").is_some());
+    // Words that are not sent yet stay in their box, with the report beside them.
+    crate::pages::assistant_view::new_chat(&mut rt.state);
+    rt.state.chat.prompt = rune::TextEdit::new("belum terkirim");
+    let rates = finished(&mut rt, 0, "Kurs pagi", "Rp16.250");
+    crate::pages::bot_remind::open_report(&mut rt.state, rates);
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(rect(&rt, "report-panel").is_some() && rt.state.chat.prompt.text == "belum terkirim");
+    let (_dir, mut rt) = page(&[]);
+    let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    assert_eq!((rt.state.chat.thread.len(), rt.state.chat.chats[0].title.as_str()), (1, "Lowongan"));
+}
+
+/// A report that stands in an older conversation joins the open one too: the page never jumps
+/// to another conversation by itself.
+#[test]
+fn a_report_never_leaves_the_open_conversation_for_an_older_one() {
+    use crate::pages::bot_requests::{Outcome, answer};
+    let (_dir, mut rt) = page(&[(true, "Lama"), (false, "Siap.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    crate::pages::assistant_view::new_chat(&mut rt.state);
+    answer(&mut rt.state, "Baru", "Siap.", Outcome::default());
+    crate::pages::bot_remind::open_report(&mut rt.state, run);
+    settle(&mut rt);
+    let words: Vec<_> = rt.state.chat.thread.iter().map(|(_, words)| words.as_str()).collect();
+    assert_eq!(words, ["Baru", "Siap.", JOBS]);
+    assert_eq!(rt.state.chat.chats.len(), 2);
+}
+
+/// Every way a notification leads into Vestra Bot, with the app open and right after it was
+/// started, keeps the older messages on the page above what is new.
+#[test]
+fn every_notification_keeps_the_older_messages_in_sight() {
+    use crate::NotchJump;
+    let (dir, mut rt) = page(&[(true, "halo"), (false, "Halo.")]);
+    crate::pages::assistant::save_chats(&mut rt.state);
+    let kept = |rt: &Runtime<crate::App>| {
+        rt.state.page == crate::Page::Assistant
+            && rt.state.chat.thread[0].1 == "halo"
+            && rect(rt, "chat-mine-0").is_some_and(|[_, y, _, h]| y >= 44.0 && y + h <= 860.0)
+    };
+    // The notification of a report that was closed in the Notch meanwhile, and one of none.
+    crate::refresh_main(&mut rt.state, Some(NotchJump::Reports));
+    settle(&mut rt);
+    assert!(kept(&rt) && rt.state.chat.thread.len() == 2);
+    let run = finished(&mut rt, 0, "Kurs pagi", "Rp16.250");
+    rt.set_viewport((1281.0, 860.0), 1.0);
+    frames(&mut rt);
+    assert!(kept(&rt), "a report that only came in changes nothing");
+    let ways = [NotchJump::Report(run), NotchJump::Reports, NotchJump::Chat(0), NotchJump::Page(crate::Page::Assistant)];
+    for (n, way) in ways.into_iter().enumerate() {
+        rt.state.page = if n % 2 == 0 { crate::Page::Today } else { crate::Page::Assistant };
+        crate::refresh_main(&mut rt.state, Some(way));
+        settle(&mut rt);
+        assert!(kept(&rt) && rt.state.chat.thread.len() == 3, "way {n}");
+    }
+    drop(rt);
+    // The app was closed: it starts with the jump already waiting.
+    let mut app = crate::test_app(dir.path());
+    crate::pages::bot_view::load(&mut app);
+    crate::pages::load_chats(&mut app);
+    let mut rt = Runtime::new(app, crate::view, (1280.0, 860.0), rune::Env::new(true, 1.0));
+    let next = finished(&mut rt, 0, "Lowongan", JOBS);
+    crate::refresh_main(&mut rt.state, Some(NotchJump::Report(next)));
+    settle(&mut rt);
+    assert!(kept(&rt) && rt.state.chat.thread.len() == 4);
 }
 
 /// Another bot's report opens in that bot's conversation, and the one it was opened from stays.
@@ -568,22 +651,35 @@ fn a_report_of_another_bot_keeps_both_conversations() {
     assert_eq!(rt.state.chat.thread.len(), 2);
 }
 
-/// A question of the bot can only be answered while it is the last thing said.
+/// A question of the bot can only be answered while it is the last thing said, so the report
+/// stands beside the chat until then and the chat stays on the page.
 #[test]
-fn a_report_waits_in_my_work_while_the_bot_asks_something() {
+fn a_report_stands_beside_the_chat_while_the_bot_asks_something() {
     let (_dir, mut rt) = page(&[(true, "halo")]);
     crate::pages::bot_requests::answer(&mut rt.state, "", "Kota mana?", crate::pages::bot_requests::Outcome::asking("cuaca {}".into()));
     let run = finished(&mut rt, 0, "Lowongan", JOBS);
+    for size in [(1281.0, 860.0), (700.0, 760.0)] {
+        crate::pages::bot_remind::open_report(&mut rt.state, run);
+        rt.set_viewport(size, 1.0);
+        frames(&mut rt);
+        assert_eq!(rt.state.chat.thread.len(), 2);
+        assert!(rect(&rt, "chat-mine-0").is_some() && rect(&rt, "chat-turn-1").is_some(), "the chat is still there");
+        let [x, _, w, _] = rect(&rt, "report-panel").unwrap();
+        assert!(x > 0.0 && x + w <= size.0);
+        press(&mut rt, "report-panel-close");
+        assert!(rect(&rt, "report-panel").is_none() && rect(&rt, "chat-mine-0").is_some());
+    }
+    // Escape closes it as well.
     crate::pages::bot_remind::open_report(&mut rt.state, run);
-    assert_eq!(rt.state.chat.thread.len(), 2);
+    assert!(crate::pages::bot_view::escape(&mut rt.state));
     rt.set_viewport((1281.0, 860.0), 1.0);
     frames(&mut rt);
-    assert!(rect(&rt, "bot-open-chat").is_some(), "the report is open in My work");
+    assert!(rect(&rt, "report-panel").is_none() && rect(&rt, "chat-turn-1").is_some());
 }
 
-/// A long report is shown from its first line, not from its end.
+/// A long report is shown from its first line, below the last words that were said before it.
 #[test]
-fn a_long_report_starts_at_its_top() {
+fn a_long_report_starts_at_its_top_under_the_chat() {
     let (_dir, mut rt) = page(&[(true, "halo"), (false, &"Baris jawaban.\n\n".repeat(60))]);
     crate::pages::assistant::save_chats(&mut rt.state);
     let run = finished(&mut rt, 0, "Lowongan", &format!("## Lowongan\n\n{}", "- Satu lowongan lagi\n".repeat(80)));
@@ -591,8 +687,10 @@ fn a_long_report_starts_at_its_top() {
     rt.set_viewport((1281.0, 860.0), 1.0);
     frames(&mut rt);
     settle(&mut rt);
-    let y = rect(&rt, "chat-turn-2").unwrap()[1];
-    assert!((0.0..500.0).contains(&y), "the report starts at {y}");
+    let (chat, report) = (rect(&rt, "chat-thread-scroll").unwrap()[1], rect(&rt, "chat-turn-2").unwrap()[1]);
+    assert!((60.0..300.0).contains(&(report - chat)), "the report starts at {report}, the chat at {chat}");
+    let [_, y, _, h] = rect(&rt, "chat-turn-1").unwrap();
+    assert!(y + h > chat + 40.0, "the words before it are still in sight");
 }
 
 /// New chat puts the conversation away and drops nothing: every one of them stays in the list,

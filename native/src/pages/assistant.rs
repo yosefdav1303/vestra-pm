@@ -918,7 +918,7 @@ impl SavedChat {
 
 pub fn poll_chat(s: &mut App, tx: &mut Tx) -> bool {
     if let Some(turn) = s.chat.reveal.take() {
-        tx.scroll_into_view(format!("chat-turn-{turn}"));
+        tx.scroll_into_view(format!("chat-from-{turn}"));
     }
     let working = |chat: &Chat| chat.busy() || chat.folding.is_some() || chat.learning.busy();
     let parked = s.bot_ui.parked.iter().filter(|(_, chat)| working(chat)).map(|(id, _)| *id);
