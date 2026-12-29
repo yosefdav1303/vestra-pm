@@ -417,3 +417,40 @@ fn chart_png_draws_text_labels() {
         }
     }
 }
+
+#[test]
+fn forecast_line_joins_the_history_line() {
+    let d = deck();
+    let line = d.charts.iter().find(|c| c.kind == Some(ChartKind::Line)).expect("grafik garis");
+    let polylines: Vec<(String, Vec<(f64, f64)>)> = line
+        .svg
+        .split("<polyline ")
+        .skip(1)
+        .map(|p| {
+            let stroke = p.split("stroke=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
+            let pts = p
+                .split("points=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .split(' ')
+                .map(|xy| {
+                    let (x, y) = xy.split_once(',').unwrap();
+                    (x.parse().unwrap(), y.parse().unwrap())
+                })
+                .collect();
+            (stroke, pts)
+        })
+        .collect();
+    let history = &polylines.iter().find(|(s, _)| s == "#2563EB").expect("garis historis").1;
+    let forecast = &polylines.iter().find(|(s, _)| s == "#D97706").expect("garis proyeksi").1;
+    let end = history.last().unwrap();
+    let start = forecast.first().unwrap();
+    assert!(
+        (end.0 - start.0).abs() < 0.5 && (end.1 - start.1).abs() < 0.5,
+        "garis proyeksi mulai dari titik terakhir historis: historis akhir {end:?}, proyeksi awal {start:?}"
+    );
+    assert_eq!(forecast.len(), HORIZON + 1, "titik sambung + 6 bulan proyeksi");
+}
