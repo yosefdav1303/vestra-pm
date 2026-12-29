@@ -2,3 +2,4 @@ HIT ^Coba lagi$ ()
 answered after 49 s, busy False
 @@IMG 064-ui
 @@IMG 064-w 1600x900
+HIT ^Pindah antara (Pindah antara Vestra dan Vestra Bot)
