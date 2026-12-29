@@ -67,8 +67,15 @@ fn chart(ps:&[Point])->String{
  series.push_str(&format!(r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:tx><c:strRef><c:f>{tx}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>{label}</c:v></c:pt></c:strCache></c:strRef></c:tx><c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr><c:cat><c:strRef><c:f>{a}</c:f><c:strCache><c:ptCount val="{n}"/>{cats}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:f>{b}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{n}"/>{vals}</c:numCache></c:numRef></c:val></c:ser>"#));}
  format!(r#"<c:chartSpace xmlns:c="{C}" xmlns:a="{A}" xmlns:r="{R}"><c:chart><c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{series}<c:axId val="10"/><c:axId val="20"/></c:barChart><c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:crossAx val="20"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="10"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/><c:layout/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>"#)
 }
+#[cfg(test)]
 pub(super) fn bytes(title:&str,body:&str)->Result<Vec<u8>,String>{
- let slides=slides(title,body)?;let mut p=Vec::new();let pref="application/vnd.openxmlformats-officedocument.presentationml.";
+ bytes_checked(title,body,false)
+}
+pub(super) fn bytes_checked(title:&str,body:&str,required:bool)->Result<Vec<u8>,String>{
+ let slides=slides(title,body)?;
+ if required && !slides.iter().any(|slide| !slide.points.is_empty()) {
+     return Err("Requested chart could not be created: the model did not provide a valid Actual/Forecast chart table with source and assumptions. Retry with complete source data; no presentation was saved.".into());
+ }let mut p=Vec::new();let pref="application/vnd.openxmlformats-officedocument.presentationml.";
  let mut o:Vec<(String,String)>=[("ppt/presentation.xml","presentation.main+xml"),("ppt/slideMasters/slideMaster1.xml","slideMaster+xml"),("ppt/slideLayouts/slideLayout1.xml","slideLayout+xml")].into_iter().map(|(n,t)|(n.into(),format!("{pref}{t}"))).collect();
  add(&mut p,"_rels/.rels",rels(&[("rId1","officeDocument","ppt/presentation.xml")]));
  let list=(1..=slides.len()).map(|i|format!(r#"<p:sldId id="{}" r:id="rId{}"/>"#,255+i,i+1)).collect::<String>();
@@ -108,5 +115,5 @@ pub(super) fn bytes(title:&str,body:&str)->Result<Vec<u8>,String>{
  assert!(chart.contains("<c:v>100</c:v>")&&chart.contains("<c:v>125.5</c:v>")&&chart.contains("Data!$A$2:$A$3"));
  let wb=read("ppt/embeddings/data3.xlsx");let mut wb=zip::ZipArchive::new(Cursor::new(wb)).unwrap();let mut sheet=String::new();wb.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut sheet).unwrap();
  assert!(sheet.contains(r#"<c r="B2"><v>100</v></c>"#)&&sheet.contains(r#"<c r="C3"><v>125.5</v></c>"#));assert!(!sheet.contains(r#"r="C2""#)&&!sheet.contains(r#"r="B3""#));
- assert!(points(&data.replace("125.5","unknown")).is_empty());assert!(points(&data.replace("Source:","From:")).is_empty());
+ assert!(bytes_checked("Forecast","No data",true).is_err());assert!(bytes_checked("Forecast",data,true).is_ok());assert!(points(&data.replace("125.5","unknown")).is_empty());assert!(points(&data.replace("Source:","From:")).is_empty());
  }}
