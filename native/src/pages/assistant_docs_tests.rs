@@ -38,7 +38,7 @@ fn xlsx_rows_read_shared_strings_numbers_and_inline_text() {
             r#"<worksheet><cols><col min="1"/></cols><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>12</v></c><c r="C2" t="inlineStr"><is><t>ok</t></is></c></row></sheetData></worksheet>"#,
         ),
     ]);
-    assert_eq!(xlsx(bytes).unwrap(), "# Stok\nRow 1\tBarang\tJumlah\nRow 2\tKopi\t12\tok");
+    assert_eq!(xlsx(bytes).unwrap(), format!("{}\n# Stok\nRow 1\tBarang\tJumlah\nRow 2\tKopi\t12\tok", super::assistant_docs::XLSX_COMPLETE));
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn finance_exact_400_rows_includes_399_data_rows() {
     for row in 1..=400 { xml.push_str(&format!(r#"<row r="{row}"><c r="A{row}"><v>{row}</v></c></row>"#)); }
     xml.push_str("</sheetData></worksheet>");
     let output = xlsx(custom_book(&xml)).unwrap();
-    assert_eq!(output.lines().count(), 401);
+    assert_eq!(output.lines().count(), 402);
     assert!(output.ends_with("Row 400\t400"));
 }
 

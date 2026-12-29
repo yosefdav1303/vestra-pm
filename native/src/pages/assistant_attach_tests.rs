@@ -106,13 +106,14 @@ fn spreadsheet_attachment_metadata_round_trips_through_saved_chats() {
 
 #[test]
 fn multiple_finance_attachments_are_refused_before_clipping() {
-    let docs = [doc("a.xlsx", &"a".repeat(20_000)), doc("b.xlsx", &"b".repeat(10_000))];
+    let prefix = super::assistant_docs::XLSX_COMPLETE;
+    let docs = [doc("a.xlsx", &format!("{prefix}\n{}", "a".repeat(20_000))), doc("b.xlsx", &format!("{prefix}\n{}", "b".repeat(10_000)))];
     let error = super::assistant_attach::workbook_budget_error(&docs).unwrap();
-    assert!(error.contains("a.xlsx") && error.contains("20000") && error.contains("12000"));
+    assert!(error.contains("a.xlsx") && error.contains(&(prefix.chars().count()+1+20_000).to_string()) && error.contains("12000"));
     let sent = super::assistant_attach::documents(&docs);
     assert!(sent.starts_with(super::assistant_docs::XLSX_INCOMPLETE));
     assert!(!sent.contains(&"a".repeat(100)));
-    assert!(super::assistant_attach::workbook_budget_error(&[doc("small.xlsx", "complete")]).is_none());
+    assert!(super::assistant_attach::workbook_budget_error(&[doc("small.xlsx", &format!("{prefix}\ncomplete"))]).is_none());
 }
 
 #[test]
@@ -140,4 +141,14 @@ fn failed_workbook_chip_blocks_send_even_after_another_attachment() {
     // Explicitly removing the failed chip allows the remaining complete reference.
     app.chat.docs.remove(0);
     assert!(super::assistant_attach::workbook_budget_error(&app.chat.docs).is_none());
+}
+
+#[test]
+fn legacy_excel_snapshot_needs_reattach_not_silent_replay() {
+    let old = doc("old.xlsx", "# Old\nINV-04-02\t31200");
+    let saved = serde_json::to_string(&vec![old]).unwrap();
+    let docs: Vec<Doc> = serde_json::from_str(&saved).unwrap();
+    let error = super::assistant_attach::workbook_budget_error(&docs).unwrap();
+    assert!(error.contains("reattach") && error.contains("old.xlsx"));
+    assert!(!super::assistant_attach::documents(&docs).contains("31200"));
 }
