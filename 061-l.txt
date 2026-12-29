@@ -5,3 +5,4 @@ HIT ^Percakapan$ ()
 HIT ^Chat baru$ ()
 box: Tulis pekerjaan untuk Vestra
 @@IMG 061-a
+answered after 53 s, busy False
