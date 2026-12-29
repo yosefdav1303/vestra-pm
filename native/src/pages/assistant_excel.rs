@@ -125,26 +125,49 @@ pub fn wants_edit(prompt: &str, has_target: bool) -> bool {
     if !has_target {
         return false;
     }
-    let lower = prompt.to_lowercase();
-    let advisory = lower.starts_with("apa ")
-        || lower.starts_with("apakah ")
-        || lower.starts_with("what ")
-        || lower.starts_with("should ")
-        || lower.starts_with("how ")
-        || lower.starts_with("bagaimana ")
-        || lower.starts_with("gimana ")
-        || lower.contains("apa yang perlu")
-        || lower.contains("apa saja yang perlu");
-    if advisory {
+    let lower = prompt.trim().to_lowercase();
+    // Preserving the original is an edit-to-copy constraint, not a prohibition
+    // of the requested edit. Keep other negations conservative.
+    let mut intent = lower.clone();
+    for preserve in ["tanpa menimpa sumber", "tanpa menimpa file asli", "jangan menimpa sumber",
+        "jangan menimpa file asli", "jangan ubah file asli", "tanpa mengubah file asli",
+        "without overwriting the original", "without changing the original",
+        "do not overwrite the original", "don't overwrite the original", "do not change the original"] {
+        intent = intent.replace(preserve, " ");
+    }
+    let lower = intent;
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|s| !s.is_empty()).collect();
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    // Never infer a workbook write from advice, a prohibition, or a request for a separate deck.
+    if has(&["jangan","tidak","nggak","gak","not","no","never","without","tanpa","dont","stop",
+        "ppt","pptx","powerpoint","presentasi","presentation","slide","slides"])
+        || lower.contains("don't") || lower.contains("do not")
+        || lower.contains("apa yang") || lower.contains("apa saja")
+        || lower.contains("should i") || lower.contains("how to")
+        || lower.contains("how should") || lower.contains("what should")
+        || lower.contains("rekomendasi untuk") || lower.contains("saran untuk") {
         return false;
     }
-    [
-        "tambah", "update", "perbarui", "ubah", "edit", "revisi", "masukkan", "masukin", "isikan",
-        "isiin", "isi ", "sisipkan", "insert", "tulis ke", "write to", "add ",
-        "perbaiki", "benerin", "benarin", "benarkan", "koreksi", "fix ", "repair ", "correct ",
-    ]
-    .iter()
-    .any(|verb| lower.contains(verb))
+    let workbook = words.iter().any(|word| word.starts_with("excel") || word.starts_with("workbook")
+        || word.starts_with("sheet") || matches!(*word,"spreadsheet"|"xlsx"|"xlsm"|"xls"|"worksheet"))
+        || lower.contains("file terlampir") || lower.contains("attached file")
+        || lower.contains("file ini") || lower.contains("this file");
+    if !workbook { return false; }
+    let mut at = 0;
+    while words.get(at).is_some_and(|word| matches!(*word, "oke"|"ok"|"tolong"|"please"|"bro"|"mas"|"ya"|"bisa"|"can"|"could"|"you")) {
+        at += 1;
+    }
+    let edit = |word: &str| matches!(word,
+        "tambah"|"tambahkan"|"tambahin"|"update"|"perbarui"|"ubah"|"edit"|"revisi"|"masukkan"|"masukin"|
+        "isikan"|"isiin"|"isi"|"sisipkan"|"insert"|"tulis"|"write"|"add"|"perbaiki"|"benerin"|"benarin"|
+        "benarkan"|"koreksi"|"fix"|"repair"|"correct"|"modify");
+    if words.get(at).is_some_and(|word| edit(word)) {
+        return !words.get(at+1).is_some_and(|word| matches!(*word,"task"|"tugas"|"project"|"proyek"|"note"|"catatan"|"reminder"|"calendar"));
+    }
+    // Explicit compound instruction, e.g. "Tolong analisis dan perbaiki file Excel".
+    words.get(at).is_some_and(|word| matches!(*word,"analisis"|"analyse"|"analyze"|"review"|"cek"|"check"))
+        && words[at..].windows(2).any(|pair| matches!(pair[0],"dan"|"and"|"lalu"|"then") && edit(pair[1]))
+
 }
 
 /// Reads the target workbook as the bounded extract the planner sees.
@@ -470,7 +493,13 @@ pub fn apply(target: &Target, plan: &Plan) -> Result<PathBuf, String> {
 /// formulas whose values have not been independently calculated and verified.
 pub fn finish(target: &Target, answer: &str) -> Result<String, String> {
     let plan = parse(answer)?;
+    let original = std::fs::read(&target.path).map_err(|e|e.to_string())?;
     let (output, formulas) = apply_copy(target, &plan)?;
+    if !output.is_file() || std::fs::read(&target.path).ok().as_ref() != Some(&original) {
+        // Only remove the copy created exclusively by this request, never the source.
+        std::fs::remove_file(&output).ok();
+        return Err("Excel copy could not be verified, or the source changed during editing. No updated copy is reported.".into());
+    }
     let summary = if formulas {
         "Workbook copy saved. Formula results are NOT VERIFIED. Cached results were cleared; open and recalculate the copy in Excel before numeric use. Do not enable external links or macros. Vestra does not verify calculated formula results.".to_owned()
     } else {
