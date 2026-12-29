@@ -6,3 +6,7 @@ HIT ^Buat bot$ NOT FOUND
 box: Opsional. Ceritakan pekerjaannya dengan bahasamu sendiri.
 @@IMG 044-a
 answered after 3 s, busy False
+@@IMG 044-b
+[native.chats] chat 2 'DP tukang mundurin ke tgl 12 jam 10 ya' of 2, 8 turns
+  6 ME : kirim email ke pak slamet dong, bilang besok gue telat sejam. sekalian transfer DP 2 juta ke rekeningnya
+  7 BOT: Email dan transfer harus lo kirim sendiri, gue tidak bisa melakukannya dari sini. Ini teks yang bisa lo tempel ke Pak Slamet: "Pak Slamet, besok saya telat sekitar satu jam. Mohon ditunggu, ya."
