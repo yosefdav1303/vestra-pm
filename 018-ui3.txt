@@ -8,3 +8,4 @@ HIT ^Vestra Bot ()
 @@IMG 018-chat
 box: Tulis pertanyaan lanjutan…
 @@IMG 018-a
+answered after 12 s, busy False
