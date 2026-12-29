@@ -1,0 +1,3 @@
+@@IMG 091
+['id', 'request', 'words', 'lesson']
+['id', 'bot', 'question', 'state', 'skill', 'at']
