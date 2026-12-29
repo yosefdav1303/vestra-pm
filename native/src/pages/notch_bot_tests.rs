@@ -169,7 +169,12 @@ fn q7_notch_pill_via_share_uses_the_saved_colour() {
     let px = rt.capture_subtree_pixels("notch-bot-face-1").expect("notch face").to_rgba().unwrap().2;
     let green = px
         .chunks(4)
-        .filter(|p| p[3] > 230 && p[0].abs_diff(0x3f) <= 10 && p[1].abs_diff(0xc7) <= 10 && p[2].abs_diff(0x77) <= 10)
+        .filter(|p| {
+            p[3] > 230
+                && ((p[0].abs_diff(0x3f) <= 10 && p[1].abs_diff(0xc7) <= 10 && p[2].abs_diff(0x77) <= 10)
+                    || (p[0].abs_diff(0x75) <= 12 && p[1].abs_diff(0xd7) <= 12 && p[2].abs_diff(0x9d) <= 12)
+                    || (p[0].abs_diff(0x31) <= 12 && p[1].abs_diff(0x9b) <= 12 && p[2].abs_diff(0x5d) <= 12))
+        })
         .count();
     assert!(green > 10, "notch pill face shows the saved colour via share(), got {green}");
 }

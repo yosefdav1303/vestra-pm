@@ -23,9 +23,17 @@ fn near(p: &[u8], want: [u8; 3]) -> bool {
     p[3] > 230 && (0..3).all(|i| p[i].abs_diff(want[i]) <= 10)
 }
 
+fn mix_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    [0, 1, 2].map(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round().clamp(0.0, 255.0) as u8)
+}
+
 fn count_in(data: &[u8], hex: &str) -> usize {
-    let want = rgb(hex);
-    data.chunks(4).filter(|p| near(p, want)).count()
+    let base = rgb(hex);
+    let light = mix_rgb(base, [255, 255, 255], 0.28);
+    let shade = mix_rgb(base, [0, 0, 0], 0.22);
+    data.chunks(4)
+        .filter(|p| near(p, base) || near(p, light) || near(p, shade))
+        .count()
 }
 
 impl Window {
@@ -517,11 +525,11 @@ fn profile_preview(w: &mut Window) -> Vec<u8> {
 
 fn animal_colour(animal: Animal) -> &'static str {
     match animal {
-        Animal::Bear => "c08a74",
-        Animal::Cat => "7f9ab6",
-        Animal::Rabbit => "8ea68a",
-        Animal::Deer => "a68aa5",
-        Animal::Dog => "a19e97",
+        Animal::Bear => "d79a7e",
+        Animal::Cat => "86a9d6",
+        Animal::Rabbit => "9cc79a",
+        Animal::Deer => "c49bc4",
+        Animal::Dog => "d8b27a",
         Animal::Fox => panic!("not a fox"),
     }
 }

@@ -484,6 +484,8 @@ pub(super) fn add(s: &mut App, name: &str, role: &str) {
     ui.instructions = TextEdit::new(role);
     ui.project = None;
     ui.projects_open = false;
+    let next_id = ui.fleet.bots.iter().map(|b| b.id).max().unwrap_or(0) + 1;
+    ui.look = (crate::bots::Animal::default_for(next_id), crate::bots::Motion::default());
     ui.color = Default::default();
     ui.saved_color = Default::default();
     ui.name.focused = true;
@@ -539,19 +541,23 @@ pub(super) fn create(s: &mut App) {
         if saved.is_some() {
             show_chat(s);
         }
-    } else if let Some(id) = change(s, |f, db| {
-        let id = f.add_scoped(db, name, role.clone(), scope)?;
-        if color.is_some() {
-            f.set_color(db, id, color)?;
+    } else {
+        let (animal, motion) = s.bot_ui.look;
+        if let Some(id) = change(s, |f, db| {
+            let id = f.add_scoped(db, name, role.clone(), scope)?;
+            f.set_look(db, id, animal, motion)?;
+            if color.is_some() {
+                f.set_color(db, id, color)?;
+            }
+            Ok(id)
+        }) {
+            if s.bot_ui.from_prompt {
+                s.chat.prompt = super::assistant::cleared_prompt();
+            }
+            super::assistant::switch_bot(s, id);
+            show_chat(s);
+            super::bot_requests::initial_job(s, &role);
         }
-        Ok(id)
-    }) {
-        if s.bot_ui.from_prompt {
-            s.chat.prompt = super::assistant::cleared_prompt();
-        }
-        super::assistant::switch_bot(s, id);
-        show_chat(s);
-        super::bot_requests::initial_job(s, &role);
     }
 }
 
@@ -736,7 +742,9 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
 
 /// What the conversation is written on: a step lighter than the bot list beside it.
 fn paper(k: &Kit) -> rune::Color {
-    k.c.layer_01
+    // The bot list stands on the side panel and the chat a step lighter; both follow the
+    // theme, unlike layer_01, which stays dark in the light theme (#316 J10).
+    k.c.page
 }
 
 const HEAD: f32 = 44.;
@@ -1023,6 +1031,7 @@ fn setup(s: &App, k: &Kit) -> El {
                 .build(k)
                 .key("bot-instructions"),
         )
+        .child(col().w_full().gap(7.0).child(label(t("Bot type"), k)).child(super::bot_profile::faces(s, k)))
         .child(super::bot_color::section(s, k))
         .child(label(t("Workspace access"), k))
         .child(
