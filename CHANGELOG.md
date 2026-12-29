@@ -1,13 +1,27 @@
 # Changelog
 
-## 0.10.1
+## 0.11.0
 
-- A routine's report joins the conversation you have with that bot. Until now it opened a chat of its own, so the conversation seemed to be gone. It was still saved, and it comes back in front after this update. (#332)
-- Saving a chat can never drop an earlier conversation. (#332)
-- Messages to the AI carry about 7,300 characters of instructions instead of 126,000, so they use fewer tokens. Writing guides go along only with the work they were made for, and Indonesian messages get a guide to everyday Indonesian. (#299)
+Everything below landed after v0.10.0. v0.10.1 was never released, so 0.11.0 also carries what was written up for it.
+
+- Older messages stay on the page when a notification, a reminder or a report comes in. A report joins the conversation you have open, and while the bot is still answering or waiting for you it opens beside the chat. (#332, #339)
+- Saving a chat can never drop an earlier conversation. Chats that a report covered in 0.10.0 come back after this update. (#332)
+- Vestra Bot searches public questions at once instead of asking first, compares the options it finds, and links every finding to its own page. Words from your workspace stay out of the search. (#333)
+- A flow in the chat opens in Canvas in every bot, and the + searches your files, notes, tasks and projects. (#333)
+- A routine can be made or changed in a plain sentence. A card shows what it will do before it starts. (#296)
+- Job research keeps a list of openings and writes only when one is new, changed or closed. (#298)
+- A bot learns how you want work done: after three similar corrections it asks once whether to always do it that way. (#337)
+- Tasks and boards export to Excel and import from it, with a template and a preview. (#331)
+- Flows show as drawings in Notes, with their source one press away. (#335)
+- Six new animal faces, and the kind of bot can be picked when you add one. (#325)
+- The Notch shows with a moving face, dots and the current step that a bot is thinking. (#317)
+- First, read-only connectors for Gmail, GitHub, Google Calendar and Slack, with an access token you make yourself. Google's tokens expire after about an hour. (#336)
+- Messages to the AI carry about 7,300 characters of instructions instead of 126,000, so they use fewer tokens. (#299)
 - Vestra asks before it deletes a task, template, picture, reminder, planning session or saved view. (#323)
-- Vestra Bot is stricter with web addresses, folders and Excel formulas. (#329, #330)
+- Vestra Bot is stricter with web addresses, folders and Excel formulas, and writing packs are installed only when you ask for them. (#329, #330, #338)
 - A bot's colour is picked from the palette. The field for a colour code is gone. (#328)
+- Ground work for a Microsoft Store package. The normal installer is unchanged. (#275)
+- Tests that close gaps found by QA. No change in behaviour. (#327)
 
 ## 0.10.0
 
