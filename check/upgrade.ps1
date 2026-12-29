@@ -184,6 +184,10 @@ try {
   Check "queue_approval"; Shot "upgrade-approval-paused"
   Stop-Vestra; Open "assistant"; Check "queue_restart"; Shot "upgrade-queue-restart"
   Stop-Vestra; Check "queue_restart"
+  # Open the pre-existing synthetic note and Canvas through the installed app.
+  # Feature interactions are checked separately by exact native runtime tests.
+  Open "notes"; Shot "upgrade-existing-note"; Stop-Vestra; Check "notes_smoke"
+  Open "canvas"; Shot "upgrade-existing-canvas"; Stop-Vestra; Check "canvas_smoke"
   # The report phase was already asserted before the additional queue messages.
   # Restore the exact disposable pre-upgrade backup, then verify with the previous installer.
   $workspace = Split-Path (Split-Path $db -Parent) -Parent

@@ -1,5 +1,5 @@
 """Assertions for the synthetic installed-Windows upgrade fixture; never use on user data."""
-import hashlib, json, pathlib, shutil, sqlite3, sys, time, zipfile
+import hashlib, json, pathlib, shutil, sqlite3, sys, time, zipfile, struct, zlib
 db_path = pathlib.Path(sys.argv[1])
 phase = sys.argv[2]
 assert db_path.is_file(), db_path
@@ -9,6 +9,8 @@ db.row_factory = sqlite3.Row
 now = int(time.time())
 asset_rel = "files/upgrade-stock.xlsx"
 asset_path = root / asset_rel
+image_rel = "files/upgrade-note-image.png"
+image_path = root / image_rel
 other_key = "native.chats.bot.77"
 main_turns = [[True,"berapa stok semen di toko?"],[False,"Stok semen tinggal **42 sak**. Itu cukup untuk sekitar lima hari."],[True,"kalau pasir?"],[False,"Pasir masih 6 kubik, aman sampai akhir bulan."]]
 other_turns = [[True,"SYNTHETIC SECOND BOT QUESTION"],[False,"SYNTHETIC SECOND BOT ANSWER"]]
@@ -28,6 +30,11 @@ def chat(key, chat_id):
     return matches[0]
 def assets():
     return [dict(r) for r in db.execute("SELECT id,name,relative_path,mime_type,size_bytes,folder,external_path FROM file_assets WHERE name='upgrade-stock.xlsx'")]
+def note_and_canvas():
+    note=[dict(r) for r in db.execute("SELECT id,title,folder,tags,body,updated_at FROM notes WHERE title='UAT Legacy Notes'")]
+    canvas=[dict(r) for r in db.execute("SELECT id,kind,x,y,w,h,text,color,from_id,to_id,canvas_id FROM canvas_items WHERE text LIKE 'rect\nUAT legacy%' OR text LIKE 'diamond\nUAT legacy%' OR text='→UAT legacy link' ORDER BY id")]
+    image=[dict(r) for r in db.execute("SELECT id,name,relative_path,mime_type,size_bytes,folder,external_path FROM file_assets WHERE name='upgrade-note-image.png'")]
+    return {"note":note,"canvas":canvas,"image":image,"image_sha":sha(image_path)}
 def botrows():
     return [list(r) for r in db.execute("SELECT id,name,instructions FROM bots WHERE id IN (0,77) ORDER BY id")]
 def assert_integrity():
@@ -47,6 +54,20 @@ def seed():
     with zipfile.ZipFile(asset_path,"w",zipfile.ZIP_DEFLATED) as z:
         for name,content in entries.items(): z.writestr(name,content)
     db.execute("INSERT INTO file_assets(name,relative_path,mime_type,size_bytes,folder,preview_status,index_status,availability,created_at,updated_at) VALUES(?,?,?,?,?,'unsupported','queued','available',?,?)",("upgrade-stock.xlsx",asset_rel,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",asset_path.stat().st_size,"Files",now,now))
+    # Simple generated raster fixture; no external images or personal files.
+    def chunk(tag,data):
+        return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data)&0xffffffff)
+    w,h=420,260
+    rows=b"".join(b"\x00"+bytes([40+y%160,90,180])*(w//2)+bytes([220,120,y%220])*(w-w//2) for y in range(h))
+    image_path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(rows))+chunk(b"IEND",b""))
+    image_id=db.execute("INSERT INTO file_assets(name,relative_path,mime_type,size_bytes,folder,preview_status,index_status,availability,created_at,updated_at) VALUES(?,?,?,?,?,'unsupported','queued','available',?,?)",("upgrade-note-image.png",image_rel,"image/png",image_path.stat().st_size,"Files",now,now)).lastrowid
+    note_body="# UAT Legacy Notes\n\n| No. | Requirement |\n| --- | --- |\n| 1 | Preserve original note |\n\n```mermaid\nflowchart TD\n  a[\"Legacy start\"] --> b[\"Legacy end\"]\n```\n\n![UAT synthetic image](vestra-file:"+str(image_id)+")"
+    db.execute("INSERT INTO notes(title,folder,body,updated_at) VALUES('UAT Legacy Notes','Inbox',?,?)",(note_body,now))
+    canvas=db.execute("SELECT id FROM canvases ORDER BY id LIMIT 1").fetchone()
+    canvas_id=canvas[0] if canvas else db.execute("INSERT INTO canvases(name,created_at) VALUES('UAT legacy board',?)",(now,)).lastrowid
+    left=db.execute("INSERT INTO canvas_items(kind,x,y,w,h,text,color,updated_at,canvas_id) VALUES('shape',80,80,170,90,'rect\nUAT legacy start','blue',?,?)",(now,canvas_id)).lastrowid
+    right=db.execute("INSERT INTO canvas_items(kind,x,y,w,h,text,color,updated_at,canvas_id) VALUES('shape',320,80,170,90,'diamond\nUAT legacy end','green',?,?)",(now,canvas_id)).lastrowid
+    db.execute("INSERT INTO canvas_items(kind,x,y,w,h,text,color,from_id,to_id,updated_at,canvas_id) VALUES('connector',0,0,0,0,'→UAT legacy link','slate',?,?,?,?)",(left,right,now,canvas_id))
     ref={"name":"upgrade-stock.xlsx","path":str(asset_path)}
     def record(i,title,turns,attachment):
         return json.dumps({"folders":["QA Folder"],"chats":[{"id":i+1,"title":"QA older active","folder":"QA Folder","turns":[[True,"OLDER ACTIVE "+str(i)],[False,"OLDER ACTIVE ANSWER "+str(i)]]},{"id":i,"title":title,"folder":"","turns":turns,"attachments":[ref] if attachment else []}],"archived":[{"id":i+7,"title":"QA archive","folder":"QA Folder","turns":[[True,"ARCHIVE "+str(i)],[False,"ARCHIVE ANSWER "+str(i)]],"qa_metadata":{"preserve":True}}],"current":i})
@@ -61,13 +82,15 @@ def baseline():
     assert chat(other_key,19)["turns"]==other_turns
     assert len(assets())==1
     assert asset_path.is_file()
-    snapshot={"bots":botrows(),"main":chat("native.chats",1),"other":chat(other_key,19),"main_data":get("native.chats"),"other_data":get(other_key),"assets":assets(),"file_sha":sha(asset_path)}
+    snapshot={"bots":botrows(),"main":chat("native.chats",1),"other":chat(other_key,19),"main_data":get("native.chats"),"other_data":get(other_key),"assets":assets(),"file_sha":sha(asset_path),"note_canvas":note_and_canvas()}
     assert snapshot["main"]["attachments"]==[{"name":"upgrade-stock.xlsx","path":str(asset_path)}]
+    assert len(snapshot["note_canvas"]["note"])==1 and len(snapshot["note_canvas"]["canvas"])==3 and len(snapshot["note_canvas"]["image"])==1
     pathlib.Path("baseline.json").write_text(json.dumps(snapshot,indent=2),encoding="utf-8")
     backup=pathlib.Path("upgrade-backup")
     assert not backup.exists()
     shutil.copytree(root,backup)
     assert sha(backup/asset_rel)==snapshot["file_sha"]
+    assert sha(backup/image_rel)==snapshot["note_canvas"]["image_sha"]
     with sqlite3.connect(backup/".vestra/workspace.db") as copy:
         assert copy.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
         assert json.loads(copy.execute("SELECT value FROM settings WHERE key='native.chats'").fetchone()[0])["current"]==1
@@ -79,6 +102,8 @@ def check():
     assert assets()==base["assets"],assets()
     assert sha(asset_path)==base["file_sha"]
     assert sha(pathlib.Path("upgrade-backup")/asset_rel)==base["file_sha"]
+    assert note_and_canvas()==base["note_canvas"],(note_and_canvas(),base["note_canvas"])
+    assert sha(pathlib.Path("upgrade-backup")/image_rel)==base["note_canvas"]["image_sha"]
     first=chat("native.chats",1); second=chat(other_key,19)
     assert first["turns"][:len(main_turns)]==main_turns,first
     assert second["turns"]==other_turns,second
