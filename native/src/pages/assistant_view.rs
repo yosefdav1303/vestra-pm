@@ -167,7 +167,7 @@ pub(super) fn history(s: &App, k: &Kit, find: &str, mut list: El) -> El {
 }
 
 pub(super) fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
-    if s.chat.busy() {
+    if super::assistant_queue::should_queue(s) {
         super::assistant_queue::enqueue(s, design);
     } else {
         ask(s, design);
@@ -697,7 +697,7 @@ fn send(s: &App, k: &Kit) -> El {
         .role("button")
         .focusable(true)
         .press_on_return()
-        .label(t(if s.chat.busy() { "Queue message" } else { "Send" }))
+        .label(t(if super::assistant_queue::should_queue(s) { "Queue message" } else { "Send" }))
         .key("ask")
         .child(icon(&ui::ARROW_UP, 15.0).color(if ready { c.text_contrast } else { c.text_muted }))
         .on_press_tx(|s: &mut App, tx: &mut Tx| ask_latest(s, tx, false))

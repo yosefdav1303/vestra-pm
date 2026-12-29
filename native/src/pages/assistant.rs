@@ -882,7 +882,7 @@ fn quoted(s: &mut App, answer: &str) {
 }
 
 pub(super) fn stop(s: &mut App) {
-    super::assistant_queue::pause(s);
+    super::assistant_queue::stop(s);
     // Closing the request here cannot take back what the provider already started.
     let asked = s.chat.waiting.is_some()
         && match s.chat.web_cancel {

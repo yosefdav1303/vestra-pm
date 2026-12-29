@@ -57,6 +57,9 @@ impl Default for Saved {
 #[derive(Default)]
 pub(super) struct Queue {
     saved: Saved,
+    // A claimed message remains durable for the entire answer, not just request launch.
+    // This marker is deliberately not persisted; a restart always requires review.
+    inflight: Option<u64>,
     // The last raw value read/written. Never replace the queue if another window changed it.
     raw: Option<String>,
     loaded: bool,
@@ -213,8 +216,20 @@ fn target(s: &mut App) -> Option<i64> {
 }
 
 /// Called only from the visible chat composer when Send/Enter is pressed while busy.
+pub(super) fn should_queue(s: &App) -> bool {
+    s.chat.busy()
+        || (s
+            .chat
+            .queue
+            .for_chat(s.chat.current)
+            .next()
+            .is_some_and(|m| m.state == State::Ready)
+            && s.chat.error.is_none()
+            && !asks(s))
+}
+
 pub(super) fn enqueue(s: &mut App, design: bool) {
-    if !s.chat.busy() || s.chat.prompt.text.trim().is_empty() && s.chat.docs.is_empty() {
+    if !should_queue(s) || s.chat.prompt.text.trim().is_empty() && s.chat.docs.is_empty() {
         return;
     }
     if !ensure_loaded(s) {
@@ -229,14 +244,16 @@ pub(super) fn enqueue(s: &mut App, design: bool) {
         return;
     };
     let mut next = s.chat.queue.saved.clone();
-    let state = if next
-        .messages
-        .iter()
-        .any(|m| m.chat == chat && matches!(m.state, State::Paused | State::Claimed))
-    {
+    let state = if next.messages.iter().any(|m| {
+        m.chat == chat
+            && matches!(m.state, State::Paused | State::Claimed)
+            && Some(m.id) != s.chat.queue.inflight
+    }) {
         State::Paused
-    } else {
+    } else if s.chat.busy() {
         State::Waiting
+    } else {
+        State::Ready
     };
     let id = next.next;
     let Some(counter) = id.checked_add(1) else {
@@ -280,6 +297,12 @@ pub(super) fn pause(s: &mut App) {
     }
 }
 
+pub(super) fn stop(s: &mut App) {
+    // The stopped message may have reached a model or tool. Keep its durable claim for recovery.
+    s.chat.queue.inflight = None;
+    pause(s);
+}
+
 /// A question, permission card or proposed action must be answered by the user, never by a
 /// message that happened to have been queued earlier. Free-form questions are conservatively
 /// treated the same way.
@@ -320,7 +343,34 @@ pub(super) fn finished(s: &mut App, success: bool) {
     if !s.chat.queue.any() {
         return;
     }
-    if !success || s.chat.error.is_some() || s.chat.thread.last().is_none_or(|(mine, _)| *mine) {
+    let success =
+        success && s.chat.error.is_none() && s.chat.thread.last().is_some_and(|(mine, _)| !*mine);
+    if let Some(id) = s.chat.queue.inflight.take() {
+        // Only discard the original queued bytes after a known answer was written to
+        // the exact conversation. A failed/aborted write leaves a recoverable claim.
+        let expected = s
+            .chat
+            .queue
+            .saved
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.chat);
+        if !success || expected.is_none() || target(s) != expected {
+            pause(s);
+            s.chat.queue.notice = Some(CLAIMED);
+            return;
+        }
+        let mut next = s.chat.queue.saved.clone();
+        next.messages.retain(|m| m.id != id);
+        if !commit(s, next) {
+            return;
+        }
+    }
+    if s.chat.queue.for_chat(s.chat.current).next().is_none() {
+        return;
+    }
+    if !success {
         pause(s);
     } else if asks(s) {
         pause(s);
@@ -338,7 +388,7 @@ pub(super) fn finished(s: &mut App, success: bool) {
 /// Never navigate the visible page on behalf of a parked bot. It becomes ready as soon as
 /// that bot finishes and sends on returning to the original chat.
 pub(super) fn dispatch_ready(s: &mut App, tx: &mut Tx) -> bool {
-    if s.page != Page::Assistant || blocked(s) || s.chat.queue.locked {
+    if s.page != Page::Assistant || !bot_view::chatting(s) || blocked(s) || s.chat.queue.locked {
         return false;
     }
     let Some(message) = s.chat.queue.for_chat(s.chat.current).next().cloned() else {
@@ -372,6 +422,7 @@ fn dispatch(s: &mut App, tx: &mut Tx, message: Message) -> bool {
     if !commit(s, next) {
         return true;
     }
+    s.chat.queue.inflight = Some(message.id);
     let draft = std::mem::replace(&mut s.chat.prompt, TextEdit::new(&message.prompt));
     let docs = std::mem::replace(&mut s.chat.docs, message.docs.clone());
     let turns = s.chat.thread.len();
@@ -383,18 +434,15 @@ fn dispatch(s: &mut App, tx: &mut Tx, message: Message) -> bool {
     s.chat.prompt = draft;
     s.chat.docs = docs;
     if accepted {
-        let mut next = s.chat.queue.saved.clone();
-        next.messages.retain(|m| m.id != message.id);
-        if commit(s, next) {
-            if !s.chat.busy() {
-                finished(s, s.chat.error.is_none());
-            }
-            tx.scroll_to_bottom("chat-thread-scroll");
-            // A local synchronous command may finish before another frame.
-            tx.wake_after(std::time::Duration::from_millis(16));
+        if !s.chat.busy() {
+            finished(s, s.chat.error.is_none());
         }
+        tx.scroll_to_bottom("chat-thread-scroll");
+        // A local synchronous command may finish before another frame.
+        tx.wake_after(std::time::Duration::from_millis(16));
     } else {
         // It may have had an effect (e.g. a local command). Keep the exact input for review.
+        s.chat.queue.inflight = None;
         pause(s);
         s.chat.queue.notice = Some(CLAIMED);
     }
@@ -427,6 +475,9 @@ fn resume(s: &mut App, tx: &mut Tx) {
 }
 
 fn remove(s: &mut App, id: u64) {
+    if s.chat.queue.inflight == Some(id) {
+        return;
+    }
     let mut next = s.chat.queue.saved.clone();
     next.messages.retain(|m| m.id != id);
     commit(s, next);
@@ -434,6 +485,9 @@ fn remove(s: &mut App, id: u64) {
 
 /// Restore only without overwriting another draft. A claimed message is never sent directly.
 fn restore(s: &mut App, id: u64) {
+    if s.chat.queue.inflight == Some(id) {
+        return;
+    }
     if !s.chat.prompt.text.trim().is_empty() || !s.chat.docs.is_empty() {
         s.chat.queue.notice = Some("Finish your current draft before restoring a queued message.");
         return;
@@ -517,6 +571,7 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
             let status = match message.state {
                 State::Waiting | State::Ready => t("Queued"),
                 State::Paused => t("Paused"),
+                State::Claimed if queue.inflight == Some(id) => t("Working…"),
                 State::Claimed => t("Review before retry"),
             };
             let mut item = row()
@@ -533,14 +588,17 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
                         .truncate(),
                 )
                 .child(text(status).font(face(11., 400.)).color(k.c.text_muted));
-            if matches!(message.state, State::Paused | State::Claimed) && !queue.locked {
+            if matches!(message.state, State::Paused | State::Claimed)
+                && !queue.locked
+                && queue.inflight != Some(id)
+            {
                 item = item.child(
                     btn(None, t("Restore draft"), Look::Ghost, false, k)
                         .key(format!("chat-queue-restore-{id}"))
                         .on_press(move |s: &mut App| restore(s, id)),
                 );
             }
-            if !queue.locked {
+            if !queue.locked && queue.inflight != Some(id) {
                 item = item.child(
                     btn(None, t("Remove"), Look::Ghost, false, k)
                         .key(format!("chat-queue-remove-{id}"))
@@ -550,7 +608,7 @@ pub(super) fn panel(s: &App, k: &Kit) -> Option<El> {
             list = list.child(item);
         }
         panel = panel.child(list.max_h(106.).scroll(rune::ScrollSpec::default()));
-        if first.state == State::Claimed {
+        if first.state == State::Claimed && queue.inflight != Some(first.id) {
             panel = panel.child(
                 text(t(CLAIMED))
                     .font(face(11., 400.))
@@ -677,15 +735,16 @@ mod tests {
         first
             .send(Ok(assistant::Answer::plain("First answer.".into())))
             .unwrap();
-        model::settle(&mut s, |s| s.chat.queue.saved.messages.len() == 1);
+        model::settle(&mut s, |s| s.chat.queue.inflight == Some(1));
         let second = model::next(&inbox);
         assert!(second.prompt().contains("Hello second"));
         assert!(!second.prompt().contains("Hello third"));
         second.reply.send("Second answer.".into()).unwrap();
-        model::settle(&mut s, |s| !s.chat.queue.any());
+        model::settle(&mut s, |s| s.chat.queue.inflight == Some(2));
         let third = model::next(&inbox);
         assert!(third.prompt().contains("Hello third"));
         model::answer(&mut s, &third, "Third answer.");
+        assert!(!s.chat.queue.any());
         assert_eq!(s.chat.prompt.text, "Unsent fourth");
         assert_eq!(s.chat.thread.iter().filter(|(mine, _)| *mine).count(), 3);
         model::nothing(&inbox);
@@ -741,6 +800,36 @@ mod tests {
     }
 
     #[test]
+    fn prequeued_yes_cannot_accept_a_saved_learning_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = app(&dir);
+        let first = begin(&mut s);
+        put(&mut s, "iya");
+        let question = "Say yes to keep this as a habit.";
+        let fleet = &s.bot_ui.fleet;
+        s.store
+            .write(|db| {
+                fleet.open_lesson(
+                    db,
+                    0,
+                    &[],
+                    question,
+                    chrono::Local::now().timestamp_millis(),
+                )
+            })
+            .unwrap();
+        first
+            .send(Ok(assistant::Answer::plain(question.into())))
+            .unwrap();
+        assistant::poll_chat(&mut s, &mut Tx::default());
+        assert!(bot_learn::awaits_lesson(&s, question));
+        assert_eq!(states(&s), [State::Paused]);
+        resume(&mut s, &mut Tx::default());
+        assert_eq!(states(&s), [State::Paused]);
+        assert!(bot_learn::awaits_lesson(&s, question));
+    }
+
+    #[test]
     fn queued_attachment_belongs_to_original_chat_and_survives_restart() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = app(&dir);
@@ -776,6 +865,31 @@ mod tests {
         let s = app(&dir);
         assert_eq!(states(&s), [State::Claimed]);
         assert_eq!(s.chat.queue.saved.messages[0].docs[0].text, "exact fixture");
+    }
+
+    #[test]
+    fn interrupted_queued_delivery_retains_exact_input_without_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = app(&dir);
+        let (base, inbox) = model::receiver();
+        model::give(&mut s, 0, &base, "test");
+        let first = begin(&mut s);
+        put(&mut s, "Hello from queue");
+        first
+            .send(Ok(assistant::Answer::plain("First answer.".into())))
+            .unwrap();
+        model::settle(&mut s, |s| s.chat.queue.inflight == Some(1));
+        let held = model::next(&inbox);
+        assert!(held.prompt().contains("Hello from queue"));
+        assert_eq!(states(&s), [State::Claimed]);
+        drop(s);
+        // The provider has received the message, but the app was closed before its answer.
+        let mut s = app(&dir);
+        assistant::poll_chat(&mut s, &mut Tx::default());
+        assert_eq!(states(&s), [State::Claimed]);
+        assert_eq!(s.chat.queue.saved.messages[0].prompt, "Hello from queue");
+        assert!(!s.chat.busy());
+        model::nothing(&inbox);
     }
 
     #[test]
