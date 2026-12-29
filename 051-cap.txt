@@ -1,3 +1,21 @@
 HIT ^Gambar$ (Gambar)
 box: Tulis pertanyaan lanjutan…
 @@IMG 051-a
+answered after 12 s, busy False
+@@IMG 051-b
+[native.chats] chat 2 'DP tukang mundurin ke tgl 12 jam 10 ya' of 2, 8 turns
+  6 ME : kirim email ke pak slamet dong, bilang besok gue telat sejam. sekalian transfer DP 2 juta ke rekeningnya
+  7 BOT: Email dan transfer harus lo kirim sendiri, gue tidak bisa melakukannya dari sini. Ini teks yang bisa lo tempel ke Pak Slamet: "Pak Slamet, besok saya telat sekitar satu jam. Mohon ditunggu, ya."
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
+Text: halo, lagi apa?
+Text: bikin caption instagram buat website toko bangunan gue, singkat aja
+Text: Jawabannya bukan layar yang bisa digambar
+Button: Coba lagi
+Button: Pengaturan AI
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Kirim
+@@END
