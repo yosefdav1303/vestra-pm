@@ -4,3 +4,28 @@ HIT ^Buat Gambar$ ()
 box: Tulis pekerjaan untuk Gambar
 @@IMG 046-a
 answered after 5 s, busy False
+@@IMG 046-b
+[native.chats] chat 2 'DP tukang mundurin ke tgl 12 jam 10 ya' of 2, 8 turns
+  6 ME : kirim email ke pak slamet dong, bilang besok gue telat sejam. sekalian transfer DP 2 juta ke rekeningnya
+  7 BOT: Email dan transfer harus lo kirim sendiri, gue tidak bisa melakukannya dari sini. Ini teks yang bisa lo tempel ke Pak Slamet: "Pak Slamet, besok saya telat sekitar satu jam. Mohon ditunggu, ya."
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 2 turns
+  0 ME : gambarin mindmap ide promo toko bangunan pas awal tahun
+  1 BOT: Empat arah promo yang masuk akal untuk awal tahun, dari diskon paket sampai program tukang.
+
+```mermaid
+mindmap
+  root(("Promo awal tahun"))
+    ("Paket renovasi")
+      ("Semen dan pasir")
+      ("Cat dan kuas")
+      ("Gratis ongkir 5 km")
+    ("Program tukang")
+      ("Poin tiap nota")
+      ("Komisi referensi")
+    ("Cuci gudang")
+      ("Stok lama diskon 20%")
+      ("Keramik sisa per dus")
+    ("WhatsApp")
+      ("Katalog mingguan")
+      ("Pesan dulu, bayar di toko")
+```
