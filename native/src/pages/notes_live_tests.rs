@@ -449,3 +449,78 @@ fn a_rendered_flow_can_still_be_edited_as_its_original_markdown() {
     assert_eq!(window.saved(), body.replace("After", "Done"));
     assert!(window.rt.find("note-flow-1").is_some());
 }
+
+
+#[test]
+fn note_table_resize_preserves_markdown_and_survives_reopening_and_edits() {
+    let body = "| No. | Functionality |\n| --- | --- |\n| 1 | Create project |\n| 2 | Review budget |\n\n| A | B |\n| --- | --- |\n| X | Y |";
+    let mut window = Window::open(body);
+    let width = |w: &Window, key: &str| w.rt.elements().iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap().rect[2];
+    let before = width(&window, "cell-0-0");
+    assert!(before < width(&window, "cell-0-1") / 2.0);
+    let other = width(&window, "cell-5-0");
+    let (x, y) = window.rt.find("table-resize-0-0").unwrap();
+    window.rt.pointer_move(x, y);
+    window.rt.pointer_down(x, y);
+    window.rt.pointer_move(x + 90.0, y);
+    window.settle();
+    window.rt.pointer_up(x + 90.0, y);
+    window.settle();
+    let after = width(&window, "cell-0-0");
+    assert!(after > before + 40.0, "expected drag to expand left column: {before} -> {after}");
+    assert!((width(&window, "cell-5-0") - other).abs() < 2.0);
+    assert_eq!(window.body(), body);
+    let id = window.id;
+    crate::pages::open_note(&mut window.rt.state, id);
+    window.settle();
+    assert!((width(&window, "cell-0-0") - after).abs() < 2.0);
+    super::super::notes_table::edit_cell(&mut window.rt.state, 2, 1);
+    window.rt.state.nv.line.text = "Create a new project".to_owned();
+    assert!(super::super::notes_table::typed(&mut window.rt.state));
+    window.saved();
+    crate::pages::open_note(&mut window.rt.state, id);
+    window.settle();
+    assert!((width(&window, "cell-0-0") - after).abs() < 2.0);
+    super::super::notes_table::add_column(&mut window.rt.state, 0);
+    super::super::notes_table::remove_column(&mut window.rt.state, 0);
+    window.saved();
+    crate::pages::open_note(&mut window.rt.state, id);
+    window.settle();
+    assert!((width(&window, "cell-0-0") - after).abs() < 3.0);
+    assert!((width(&window, "cell-5-0") - other).abs() < 2.0);
+}
+
+#[test]
+fn note_export_word_saves_live_snapshot_and_never_overwrites() {
+    use std::io::Read;
+    let mut window = Window::open("Old text in database");
+    let body = "## In scope\n**Critical** decision\n- Action one\n| No. | Functionality |\n| --- | --- |\n| 1 | Create project |\n\n```mermaid\nflowchart TD\n A --> B\n```";
+    window.rt.state.note_title.text = "BRD v2".into();
+    window.rt.state.note_body.text = body.into();
+    window.rt.click("note-export-word");
+    window.settle();
+    let (_, options) = window.rt.file_dialog().expect("native Word save dialog");
+    assert_eq!(options.file_name.as_deref(), Some("BRD v2.docx"));
+    let path = window._root.path().join("BRD");
+    window.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    window.settle();
+    let path = path.with_extension("docx");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    assert!(xml.contains("BRD v2"));
+    assert!(!xml.contains("Old text in database"));
+    for expected in ["Heading2", "Critical", "<w:b/>", "<w:tbl>", "<w:tc>", "Create project", "Action one", "flowchart TD", " A --&gt; B"] {
+        assert!(xml.contains(expected), "missing {expected}");
+    }
+    assert_eq!(window.body(), body);
+    window.rt.click("note-export-close");
+    window.settle();
+    window.rt.click("note-export-word");
+    window.settle();
+    window.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    window.settle();
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}

@@ -102,6 +102,8 @@ pub struct NotesView {
     /// The table cell being typed in: the note's line it is on, its column, and its text.
     pub block: Option<usize>,
     pub cell: Option<usize>,
+    pub(super) widths: super::notes_table::Widths,
+    export_status: Option<String>,
     pub line: TextEdit,
     pub font: Font,
     pub titling: bool,
@@ -1276,9 +1278,75 @@ fn tool(glyph: &'static Icon, label: &str, k: &Kit) -> El {
 }
 
 /// What Notes adds to the top bar: the list's buttons, or the open page's tools.
+/// Write the chosen snapshot, never a possibly stale database row or a changed note.
+fn write_docx(mut path: std::path::PathBuf, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("docx")) {
+        path.as_mut_os_string().push(".docx");
+    }
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(&path).map_err(|error| error.error)?;
+    Ok(path)
+}
+
+fn export_warning(body: &str) -> bool {
+    ["![", "](vestra-file:", "](vestra-note:", "[[", "```mermaid"].iter().any(|mark| body.contains(mark))
+}
+
+fn export_docx(s: &mut App, tx: &mut Tx) {
+    let title = s.note_title.text.clone();
+    let body = s.note_body.text.clone();
+    let warn = export_warning(&body);
+    let bytes = match vestra_core::docx_bytes(&title, &body) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            s.nv.export_status = Some(t("Could not prepare the Word document.").to_owned());
+            return;
+        }
+    };
+    let mut options = rune::FileDialogOptions::new().add_to_recent(false).filter("Word document", &["docx"]);
+    options.file_name = Some(format!("{}.docx", vestra_core::file_name(&title)));
+    tx.save_file(options, move |s: &mut App, picked, _| {
+        let saved = match picked {
+            Ok(Some(path)) => write_docx(path, &bytes),
+            Ok(None) => return,
+            Err(_) => Err(std::io::ErrorKind::Other.into()),
+        };
+        s.nv.export_status = Some(match saved {
+            Ok(path) => {
+                let mut status = t("Saved as {0}.").replace("{0}", &path.file_name().unwrap_or_default().to_string_lossy());
+                if warn {
+                    status.push_str("\n\n");
+                    status.push_str(t("Images, attachments, internal links and diagrams are included as source or reference text, not embedded media."));
+                }
+                status
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => t("That name is already in use. Save with a different name.").to_owned(),
+            Err(_) => t("Could not save here. Choose a writable folder with enough space.").to_owned(),
+        });
+    });
+}
+
 pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> El {
     if s.page != Page::Notes {
         return el();
+    }
+    if let Some(status) = &s.nv.export_status {
+        Dialog::new("note-export-result", t("Export to Word"))
+            .open(true)
+            .width(420.0)
+            .fit()
+            .on_close(|s: &mut App| s.nv.export_status = None)
+            .child(col().w_full().gap(12.0)
+                .child(text(status.clone()).font(face(13.0, 400.0)).color(k.c.text_base).wrap().w_full())
+                .child(row().w_full().child(rune::spacer())
+                    .child(btn(None, t("Close"), Look::Outline, false, k)
+                        .key("note-export-close")
+                        .on_press(|s: &mut App| s.nv.export_status = None))))
+            .build(k, layer);
     }
     let new_page = top_button(&ui::PLUS, t("New page"), true, k)
         .key("notes-new")
@@ -1400,6 +1468,15 @@ pub fn notes_actions(s: &App, k: &Kit, layer: &mut Vec<El>, available: f32) -> E
             },
         )
         .child(font_menu)
+        .child(
+            if available >= 845.0 {
+                top_button(&ui::DOWNLOAD, t("Word (.docx)"), false, k)
+            } else {
+                tool(&ui::DOWNLOAD, t("Export to Word"), k)
+            }.key("note-export-word")
+                .preserve_focus_on_press(true)
+                .on_press_tx(export_docx)
+        )
         .child(
             tool(&ui::PANEL, t("Toggle page details"), k)
                 .key("note-rail")
