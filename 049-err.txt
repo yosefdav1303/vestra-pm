@@ -1,0 +1,14 @@
+Text: Barang sampai
+Text: Pelanggan
+Text: Kasir
+Text: Gudang
+Button: Salin jawaban
+Text: halo, lagi apa?
+Text: You exceeded your current quota, please check your plan and billing details. (HTTP 429)
+Button: Coba lagi
+Button: Pengaturan AI
+Button: File dan alat
+Edit: Tulis pertanyaan lanjutan…
+ComboBox: Model AI
+Button: Kirim
+@@END
