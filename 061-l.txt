@@ -43,3 +43,10 @@ Ada bagian yang tidak bisa digambar dalam alur ini: waktu estimasi kirim ke pela
 box: Tulis pertanyaan lanjutan…
 @@IMG 062-a
 answered after 40 s, busy False
+@@IMG 062-b
+[native.chats] chat 3 'tolong bikinin flow proses order di toko bangunan saya, dari' of 3, 4 turns
+  2 ME : tiap senin sampe jumat jam setengah 8 pagi rangkumin tugas gue yang belum kelar sama harga semen terbaru ya
+  3 BOT: Siap, setiap Senin sampai Jumat jam 07.30 aku sudah atur untuk kumpulkan tugas belum selesai dan cek harga semen terbaru. Tinggal aktifkan di bawah.
+[native.chats.bot.1] chat 1 'gambarin mindmap ide promo toko bangunan pas awal tahun' of 1, 6 turns
+  4 ME : halo, lagi apa?
+  5 ME : bikin caption instagram buat website toko bangunan gue, singkat aja
