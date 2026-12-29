@@ -1,1 +1,2 @@
 HIT ^Buka di Canvas$ ()
+@@IMG 047-canvas
