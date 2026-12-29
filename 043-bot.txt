@@ -1,0 +1,1 @@
+HIT ^Tambah bot$ (Tambah bot)
