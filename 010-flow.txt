@@ -13,3 +13,45 @@ HIT ^Vestra Bot ()
 box: Tulis pertanyaan lanjutan…
 @@IMG 010-a
 answered after 14 s, busy False
+@@IMG 010-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 4 turns
+  2 ME : tolong bikinin flow proses order di toko bangunan saya, dari pelanggan datang atau chat WA, cek stok, bayar, sampai barang dikirim. kalau stok habis pesan dulu ke supplier
+  3 BOT: Order masuk dari dua pintu, toko dan WhatsApp, lalu ketemu di cek stok. Kalau stok habis, barang dipesan dulu ke supplier dan pelanggan diberi tahu estimasinya.
+
+```mermaid
+flowchart TD
+  subgraph S1["Order masuk"]
+    a["Pelanggan datang ke toko"]
+    b["Pelanggan chat WhatsApp"]
+    c["Catat order dan alamat"]
+  end
+  subgraph S2["Toko"]
+    d{"Stok ada?"}
+    e["Buat nota dan ongkir"]
+    f{"Sudah dibayar?"}
+    g["Siapkan barang"]
+  end
+  subgraph S3["Supplier"]
+    h["Pesan ke supplier"]
+    i["Barang datang, stok ditambah"]
+  end
+  subgraph S4["Pengiriman"]
+    j["Muat dan kirim barang"]
+    k{"Barang diterima lengkap?"}
+    l["Order selesai"]
+  end
+  a --> c
+  b --> c
+  c --> d
+  d -->|Ada| e
+  d -->|Habis| h
+  h --> i
+  i --> d
+  e --> f
+  f -->|Belum| e
+  f -->|Lunas| g
+  g --> j
+  j --> k
+  k -->|Kurang| g
+  k -->|Lengkap| l
+```
