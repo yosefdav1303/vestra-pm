@@ -1,3 +1,7 @@
 box: Tulis pertanyaan lanjutan…
 @@IMG 021-a
 answered after 8 s, busy False
+@@IMG 021-b
+[native.chats] chat 1 'tolong bikinin flow proses order di toko bangunan saya' of 1, 18 turns
+  16 ME : tiap senin sampe jumat jam setengah 8 pagi rangkumin tugas gue yang belum kelar sama harga semen terbaru ya
+  17 BOT: Siap, tiap Senin sampai Jumat jam 07.30 gue siapin tugas yang belum kelar dan harga semen terbaru. Tinggal aktifkan di bawah.
