@@ -825,6 +825,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     {
         s.chat.attachments.push(DocRef { name: target.name.clone(), path: target.path.clone() });
     }
+    let excel_request = asked.clone();
     let mut known = begin(s, asked, docs, design);
     if !line.account() {
         known.push(Step::Waiting(line.to.model.clone()));
@@ -840,9 +841,10 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     let waiting_for = line.to.model.clone();
     let work = move || {
         if let Some(target) = excel_target.as_ref() {
-            match super::assistant_excel::planner_input(target, &prompt) {
-                Ok(input) => {
-                    system = super::assistant_excel::PROMPT.to_owned();
+            match super::assistant_excel::planner_scope(target, &excel_request)
+                .and_then(|scope| super::assistant_excel::planner_input(target, &prompt).map(|input|(scope,input))) {
+                Ok((scope,input)) => {
+                    system = format!("{}{scope}", super::assistant_excel::PROMPT);
                     prompt = input;
                 }
                 Err(error) => {
@@ -870,7 +872,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
                     }
                     answer.note = None;
                     answer.helped.clear();
-                    super::assistant_excel::finish(target, &answer.text)?
+                    super::assistant_excel::finish(target, &excel_request, &answer.text)?
                 },
                 None => answer.text,
             };
