@@ -4,3 +4,5 @@ HIT ^Vestra Bot ()
 HIT ^Percakapan$ ()
 @@IMG 037-list
 HIT ^Chat baru$|^Percakapan baru$ ()
+@@IMG 037-new
+box: Tulis pekerjaan untuk Vestra
