@@ -14,6 +14,15 @@ assert len(rows)==1 and rows[0][1:]==(0,"pending"),rows
 assert con.execute("SELECT count(*) FROM bot_skill_review_evidence").fetchone()[0]==3
 for table in ["bot_skill_review_results","bot_skill_review_budget","bot_skill_reviewer_config","bot_skills","bot_skill_versions"]:
  assert con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]==0,table
+raw=con.execute("SELECT value FROM settings WHERE key='native.chats'").fetchone()
+assert raw is not None
+history=json.loads(raw[0]);chat=next(c for c in history["chats"] if c["id"]==history["current"])
+expected=["Summarize vendor meeting","always use exactly 3 bullets","Summarize planning meeting","always write exactly 3 bullets","Summarize project meeting","from now on use exactly 3 bullets"]
+assert [text for mine,text in chat["turns"] if mine]==expected,chat["turns"]
+answers=[text for mine,text in chat["turns"] if not mine]
+old="- First source item\n- Second source item"
+fixed=old+"\n- Third source item"
+assert answers==[old,fixed]*3,answers
 log=pathlib.Path("model.txt").read_text().splitlines()
 assert log==["author-request","author-correction"]*3,log
 print("PASS candidate pending, three source references, no review config/provider call/active skill, original history persisted",rows)
