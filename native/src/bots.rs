@@ -23,6 +23,7 @@ pub mod routine;
 mod routine_words;
 mod skills;
 mod managed_skills;
+mod skill_uses;
 pub mod skill_files;
 pub mod skill_review;
 mod timing;
@@ -42,6 +43,7 @@ pub use profile::{Animal, Builtin, ModelRef, Motion};
 pub use reports::Report;
 pub use routine_words::{needs, points_back, retimed, terms, wanted};
 pub use skills::{Origin, Procedure, Skill};
+pub use skill_uses::{UseTicket,Rollback,Performance};
 pub use web::web_watch;
 #[cfg(test)]
 #[path = "bots/tests.rs"]
@@ -160,6 +162,7 @@ impl Fleet {
         lessons::migrate(db)?;
         managed_skills::migrate(db)?;
         skill_review::migrate(db)?;
+        skill_uses::migrate(db)?;
         let migrated: bool = db
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='sources')",
@@ -415,6 +418,9 @@ impl Fleet {
             "DELETE FROM bot_reminders WHERE bot=?1",
             "DELETE FROM bot_reminded WHERE bot=?1",
             "DELETE FROM bot_skill_review_candidates WHERE bot=?1",
+            "DELETE FROM bot_skill_rollback_pending WHERE bot=?1",
+            "DELETE FROM bot_skill_uses WHERE bot=?1",
+            "DELETE FROM bot_skill_review_activations WHERE bot=?1",
             "DELETE FROM bot_skill_file_journal WHERE bot=?1",
             "DELETE FROM bot_skill_file_versions WHERE skill IN (SELECT id FROM bot_skills WHERE bot=?1)",
             "DELETE FROM bot_skill_file_heads WHERE bot=?1",

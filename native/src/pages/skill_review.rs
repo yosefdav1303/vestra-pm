@@ -100,6 +100,34 @@ pub(super) fn verified(
     Ok(proof)
 }
 
+/// Publish only after rechecking the actual current route and the exact proof. The owner may
+/// be parked; publication never switches the active chat or copies the candidate to it.
+pub(super) fn activate_verified(s:&mut App,bot:i64,id:i64,digest:&str)->Result<(i64,i64),String>{
+    let proof=verified(s,bot,id,digest)?;
+    let root=s.store.root.clone().ok_or_else(||t("The skill path could not be verified").to_owned())?;
+    let fleet=&s.bot_ui.fleet;
+    s.store.write(|db|fleet.publish_reviewed_skill(db,&root,&proof))
+        .ok_or_else(||s.store.error.clone().unwrap_or_else(||t("A skill file needs review before recovery can continue.").into()))
+}
+
+/// Resume an exact, durable reviewed publication after a crash only if its current reviewer
+/// route/config and source proof are still valid. No new provider call or untrusted file overwrite.
+pub(super) fn recover_publications(s:&mut App,bot:i64){
+    let Some(root)=s.store.root.clone() else{return};
+    let pending=s.store.read(|db|s.bot_ui.fleet.reviewed_journal_candidates(db,bot)).unwrap_or_default();
+    for (id,digest) in pending{
+        let result=verified(s,bot,id,&digest).and_then(|proof|{
+            let fleet=&s.bot_ui.fleet;
+            s.store.write(|db|fleet.resume_reviewed_skill(db,&root,&proof))
+                .ok_or_else(||s.store.error.clone().unwrap_or_else(||t("A skill file needs review before recovery can continue.").into()))
+        });
+        s.bot_ui.skill_review.notice=Some((bot,match result{
+            Ok((_,version))=>t("Reviewed skill activated as version {0}.").replace("{0}",&version.to_string()),
+            Err(error)=>error,
+        }));
+    }
+}
+
 /// Enable only in response to the explicit UI consent button, not model output.
 pub(super) fn enable(s: &mut App, model: ModelRef) {
     let bot = s.bot_ui.active;
@@ -320,15 +348,13 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             })
             .and_then(Result::ok)
             .unwrap_or(false);
-        s.bot_ui.skill_review.notice = Some((
-            proof.bot,
-            t(if passed {
-                "Independent fictional retest passed. No skill was changed."
-            } else {
-                "Independent retest failed or became stale. No skill was changed."
-            })
-            .into(),
-        ));
+        let notice=if passed{
+            match activate_verified(s,proof.bot,proof.id,&proof.body_digest){
+                Ok((_,version))=>t("Reviewed skill activated as version {0}.").replace("{0}",&version.to_string()),
+                Err(error)=>format!("{} {error}",t("Independent review passed, but file publication is blocked. The previous version is unchanged.")),
+            }
+        }else{t("Independent retest failed or became stale. No skill was changed.").into()};
+        s.bot_ui.skill_review.notice=Some((proof.bot,notice));
         return true;
     }
     if let Some((bot, id)) = s.bot_ui.skill_review.queued.pop_front() {

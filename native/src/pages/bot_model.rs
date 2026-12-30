@@ -82,6 +82,15 @@ pub(super) fn line(s: &App, bot: i64) -> Result<Line, Shut> {
 }
 
 impl Line {
+    /// Non-secret identity of the actual resolved primary model route for comparable skill uses.
+    pub fn skill_use_route_digest(&self)->Result<String,String>{
+        let resolved=match &self.way {
+            Way::Route(route)=>("route",Some(route.kind.as_str()),Some(route.base.as_str())),
+            Way::Account{index,..}=>("account",Some(MAKERS[*index].id),None),
+        };
+        serde_json::to_string(&(&self.to,resolved)).map(|raw|crate::bots::skill_files::digest(&raw)).map_err(|e|e.to_string())
+    }
+
     /// Whether an account answers. Only accounts report their steps while they work.
     pub fn account(&self) -> bool {
         matches!(self.way, Way::Account { .. })

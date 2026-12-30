@@ -59,6 +59,7 @@ struct Sent {
     docs: Vec<super::assistant_attach::Doc>,
     design: bool,
     author: Option<crate::bots::ModelRef>,
+    skill_use: Option<crate::bots::UseTicket>,
 }
 
 pub struct Chat {
@@ -703,7 +704,7 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
         known.push(Step::Sources(s.chat.used.iter().map(|used| used.title.clone()).collect()));
     }
     let (chat, turns) = (s.chat.current, s.chat.thread.len());
-    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None });
+    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None, skill_use: None });
     known
 }
 
@@ -717,7 +718,8 @@ fn file_skill(s: &App, prompt: &str) -> Option<String> {
 /// Gives the message to the bot's model, which answers and may ask Vestra to do things.
 fn converse(s: &mut App, line: Line, prompt: String) {
     let docs = s.chat.docs.clone();
-    let mut system = bot_turn::system(s, &prompt);
+    let (mut system,mut skill_use)=bot_turn::system_bound(s,&prompt);
+    bot_learn::pin_use_model(&mut skill_use,line.skill_use_route_digest());
     let file_skill = file_skill(s, &prompt);
     let has_file_skill = file_skill.is_some();
     if let Some(skill) = file_skill {
@@ -728,7 +730,7 @@ fn converse(s: &mut App, line: Line, prompt: String) {
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs).with_skill_context(has_file_skill);
     let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
     let known = begin(s, prompt, docs, false);
-    if let Some(sent)=&mut s.chat.sent {sent.author=author;}
+    if let Some(sent)=&mut s.chat.sent {sent.author=author;sent.skill_use=skill_use;}
     bot_turn::launch(s, trip, known);
 }
 
@@ -763,18 +765,22 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     if excel_target.is_some() {
         want = Want::Chat;
     }
-    let mut system = match super::assistant_make::system(want) {
-        Some(system) => system,
+    let (mut system,mut skill_use) = match super::assistant_make::system(want) {
+        Some(system) => (system,None),
         // A design asked for in plain words takes the same JSON screen format as the
         // Design on Canvas mode, so `draw` can read the answer.
-        None if want == Want::Design => design_prompt(design_preset(&s.preset)),
-        None => bot_turn::told(s, &asked),
+        None if want == Want::Design => (design_prompt(design_preset(&s.preset)),None),
+        None => bot_turn::told_bound(s, &asked),
     };
-    if want == Want::Document
-        && let Some(rule) = bot_learn::rule(s, &asked)
-    {
-        system = format!("{system}\n\n{rule}");
+    if want == Want::Document && let Some(rule)=bot_learn::bound_rule(s,&asked){
+        system=format!("{system}\n\n{}",rule.text);
+        if rule.ticket.is_some(){skill_use=rule.ticket;}
     }
+    // The workbook planner replaces this system message. Do not pretend its earlier rule
+    // was dispatched. Other shaped replies are real observations but unscorable.
+    if excel_target.is_some(){skill_use=None;}
+    bot_learn::pin_use_model(&mut skill_use,line.skill_use_route_digest());
+    if let Some(ticket)=&mut skill_use{ticket.score_eligible=false;}
     let mut task = task.to_owned();
     let mut called_skill = None;
     if let Some((skill, rest)) = super::skills::called(&s.set.pack.skills, &task) {
@@ -809,6 +815,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         s.chat.attachments.push(DocRef { name: target.name.clone(), path: target.path.clone() });
     }
     let mut known = begin(s, asked, docs, design);
+    if let Some(sent)=&mut s.chat.sent{sent.skill_use=skill_use;}
     if !line.account() {
         known.push(Step::Waiting(line.to.model.clone()));
     }
@@ -1084,6 +1091,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     let requested_draw = sent.is_some_and(|sent| sent.design) || bot_do::can_draw(typed.as_deref());
     let mut halt = None;
     let mut review_author = None;
+    let actual_use=sent.and_then(|sent|sent.skill_use.clone());
+    let mut skill_plain=false;
     let mut success = reply.is_ok();
     match reply {
         Ok(answer) if matches!(want, Want::Diagram | Want::Design) && !requested_draw => {
@@ -1103,7 +1112,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
                 true => crate::bots::orders::split(&answer.text),
                 false => (answer.text, answer.orders),
             };
-            if answer.skill_review_plain && answer.halt.is_none() && orders.is_empty() && want==Want::Chat && !attached && !quotes {review_author=sent.and_then(|sent|sent.author.clone());}
+            skill_plain=answer.skill_review_plain && answer.halt.is_none() && orders.is_empty() && want==Want::Chat && !attached && !quotes;
+            if skill_plain {review_author=sent.and_then(|sent|sent.author.clone());}
             let asked = s.chat.thread.last().map(|(_, words)| words.clone()).unwrap_or_default();
             let turn = s.chat.thread.len();
             s.chat.thread.push((false, text));
@@ -1134,13 +1144,17 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         sent.chat = s.chat.current;
     }
     if let Some(mut held) = halt {
-        if let Some(sent)=&mut s.chat.sent {sent.author=None;}
+        if let Some(sent)=&mut s.chat.sent {sent.author=None;if let Some(ticket)=&mut sent.skill_use{ticket.score_eligible=false;}}
         held.place(s.chat.thread.len() - 1, s.chat.current);
         s.chat.halt = Some(held);
     } else if s.chat.error.is_none() {
         // A file that came along may hold the words of someone else.
-        let typed = s.chat.sent.take().filter(|sent| matches!(want, Want::Chat | Want::Document) && sent.docs.is_empty());
+        let completed=s.chat.sent.take();
         let turn = s.chat.thread.len() - 1;
+        if let (Some(ticket),Some(sent))=(actual_use.as_ref(),completed.as_ref()){
+            bot_learn::record_actual_use(s,ticket,turn,&sent.prompt,skill_plain&&success);
+        }
+        let typed=completed.filter(|sent|matches!(want,Want::Chat|Want::Document)&&sent.docs.is_empty());
         if bot_learn::mode(s)==bot_learn::Mode::Auto && let (Some(author),Some(chat))=(review_author,s.chat.current) {
             let (bot,project)=(s.bot_ui.active,bot_view::scope(s));
             let answer=s.chat.thread[turn].1.clone();
@@ -1207,6 +1221,7 @@ mod tests {
             docs: Vec::new(),
             design: false,
             author: None,
+            skill_use: None,
         });
         assert!(chat.can_retry());
         chat.current = Some(4);

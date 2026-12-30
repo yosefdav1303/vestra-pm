@@ -184,10 +184,11 @@ pub fn formatting(words: &str) -> Option<usize> {
 }
 pub fn replacement_for_explicit_rule(old: &Procedure, typed: &str) -> Option<Procedure> {
     let n = formatting(typed)?;
-    if old.steps.len() != 1
-        || !old.limits.is_empty()
+    let prior=old.steps.first().and_then(|step|formatting(step))?;
+    if !old.limits.is_empty()
         || !old.stops.is_empty()
-        || formatting(&old.steps[0])? == n
+        || old.steps.iter().any(|step|formatting(step)!=Some(prior))
+        || prior==n
     {
         return None;
     }
@@ -469,8 +470,12 @@ fn evidence(db: &Connection, bot: i64, id: i64) -> Result<Evidence, String> {
         return Err(invalid());
     }
     // No automatic decision when another active or paused skill might conflict in this scope.
+    // The only exception is the durable inactive placeholder allocated specifically for this
+    // new candidate's canonical publication journal, before the file can be written.
+    let placeholder:Option<i64>=db.query_row("SELECT skill FROM bot_skill_file_journal WHERE bot=?1 AND review_candidate=?2 AND base IS NULL",params![bot,id],|r|r.get(0)).optional().map_err(err)?;
     if skills.iter().any(|s| {
-        Some(s.id) != target && (s.project.is_none() || project.is_none() || s.project == project)
+        let own_placeholder=Some(s.id)==placeholder&&s.bot==bot&&s.project==project&&s.active.is_none()&&s.versions.is_empty()&&target.is_none();
+        Some(s.id) != target && !own_placeholder && (s.project.is_none() || project.is_none() || s.project == project)
     }) {
         return Err(invalid());
     }

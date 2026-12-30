@@ -126,6 +126,34 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
     if !more.is_empty() {
         parts.push(section(t("It asks you when"), k).children(more));
     }
+    if managed.is_some(){
+        if let Some(current)=learning::performance(s,id,held.number){
+            let words=match (current.comparable_success,held.base.and_then(|base|learning::performance(s,id,base))){
+                (Some(now),Some(prior)) if prior.route==current.route&&prior.comparable_success.is_some() =>
+                    t("Current {0}/10, previous {1}/10 verified comparable uses.").replace("{0}",&now.to_string()).replace("{1}",&prior.comparable_success.unwrap().to_string()),
+                (Some(now),None)=>t("{0}/10 verified uses; no comparable previous version.").replace("{0}",&now.to_string()),
+                _=>t("Insufficient comparable evidence: {0}/10 ordinary uses, {1} verified.").replace("{0}",&current.observations.to_string()).replace("{1}",&current.verified.to_string()),
+            };
+            parts.push(section(t("Skill performance"),k).child(hint(&words,k).key("bot-skill-performance")));
+        }
+        let changes=learning::changelog(s,id);
+        if !changes.is_empty(){
+            let rows=changes.into_iter().map(|(version,base,operation,_)|{
+                let label=t(match operation.as_str(){
+                    "reviewed-publish"=>"Reviewed and activated",
+                    "disk-edit"=>"Edited on disk",
+                    "markdown-edit"=>"Edited in Markdown",
+                    "switch"=>"Selected version",
+                    "rollback-performance"=>"Automatic rollback after measured decline",
+                    "rollback-inactive"=>"Disabled after failed retest",
+                    _=>"Saved skill version",
+                });
+                let line=if let Some(base)=base{format!("{}: v{base} → v{version}",label)}else{format!("{}: v{version}",label)};
+                hint(&line,k)
+            }).collect::<Vec<_>>();
+            parts.push(section(t("Skill changelog"),k).children(rows));
+        }
+    }
     parts.push(section(t("Versions"), k).child(versions(s,skill,k)));
     if let Some(other)=s.bot_ui.learn.compare.and_then(|n|skill.version(n)) {
         let old=learning::version_markdown(s,id,other.number).unwrap_or_else(||other.body.steps.join("\n"));

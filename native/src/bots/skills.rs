@@ -221,7 +221,7 @@ impl Fleet {
                 .any(|line| super::skill_files::mask(line) != line.as_str())
             || origin.manual || correction_ids.len() > 200
             || result_digest.len() != 64 || !result_digest.bytes().all(|b| b.is_ascii_hexdigit())
-            || (target.is_none() && correction_ids.len() < super::learn::OFTEN) {
+            || correction_ids.is_empty() || (target.is_some() && correction_ids.len()!=1) {
             return Err(invalid());
         }
         let source_chat = origin.chat.ok_or_else(invalid)?;
@@ -236,26 +236,36 @@ impl Fleet {
         ids.dedup();
         if ids.len() != correction_ids.len() { return Err(invalid()); }
         let mut latest_bound = false;
+        let mut said=Vec::new();
         for id in &ids {
             let valid: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM bot_corrections c JOIN bot_skill_review_evidence e ON e.correction=c.id AND e.bot=c.bot AND e.project IS c.project WHERE c.id=?1 AND c.bot=?2 AND c.project IS ?3 AND c.lesson IS NULL AND c.at>?4)",
                 params![id, bot, project, now - 60 * 86_400], |r| r.get(0)
             ).map_err(err)?;
             if !valid { return Err(invalid()); }
-            latest_bound |= tx.query_row(
+            let source=tx.query_row("SELECT request,words FROM bot_corrections WHERE id=?1 AND bot=?2 AND project IS ?3",params![id,bot,project],|r|Ok(super::learn::Said{request:r.get(0)?,words:r.get(1)?})).map_err(err)?;
+            if !super::learn::corrects(&source.words)||super::skill_files::mask(&source.words)!=source.words||super::skill_files::mask(&source.request)!=source.request{return Err(invalid())}
+            said.push(source);
+            let is_latest=tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM bot_skill_review_evidence WHERE correction=?1 AND bot=?2 AND project IS ?3 AND chat=?4 AND turn=?5 AND result_digest=?6)",
                 params![id, bot, project, source_chat, source_turn, result_digest], |r|r.get::<_,bool>(0)
             ).map_err(err)?;
+            latest_bound |= is_latest && Some(id)==ids.last();
         }
-        if target.is_none() && !latest_bound { return Err(invalid()); }
+        if !latest_bound { return Err(invalid()); }
         let (target_id, base_version, base_digest) = match target {
             Some((id, version)) => {
                 let held = owned(&tx, bot, id)?;
                 let base = held.in_force().filter(|v| v.approved && v.number == version).ok_or_else(invalid)?;
-                if held.project != project || base.body == *body { return Err(invalid()); }
+                let typed=&said.last().ok_or_else(invalid)?.words;
+                let expected=super::skill_review::replacement_for_explicit_rule(&base.body,typed).or_else(||super::learn::taught(&base.body,typed));
+                if held.project!=project || !super::learn::lasting(typed) || expected.as_ref()!=Some(body) {return Err(invalid())}
                 (Some(id), Some(version), Some(digest(&serde_json::to_string(&base.body).map_err(err)?)))
             },
-            None => (None, None, None),
+            None => {
+                if !(super::learn::repeated(&said)||(said.len()==1&&super::learn::explicitly_lasting(&said[0].words))) || super::learn::plainly(&said).as_ref()!=Some(body){return Err(invalid())}
+                (None,None,None)
+            },
         };
         let body_digest = digest(&body_json);
         let fingerprint = digest(&serde_json::to_string(&(bot, project, target_id, base_version, &base_digest, &body_digest)).map_err(err)?);
@@ -264,6 +274,27 @@ impl Fleet {
             params![bot, fingerprint], |r| Ok((r.get(0)?,r.get(1)?))
         ).optional().map_err(err)?;
         if let Some((id,state)) = existing { return if state == "pending" { Ok(id) } else { Err(invalid()) }; }
+        // New corrections supersede older still-pending candidates of the same target/topic.
+        // A paid worker whose source is superseded cannot activate its stale result.
+        let pending:Vec<(i64,Option<i64>,String)>={
+            let mut stmt=tx.prepare("SELECT id,target,correction_ids FROM bot_skill_review_candidates WHERE bot=?1 AND project IS ?2 AND state='pending'").map_err(err)?;
+            let rows=stmt.query_map(params![bot,project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
+            rows.collect::<rusqlite::Result<_>>().map_err(err)?
+        };
+        for (old,old_target,old_ids) in pending{
+            let related=if target_id.is_some(){old_target==target_id}else if old_target.is_none(){
+                let old_ids:Vec<i64>=serde_json::from_str(&old_ids).map_err(err)?;
+                let mut same=old_ids.iter().any(|id|ids.contains(id));
+                if !same{
+                    for id in old_ids{
+                        let old=tx.query_row("SELECT request,words FROM bot_corrections WHERE id=?1 AND bot=?2 AND project IS ?3",params![id,bot,project],|r|Ok(super::learn::Said{request:r.get(0)?,words:r.get(1)?})).optional().map_err(err)?;
+                        if old.is_some_and(|old|said.iter().any(|next|super::learn::alike(&old,next))){same=true;break}
+                    }
+                }
+                same
+            }else{false};
+            if related{tx.execute("UPDATE bot_skill_review_candidates SET state='stale' WHERE id=?1 AND bot=?2 AND state='pending'",params![old,bot]).map_err(err)?;}
+        }
         let count: i64 = tx.query_row("SELECT COUNT(*) FROM bot_skill_review_candidates WHERE bot=?", [bot], |r|r.get(0)).map_err(err)?;
         if count >= 200 { return Err(invalid()); }
         tx.execute(
@@ -381,6 +412,9 @@ impl Fleet {
             .map_err(err)?;
         owned(&tx, bot, id)?;
         for sql in [
+            "DELETE FROM bot_skill_rollback_pending WHERE skill=?",
+            "DELETE FROM bot_skill_uses WHERE skill=?",
+            "DELETE FROM bot_skill_review_activations WHERE skill=?",
             "DELETE FROM bot_skill_file_journal WHERE skill=?",
             "DELETE FROM bot_skill_file_versions WHERE skill=?",
             "DELETE FROM bot_skill_file_heads WHERE skill=?",

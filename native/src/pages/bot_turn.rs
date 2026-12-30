@@ -30,7 +30,7 @@ mod aim;
 mod brief;
 #[path = "bot_turn/hand.rs"]
 pub(super) mod hand;
-pub(super) use brief::{prompt, system, told};
+pub(super) use brief::{prompt, system, told, system_bound, told_bound};
 
 /// How often the model is asked for one message, at most.
 const ROUNDS: usize = 5;
@@ -254,6 +254,7 @@ impl Trip {
     /// A local SKILL.md and its companion files are private context for sharing.
     pub(super) fn with_skill_context(mut self, loaded: bool) -> Self {
         self.share_context |= loaded;
+        self.review_clean &= !loaded; // Ordinary imported instructions cannot become creator evidence.
         self
     }
 

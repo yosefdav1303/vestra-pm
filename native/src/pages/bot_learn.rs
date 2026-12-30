@@ -63,7 +63,7 @@ pub(super) struct Learning {
 
 impl Learning {
     pub(super) fn busy(&self) -> bool {
-        false // Independent review has its own durable worker and never blocks normal chat.
+        false // No external review worker until independent, proven retest is implemented.
     }
 }
 
@@ -125,17 +125,65 @@ fn way(s: &App, asked: &str, turn: usize) -> Option<Skill> {
 }
 
 /// What the model is told when one of them fits this message.
-pub(super) fn rule(s: &App, asked: &str) -> Option<String> {
-    let skill = way(s, asked, s.chat.thread.len())?;
+pub(super) struct BoundRule {
+    pub text:String,
+    pub ticket:Option<crate::bots::UseTicket>,
+}
+
+/// The exact rule selected while assembling the actual system message. Never derive a
+/// version from whatever happens to be active when a response returns.
+pub(super) fn bound_rule(s:&App,asked:&str)->Option<BoundRule> {
+    let skill=way(s,asked,s.chat.thread.len())?;
+    let version=skill.in_force()?;
     let managed=s.store.read(|db|s.bot_ui.fleet.managed_skill(db,skill.bot,skill.id)).ok()?;
-    if !managed { return Some(learn::instructions(&skill.in_force()?.body)) }
+    if !managed {return Some(BoundRule{text:learn::instructions(&version.body),ticket:None})}
     let (approved,digest)=s.store.read(|db|s.bot_ui.fleet.approved_skill_markdown(db,skill.bot,skill.id)).ok()??;
     let root=s.store.root.as_deref()?;
     let current=crate::bots::skill_files::read_managed(root,skill.bot,skill.id).ok()??;
-    // A failed/permission-changing edit never becomes instructions. Keep the known approved
-    // bytes until the user resolves it; a missing/unverifiable path is not read at all.
-    let raw=if crate::bots::skill_files::digest(&current)==digest { current } else { approved };
-    crate::bots::skill_files::managed_instructions(&raw).ok()
+    let exact=crate::bots::skill_files::digest(&current)==digest;
+    let raw=if exact{current}else{approved};
+    let text=crate::bots::skill_files::managed_instructions(&raw).ok()?;
+    Some(BoundRule{text,ticket:Some(crate::bots::UseTicket{bot:skill.bot,skill:skill.id,version:version.number,raw_digest:digest,model_digest:String::new(),name:version.body.name.clone(),exact_file:exact,score_eligible:true,performance_trial:!learn::corrects(asked)&&learn::agreed(asked).is_none()})})
+}
+
+pub(super) fn rule(s:&App,asked:&str)->Option<String> {
+    bound_rule(s,asked).map(|rule|rule.text)
+}
+
+/// An actual dispatch-pinned model identity, never a current model guessed after the reply.
+pub(super) fn pin_use_model(ticket:&mut Option<crate::bots::UseTicket>,digest:Result<String,String>){
+    if let Some(use_ref)=ticket{
+        if let Ok(digest)=digest{use_ref.model_digest=digest;}
+        else{*ticket=None}
+    }
+}
+
+pub(super) fn record_actual_use(s:&mut App,ticket:&crate::bots::UseTicket,turn:usize,request:&str,plain:bool){
+    if ticket.bot!=s.bot_ui.active{return}
+    let Some(chat)=s.chat.current else{return};
+    let Some((false,result))=s.chat.thread.get(turn).cloned() else{return};
+    s.chat.learning.used=Some((Some(chat),turn,ticket.skill,ticket.name.clone()));
+    let allow_auto=mode(s)==Mode::Auto;
+    let fleet=&s.bot_ui.fleet;
+    if s.store.write(|db|fleet.record_managed_use(db,ticket,chat,turn,request,&result,plain,allow_auto)).is_none(){
+        s.chat.said=Some(t("Skill usage could not be recorded; performance was not scored.").into());
+        return;
+    }
+    apply_pending_rollbacks(s);
+}
+
+pub(super) fn apply_pending_rollbacks(s:&mut App){
+    let bot=s.bot_ui.active;
+    let Some(root)=s.store.root.clone() else{return};
+    let pending=s.store.read(|db|s.bot_ui.fleet.pending_skill_rollbacks(db,bot)).unwrap_or_default();
+    for rollback in pending {
+        if let Some(true)=bot_view::change(s,|fleet,db|fleet.apply_managed_rollback(db,&root,&rollback)){
+            let words=if let Some(previous)=rollback.previous{
+                t("Skill automatically rolled back to version {0} after verified performance decline.").replace("{0}",&previous.to_string())
+            }else{t("Skill disabled after a verified retest failed.").to_owned()};
+            s.chat.said=Some(words);
+        }else if let Some(error)=s.bot_ui.error.clone(){s.chat.said=Some(error);}
+    }
 }
 
 /// Before actual dispatch, record ordinary direct local file edits as new versions; no unknown
@@ -143,6 +191,7 @@ pub(super) fn rule(s: &App, asked: &str) -> Option<String> {
 pub(super) fn sync_managed(s:&mut App) {
     s.chat.learning.file_warning=None;
     let (bot,Some(root))=(s.bot_ui.active,s.store.root.clone()) else { return };
+    super::skill_review::recover_publications(s,bot);
     let needs=s.store.read(|db|s.bot_ui.fleet.managed_needs_sync(db,&root,bot));
     let failure=match needs {
         Ok(false)=>None,
@@ -154,6 +203,7 @@ pub(super) fn sync_managed(s:&mut App) {
         s.chat.learning.file_warning=Some(error.clone());
         s.chat.said=Some(error);
     }
+    apply_pending_rollbacks(s);
 }
 
 /// The words of the way of working that goes along with this message. They are the user's own,
@@ -197,7 +247,10 @@ pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
     }
     let Some(typed) = typed else { return };
     let way = way(s, typed, turn.saturating_sub(1));
-    s.chat.learning.used = way.as_ref().map(|way| (s.chat.current, turn, way.id, name(way).to_owned()));
+    if !s.chat.learning.used.as_ref().is_some_and(|(chat,at,_,_)|*chat==s.chat.current&&*at==turn){
+        s.chat.learning.used=way.as_ref().filter(|way|s.store.read(|db|s.bot_ui.fleet.managed_skill(db,way.bot,way.id)).ok()==Some(false))
+            .map(|way|(s.chat.current,turn,way.id,name(way).to_owned()));
+    }
     // The message made or changed something, so it was an order. Remembering it is no reason to
     // ask any less often about the way of working.
     let acted = s.chat.deeds.iter().any(|deed| deed.turn == turn && !matches!(deed.kind, Kind::Fact(_)));
@@ -206,48 +259,62 @@ pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
         return;
     }
     let Some(said) = correction(s, typed, turn) else { return };
-    if let Some(way) = way.filter(|_| learn::lasting(typed)) {
-        if mode == Mode::Auto {
-            if let Some(base) = way.in_force() {
-                if let Some(body) = learn::taught(&base.body, &said.words) {
-                    stage(s, turn, Some((way.id, base.number)), &body, &[]);
-                }
+    if mode==Mode::Ask {
+        if let Some(way)=way.as_ref().filter(|_|learn::lasting(typed)) {
+            if revise(s,way,&[said],turn,None){save_chats(s);}
+            return;
+        }
+    }
+    let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
+    let source_chat=s.chat.current;
+    let result_digest=response_digest(&s.chat.thread[turn].1);
+    let noted=bot_view::change(s,|fleet,db|{
+        let noted=fleet.note_correction(db,bot,project,&said,now)?;
+        if mode==Mode::Auto && let (Some(chat),Some(newest))=(source_chat,noted.last()){
+            fleet.bind_skill_review_evidence(db,bot,project,newest.id,chat,turn,&result_digest)?;
+        }
+        Ok(noted)
+    }).unwrap_or_default();
+    if mode==Mode::Auto{
+        // Historical Ask-only rows have no actual response provenance and cannot be used
+        // as automatic evidence. The newest eligible correction belongs to this saved turn.
+        let eligible=s.store.read(|db|{
+            let mut held=Vec::new();
+            for each in &noted {
+                let bound:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_evidence WHERE correction=?1 AND bot=?2 AND project IS ?3)",rusqlite::params![each.id,bot,project],|r|r.get(0)).map_err(|e|e.to_string())?;
+                if bound{held.push((*each).clone());}
+            }
+            Ok(held)
+        }).unwrap_or_default();
+        let Some(latest)=eligible.last() else{return};
+        if let Some(way)=way.as_ref().filter(|_|learn::lasting(typed)){
+            if let Some(base)=way.in_force(){
+                let next=crate::bots::skill_review::replacement_for_explicit_rule(&base.body,&latest.said.words)
+                    .or_else(||learn::taught(&base.body,&latest.said.words));
+                if let Some(body)=next{stage(s,turn,Some((way.id,base.number)),&body,&[latest.id]);}
             }
             return;
         }
-        if revise(s, &way, &[said], turn, None) {
-            save_chats(s);
-        }
+        let all:Vec<_>=eligible.iter().map(|c|c.said.clone()).collect();
+        let one=vec![latest.said.clone()];
+        let source=if (crate::bots::skill_review::new_source_threshold(&one)
+            && !crate::bots::skill_review::new_source_threshold(&all))
+            || (!learn::repeated(&all)&&learn::explicitly_lasting(typed)){vec![(*latest).clone()]}else{eligible};
+        let words:Vec<_>=source.iter().map(|c|c.said.clone()).collect();
+        if !learn::repeated(&words)&&!learn::explicitly_lasting(typed){return}
+        if let Some(body)=learn::plainly(&words){
+            let ids:Vec<_>=source.iter().map(|c|c.id).collect();
+            stage(s,turn,None,&body,&ids);
+        }else{review_unavailable(s);}
         return;
     }
-    let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
-    let source_chat = s.chat.current;
-    let result_digest = response_digest(&s.chat.thread[turn].1);
-    let noted = bot_view::change(s, |fleet, db| {
-        let noted = fleet.note_correction(db, bot, project, &said, now)?;
-        if mode == Mode::Auto && let (Some(chat), Some(newest)) = (source_chat, noted.last()) {
-            fleet.bind_skill_review_evidence(db, bot, project, newest.id, chat, turn, &result_digest)?;
-        }
-        Ok(noted)
-    });
-    let noted = noted.unwrap_or_default();
-    if !learn::repeated(&noted.iter().map(|held| held.said.clone()).collect::<Vec<_>>()) {
-        return;
-    }
-    if mode == Mode::Auto {
-        let said: Vec<_> = noted.iter().map(|held| held.said.clone()).collect();
-        if let Some(body) = learn::plainly(&said) {
-            let ids: Vec<_> = noted.iter().map(|held| held.id).collect();
-            stage(s, turn, None, &body, &ids);
-        } else {
-            review_unavailable(s);
-        }
-        return;
-    }
+    let repeated=learn::repeated(&noted.iter().map(|held|held.said.clone()).collect::<Vec<_>>());
+    let noted=if repeated{noted}else if learn::explicitly_lasting(typed){noted.last().cloned().into_iter().collect()}else{return};
+    if noted.is_empty(){return;}
     // Pages stand at the end of an answer from the web, and the question would hide them.
     let answer = &s.chat.thread[turn].1;
     let asked = s.store.read(|db| s.bot_ui.fleet.asked_since(db, bot, now - APART)).unwrap_or(true);
-    if asked || s.chat.halt.is_some() || s.chat.said.is_some() || !memory::listed(answer).pages.is_empty() {
+    if (asked && !learn::explicitly_lasting(typed)) || s.chat.halt.is_some() || s.chat.said.is_some() || !memory::listed(answer).pages.is_empty() {
         return;
     }
     let question = speaking(spoken(&format!("{} {}", said.request, said.words)), || question(&noted));
@@ -262,12 +329,12 @@ fn response_digest(answer: &str) -> String {
     format!("{:x}", Sha256::digest(answer.as_bytes()))
 }
 
-/// Persist an inactive candidate, then review only under the separate explicit consent.
+/// Persist an inactive candidate with only local source references. No reviewer is invoked.
 fn stage(s: &mut App, turn: usize, target: Option<(i64, i64)>, body: &crate::bots::Procedure, ids: &[i64]) {
     let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
     let origin = Origin { chat: s.chat.current, turn: Some(turn), manual: false };
     let digest = response_digest(&s.chat.thread[turn].1);
-    if let Some(id) = bot_view::change(s, |fleet, db| fleet.stage_skill_review(db, bot, project, target, body, &origin, ids, &digest, now)) {
+    if let Some(id)=bot_view::change(s, |fleet, db| fleet.stage_skill_review(db, bot, project, target, body, &origin, ids, &digest, now)) {
         s.chat.said = Some(t("Skill candidate saved locally for review. No skill was changed.").into());
         super::skill_review::on_staged(s,id);
     } else {
@@ -279,7 +346,8 @@ pub(super) fn pending(s: &App) -> Option<i64> {
     s.store.read(|db| s.bot_ui.fleet.pending_skill_reviews(db, s.bot_ui.active)).ok()
 }
 
-/// Ambiguous or unavailable evidence never becomes an active skill.
+/// Successful delivery is not proof of task success or an independent example retest.
+/// Until the actual review exists, automatic activation must remain closed.
 fn review_unavailable(s: &mut App) {
     s.chat.said = Some(t("This correction needs manual review. No skill was changed. Use Ask first.").into());
 }
@@ -291,7 +359,7 @@ fn question(noted: &[Correction]) -> String {
         let cut: String = words.chars().take(70).collect();
         if cut.len() < words.len() { format!("“{}…”", cut.trim_end()) } else { format!("“{words}”") }
     };
-    let newest = &noted[noted.len() - learn::OFTEN..];
+    let newest = &noted[noted.len().saturating_sub(learn::OFTEN)..];
     let words: Vec<_> = newest.iter().map(|held| short(&held.said.words)).collect();
     t("You have corrected work like this {0} times: {1}. Shall I always do it that way from now on?")
         .replace("{0}", &noted.len().to_string())
@@ -451,6 +519,14 @@ pub(super) fn switch(s: &mut App, id: i64, number: i64) {
 
 pub(super) fn markdown(s:&App,id:i64)->Option<String> {
     s.store.read(|db|s.bot_ui.fleet.approved_skill_markdown(db,s.bot_ui.active,id)).ok().flatten().map(|(raw,_)|raw)
+}
+
+pub(super) fn performance(s:&App,id:i64,version:i64)->Option<crate::bots::Performance>{
+    s.store.read(|db|s.bot_ui.fleet.skill_performance(db,s.bot_ui.active,id,version)).ok()
+}
+
+pub(super) fn changelog(s:&App,id:i64)->Vec<(i64,Option<i64>,String,i64)>{
+    s.store.read(|db|s.bot_ui.fleet.managed_changelog(db,s.bot_ui.active,id)).unwrap_or_default()
 }
 
 pub(super) fn version_markdown(s:&App,id:i64,version:i64)->Option<String> {

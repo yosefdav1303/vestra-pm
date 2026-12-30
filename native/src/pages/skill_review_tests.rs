@@ -172,29 +172,27 @@ fn independent_reviewer_from_profile_has_exact_source_and_synthetic_only_request
         .send("- Blue notebook\n- Green kite\n- Red mug".into())
         .unwrap();
     settle_review(&mut rt.state, id, "verified");
-    let proof = skill_review::verified(&rt.state, bot, id, &digest).unwrap();
-    assert_eq!(proof.evidence.count, 3);
-    assert_eq!(proof.tokens, 80);
-    assert!(bot_learn::kept(&rt.state).is_empty());
-    assert!(
-        rt.state
-            .store
-            .read(|db| review::verified_candidate(db, bot + 100, id, &digest))
-            .is_err()
-    );
-    assert!(skill_review::verified(&rt.state, bot, id, "bad").is_err());
+    let saved=bot_learn::kept(&rt.state);
+    assert_eq!(saved.len(),1,"verified explicit reviewer route publishes the ordinary skill");
+    let skill=saved[0].id;
+    assert_eq!(saved[0].active,Some(1));
+    let receipt=rt.state.store.read(|db|db.query_row("SELECT body_digest FROM bot_skill_review_activations WHERE candidate=?1 AND bot=?2 AND skill=?3 AND version=1",rusqlite::params![id,bot,skill],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(receipt,digest);
+    assert!(skill_review::verified(&rt.state,bot,id,&digest).is_err(),"consumed independent proof cannot publish twice");
+    assert!(rt.state.store.read(|db| review::verified_candidate(db, bot+100,id,&digest)).is_err());
+    let path=dir.path().join("bots").join(bot.to_string()).join("skills").join(format!("vestra-managed-{skill}")).join("SKILL.md");
+    let before=std::fs::read(&path).unwrap();
     drop(rt);
-    // Reopening the actual workspace initializes a new App and does not submit another request.
-    let mut app = crate::pages::migration_gate_tests::start();
-    assert!(skill_review::verified(&app, bot, id, &digest).is_ok());
+    let mut app=crate::pages::migration_gate_tests::start();
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(),before);
     nothing(&inbox);
-    write(&mut app, "provider.url", "http://127.0.0.1:1");
-    assert!(skill_review::verified(&app, bot, id, &digest).is_err());
-    write(&mut app, "provider.url", &base);
-    assert!(skill_review::verified(&app, bot, id, &digest).is_ok());
-    app.store.write(|db| review::disable(db, bot)).unwrap();
-    assert!(skill_review::verified(&app, bot, id, &digest).is_err());
-    assert!(bot_learn::kept(&app).is_empty());
+    write(&mut app,"provider.url","http://127.0.0.1:1");
+    assert!(skill_review::verified(&app,bot,id,&digest).is_err());
+    write(&mut app,"provider.url",&base);
+    app.store.write(|db|review::disable(db,bot)).unwrap();
+    assert!(skill_review::verified(&app,bot,id,&digest).is_err());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1),"disabling the reviewer does not delete an already approved skill");
 }
 
 #[test]
@@ -212,7 +210,8 @@ fn automatic_retest_failure_and_interruption_are_not_approval_or_replay() {
             .is_none()
     );
     skill_review::enable(&mut app, fixture_model(&base, "reviewer"));
-    candidate(&mut app, &inbox, 3);
+    talk(&mut app,&inbox,"Summarize vendor meeting","- First\n- Second");
+    talk(&mut app,&inbox,"always use exactly 3 bullets","- First\n- Second\n- Third");
     let (id, digest) = candidate_id(&app);
     let call = next(&inbox);
     assert_eq!(
@@ -449,5 +448,31 @@ fn reviewed_skill_activates_exact_canonical_version_and_rolls_back_nine_to_seven
     assert!(call.system().contains("exactly 3 bullets"));
     let unknown=app.store.read(|db|db.query_row("SELECT verified FROM bot_skill_uses WHERE skill=? AND version=1 AND trial=1 ORDER BY id DESC LIMIT 1",[id],|r|r.get::<_,Option<bool>>(0)).map_err(|e|e.to_string())).unwrap();
     assert_eq!(unknown,None,"attachment-context ordinary use must be recorded but never scored as success");
+    nothing(&inbox);
+}
+
+#[test]
+fn saved_independent_proof_rechecks_current_route_before_any_publication() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    candidate(&mut app,&inbox,3);
+    let bot=app.bot_ui.active;
+    let(id,digest)=candidate_id(&app);
+    skill_review::enable(&mut app,fixture_model(&base,"reviewer"));
+    let evidence=app.store.read(|db|review::preview(db,bot,id)).unwrap();
+    let claim=app.store.write(|db|review::claim(db,bot,id,&evidence.config.stamp,false)).unwrap();
+    assert!(app.store.write(|db|review::finish(db,&claim,Some(&evidence.config.stamp),Some("- Blue notebook\n- Green kite\n- Red mug"),Some(80))).unwrap());
+    assert!(skill_review::verified(&app,bot,id,&digest).is_ok());
+    write(&mut app,"provider.url","http://127.0.0.1:1");
+    assert!(skill_review::activate_verified(&mut app,bot,id,&digest).is_err());
+    assert!(bot_learn::kept(&app).is_empty());
+    write(&mut app,"provider.url",&base);
+    assert!(skill_review::verified(&app,bot,id,&digest).is_ok());
+    app.store.write(|db|review::disable(db,bot)).unwrap();
+    assert!(skill_review::activate_verified(&mut app,bot,id,&digest).is_err());
+    assert!(bot_learn::kept(&app).is_empty());
     nothing(&inbox);
 }

@@ -93,12 +93,12 @@ fn a_repeated_correction_is_asked_about_once_and_yes_makes_it_a_habit() {
     let dir = fixture_workspace();
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");
-    rounds(&mut app, &inbox, 2);
-    assert_eq!((noted(&app), last(&app)), (2, "Better 1."));
-    round(&mut app, &inbox, 2);
+    round(&mut app,&inbox,0);
+    assert_eq!((noted(&app),last(&app)),(1,"Better 0."));
+    round(&mut app,&inbox,1);
     let asked = last(&app).to_owned();
-    assert!(asked.starts_with("Better 2.") && asked.ends_with(ASKS), "{asked}");
-    assert!(POEMS[..3].iter().all(|(_, words)| asked.contains(words)), "the user reads their own words: {asked}");
+    assert!(asked.starts_with("Better 1.") && asked.ends_with(ASKS), "{asked}");
+    assert!(POEMS[..2].iter().all(|(_, words)| asked.contains(words)), "the user reads their own words: {asked}");
     // It is a question in words. Nothing is kept and no button stands under it.
     assert!(kept(&app).is_empty() && app.chat.deeds.is_empty() && app.chat.halt.is_none());
 
@@ -106,12 +106,12 @@ fn a_repeated_correction_is_asked_about_once_and_yes_makes_it_a_habit() {
     crate::pages::load_chats(&mut app);
     assert_eq!(last(&app), asked);
     submit(&mut app, "yes please");
-    assert_eq!(steps(&app).len(), 3);
+    assert_eq!(steps(&app).len(), 2);
     assert!(steps(&app)[1].contains("never rhymes"));
     assert_eq!(app.chat.deeds.len(), 1);
     // A manually approved skill keeps exactly the user's reviewed local wording.
     // No model is asked to reword it after approval.
-    let evidence: Vec<_> = POEMS[..3].iter().map(|(request,words)| Said {request:(*request).into(),words:(*words).into()}).collect();
+    let evidence: Vec<_> = POEMS[..2].iter().map(|(request,words)| Said {request:(*request).into(),words:(*words).into()}).collect();
     let exact=learn::plainly(&evidence).unwrap();
     assert_eq!(kept(&app)[0].in_force().unwrap().body,exact);
     assert_eq!(app.chat.deeds[0].title,exact.name);
@@ -141,7 +141,7 @@ fn no_is_final_and_any_other_message_goes_past_the_question() {
     let dir = fixture_workspace();
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");
-    rounds(&mut app, &inbox, 3);
+    rounds(&mut app, &inbox, 2);
     assert!(last(&app).ends_with(ASKS));
     submit(&mut app, "no thanks");
     nothing(&inbox);
@@ -156,7 +156,7 @@ fn no_is_final_and_any_other_message_goes_past_the_question() {
     // Another bot asks for itself. Passing over its question keeps nothing.
     let other = add_bot(&mut app, "Other");
     switch(&mut app, other);
-    rounds(&mut app, &inbox, 3);
+    rounds(&mut app, &inbox, 2);
     assert!(last(&app).ends_with(ASKS));
     talk(&mut app, &inbox, ASKED, "Done.");
     talk(&mut app, &inbox, "yes", "Yes what?");
@@ -441,10 +441,10 @@ fn manual_approval_keeps_only_user_words_without_background_model_rewrite() {
     let(base,inbox)=receiver();
     let mut app=open_with(&dir,&base,"one");
     set_mode(&mut app,Mode::Ask);
-    rounds(&mut app,&inbox,3);
+    rounds(&mut app,&inbox,2);
     assert!(last(&app).ends_with(ASKS));
     submit(&mut app,"yes please");
-    assert_eq!(steps(&app).len(),3);
+    assert_eq!(steps(&app).len(),2);
     assert!(steps(&app)[1].contains("never rhymes"));
     nothing(&inbox);
     assert_eq!(kept(&app)[0].versions.len(),1);
@@ -462,7 +462,7 @@ fn automatic_review_candidates_are_durable_scoped_and_not_active() {
     assert!(app.chat.deeds.is_empty());
     let exists=app.store.read(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_skill_review_candidates')", [], |r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap();
     assert!(exists,"automatic review needs a durable candidate ledger before activation");
-    let rows=|app:&App| app.store.read(|db|db.query_row("SELECT COUNT(*), MIN(bot), MIN(state) FROM bot_skill_review_candidates WHERE target IS NULL",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())).unwrap();
+    let rows=|app:&App| app.store.read(|db|db.query_row("SELECT COUNT(*), MIN(bot), MIN(state) FROM bot_skill_review_candidates WHERE target IS NULL AND state='pending'",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())).unwrap();
     assert_eq!(rows(&app),(1,app.bot_ui.active,"pending".into()));
     let evidence=app.store.read(|db|db.query_row(
         "SELECT COUNT(*), MIN(length(result_digest)), MAX(length(result_digest)), COUNT(DISTINCT turn) FROM bot_skill_review_evidence WHERE bot=?1",
@@ -470,7 +470,7 @@ fn automatic_review_candidates_are_durable_scoped_and_not_active() {
     ).map_err(|e|e.to_string())).unwrap();
     assert_eq!(evidence,(3,64,64,3));
     let saved=app.store.read(|db|db.query_row(
-        "SELECT body,source_chat,source_turn,result_digest,correction_ids FROM bot_skill_review_candidates",
+        "SELECT body,source_chat,source_turn,result_digest,correction_ids FROM bot_skill_review_candidates WHERE state='pending'",
         [],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))
     ).map_err(|e|e.to_string())).unwrap();
     assert!(!saved.0.contains("Better 2"),"candidate must not copy the model answer");
@@ -534,7 +534,7 @@ fn explicit_skill_accept_publishes_canonical_local_markdown_without_losing_histo
     let(base,inbox)=receiver();
     let mut app=open_with(&dir,&base,"one");
     set_mode(&mut app,Mode::Ask);
-    rounds(&mut app,&inbox,3);
+    rounds(&mut app,&inbox,2);
     assert!(kept(&app).is_empty());
     assert!(last(&app).ends_with(ASKS));
     submit(&mut app,"yes please");
@@ -560,7 +560,7 @@ fn direct_local_markdown_edit_is_used_next_turn_and_older_version_restores_exact
     let(base,inbox)=receiver();
     let mut app=open_with(&dir,&base,"one");
     set_mode(&mut app,Mode::Ask);
-    rounds(&mut app,&inbox,3);
+    rounds(&mut app,&inbox,2);
     submit(&mut app,"yes please");
     let id=kept(&app)[0].id;
     let path=dir.path().join("bots").join(app.bot_ui.active.to_string()).join("skills")
@@ -598,7 +598,7 @@ fn managed_profile_markdown_editor_and_diff_preserve_prior_file_on_reject() {
     let(base,inbox)=receiver();
     let mut app=open_with(&dir,&base,"one");
     set_mode(&mut app,Mode::Ask);
-    rounds(&mut app,&inbox,3);
+    rounds(&mut app,&inbox,2);
     submit(&mut app,"yes please");
     let id=kept(&app)[0].id;
     let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
