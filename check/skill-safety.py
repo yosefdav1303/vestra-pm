@@ -80,43 +80,55 @@ elif phase=="ask_approved":
     assert len(logs())==15,"approval unexpectedly transmitted a second learning request"
     assert "OUTSIDE_SKILL_QA_964" not in text(logs())
     print("INSTALLED_MANUAL_APPROVAL_PASS exact explicit typed steps, one version, no background model rewrite")
-elif phase=="former_created":
-    row=db.execute("SELECT id FROM bots WHERE name='Former owner' AND archived=0").fetchone()
-    assert row and row[0]>1,"orphan directory must remain reserved"
-    owner=row[0]
-    path=root/"bots"/str(owner)/"skills"/"owner-only"/"SKILL.md"
-    path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text("---\nname: Owner only\n---\nFORMER_OWNER_QA_MARKER\n",encoding="utf-8")
-    orphan=root/"bots"/"1"/"skills"/"orphan"/"SKILL.md"
-    pathlib.Path("skill-identity.json").write_text(json.dumps({"owner":owner,"file":hashlib.sha256(path.read_bytes()).hexdigest(),"orphan":hashlib.sha256(orphan.read_bytes()).hexdigest()}),encoding="utf-8")
-    print("PASS created former owner",owner,"without taking legacy orphan path")
-elif phase=="former_read":
-    rows=logs()
-    assert rows[-2]["case"]=="/orphan qa former" and "ORPHAN_OWNER_QA_MARKER" not in text(rows[-2])
-    assert rows[-1]["case"]=="/owner-only qa former" and "FORMER_OWNER_QA_MARKER" in text(rows[-1]["messages"])
-    expected=json.loads(pathlib.Path("skill-identity.json").read_text(encoding="utf-8"))
-    assert "You are Former owner" in text(rows[-1]["messages"])
-    assert "QA FORMER OWNER RESPONSE" in text(bot_history(expected["owner"]))
-    print("PASS actual old owner reads its own skill, not prior orphan")
-elif phase=="former_deleted":
-    expected=json.loads(pathlib.Path("skill-identity.json").read_text(encoding="utf-8"))
-    assert not db.execute("SELECT 1 FROM bots WHERE id=?",(expected["owner"],)).fetchone()
-    assert not bot_history(expected["owner"]),"deleted bot chat settings unexpectedly remain"
-    path=root/"bots"/str(expected["owner"])/"skills"/"owner-only"/"SKILL.md"
-    assert hashlib.sha256(path.read_bytes()).hexdigest()==expected["file"],"old skill bytes were deleted/changed"
-elif phase=="new_owner":
-    expected=json.loads(pathlib.Path("skill-identity.json").read_text(encoding="utf-8"))
-    row=db.execute("SELECT id FROM bots WHERE name='New owner' AND archived=0").fetchone()
-    assert row and row[0]>expected["owner"],"new bot reused deleted owner's ID"
-    path=root/"bots"/str(expected["owner"])/"skills"/"owner-only"/"SKILL.md"
-    orphan=root/"bots"/"1"/"skills"/"orphan"/"SKILL.md"
-    assert hashlib.sha256(path.read_bytes()).hexdigest()==expected["file"]
-    assert hashlib.sha256(orphan.read_bytes()).hexdigest()==expected["orphan"]
-    rows=logs()
-    assert rows[-1]["case"]=="/owner-only qa fresh" and "FORMER_OWNER_QA_MARKER" not in text(rows[-1])
-    assert "You are New owner" in text(rows[-1]["messages"])
-    fresh=text(bot_history(row[0]));assert "QA NEW OWNER RESPONSE" in fresh and "QA FORMER OWNER RESPONSE" not in fresh
-    assert "ORPHAN_OWNER_QA_MARKER" not in text(rows)
-    assert len(rows)==18
-    print("INSTALLED_BOT_IDENTITY_ISOLATION_PASS old",expected["owner"],"new",row[0],"old files byte-identical; no old marker in new provider payload")
+elif phase in ("canonical_initial","disk_edit","disk_verify","sensitive_edit","sensitive_verify","restore_approved","canonical_restart","canonical_final"):
+    row=db.execute("SELECT s.id,s.active,v.body FROM bot_skills s JOIN bot_skill_versions v ON v.skill=s.id AND v.version=s.active WHERE s.bot=0").fetchone()
+    assert row
+    ident,active_version=row["id"],row["active"]
+    path=root/"bots"/"0"/"skills"/f"vestra-managed-{ident}"/"SKILL.md"
+    assert path.is_file(),"real approved canonical SKILL.md missing"
+    raw=path.read_bytes()
+    def sha(b): return hashlib.sha256(b).hexdigest()
+    def head(): return db.execute("SELECT current_digest FROM bot_skill_file_heads WHERE bot=0 AND skill=?",(ident,)).fetchone()[0]
+    def snapshot(v): return db.execute("SELECT raw,digest FROM bot_skill_file_versions WHERE skill=? AND version=?",(ident,v)).fetchone()
+    def versions(): return db.execute("SELECT COUNT(*) FROM bot_skill_versions WHERE skill=?",(ident,)).fetchone()[0]
+    state=pathlib.Path("skill-canonical-evidence.json")
+    if phase=="canonical_initial":
+        assert active_version==1 and versions()==1 and head()==sha(raw)
+        assert b"Always list risks last" in raw
+        assert snapshot(1)["raw"].encode("utf-8")==raw and snapshot(1)["digest"]==sha(raw)
+        state.write_text(json.dumps({"id":ident,"first":raw.decode(),"first_sha":sha(raw)}),encoding="utf-8")
+        print("PASS actual manual approval canonical raw",sha(raw))
+    else:
+        evidence=json.loads(state.read_text(encoding="utf-8"))
+        assert evidence["id"]==ident
+        first=evidence["first"].encode("utf-8")
+        assert snapshot(1)["raw"].encode("utf-8")==first and snapshot(1)["digest"]==evidence["first_sha"]
+        if phase=="disk_edit":
+            assert active_version==1 and raw==first
+            edit=raw.replace(b"Always list risks last",b"Keep the synthetic risk marker QA_LOCAL_EDIT_814")
+            assert edit!=raw
+            path.write_bytes(edit)
+            evidence.update({"second":edit.decode(),"second_sha":sha(edit)})
+            state.write_text(json.dumps(evidence),encoding="utf-8")
+        elif phase in ("disk_verify","canonical_restart","canonical_final"):
+            second=evidence["second"].encode("utf-8")
+            assert active_version==2 and versions()==2 and raw==second and head()==evidence["second_sha"]
+            assert snapshot(2)["raw"].encode("utf-8")==second and snapshot(2)["digest"]==evidence["second_sha"]
+            if phase!="canonical_restart":
+                assert "QA_LOCAL_EDIT_814" in text(logs()[-1]["messages"]),"actual model did not receive local approved edit"
+            print("PASS",phase,"exact original and edited history snapshots, active version2")
+        elif phase=="sensitive_edit":
+            assert active_version==2 and head()==sha(raw)
+            unknown=raw.replace(b"permissions: []",b"permissions: [send]").replace(b"QA_LOCAL_EDIT_814",b"QA_UNAPPROVED_PERMISSION_529")
+            assert unknown!=raw
+            path.write_bytes(unknown)
+            evidence["unknown_sha"]=sha(unknown)
+            state.write_text(json.dumps(evidence),encoding="utf-8")
+        elif phase=="sensitive_verify":
+            assert active_version==2 and versions()==2 and sha(raw)==evidence["unknown_sha"] and head()==evidence["second_sha"]
+            assert "QA_LOCAL_EDIT_814" in text(logs()[-1]["messages"])
+            assert "QA_UNAPPROVED_PERMISSION_529" not in text(logs()[-1]["messages"])
+            print("PASS sensitive local edit left exact unknown bytes untouched, old approved version used; no extra version")
+        elif phase=="restore_approved":
+            path.write_bytes(evidence["second"].encode("utf-8"))
 else: raise AssertionError(phase)

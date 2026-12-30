@@ -8,7 +8,7 @@ cases = [
 ("Summarize meeting alpha","QA ASK DRAFT A"),("put decisions first instead","QA ASK FIX A"),
 ("Summarize meeting beta","QA ASK DRAFT B"),("use names in short lines","QA ASK FIX B"),
 ("Summarize meeting gamma","QA ASK DRAFT C"),("always list risks last","QA ASK FIX C"),
-("/orphan qa former","QA FORMER ORPHAN RESPONSE"),("/owner-only qa former","QA FORMER OWNER RESPONSE"),("/owner-only qa fresh","QA NEW OWNER RESPONSE"),
+("Summarize meeting alpha after disk edit","QA CANONICAL DISK EDIT RESPONSE"),("Summarize meeting beta after sensitive edit","QA CANONICAL SENSITIVE RESPONSE"),("Summarize meeting gamma after restart","QA CANONICAL RESTART RESPONSE"),
 ]
 class H(http.server.BaseHTTPRequestHandler):
     def send(self,body):
@@ -20,7 +20,7 @@ class H(http.server.BaseHTTPRequestHandler):
         data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         words=data.get("messages",[])[-1].get("content","")
         if not isinstance(words,str): words=json.dumps(words)
-        idx,case=max(((words.rfind(a), (a,b)) for a,b in cases),default=(-1,("","QA UNEXPECTED")),key=lambda x:x[0])
+        idx,case=max(((words.rfind(a), (a,b)) for a,b in cases),default=(-1,("","QA UNEXPECTED")),key=lambda x:(x[0],len(x[1][0])))
         label,response=case if idx>=0 else ("unexpected","QA UNEXPECTED")
         with pathlib.Path("skill-model.jsonl").open("a",encoding="utf-8") as f:
             f.write(json.dumps({"case":label,"response":response,"model":data.get("model"),"messages":data.get("messages")},ensure_ascii=False)+"\n")
