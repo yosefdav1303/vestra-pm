@@ -1,6 +1,6 @@
 //! Explicit, read-only external connectors. Tokens live only in the OS credential store.
 use super::{
-    assistant, bot_oauth, bot_view,
+    assistant, bot_oauth, bot_github, bot_view,
     parts::{Look, btn, face},
 };
 use crate::{App, i18n::t};
@@ -181,10 +181,12 @@ pub(super) struct State {
     token: TextEdit,
     pending: Option<(Provider, Receiver<Result<Option<String>, &'static str>>)>,
     pub(super) oauth: bot_oauth::State,
+    pub(super) github: bot_github::State,
 }
 impl State {
     pub(super) fn close(&mut self) {
         self.oauth.cancel_interactive();
+        self.github.cancel_interactive();
         self.modal = None;
         self.token = TextEdit::new("");
         self.pending = None;
@@ -326,7 +328,7 @@ fn start(s: &mut App, p: Provider, replacing: bool) {
     });
 }
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
-    let changed = bot_oauth::poll(s, tx);
+    let changed = bot_oauth::poll(s, tx) | bot_github::poll(s, tx);
     let state = &mut s.bot_ui.connectors;
     let Some((p, rx)) = &state.pending else {
         return changed;
@@ -565,13 +567,36 @@ pub(super) struct Query {
     chat_id: Option<i64>,
     receiver: Receiver<Result<String, &'static str>>,
     oauth: Option<bot_oauth::Permit>,
+    github: Option<bot_github::Permit>,
 }
 impl Drop for Query {
     fn drop(&mut self) {
         if let Some(permit) = &self.oauth { permit.cancel(); }
+        if let Some(permit) = &self.github { permit.cancel(); }
     }
 }
 pub(super) fn ask(s: &mut App, prompt: &str) -> bool {
+    if let Some(parsed)=bot_github::command(prompt) {
+        bot_github::sync(s);
+        // Preserve old explicit /connector github manual workflow only while OAuth is OFF.
+        // Any extended GitHub command uses only the opt-in GitHub App route.
+        if s.bot_ui.connectors.github.enabled || prompt.split_whitespace().count()!=2 {
+            s.chat.halt=None;
+            match parsed.and_then(|op|s.bot_ui.connectors.github.lease().map(|lease|(op,lease))) {
+                Ok((_,lease)) if lease.contains_key(prompt)=>super::bot_requests::answer(s,"/connector github [credential removed]",t("GitHub credentials must not be entered in chat."),Default::default()),
+                Ok((op,lease))=>{
+                    let(sender,receiver)=mpsc::channel();
+                    s.chat.thread.push((true,prompt.to_owned()));
+                    s.chat.prompt=assistant::cleared_prompt();
+                    assistant::save_chats(s);
+                    s.chat.connector_waiting=Some(Query{provider:Provider::GitHub,chat_id:s.chat.current,receiver,oauth:None,github:Some(lease.permit.clone())});
+                    std::thread::spawn(move||{let _=sender.send(lease.read(op));});
+                }
+                Err(e)=>super::bot_requests::answer(s,prompt,t(e),Default::default()),
+            }
+            return true;
+        }
+    }
     let search = search_query(prompt);
     let provider = if search.is_some() { Some(Provider::Gmail) } else {
         let Some(provider) = command(prompt) else { return false; };
@@ -630,6 +655,7 @@ pub(super) fn ask(s: &mut App, prompt: &str) -> bool {
         chat_id: s.chat.current,
         receiver,
         oauth: lease.as_ref().map(|lease| lease.permit.clone()),
+        github: None,
     });
     std::thread::spawn(move || {
         let result = if let Some(lease) = lease {
@@ -647,6 +673,14 @@ pub(super) fn ask(s: &mut App, prompt: &str) -> bool {
     });
     true
 }
+#[cfg(test)]
+pub(super) fn synthetic_github_waiting(s:&mut App,permit:bot_github::Permit,text:String){
+    s.chat.thread.push((true,"/connector github diff owner/repo 5".into()));
+    assistant::save_chats(s);
+    let (sender,receiver)=mpsc::channel();
+    sender.send(Ok(text)).unwrap();
+    s.chat.connector_waiting=Some(Query{provider:Provider::GitHub,chat_id:s.chat.current,receiver,oauth:None,github:Some(permit)});
+}
 pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
     let Some(query) = &s.chat.connector_waiting else {
         return false;
@@ -658,6 +692,16 @@ pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
     }
     let p = query.provider;
     let oauth = query.oauth.is_some();
+    let github=query.github.is_some();
+    if let Some(permit)=&query.github {
+        if !s.bot_ui.connectors.github.current(s,permit){
+            s.chat.connector_waiting=None;
+            s.chat.thread.push((false,t("GitHub connection changed. Connector result discarded.").to_owned()));
+            assistant::save_chats(s);
+            super::assistant_queue::finished(s,false);
+            return true;
+        }
+    }
     if let Some(permit) = &query.oauth {
         if !s.bot_ui.connectors.oauth.current(permit, s.store.root.as_deref())
             || bot_view::scope(s).is_some() || !bot_view::allows(s, crate::bots::Builtin::Workspace) {
@@ -680,6 +724,7 @@ pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
     let success = result.is_ok();
     if let Err(e) = result {
         if oauth { s.bot_ui.connectors.oauth.query_error(e); }
+        else if github { s.bot_ui.connectors.github.query_error(e); }
         else {
             let status = &mut s.bot_ui.connectors.statuses[p.index()];
             status.verified = false;
@@ -701,9 +746,10 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
         .child(bot_view::heading(t("Connectors"), k))
         .child(bot_view::hint(t("Connect a service to read its data on request. No external writes are enabled."), k))
         .child(bot_view::hint(t("To read results in chat, type /connector gmail, /connector github, /connector calendar or /connector slack. Connector data stays in local history; restate any details you want the model to use."), k));
-    panel = panel.child(bot_oauth::pane(s, k));
+    panel = panel.child(bot_oauth::pane(s, k)).child(bot_github::pane(s,k));
     for p in PROVIDERS {
         if state.oauth.enabled && matches!(p, Provider::Gmail | Provider::Calendar) { continue; }
+        if state.github.enabled && p==Provider::GitHub {continue;}
         let status = &state.statuses[p.index()];
         let checking = state
             .pending
@@ -995,7 +1041,7 @@ mod tests {
             provider: Provider::GitHub,
             chat_id: original,
             receiver,
-            oauth: None,
+            oauth: None, github: None,
         });
         super::super::assistant_view::new_chat(&mut app);
         assert_eq!(app.chat.current, original); // busy conversation cannot be replaced
@@ -1034,7 +1080,7 @@ mod tests {
             let original = app.chat.current.unwrap();
             let (sender, receiver) = mpsc::channel();
             app.chat.connector_waiting = Some(Query {
-                provider: Provider::GitHub, chat_id: Some(original), receiver, oauth: None,
+                provider: Provider::GitHub, chat_id: Some(original), receiver, oauth: None, github: None,
             });
             app.chat.prompt = TextEdit::new("Hello from queue");
             super::super::assistant_view::ask_latest(&mut app, &mut Tx::default(), false);
@@ -1163,7 +1209,7 @@ mod tests {
         assistant::save_chats(&mut app);
         let (sender, receiver) = mpsc::channel();
         app.chat.connector_waiting = Some(Query { provider: Provider::Gmail, chat_id: app.chat.current,
-            receiver, oauth: Some(permit) });
+            receiver, oauth: Some(permit), github: None });
         sender.send(Ok(output)).unwrap();
         assert!(poll_query(&mut app, &mut Tx::default()));
         assert!(app.chat.thread.last().unwrap().1.contains(PRIVATE));
@@ -1190,11 +1236,38 @@ mod tests {
         assistant::save_chats(&mut app);
         let (sender, receiver) = mpsc::channel();
         app.chat.connector_waiting = Some(Query { provider: Provider::Gmail, chat_id: app.chat.current,
-            receiver, oauth: Some(permit) });
+            receiver, oauth: Some(permit), github: None });
         app.bot_ui.connectors.oauth.enabled = false;
         sender.send(Ok(format!("{DATA_MARK}\nSTALE_PRIVATE_BODY"))).unwrap();
         assert!(poll_query(&mut app, &mut Tx::default()));
         assert!(app.chat.connector_waiting.is_none());
         assert!(!app.chat.thread.iter().any(|(_, words)| words.contains("STALE_PRIVATE_BODY")));
+    }
+
+    #[test]
+    fn github_app_device_oauth_beta_is_explicit_off_and_never_falls_back() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1"));
+        bot_view::load(&mut app);
+        app.page = crate::Page::Assistant;
+        let mut rt = rune::Runtime::new(app, crate::view, (1200., 800.), rune::Env::new(true, 1.));
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-github-oauth-beta-enable").is_some(),
+            "GitHub App device OAuth requires explicit default-off native opt-in");
+        assert!(rt.find("connector-row-github").is_some());
+        assert!(rt.find("connector-github-oauth").is_none());
+        rt.click("connector-github-oauth-beta-enable");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-github-oauth").is_some());
+        assert!(rt.find("connector-row-github").is_none(), "Never silently use manual token after OAuth opt-in");
+        assert!(rt.find("connector-github-oauth-signin").is_none(), "Unconfigured test build never starts a real provider");
+        assert!(rt.find("connector-github-oauth-remove-local").is_some(), "Local removal remains possible even unconfigured");
+        rt.click("connector-github-oauth-beta-disable");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-github-oauth").is_none());
+        assert!(rt.find("connector-row-github").is_some());
     }
 }

@@ -67,3 +67,71 @@ enabled. Existing manual-token mode and exact explicit metadata commands retain
 their original behavior. Google verification, beta registration/cap, actual
 provider consent, live scopes and real-account performance must be separately
 verified; synthetic tests do not prove live provider acceptance.
+
+## GitHub App public device OAuth beta (provider-breadth prerequisite)
+
+This default-OFF beta is separate from Google Workspace and the existing legacy
+manual GitHub connector. Enable it physically in Settings. While enabled, no
+manual token fallback is possible. The build needs only the public registered
+GitHub App client ID `VESTRA_GITHUB_APP_CLIENT_ID`; no ID means visibly
+unconfigured and no sign-in button. The app owner must enable device flow,
+expiring user tokens, and install the app on explicitly authorized repositories
+with **only** Metadata, Issues and Pull requests read permissions. No app
+registration, owner installation, real account consent or live provider access
+is part of the synthetic acceptance.
+
+After explicit **Start GitHub device sign-in**, the desktop requests a device
+code; only a temporary user code appears in Settings. The fixed GitHub device
+page opens only on a separate physical button. The worker follows the provider
+poll interval and slow-down increments; all device/authorization tokens have
+bounded expiry. Device codes and user OAuth credentials never enter model
+context, DB, logs or downloads. The host verifies numeric user identity and
+installation permissions before atomically storing the expiring `ghu_` and
+`ghr_` pair in the OS credential vault, bound to the canonical root and public
+client ID. No non-expiring or broad OAuth token is accepted. On startup there
+is no background provider traffic; use explicit **Verify or refresh saved
+authorization**. Device-generated refresh tokens may be rotated without a client
+secret under GitHub's documented exception; the new pair must be committed to
+the vault before use. Changed account, missing/malformed grant, invalid or
+expired token, failed storage or cancellation fail closed. Actual local removal
+invalidates permits; remote DELETE grant/token requires an app secret and is
+not implemented in the desktop. Revoke the authorization separately at GitHub's
+account Settings. No automatic provider write or remote revoke.
+
+Only these host-known explicit commands are accepted (no model-selected route):
+
+- `/connector github repos` (or `/connector github` when OAuth is enabled)
+- `/connector github repo owner/name`
+- `/connector github issue owner/name number`
+- `/connector github pr owner/name number`
+- `/connector github diff owner/name number`
+
+Every read verifies the same numeric user ID/login and app installation
+permissions; checks repository membership via the GitHub App user/installation
+intersection, including the user's explicit read permission; then performs only
+the fixed official GET. Scope is deliberately bounded: first five installations,
+first ten repositories per installation, list first ten total; a requested
+repository outside those bounds is refused rather than using anonymous/public
+fallback. A PR diff first verifies exact PR number and base repository ID; the
+diff response is size-bounded, plaintext escaped, and protected untrusted local
+history, never folded or replayed automatically to a model. No search of broad
+private history, no comments/write/merge, no arbitrary URL or model tools. A
+stale root, bot route, expiry, account, cancellation or changed connection
+invalidates work; an already dispatched network request cannot be recalled,
+but no subsequent request/result may use an invalid permit.
+
+Official docs: [GitHub App device flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
+[device-generated refresh exception](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens),
+[installation intersection](https://docs.github.com/en/rest/apps/installations),
+[app token/grant revoke requires secret](https://docs.github.com/en/rest/apps/oauth-applications),
+[PR diff read](https://docs.github.com/en/rest/pulls/pulls).
+Old #343 was not merged wholesale: its generic token record omitted root,
+account and installation permissions; revocation and read scope cannot be
+established solely from empty OAuth scope.
+Slack desktop PKCE is now GA, but requires owner app registration/public-client
+opt-in (one-way without support), user scopes only for desktop redirects, team
+and user identity verification and 30-day refresh expiry. See
+[Slack PKCE docs](https://docs.slack.dev/authentication/using-pkce/).
+Slack OAuth, Notion, Drive, M365, CRM, marketplace, MCP general interop, routine
+polling, outbound writes and exact fresh Accept remain separate gates.
+This does not accept #372/#365 in full.
