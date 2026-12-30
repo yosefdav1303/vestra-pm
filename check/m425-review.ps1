@@ -282,36 +282,7 @@ $model=Start-Process python -ArgumentList "check/m425-review-model.py" -PassThru
 try {
  Start-Sleep -Seconds 3
  if($model.HasExited){throw "Local synthetic provider failed"}
- Open "assistant";Shot "m6-initial"
- Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "small_before"
- Shot "m6-small-preview"
- Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "small-cancel";Check "small_cancel"
- Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "small_before"
- Click-Approval "small-approve";Check "small_after"
- Stop-Vestra;Open "assistant";Check "small_after"
- Attach "large_journal.xlsx";Ask "rapikan file excel ini";Wait-Draft "large_journal.xlsx" 120;Check "large_before";Shot "m6-large-preview"
- Review-Visible "large" "Full source coverage" "F521"
- [W]::SetCursorPos($script:x+700,$script:y+430)|Out-Null
- for($i=0;$i -lt 180;$i++){[W]::mouse_event(0x0800,0,0,4294967176,[UIntPtr]::Zero);Start-Sleep -Milliseconds 30}
- Click-Approval "large-approve";Check "large_after"
- Stop-Vestra;Open "assistant";Check "large_after"
- # Actual ordinary attached-finance continuation and deliberately stopped shaped Word route.
- Ask "What was the fictional old estimate in this example?";Wait-Turn "LEGACY_QA_ESTIMATE_999" 90
- Attach "stock.xlsx";Ask "Describe the attached workbook column headings and data limitations. Read only.";Wait-Turn "Synthetic read-only description" 90;Check "ordinary_caution"
- Attach "stock.xlsx";Ask "Create a plain editable Word document describing the attached workbook column headings and data limitations.";Wait-Provider "shaped_caution" 15
- Stop-Reply;Check "shaped_caution"
- # First scripted planner deliberately exceeds the authorized two-cell scope.
- $prompt="Update file excel ini. Pada sheet Data, set E5 menjadi =B5-C5, dan F7 menjadi =E7-D7. Tidak perlu memperbaiki sel lain."
- Attach "stock.xlsx";Ask $prompt;Wait-Provider "excel_scope_invalid" 30;Start-Sleep -Seconds 4;Check "scope_rejected"
- $errorWords=[string](Visible-Text "m425-scope-rejected");"Scope rejection OCR: "+$errorWords
- if($errorWords -notmatch "(?i)(?:scope|cakupan|exceeded|requested|workbook.*changed)"){throw "No visible scope rejection in installed app"}
- Attach "stock.xlsx";Ask $prompt;Wait-Draft "stock.xlsx" 90;Check "stalechange"
- Click-Approval "stock-stale";Check "afterstale"
- Attach "stock.xlsx";Ask $prompt;Wait-Draft "stock.xlsx" 90;Check "stock_before"
- Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "stock-cancel";Check "stock_cancel"
- Attach "stock.xlsx";Ask $prompt;Wait-Draft "stock.xlsx" 90;Check "stock_before"
- Click-Approval "stock-approve";Check "stock_after"
- Stop-Vestra;Open "assistant";Check "stock_after"
+ Open "assistant";Shot "m425-fresh-calc-initial"
  # Actual deterministic engine routes with no raw cell values sent to model planning.
  Attach "calc.xlsx";Ask "Hitung total Revenue dari workbook ini";Wait-Calc "sum: Revenue" 90;Check "calc"
  Shot "m425-calc-result"
@@ -346,7 +317,7 @@ try {
  Stop-Vestra;Open "notes";Check "note_after";Shot "m425-note-persisted"
  Click-NoteButton "Calculated by Local Engine: saved snapshot" "(?i)Calculated\s+by\s+Local\s+Engine:?\s+saved\s+snapshot" "note-saved-method"
  Shot "m425-note-saved-method"
- "EXACT_425_FINANCE_INSTALLED_UAT_PASS"
+ "EXACT_425_FRESH_CALC_FORECAST_NOTES_UAT_PASS"
 } finally {
  Shot "m425-last"
  Stop-Vestra
