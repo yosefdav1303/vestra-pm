@@ -36,6 +36,11 @@ jobs:
           node --test bridge.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Stage verified WhatsApp sidecar bundle
+        shell: pwsh
+        working-directory: native
+        run: .\scripts\stage-whatsapp.ps1
+
       - name: Test
         working-directory: native
         run: cargo test --locked
@@ -66,8 +71,6 @@ jobs:
         working-directory: native
         run: |
           choco install nsis --yes --no-progress
-          & .\scripts\stage-whatsapp.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" "/DWHATSAPP_BUNDLE=whatsapp-stage" installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
