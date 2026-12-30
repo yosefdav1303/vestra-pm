@@ -129,6 +129,20 @@ function Memory($process, $mode) {
     Tee-Object -FilePath (Join-Path $Out "memory.txt") -Append
 }
 if ($env:GITHUB_ACTIONS) {
+  # These historical captures test hover, style, recovery and widgets, not the
+  # morning schedule. Keep their synthetic default workspace deterministic;
+  # windows-morning-brief.ps1 tests the enabled feature separately.
+  $legacyDb = Join-Path $env:APPDATA "com.vestra.productivity\workspace\.vestra\workspace.db"
+  if (Test-Path $legacyDb) {
+    $disableBrief = @'
+import json, sqlite3, sys, time
+db=sqlite3.connect(sys.argv[1])
+db.execute("INSERT INTO settings(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",("native.morning-brief.config",json.dumps({"enabled":False}),int(time.time())))
+db.commit()
+'@
+    python -c $disableBrief $legacyDb
+    if ($LASTEXITCODE -ne 0) { throw "could not isolate legacy screenshot fixture" }
+  }
   Point 200 600
   "Displays: $([System.Windows.Forms.Screen]::AllScreens.Count)" | Set-Content (Join-Path $Out "memory.txt")
   foreach ($renderer in @("GPU", "CPU")) {

@@ -33,6 +33,7 @@ pub struct SettingsView {
     pub safety: super::settings_backup::Safety,
     pub ai: super::settings_ai::Form,
     pub pack: super::skills::Pack,
+    pub(super) morning: super::morning_brief::Form,
 }
 
 /// The section where an AI is connected.
@@ -763,6 +764,7 @@ fn notch(s: &App, k: &Kit) -> El {
         )
         .child(board(sky, k))
         .child(board(news, k))
+        .child(board(super::morning_brief::settings_rows(s,k), k))
         .child(looks)
 }
 
@@ -948,6 +950,7 @@ pub fn load_settings(s: &mut App) {
     if !s.set.loaded {
         s.set.name = TextEdit::new(&saved(s, NAME, ""));
         s.set.city = TextEdit::new(&saved(s, CITY, ""));
+        super::morning_brief::load_form(s);
         s.set.autostart = crate::autostart::enabled();
         s.set.loaded = true;
     }
@@ -961,6 +964,7 @@ pub fn select_settings(s: &mut App, section: usize) {
     s.set.section = section;
     s.set.said = None;
     // Saving replaces the editor. Until then, keep edits across navigation.
+    if section == 1 { super::morning_brief::load_form(s); }
     if section == 1 && s.set.city.history_len().0 == 0 {
         s.set.city = TextEdit::new(saved(s, CITY, ""));
     }
