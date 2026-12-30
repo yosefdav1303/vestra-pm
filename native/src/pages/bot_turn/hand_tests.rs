@@ -369,7 +369,9 @@ fn coordinator_combines_once_then_keeps_parts_and_pauses_queue() {
         app.store.write(|db| vestra_core::create_note(db, "Laptop kerja".into(), "Inbox".into(), String::new(), "Pemasok laptop Rengganis.".into(), None, None)).unwrap();
         app.store.reload();
         let web = Web::serve("<title>Laptop</title><p>Laptop ringan 1,2 kg.</p>");
-        submit(&mut app, "bandingkan laptop kerja ringan dan rangkum hasilnya");
+        crate::pages::bot_view::enter(&mut app, true);
+        app.page = crate::Page::Assistant;
+        submit(&mut app, "tulis dua kalimat soal laptop kerja yang ringan");
         next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Cari laptop kerja ringan Rengganis"}
 {"do":"hand","bot":"Penulis","task":"Susun catatan singkat"}"#)).unwrap();
         let mut held = Vec::new();
@@ -420,6 +422,8 @@ fn stopping_during_final_combination_does_not_land_late_answer() {
     let mut app = open_with(&dir, &base, "one");
     bot(&mut app, "Penulis", "Tulis teks.");
     let other = bot(&mut app, "Riset", "Riset.");
+    crate::pages::bot_view::enter(&mut app, true);
+    app.page = crate::Page::Assistant;
     submit(&mut app, "tulis satu caption dengan bantuan Penulis");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Penulis","task":"Tulis caption"}"#)).unwrap();
     next(&inbox).reply.send("Caption aman.".into()).unwrap();
