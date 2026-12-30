@@ -431,9 +431,12 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
             Order::Unread(_) => Err(t("One part of the answer could not be read, so it was not done.").to_owned()),
             Order::Bot { name, job } => {
                 let project = names.scope;
-                bot_view::change(s, |f, db| f.add_scoped(db, name.clone(), job, project))
-                    .map(|id| (name, Kind::Bot(id), None))
-                    .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default())
+                match bot_view::identity_floor(s) {
+                    Ok(floor) => bot_view::change(s, |f, db| f.add_scoped_with_floor(db, name.clone(), job, project, floor))
+                        .map(|id| (name, Kind::Bot(id), None))
+                        .ok_or_else(|| s.bot_ui.error.take().unwrap_or_default()),
+                    Err(error) => Err(error),
+                }
             }
             Order::Routine(ask) => match routine(s, &names, ask, &request, alone) {
                 Ok(Planned::Made(title, kind, note)) => Ok((title, kind, note)),

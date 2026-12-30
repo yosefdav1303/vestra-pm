@@ -2826,6 +2826,7 @@ pub fn t(source: &str) -> &str {
         "Linked skill paths are not allowed" => "Tautan pada jalur skill tidak diizinkan",
         "The skill path could not be verified" => "Jalur skill tidak dapat diverifikasi",
         "The skill file is too large" => "File skill terlalu besar",
+        "No unused bot identity is available." => "Tidak ada identitas bot baru yang tersedia.",
         other => crate::i18n_excel::words(other),
     }
 }

@@ -174,6 +174,23 @@ fn child(parent: &Path, name: &std::ffi::OsStr, directory: bool) -> Result<Optio
     Ok(Some(resolved))
 }
 
+
+/// Reserve old numeric owner directories without opening any of their contents. This also
+/// covers orphaned directories left by versions that recycled the highest deleted bot ID.
+pub fn reserved_bot_floor(root: &Path) -> Result<i64, String> {
+    let root = root.canonicalize().map_err(|_| BAD_PATH.to_owned())?;
+    let Some(bots) = child(&root, std::ffi::OsStr::new("bots"), true)? else { return Ok(0) };
+    let entries = std::fs::read_dir(&bots).map_err(|_| BAD_PATH.to_owned())?;
+    let mut high = 0;
+    for entry in entries {
+        let entry = entry.map_err(|_| BAD_PATH.to_owned())?;
+        if let Some(id) = entry.file_name().to_str().and_then(|name| name.parse::<i64>().ok()) {
+            high = high.max(id);
+        }
+    }
+    Ok(high)
+}
+
 fn skills_dir(root: &Path, bot: i64) -> Result<Option<PathBuf>, String> {
     // The chosen workspace itself may have been selected through a system alias; all
     // descendants must be real, immediate children of its canonical root.
