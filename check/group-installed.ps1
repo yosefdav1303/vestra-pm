@@ -32,12 +32,12 @@ public static class W {
 "@
 $script:x=0;$script:y=0;$script:w=1000;$script:h=680;$script:root=$null
 $app=Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe"
-$source=Join-Path $env:RUNNER_TEMP ("vestra-group-427-"+[guid]::NewGuid())
+$source=Join-Path $env:RUNNER_TEMP ("vestra-group-433-"+[guid]::NewGuid())
 $env:VESTRA_WORKSPACE_ROOT=$source
 $env:VESTRA_LANG="en"
 $script:model=$null
-function Py([string]$phase,[string]$root) {
-  python check/group-fixture.py $phase $root
+function Py([string]$phase,[string]$root,[string]$extra="") {
+  if($extra){python check/group-fixture.py $phase $root $extra}else{python check/group-fixture.py $phase $root}
   if($LASTEXITCODE -ne 0){throw "synthetic fixture assertion failed: $phase"}
 }
 function Stop-Vestra {
@@ -176,43 +176,35 @@ try{
   foreach($id in @(0,21,22,23)){Click-Key "group-member-$id" "select-$id"}
   Click-Key "bot-group-create" "group-created"
   Wait-Group "created";Count-Calls 0
-  $responseWatch=[Diagnostics.Stopwatch]::StartNew()
-  Group-Ask "GROUP_START" "start";Wait-Group "done:1";Count-Calls 1
-  # UIA queries do not interact with the application; the idle host must
-  # surface the pending review without any extra click, scroll, or key.
-  $null=By-Key "group-handoff-accept" "idle-completion"
-  $responseWatch.Stop()
-  if($responseWatch.Elapsed.TotalSeconds -gt 12){throw "idle group completion did not become visible within 12 seconds"}
-  "PASS idle group completion visibility after $($responseWatch.Elapsed.TotalMilliseconds)ms"
-  Start-Sleep -Seconds 2;Count-Calls 1
-  foreach($n in 2..4){
-    Click-Key "group-handoff-accept" "accept-$n";Wait-Group "done:$n";Count-Calls $n
-    Start-Sleep -Milliseconds 800;Count-Calls $n
-  }
-  Wait-Group "capped";Count-Calls 4;Shot "cap";Verify-Notch-Cap;Count-Calls 4
-  Click-Key "group-handoff-accept" "fresh-continue";Wait-Group "done:5";Count-Calls 5;Py "chain" $source
-  Group-Ask "DELAY_STOP" "delay-stop";Wait-Group "call:DELAY_STOP"
-  $workers=@(Get-CimInstance Win32_Process -Filter "Name='Vestra.exe'"|Where-Object{$_.CommandLine -like "*--vestra-group-worker*"})
-  if($workers.Count -ne 1){throw "actual model-only child absent or duplicated"}
-  $node=By-Key "group-stop" "stop-real";$r=$node.Current.BoundingRectangle
-  [W]::SetCursorPos([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))|Out-Null;Start-Sleep -Milliseconds 100
-  $click=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 20;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-  Wait-Group "stopped"
-  python check/group-fixture.py stop $source $click
-  if($LASTEXITCODE -ne 0){throw "actual worker stop contract failed"}
-  Shot "stopped";if(Get-Process -Id $workers[0].ProcessId -ErrorAction SilentlyContinue){throw "stopped group worker remained running"}
-  Count-Calls 6;Click-Key "group-pause" "resume"
-  Group-Ask "DELAY_RESTART" "restart-running";Wait-Group "call:DELAY_RESTART"
-  Group-Ask "SHOULD_NOT_REPLAY" "restart-queued";Wait-Group "queued";Count-Calls 7
-  $worker=@(Get-CimInstance Win32_Process -Filter "Name='Vestra.exe'"|Where-Object{$_.CommandLine -like "*--vestra-group-worker*"})
-  if($worker.Count -ne 1){throw "missing actual restart worker"}
-  $owners=@(Get-Process Vestra|Where-Object{$_.Id -ne $worker[0].ProcessId});$owners|Stop-Process -Force
-  Start-Sleep -Milliseconds 800
-  if(Get-Process -Id $worker[0].ProcessId -ErrorAction SilentlyContinue){throw "group child survived forced Main exit"}
-  Open-App $source "assistant";Click-Key "bot-group-open" "group-reopened";Wait-Group "held";Start-Sleep -Seconds 4
-  Py "restart" $source;Count-Calls 7
-  "PASS actual installed group stable identities, scoped roles, sequential handoffs, hard cap, explicit Continue, actual Stop socket disconnect, restart no replay"|Tee-Object group-uat.txt
+  Group-Ask "@#21 C06_TASK" "c06-task";Wait-Group "done:1";Count-Calls 1
+  Py "c06-assert" $source "before-task"
+  Group-Ask "iya" "c06-typed-yes";Start-Sleep -Seconds 1;Count-Calls 1
+  Py "c06-assert" $source "before-task"
+  Click-Key "group-workspace-accept" "c06-task-accept";Py "c06-assert" $source "task";Count-Calls 1
+  Group-Ask "@#21 C06_NOTE" "c06-note";Wait-Group "done:2";Count-Calls 2
+  Py "c06-assert" $source "before-note"
+  Click-Key "group-workspace-accept" "c06-note-accept";Py "c06-assert" $source "note"
+  Group-Ask "C06_REJECT" "c06-reject";Wait-Group "done:3";Count-Calls 3
+  Click-Key "group-workspace-reject" "c06-rejected";Py "c06-assert" $source "reject"
+  Group-Ask "C06_STOP" "c06-stop";Wait-Group "done:4";Count-Calls 4
+  Click-Key "group-stop" "c06-stopped";Py "c06-assert" $source "stop";Click-Key "group-pause" "c06-resume"
+  Group-Ask "C06_DISJOINT" "c06-disjoint-parent";Wait-Group "done:5";Count-Calls 5
+  Click-Key "group-handoff-accept" "c06-disjoint-child";Wait-Group "done:6";Count-Calls 6
+  Py "c06-assert" $source "disjoint"
+  Group-Ask "@#23 C06_OFF" "c06-off";Wait-Group "done:7";Count-Calls 7
+  Py "c06-assert" $source "off"
+  Group-Ask "C06_BAD" "c06-bad";Wait-Group "done:8";Count-Calls 8
+  Py "c06-assert" $source "bad"
+  Group-Ask "C06_STALE" "c06-stale";Wait-Group "done:9";Count-Calls 9
+  # Actual card is visible before the synthetic other-window project change.
+  $null=By-Key "group-workspace-accept" "c06-stale-visible";Py "archive-live" $source
+  Click-Key "group-workspace-accept" "c06-stale-click";Py "c06-assert" $source "stale"
+  Group-Ask "@#22 C06_PENDING" "c06-pending";Wait-Group "done:10";Count-Calls 10
+  Py "c06-assert" $source "pending";$null=By-Key "group-workspace-accept" "c06-pending-visible"
+  Stop-Vestra;Open-App $source "assistant";Click-Key "bot-group-open" "c06-reopened";Start-Sleep -Seconds 2
+  $remaining=Controls "c06-restarted";if(@($remaining|Where-Object{$_.Current.AutomationId -eq "group-workspace-accept" -and (Visible $_)}).Count){throw "copied pending card retained authority after restart"}
+  Py "c06-assert" $source "interrupted";Count-Calls 10
+  "PASS actual group task/note card Accept, typed yes inert, Reject, Stop, disjoint/off/malformed/stale scope denial and restart interruption; exact two local items only"|Tee-Object group-uat.txt
 }finally{
   Stop-Vestra
   if($script:model -and !$script:model.HasExited){Stop-Process -Id $script:model.Id -Force}

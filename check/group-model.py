@@ -6,6 +6,10 @@ def log(row):
 def ms():return time.time_ns()//1_000_000
 def hand(bot,task):
     return "Synthetic visible group answer.\n```group-handoff\n"+json.dumps({"bot":bot,"task":task})+"\n```"
+def action(kind,title,body=None):
+    item={"kind":kind,"title":title}
+    if body is not None:item["body"]=body
+    return "Synthetic workspace proposal.\n```group-workspace\n"+json.dumps(item)+"\n```"
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def reply(self,body):
@@ -25,7 +29,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except (ConnectionResetError,ConnectionAbortedError,BrokenPipeError,OSError):
                     log({"event":"disconnect","ms":ms(),"prompt":prompt});return
             log({"event":"timeout","ms":ms(),"prompt":prompt});return
-        response={"GROUP_START":hand(21,"GROUP_HOP_ONE"),"GROUP_HOP_ONE":hand(22,"GROUP_HOP_TWO"),"GROUP_HOP_TWO":hand(23,"GROUP_HOP_THREE"),"GROUP_HOP_THREE":hand(0,"GROUP_CONTINUE"),"GROUP_CONTINUE":"Synthetic continued result."}.get(prompt,"Synthetic unexpected prompt")
+        response={"C06_TASK":action("create_task","C06 exact task"),"C06_NOTE":action("create_note","C06 exact note","Exact line one\nExact line two"),"C06_REJECT":action("create_task","C06 rejected"),"C06_STOP":action("create_task","C06 stopped"),"C06_DISJOINT":hand(22,"C06_DISJOINT_CHILD"),"C06_DISJOINT_CHILD":action("create_task","C06 disjoint"),"C06_OFF":action("create_task","C06 off"),"C06_BAD":action("delete_task","C06 bad"),"C06_STALE":action("create_task","C06 stale"),"C06_PENDING":action("create_task","C06 pending"),"GROUP_START":hand(21,"GROUP_HOP_ONE"),"GROUP_HOP_ONE":hand(22,"GROUP_HOP_TWO"),"GROUP_HOP_TWO":hand(23,"GROUP_HOP_THREE"),"GROUP_HOP_THREE":hand(0,"GROUP_CONTINUE"),"GROUP_CONTINUE":"Synthetic continued result."}.get(prompt,"Synthetic unexpected prompt")
         log({"event":"answer","ms":ms(),"prompt":prompt,"response":response})
         self.reply({"choices":[{"message":{"content":response}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}})
 http.server.ThreadingHTTPServer(("127.0.0.1",11434),Handler).serve_forever()
