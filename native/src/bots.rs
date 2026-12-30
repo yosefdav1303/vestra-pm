@@ -22,6 +22,7 @@ mod reports;
 pub mod routine;
 mod routine_words;
 mod skills;
+pub mod skill_review;
 pub mod skill_files;
 mod timing;
 mod web;
@@ -153,6 +154,7 @@ impl Fleet {
         }
         profile::migrate(db)?;
         skills::migrate(db)?;
+        skill_review::migrate(db)?;
         lessons::migrate(db)?;
         let migrated: bool = db
             .query_row(

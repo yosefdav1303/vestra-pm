@@ -18,6 +18,7 @@ mod bot_fold;
 mod bot_turn;
 mod bot_learn;
 mod bot_learn_view;
+mod skill_review;
 #[cfg(test)]
 mod skill_review_tests;
 #[cfg(test)]
