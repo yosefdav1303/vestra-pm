@@ -258,8 +258,11 @@ try {
   Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs').fetchone()[0]==1"
   New-EventRoutine "UAT Event B" 2
   Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs').fetchone()[0]==2"
-  $folder=Join-Path $env:TEMP "SyntheticEventWatch"
-  New-Item -ItemType Directory -Force $folder | Out-Null
+  $folder=Join-Path ([System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::CommonDocuments)) "Vestra-SyntheticEventWatch"
+  $made=New-Item -ItemType Directory -Force $folder
+  if(-not (Test-Path -LiteralPath $folder -PathType Container)){throw "Synthetic fixture directory is not visible"}
+  "Fixture folder: $($made.FullName) Test-Path=True owner=$((Get-Acl -LiteralPath $folder).Owner) shell=$([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+  Get-CimInstance Win32_Process -Filter "Name='Vestra.exe'" | ForEach-Object { $o=Invoke-CimMethod -InputObject $_ -MethodName GetOwner; "Vestra PID $($_.ProcessId) owner=$($o.Domain)\$($o.User) return=$($o.ReturnValue)" }
   Fill-Event "UAT Event A" $folder
   Fill-Event "UAT Event B" $folder
   Db-Check "print(db.execute('SELECT job,folder,filter,hourly,budget,note_tag FROM bot_event_watches').fetchall()); assert db.execute('SELECT count(*) FROM bot_event_watches WHERE hourly=1 AND budget=100').fetchone()[0]==2; assert all(json.loads(x[0])['extensions']==['xlsx'] for x in db.execute('SELECT filter FROM bot_event_watches'))"
