@@ -85,6 +85,12 @@ pub struct Claim {
     pub cost: Cost,
     /// Whether today's limit still has room for the user's AI. A research works without it.
     pub spare: bool,
+    pub event: bool,
+    pub event_text: Option<String>,
+    event_watch: Option<super::events::Watch>,
+    event_note: Option<String>,
+    seen: Option<super::events::Seen>,
+    pub changes: Option<String>,
 }
 
 impl Claim {
@@ -177,6 +183,9 @@ pub(super) fn restart(db: &Connection, job: &Job, id: i64) -> Result<(), String>
     if job.ask().is_none() {
         return Ok(());
     }
+    super::events::clear_seen(db, id)?;
+    super::events::clear_pending(db, id)?;
+    super::events::clear_note_pending(db, id)?;
     db.execute(
         "UPDATE bot_asks SET period=NULL,tries=0,lease=0,next=0,trouble=NULL WHERE job=?",
         [id],
@@ -463,6 +472,16 @@ fn start(
         count(db, &today)?;
     }
     let log = history::begin(db, &Begin { job: &job, period: period.as_deref(), hand: period.is_none(), tries, now })?;
+    // A crash during an attempted call leaves its cost unknown rather than resetting the cap.
+    super::events::record_cost(db, job.id, log, Cost::call(None))?;
+    let seen = super::events::snapshot(db, &job).ok().flatten();
+    let changes = seen.as_ref().and_then(|rows| match super::events::compare(db, &job, rows) {
+        super::events::Look::Changed(words) => Some(words),
+        _ => None,
+    });
+    if seen.is_none() && matches!(super::events::look(db, &job), super::events::Look::Plain) {
+        super::events::clear_seen(db, job.id)?;
+    }
     Ok(Claim {
         job,
         period,
@@ -471,6 +490,12 @@ fn start(
         log,
         cost: Cost::NONE,
         spare,
+        event: false,
+        event_text: None,
+        event_watch: None,
+        event_note: None,
+        seen,
+        changes,
     })
 }
 
@@ -505,6 +530,10 @@ impl Fleet {
             .any(|job| job.enabled && job.ask().is_some() && scheduled(&self.bots, job))
     }
 
+    pub fn has_scheduled(&self, db: &Connection) -> bool {
+        self.jobs.iter().any(|job| job.enabled && job.ask().is_some() && scheduled(&self.bots, job) && !super::events::has_trigger(db, job.id))
+    }
+
     /// Takes the next routine whose time has come, so no other window runs it too.
     /// The flag says that a report was written instead.
     pub fn claim_at(
@@ -533,6 +562,9 @@ impl Fleet {
         }
         for job in Job::read(&tx)? {
             if !job.enabled || job.ask().is_none() || !scheduled(&bots, &job) {
+                continue;
+            }
+            if super::events::has_trigger(&tx, job.id) {
                 continue;
             }
             let Some(period) = job.period_due(now, opened) else {
@@ -573,6 +605,12 @@ impl Fleet {
                 history::note(&tx, &begin_at(&job, &period, now), Came::Failed, words, run)?;
                 close(&tx, &job, Some(&period), at)?;
                 told = true;
+                continue;
+            }
+            // A routine that asks to hear about changes looks locally first, without the model.
+            let look = super::events::look(&tx, &job);
+            if matches!(look, super::events::Look::Same | super::events::Look::Unreadable(_)) {
+                super::events::note_quiet(&tx, &job, &period, now, &look)?;
                 continue;
             }
             if job.hunt().is_none() && full(&tx, &today)? {
@@ -632,6 +670,9 @@ impl Fleet {
         if job.hunt().is_none() && full(&tx, &now.date_naive().to_string())? {
             return Err(limit());
         }
+        if super::events::over_budget(&tx, job.id) {
+            return Err(t("The routine token budget is reached or its cost is unknown.").into());
+        }
         let claim = start(&tx, job, None, 1, now)?;
         tx.commit().map_err(err)?;
         self.refresh(db)?;
@@ -675,6 +716,7 @@ impl Fleet {
         let over = |came, words, run, next| {
             history::end(&tx, claim.log, &End { came, words, run, cost: claim.cost, next, now })
         };
+        super::events::record_cost(&tx, id, claim.log, claim.cost)?;
         let own = held(&tx, id)?.lease == claim.lease;
         if !own || !wanted(&tx, &claim)? {
             if own {
@@ -724,8 +766,12 @@ impl Fleet {
                 claim.job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Again))?
             }
         };
-        if period.is_none() {
+        if period.is_none() && !claim.event {
             super::news::by_hand(&tx, run)?;
+        }
+        // Commit the snapshot that was actually sent, never tasks created while the model ran.
+        if matches!(ended, Ended::Answer { .. }) && let Some(seen) = claim.seen.as_ref() {
+            super::events::remember_snapshot(&tx, &claim.job, seen)?;
         }
         match &ended {
             Ended::Answer { .. } => over(Came::Sent, "", Some(run), None)?,
@@ -846,7 +892,8 @@ fn wanted(db: &Connection, claim: &Claim) -> Result<bool, String> {
     let on = |job: &Job| {
         job.id == claim.job.id
             && job.output == claim.job.output
-            && (claim.period.is_none() || job.enabled)
+            && ((!claim.event && claim.period.is_none()) || job.enabled)
+            && (!claim.event || (super::events::trigger_of(db, job.id) == claim.event_watch && super::events::note_tag(db, job.id) == claim.event_note))
             && bots.iter().any(|bot| bot.id == job.bot)
             && scheduled(&bots, job)
     };
@@ -869,3 +916,47 @@ pub fn material(
 #[cfg(test)]
 #[path = "routine_tests.rs"]
 mod tests;
+
+impl Fleet {
+    /// Starts one run because a watched event happened. Not a run by hand.
+    pub fn claim_event(
+        &mut self,
+        db: &mut Connection,
+        id: i64,
+        files: &[String],
+        note_event: Option<i64>,
+        now: DateTime<Local>,
+    ) -> Result<Option<Claim>, String> {
+        let tx = write(db)?;
+        let bots = Self::bots(&tx)?;
+        let Some(job) = Job::read(&tx)?.into_iter().find(|job| job.id == id && job.ask().is_some() && job.enabled && scheduled(&bots, job)) else {
+            return Ok(None);
+        };
+        let watch = super::events::watch_of(&tx, id);
+        let note = super::events::note_tag(&tx, id);
+        if (note_event.is_some() && (note.is_none() || !super::events::may_read(&tx, &job))) || (note_event.is_none() && watch.is_none()) { return Ok(None); }
+        if note_event.is_none() && !super::events::pending_matches(&tx, id, files)? { return Ok(None); }
+        job.validate(&tx)?;
+        let state = held(&tx, id)?;
+        let millis = now.timestamp_millis();
+        if ahead(state.lease, millis, LEASE)
+            || (job.hunt().is_none() && full(&tx, &now.date_naive().to_string())?)
+            || super::events::hourly_full(&tx, id, millis.max(0) as u64)
+            || super::events::over_budget(&tx, id)
+        {
+            return Ok(None);
+        }
+        let mut claim = start(&tx, job, None, 1, now)?;
+        tx.execute("UPDATE bot_executions SET hand=0 WHERE id=?", [claim.log]).map_err(err)?;
+        claim.event = true;
+        claim.event_watch = super::events::trigger_of(&tx, id);
+        claim.event_note = note;
+        let list: Vec<String> = files.iter().map(|f| format!("- {f}")).collect();
+        claim.event_text = Some(super::events::untrusted(&format!("{}\n{}", t("Files that changed:"), list.join("\n"))));
+        super::events::log_claim(&tx, id, millis.max(0) as u64, files)?;
+        if let Some(note) = note_event { super::events::discard_note(&tx, id, note)?; } else { super::events::clear_pending(&tx, id)?; }
+        tx.commit().map_err(err)?;
+        self.refresh(db)?;
+        Ok(Some(claim))
+    }
+}

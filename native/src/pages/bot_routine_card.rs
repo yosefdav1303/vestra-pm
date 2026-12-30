@@ -74,6 +74,9 @@ fn facts(s: &App, job: &Job) -> Vec<(&'static str, String)> {
         facts.push(("Sends to", t("Vestra Bot, with a notification").to_owned()));
     }
     facts.push(("Model", model(s, job)));
+    if let Some(db) = s.store.reader() {
+        facts.push(("Token estimate", crate::bots::events::estimate_words(db, job)));
+    }
     facts
 }
 
