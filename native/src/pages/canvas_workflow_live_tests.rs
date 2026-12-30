@@ -99,3 +99,36 @@ fn notification_waits_for_exact_accept_and_closes_once_exports_fail_closed(){
     assert!(start(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,"test").is_err());
     assert!(active(&f.db,&f.ctx).unwrap().is_none());
 }
+
+// RED: the approved host Word route must publish a real local file AND its
+// exact non-chat Make receipt only after consuming the fresh reviewed action.
+#[test]
+fn reviewed_word_workflow_commits_actual_file_and_exact_non_chat_make_once(){
+    use sha2::{Digest,Sha256};
+    let f=fixture(Action::Word);
+    assert!(supported(&f.def).is_ok(),"reviewed bounded Word workflow must be supported instead of failing preflight");
+    let r=proposal(&f);let p=r.pending.as_ref().unwrap();
+    let exports=f.root.path().join("Exports");
+    assert_eq!(std::fs::read_dir(&exports).unwrap().count(),0);
+    assert!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().is_none());
+    assert!(decide(&f.db,&f.ctx,r.id,"wrong",&f.bind.route_digest,true).is_err());
+    assert_eq!(std::fs::read_dir(&exports).unwrap().count(),0);
+    let done=decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).unwrap();
+    assert_eq!(done.phase,Phase::Done);
+    let receipt=done.receipt.unwrap();assert_eq!(receipt.output,Action::Word);
+    let paths=std::fs::read_dir(&exports).unwrap().map(|e|e.unwrap().path()).collect::<Vec<_>>();
+    assert_eq!(paths.len(),1);assert_eq!(paths[0].extension().and_then(|x|x.to_str()),Some("docx"));
+    let bytes=std::fs::read(&paths[0]).unwrap();
+    let text=super::super::assistant_docs::docx(bytes.clone()).unwrap();
+    assert!(text.contains("Synthetic workflow result")&&text.contains("Provider output, not a command"),"{text}");
+    let raw=vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap();
+    let rows:serde_json::Value=serde_json::from_str(&raw).unwrap();
+    let rows=rows.as_array().unwrap();assert_eq!(rows.len(),1);
+    assert_eq!(rows[0]["id"].as_i64(),Some(receipt.id));
+    assert!(rows[0]["chat"].is_null()&&rows[0]["turn"].is_null(),"no fabricated chat for workflow output");
+    assert_eq!(rows[0]["output_sha256"].as_str(),Some(format!("{:x}",Sha256::digest(&bytes)).as_str()));
+    assert_eq!(rows[0]["review_sha256"].as_str(),Some(p.digest.as_str()));
+    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+    assert_eq!(std::fs::read_dir(&exports).unwrap().count(),1);
+    assert_eq!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap(),raw);
+}
