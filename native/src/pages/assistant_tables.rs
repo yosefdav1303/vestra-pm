@@ -321,7 +321,7 @@ fn openings(table: &str) -> Option<Vec<Opening>> {
 /// a button to its page.
 fn compared(rows: Vec<Opening>, index: usize, table: usize, room: f32, k: &Kit) -> El {
     let c = &k.c;
-    let faint = |words: String| text(words).font(face(12.5, 400.0).lh(18.0)).color(c.text_muted).wrap().w_full();
+    let faint = |words: String| text(words).selectable(true).font(face(12.5, 400.0).lh(18.0)).color(c.text_muted).wrap().w_full();
     let last = rows.len() - 1;
     let narrow = room < 520.0;
     let lines = rows.into_iter().enumerate().map(|(n, row_)| {
@@ -333,7 +333,7 @@ fn compared(rows: Vec<Opening>, index: usize, table: usize, room: f32, k: &Kit) 
             .gap(7.0)
             .center_y()
             .child(bars)
-            .child(text(row_.says).font(face(12.5, 600.0).lh(18.0)).color(c.text_base));
+            .child(text(row_.says).selectable(true).font(face(12.5, 600.0).lh(18.0)).color(c.text_base));
         let page = row_.page.filter(|page| safe(page));
         let go = page.map(|page| {
             btn(Some(&ui::EXTERNAL), t("Open"), Look::Outline, true, k)
@@ -347,7 +347,7 @@ fn compared(rows: Vec<Opening>, index: usize, table: usize, room: f32, k: &Kit) 
             .grow(1.0)
             .w(0.0)
             .gap(2.0)
-            .child(text(row_.name.clone()).font(face(14.0, 600.0).lh(20.0)).color(c.text_base).wrap().w_full())
+            .child(text(row_.name.clone()).selectable(true).font(face(14.0, 600.0).lh(20.0)).color(c.text_base).wrap().w_full())
             .children((!row_.place.is_empty()).then(|| faint(row_.place.clone())))
             .children((!row_.why.is_empty()).then(|| faint(row_.why.clone()).color(c.text_base)))
             .children((!row_.posted.is_empty()).then(|| faint(row_.posted.clone())));
@@ -373,6 +373,7 @@ fn safe(address: &str) -> bool {
 /// Code blocks keep wrapping, as before.
 fn markdown(words: &str, k: &Kit) -> El {
     Markdown::new(words.to_owned())
+        .selectable(true)
         .scroll_wide(true)
         .wrap_code(true)
         .on_link_tx(|_: &mut App, destination, tx: &mut Tx| {
