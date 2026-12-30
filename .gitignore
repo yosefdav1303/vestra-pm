@@ -26,3 +26,7 @@ src-tauri/gen/
 
 # konfigurasi lokal editor (rules/skills Cursor)
 .cursor/
+
+# Local WhatsApp sidecar staging/downloads
+native/whatsapp-stage/
+native/whatsapp-sidecar/*.tgz

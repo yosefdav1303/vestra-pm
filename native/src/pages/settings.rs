@@ -34,6 +34,7 @@ pub struct SettingsView {
     pub ai: super::settings_ai::Form,
     pub pack: super::skills::Pack,
     pub(super) morning: super::morning_brief::Form,
+    pub(super) whatsapp: super::bot_whatsapp::Form,
 }
 
 /// The section where an AI is connected.
@@ -50,7 +51,7 @@ const NAV: [(&str, &[(usize, &str, &Icon)]); 4] = [
             (3, "Widgets", &ui::GRID),
         ],
     ),
-    ("AI", &[(AI, "AI provider", &ui::ASSISTANT)]),
+    ("AI", &[(AI, "AI provider", &ui::ASSISTANT), (9, "WhatsApp Beta", &ui::ASSISTANT)]),
     (
         "Data",
         &[
@@ -1030,6 +1031,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
         5 => super::settings_backup::backup(s, k),
         AI => super::settings_ai::provider(s, k),
         7 => super::settings_system::updates(s, k),
+        9 => super::bot_whatsapp::view(s,k),
         _ => about(k),
     };
     let pictured = s.set.section == 1;
@@ -1054,3 +1056,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
         .key(format!("settings-scroll-{}", s.set.section));
     row().w_full().h_full().child(nav).child(main)
 }
+
+#[cfg(test)]
+#[path = "settings_whatsapp_tests.rs"]
+mod whatsapp_beta_tests;

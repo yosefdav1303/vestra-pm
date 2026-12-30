@@ -1,0 +1,4 @@
+# These are the exact upstream redistribution notices, not generated source text.
+# Prevent Windows core.autocrlf from changing the verified byte checksums.
+native/whatsapp-sidecar/LICENSE-Node-24.24.0.txt -text
+native/whatsapp-sidecar/LICENSE-Baileys.txt -text
