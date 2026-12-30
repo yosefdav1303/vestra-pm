@@ -268,3 +268,6 @@ pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String
 #[cfg(test)]
 mod assistant_tables_tests;
 
+
+#[cfg(test)]
+mod control_fixture_tests;
