@@ -2906,6 +2906,17 @@ pub fn t(source: &str) -> &str {
         "Automatic rollback after measured decline" => "Rollback otomatis setelah penurunan terukur",
         "Disabled after failed retest" => "Dinonaktifkan setelah uji ulang gagal",
         "Skill changelog" => "Riwayat perubahan skill",
+        "Active skill retest evidence or reviewer is unavailable or has changed." => "Bukti uji ulang skill aktif atau peninjau tidak tersedia atau telah berubah.",
+        "An active skill retest or unresolved failure already exists." => "Uji ulang skill aktif atau kegagalan yang belum ditangani sudah ada.",
+        "Retest this exact version with one fictional API example. Charges may apply; uses the same daily reviewer limit. No chat, learned text, or file is sent." => "Uji ulang versi ini dengan satu contoh API fiktif. Biaya mungkin berlaku; memakai batas harian peninjau yang sama. Chat, teks yang dipelajari, dan file tidak dikirim.",
+        "Independent active-version retest passed." => "Uji ulang independen versi aktif berhasil.",
+        "Independent active-version retest found a verified failure. Rollback review is pending." => "Uji ulang independen versi aktif menemukan kegagalan terverifikasi. Tinjauan rollback tertunda.",
+        "Active-version retest outcome is unknown or stale. No rollback is authorized." => "Hasil uji ulang versi aktif tidak diketahui atau sudah tidak valid. Rollback tidak diizinkan.",
+        "Independent active-version retest" => "Uji ulang independen versi aktif",
+        "Verified failure receipt consumed." => "Bukti kegagalan terverifikasi sudah digunakan.",
+        "Retest evidence became stale." => "Bukti uji ulang sudah tidak valid.",
+        "Run independent retest (API charges may apply)" => "Jalankan uji ulang independen (biaya API mungkin berlaku)",
+        "This version requires the same previously verified reviewer route." => "Versi ini memerlukan jalur peninjau yang telah diverifikasi sebelumnya.",
         other => crate::i18n_excel::words(other),
     }
 }

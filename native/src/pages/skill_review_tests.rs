@@ -506,3 +506,172 @@ fn activated_managed_skill_requires_an_explicit_independent_retest_control() {
         "an already activated managed skill needs an explicit independent retest entry point");
     nothing(&inbox);
 }
+
+use crate::bots::skill_active_retest as active_review;
+use crate::pages::skill_active_retest as active_ui;
+
+fn activate_for_retest(app:&mut App,base:&str,inbox:&std::sync::mpsc::Receiver<crate::pages::test_model::Call>)->i64{
+    bot_learn::set_mode(app,bot_learn::Mode::Auto);
+    candidate(app,inbox,3);
+    let (candidate,_)=candidate_id(app);
+    skill_review::enable(app,fixture_model(base,"reviewer"));
+    skill_review::start(app,candidate);
+    let call=next(inbox);
+    assert_eq!(call.model(),"reviewer");
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug".into()).unwrap();
+    settle_review(app,candidate,"verified");
+    let kept=bot_learn::kept(app);
+    assert_eq!(kept.len(),1);
+    assert_eq!(kept[0].active,Some(1));
+    kept[0].id
+}
+fn settle_active(app:&mut App,bot:i64,skill:i64,state:&str){
+    let until=Instant::now()+Duration::from_secs(20);
+    loop{
+        active_ui::poll(app,&mut rune::Tx::default());
+        if app.store.read(|db|active_review::latest(db,bot,skill,1)).ok().flatten().is_some_and(|(_,s,_,_)|s==state){return;}
+        assert!(Instant::now()<until,"active retest did not reach {state}");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+fn active_file(dir:&std::path::Path,bot:i64,skill:i64)->std::path::PathBuf{
+    dir.join("bots").join(bot.to_string()).join("skills").join(format!("vestra-managed-{skill}")).join("SKILL.md")
+}
+#[test]
+fn active_retest_ui_evaluates_exact_synthetic_result_and_durable_failure_without_mutation(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    write(&mut app,"native.onboarded","1");
+    let skill=activate_for_retest(&mut app,&base,&inbox);
+    let bot=app.bot_ui.active;
+    let path=active_file(dir.path(),bot,skill);
+    let original=std::fs::read(&path).unwrap();
+    let e=app.store.read(|db|active_review::active_evidence(db,bot,skill)).unwrap();
+    assert_eq!(e.version,1);
+    assert_eq!(e.count,3);
+    nothing(&inbox);
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    app.bot_ui.learn.open=Some(skill);
+    let mut rt=Runtime::new(app,crate::view,(1440.0,2000.0),Env::new(true,1.0));
+    for _ in 0..24{rt.frame(1.0/60.0);}
+    let button=format!("bot-active-retest-{skill}");
+    assert!(rt.find(&button).is_some());
+    nothing(&inbox);
+    rt.click(&button);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    assert!(call.prompt().contains("exactly 3"));
+    for forbidden in ["Confidential","Internal source","Summarize vendor","always use","SKILL.md","vestra-managed"]{assert!(!call.all().contains(forbidden));}
+    assert!(call.all().contains("\"max_tokens\":128")&&!call.all().contains("\"tools\""));
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug".into()).unwrap();
+    settle_active(&mut rt.state,bot,skill,"passed");
+    assert!(rt.state.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(),original);
+    for _ in 0..24{rt.frame(1.0/60.0);}
+    rt.click(&button);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    call.reply.send("- Blue notebook\n- Green kite".into()).unwrap();
+    settle_active(&mut rt.state,bot,skill,"failed");
+    let failures=rt.state.store.read(active_review::pending_active_failures).unwrap();
+    assert_eq!(failures.len(),1);
+    let (owner,which,version,digest)=failures[0].clone();
+    assert_eq!((owner,which,version),(bot,skill,1));
+    let proof=active_ui::verified_active_failure(&rt.state,bot,skill,1,&digest).unwrap();
+    assert_eq!(proof.evidence,e);
+    assert_eq!(proof.tokens,80);
+    assert!(active_ui::verified_active_failure(&rt.state,bot+1,skill,1,&digest).is_err());
+    assert!(active_ui::verified_active_failure(&rt.state,bot,skill,1,"bad").is_err());
+    assert_eq!(bot_learn::kept(&rt.state)[0].active,Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(),original);
+    drop(rt);
+    let mut app=crate::pages::migration_gate_tests::start();
+    assert!(active_ui::verified_active_failure(&app,bot,skill,1,&digest).is_ok());
+    nothing(&inbox);
+    app.store.write(|db|{
+        let tx=db.transaction().map_err(|e|e.to_string())?;
+        active_review::consume_active_failure(&tx,bot,skill,1,&digest)?;
+        tx.rollback().map_err(|e|e.to_string())
+    }).unwrap();
+    assert!(active_ui::verified_active_failure(&app,bot,skill,1,&digest).is_ok());
+    bot_learn::pause(&mut app,skill,true);
+    bot_learn::pause(&mut app,skill,false);
+    assert!(active_ui::verified_active_failure(&app,bot,skill,1,&digest).is_err());
+    assert!(app.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(),original);
+    let e=app.store.read(|db|active_review::active_evidence(db,bot,skill)).unwrap();
+    app.bot_ui.learn.open=Some(skill);
+    active_ui::start(&mut app,bot,skill,e.version,&e.identity);
+    nothing(&inbox); // activation plus two retests share the daily cap.
+    let attempts=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_budget",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(attempts,3);
+}
+#[test]
+fn active_retest_transport_and_changed_route_are_unknown_not_failure(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    let skill=activate_for_retest(&mut app,&base,&inbox);
+    let bot=app.bot_ui.active;
+    let path=active_file(dir.path(),bot,skill);
+    let raw=std::fs::read(&path).unwrap();
+    let e=app.store.read(|db|active_review::active_evidence(db,bot,skill)).unwrap();
+    app.bot_ui.learn.open=Some(skill);
+    crate::pages::test_model::give(&mut app,bot,&base,"reviewer");
+    active_ui::start(&mut app,bot,skill,1,&e.identity);
+    nothing(&inbox);
+    crate::pages::test_model::give(&mut app,bot,&base,"author");
+    std::fs::write(&path,b"changed locally").unwrap();
+    active_ui::start(&mut app,bot,skill,1,&e.identity);
+    nothing(&inbox);
+    std::fs::write(&path,&raw).unwrap();
+    active_ui::start(&mut app,bot,skill,1,&e.identity);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    write(&mut app,"provider.url","http://127.0.0.1:1");
+    call.reply.send("- Wrong item".into()).unwrap();
+    settle_active(&mut app,bot,skill,"unknown");
+    write(&mut app,"provider.url",&base);
+    assert!(app.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    active_ui::start(&mut app,bot,skill,1,&e.identity);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    drop(call);
+    let until=Instant::now()+Duration::from_secs(45);
+    loop{
+        active_ui::poll(&mut app,&mut rune::Tx::default());
+        let rows=app.store.read(|db|db.query_row("SELECT count(*),sum(state='unknown') FROM bot_skill_active_retests",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).map_err(|e|e.to_string())).unwrap();
+        if rows==(2,2){break;}
+        assert!(Instant::now()<until,"transport retest did not settle");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(app.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(),raw);
+    let unknown=app.store.read(|db|db.query_row("SELECT sum(uncertain) FROM bot_skill_review_budget",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(unknown,1);
+    nothing(&inbox);
+}
+#[test]
+fn active_retest_durable_interrupted_claim_never_replays(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    let skill=activate_for_retest(&mut app,&base,&inbox);
+    let bot=app.bot_ui.active;
+    let e=app.store.read(|db|active_review::active_evidence(db,bot,skill)).unwrap();
+    app.store.write(|db|active_review::claim(db,&e,&e.config.stamp)).unwrap();
+    drop(app);
+    let mut app=crate::pages::migration_gate_tests::start();
+    app.bot_ui.learn.open=Some(skill);
+    active_ui::start(&mut app,bot,skill,1,&e.identity);
+    nothing(&inbox);
+    assert!(app.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    assert_eq!(app.store.read(|db|active_review::latest(db,bot,skill,1)).unwrap().unwrap().1,"running");
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+}

@@ -19,6 +19,7 @@ mod bot_turn;
 mod bot_learn;
 mod bot_learn_view;
 mod skill_review;
+mod skill_active_retest;
 #[cfg(test)]
 mod skill_review_tests;
 #[cfg(test)]
