@@ -1458,6 +1458,10 @@ pub fn t(source: &str) -> &str {
         "Answer copied" => "Jawaban disalin",
         "Archived chats" => "Chat diarsipkan",
         "Chat title" => "Judul chat",
+        "Automatic skill review is not available yet. No skill was changed. Use Ask first to review manually." => "Tinjauan skill otomatis belum tersedia. Tidak ada skill yang diubah. Gunakan Tanya dulu untuk meninjau secara manual.",
+        "Linked skill paths are not allowed" => "Tautan pada jalur skill tidak diizinkan",
+        "The skill path could not be verified" => "Jalur skill tidak dapat diverifikasi",
+        "The skill file is too large" => "File skill terlalu besar",
         "Copy answer" => "Salin jawaban",
         "Copy code" => "Salin kode",
         "Code copied" => "Kode disalin",
@@ -2822,6 +2826,9 @@ pub fn t(source: &str) -> &str {
         "Recipient workspace scope: allowed projects, notes and tasks." => "Cakupan workspace bot penerima: project, catatan, dan tugas yang diizinkan.",
         "No data will be sent to this model." => "Tidak ada data yang akan dikirim ke model ini.",
         "The listed attachments' contents (text or images) will be sent to each listed model if you approve." => "Isi lampiran yang tercantum (teks atau gambar) akan dikirim ke setiap model penerima jika kamu mengizinkan.",
+        "Skill review candidate could not be saved." => "Kandidat tinjauan skill tidak dapat disimpan.",
+        "Skill candidate saved locally for review. No skill was changed." => "Kandidat skill disimpan secara lokal untuk ditinjau. Tidak ada skill yang diubah.",
+        "Pending skill reviews: {0}" => "Tinjauan skill tertunda: {0}",
         other => crate::i18n_excel::words(other),
     }
 }

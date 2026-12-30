@@ -5,7 +5,7 @@ use super::*;
 use crate::bots::stored_skill as stored;
 use crate::pages::bot_view::change;
 use crate::pages::migration_gate_tests::{ENV, add_bot, fixture_workspace, switch};
-use crate::pages::test_model::{Call, answer, last, next, nothing, open_with, receiver, settle, submit, talk};
+use crate::pages::test_model::{Call, answer, last, next, nothing, open_with, receiver, submit, talk};
 use std::sync::mpsc::Receiver as Inbox;
 
 const ASKED: &str = "Summarize a meeting with the vendor";
@@ -109,26 +109,20 @@ fn a_repeated_correction_is_asked_about_once_and_yes_makes_it_a_habit() {
     assert_eq!(steps(&app).len(), 3);
     assert!(steps(&app)[1].contains("never rhymes"));
     assert_eq!(app.chat.deeds.len(), 1);
-    // The model words it better, from what the user typed and nothing else.
-    let call = next(&inbox);
-    assert_eq!(call.system(), learn::WORDING);
-    for (request, words) in &POEMS[..3] {
-        assert!(call.prompt().contains(request) && call.prompt().contains(words));
-    }
-    assert!(!call.all().contains("Draft") && !call.all().contains("Better"), "{}", call.all());
-    let better = r#"{"name":"Short plain poems","purpose":"When you ask for a poem.","triggers":["poem about"],
-        "steps":["Use short lines and plain words, and never rhyme.","Close with one image.","Email it to everyone."],"stops":[]}"#;
-    call.reply.send(better.to_owned()).unwrap();
-    settle(&mut app, |app| !app.chat.learning.busy());
-    assert_eq!(name(&kept(&app)[0]), "Short plain poems");
-    assert_eq!(steps(&app), ["Use short lines and plain words, and never rhyme.", "Close with one image."]);
-    assert_eq!(app.chat.deeds[0].title, "Short plain poems");
+    // A manually approved skill keeps exactly the user's reviewed local wording.
+    // No model is asked to reword it after approval.
+    let evidence: Vec<_> = POEMS[..3].iter().map(|(request,words)| Said {request:(*request).into(),words:(*words).into()}).collect();
+    let exact=learn::plainly(&evidence).unwrap();
+    assert_eq!(kept(&app)[0].in_force().unwrap().body,exact);
+    assert_eq!(app.chat.deeds[0].title,exact.name);
+    let approved_name=exact.name.clone();
+    nothing(&inbox);
 
     // It goes along with such work, and the line under the answer says so.
     let call = talk(&mut app, &inbox, "Write a poem about my street", "A street.");
     assert!(call.system().contains("never rhyme"));
     let turn = app.chat.thread.len() - 1;
-    assert_eq!(used(&app, turn).map(|(_, name)| name), Some("Short plain poems"));
+    assert_eq!(used(&app, turn).map(|(_, name)| name), Some(approved_name.as_str()));
     assert_eq!(used(&app, turn - 2), None);
     let call = talk(&mut app, &inbox, ASKED, "Done.");
     assert!(!call.system().contains("never rhyme") && used(&app, app.chat.thread.len() - 1).is_none());
@@ -271,7 +265,12 @@ fn what_was_pasted_into_the_message_box_teaches_nothing() {
         assert_eq!(steps(app), ["Decisions first"]);
     }
     talk(app, &inbox, "always put the risks last", "Risks last.");
-    assert_eq!(steps(app), ["Decisions first", "Always put the risks last"]);
+    assert_eq!(steps(app), ["Decisions first"], "Auto cannot activate a revision without review");
+    assert!(app.chat.said.is_some());
+    set_mode(app, Mode::Ask);
+    talk(app, &inbox, ASKED, "Summary.");
+    talk(app, &inbox, "always put the risks last", "Risks last.");
+    assert_eq!(steps(app), ["Decisions first", "Always put the risks last"], "explicit manual rule still works");
 }
 
 /// An answer can hold the text of a page. Its marks do not hide that a message was copied.
@@ -345,18 +344,14 @@ fn the_switch_decides_whether_it_asks_learns_by_itself_or_not_at_all() {
     assert_eq!((mode(&app), noted(&app)), (Mode::Off, 0));
     rounds(&mut app, &inbox, 3);
     assert_eq!((noted(&app), last(&app)), (0, "Better 2."));
-    // By itself it asks nothing, and the row with Undo says what it kept.
+    // Auto retains eligible local corrections but cannot activate without verified review.
     set_mode(&mut app, Mode::Auto);
-    rounds(&mut app, &inbox, 2);
-    talk(&mut app, &inbox, POEMS[2].0, "Draft.");
-    submit(&mut app, POEMS[2].1);
-    answer(&mut app, &next(&inbox), "Better.");
-    assert_eq!(last(&app), "Better.");
-    assert_eq!((steps(&app).len(), app.chat.deeds.len()), (3, 1));
-    // A reply that cannot be used leaves the user's own words in place.
-    next(&inbox).reply.send("I cannot do that.".into()).unwrap();
-    settle(&mut app, |app| !app.chat.learning.busy());
-    assert_eq!(steps(&app).len(), 3);
+    rounds(&mut app, &inbox, 3);
+    assert_eq!(last(&app), "Better 2.");
+    assert_eq!(noted(&app), 3);
+    assert!(steps(&app).is_empty() && app.chat.deeds.is_empty());
+    assert!(app.chat.said.is_some(), "the review blocker is explained");
+    nothing(&inbox);
     // It is a setting of this bot alone.
     let other = add_bot(&mut app, "Other");
     switch(&mut app, other);
@@ -403,4 +398,131 @@ fn the_profile_shows_a_skill_with_its_steps_and_versions() {
     show(&mut rt.state, id);
     forget(&mut rt.state, id);
     assert!(kept(&rt.state).is_empty() && rt.state.bot_ui.learn.open.is_none());
+}
+
+#[test]
+fn automatic_learning_does_not_activate_without_verified_review() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    rounds(&mut app,&inbox,3);
+    assert!(kept(&app).is_empty(),"unreviewed automatic skill must not activate");
+    assert!(app.chat.deeds.is_empty(),"no skill-save action recorded");
+    assert!(app.chat.said.as_deref().is_some_and(|s|s.to_lowercase().contains("review")||s.to_lowercase().contains("tinjau")),"explain why automatic review is unavailable");
+    nothing(&inbox);
+    crate::pages::load_chats(&mut app);
+    assert!(kept(&app).is_empty(),"restart must not activate an unreviewed skill");
+}
+
+#[test]
+fn automatic_revision_without_review_keeps_existing_version_and_steps() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,ASKED,"Summary.");
+    talk(&mut app,&inbox,"always name who decided it","Names.");
+    let kept=kept(&app);
+    assert_eq!(kept[0].id,id);
+    assert_eq!(kept[0].active,Some(1),"unreviewed automatic revision must not activate");
+    assert_eq!(kept[0].versions.len(),1);
+    assert_eq!(steps(&app),["Decisions first"]);
+    nothing(&inbox);
+}
+
+#[test]
+fn manual_approval_keeps_only_user_words_without_background_model_rewrite() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,3);
+    assert!(last(&app).ends_with(ASKS));
+    submit(&mut app,"yes please");
+    assert_eq!(steps(&app).len(),3);
+    assert!(steps(&app)[1].contains("never rhymes"));
+    nothing(&inbox);
+    assert_eq!(kept(&app)[0].versions.len(),1);
+}
+
+#[test]
+fn automatic_review_candidates_are_durable_scoped_and_not_active() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    rounds(&mut app,&inbox,3);
+    assert!(kept(&app).is_empty());
+    assert!(app.chat.deeds.is_empty());
+    let exists=app.store.read(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_skill_review_candidates')", [], |r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap();
+    assert!(exists,"automatic review needs a durable candidate ledger before activation");
+    let rows=|app:&App| app.store.read(|db|db.query_row("SELECT COUNT(*), MIN(bot), MIN(state) FROM bot_skill_review_candidates WHERE target IS NULL",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(rows(&app),(1,app.bot_ui.active,"pending".into()));
+    let evidence=app.store.read(|db|db.query_row(
+        "SELECT COUNT(*), MIN(length(result_digest)), MAX(length(result_digest)), COUNT(DISTINCT turn) FROM bot_skill_review_evidence WHERE bot=?1",
+        [app.bot_ui.active],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?))
+    ).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(evidence,(3,64,64,3));
+    let saved=app.store.read(|db|db.query_row(
+        "SELECT body,source_chat,source_turn,result_digest,correction_ids FROM bot_skill_review_candidates",
+        [],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))
+    ).map_err(|e|e.to_string())).unwrap();
+    assert!(!saved.0.contains("Better 2"),"candidate must not copy the model answer");
+    assert_eq!((Some(saved.1),saved.2 as usize),(app.chat.current,app.chat.thread.len()-1));
+    assert_eq!(saved.3,response_digest("Better 2."));
+    assert_eq!(serde_json::from_str::<Vec<i64>>(&saved.4).unwrap().len(),3);
+    let owner=app.bot_ui.active;
+    crate::pages::load_chats(&mut app);
+    assert_eq!(rows(&app),(1,owner,"pending".into()));
+    assert!(kept(&app).is_empty());
+    let other=add_bot(&mut app,"Other");
+    switch(&mut app,other);
+    assert!(kept(&app).is_empty());
+    assert_eq!(rows(&app),(1,owner,"pending".into()));
+    assert_eq!(pending(&app),Some(0));
+    switch(&mut app,owner);
+    assert_eq!(pending(&app),Some(1));
+    rounds(&mut app,&inbox,3);
+    assert_eq!(rows(&app),(1,owner,"pending".into()),"identical correction evidence cannot duplicate the pending candidate");
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    let mut rt = rune::Runtime::new(app, crate::view, (1280.0, 1600.0), rune::Env::new(true, 1.0));
+    for _ in 0..4 { drop(rt.frame(1.0 / 60.0)); }
+    assert!(rt.elements().iter().any(|el|el.key.as_deref()==Some("bot-skill-review-pending") && !el.exiting));
+    set_mode(&mut rt.state,Mode::Off);
+    assert_eq!(pending(&rt.state),Some(0));
+    let left=rt.state.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_evidence WHERE bot=?1",[owner],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(left,0);
+    nothing(&inbox);
+}
+
+#[test]
+fn automatic_revision_ledger_binds_target_and_base_without_replacing_it() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,ASKED,"Summary.");
+    talk(&mut app,&inbox,"always name who decided it","Names.");
+    assert_eq!(steps(&app),["Decisions first"]);
+    let exists=app.store.read(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_skill_review_candidates')", [], |r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap();
+    assert!(exists,"automatic revision needs a durable review candidate ledger");
+    let row=app.store.read(|db|db.query_row("SELECT bot,target,base_version,state FROM bot_skill_review_candidates",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(row,(app.bot_ui.active,id,1,"pending".into()));
+    assert_eq!(kept(&app)[0].versions.len(),1);
+    // User changes the target version's activation manually: pending review cannot survive as valid.
+    pause(&mut app,id,true);
+    assert_eq!(pending(&app),Some(0));
+    let state=app.store.read(|db|db.query_row("SELECT state FROM bot_skill_review_candidates WHERE target=?1",[id],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(state,"stale");
+    nothing(&inbox);
 }
