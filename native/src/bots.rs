@@ -209,6 +209,7 @@ impl Fleet {
         routine::migrate(db)?;
         history::migrate(db)?;
         hunt::migrate(db)?;
+        events::migrate(db)?;
         let mut fleet = Self::default();
         fleet.interacted();
         fleet.refresh(db)?;

@@ -208,7 +208,7 @@ fn the_badge_counts_come_from_the_local_log_and_say_estimate() {
     assert!(words.contains("10") && words.contains('1'), "{words}");
     assert!(words.contains("90"), "{words}");
     let lower = words.to_lowercase();
-    assert!(lower.contains("perkiraan") || lower.contains("estimate") || words.contains('~'), "{words}");
+    assert!(lower.contains("perkiraan") || lower.contains("estimate"), "{words}");
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn the_token_estimate_is_labeled_and_unknown_when_it_cannot_be_made() {
     let job = job_of(&db, id);
     let one = estimate_run(&job).expect("an estimate");
     assert!(one > 0);
-    let words = estimate_words(&job);
+    let words = estimate_words(&db, &job);
     let lower = words.to_lowercase();
     assert!(lower.contains("perkiraan") || lower.contains("estimate"), "{words}");
     assert!(words.contains('7') || words.to_lowercase().contains("minggu") || lower.contains("week"), "per week: {words}");
@@ -346,7 +346,7 @@ fn the_token_estimate_is_labeled_and_unknown_when_it_cannot_be_made() {
     watch(&db, id, dir.path(), xlsx());
     event.name = Some("x".into());
     let _ = event;
-    let words = estimate_words(&job_of(&db, id));
+    let words = estimate_words(&db, &job_of(&db, id));
     assert!(words.to_lowercase().contains("belum diketahui") || words.to_lowercase().contains("unknown"), "event runs a week are unknown: {words}");
 }
 
@@ -408,4 +408,55 @@ fn a_new_note_with_the_chosen_tag_is_an_app_event() {
     assert_eq!(app_event(&db, "note", "kerja, Keuangan", 0), vec![id]);
     fleet.enable_job(&mut db, id, false).unwrap();
     assert_eq!(app_event(&db, "note", "keuangan", 0), Vec::<i64>::new());
+}
+
+#[test]
+fn a_batch_over_the_token_budget_is_held_before_it_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let id = routine(&mut fleet, &mut db, "Ringkas file baru");
+    save_watch(&db, &Watch { job: id, folder: dir.path().display().to_string(), filter: xlsx(), hourly: None, budget: Some(100) }).unwrap();
+    let claim = claim_batch(&mut fleet, &mut db, id, &["a.xlsx".into()], at(2, 10, 0)).unwrap().unwrap();
+    let mut claim = claim;
+    claim.cost = history::Cost::call(Some(150));
+    fleet.settle(&mut db, claim, Ended::Answer { body: "sebagian".into(), tasks: vec![] }, at(2, 10, 1)).unwrap();
+    let mut engine = Engine::default();
+    engine.file(&db, &event(id, "b.xlsx"), 0).unwrap();
+    let due = engine.due(&db, 2_000).unwrap();
+    assert_eq!(due, vec![(id, Batch::Limited(vec!["b.xlsx".to_owned()]))]);
+    assert_eq!(metrics(&db, id).runs, 0);
+}
+
+#[test]
+fn tasks_that_cannot_be_read_are_neither_unchanged_nor_changed() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let id = routine(&mut fleet, &mut db, "Kabari kalau ada tugas baru atau deadline berubah");
+    task(&db, "Lama", None);
+    let claim = fleet.claim_at(&mut db, at(1, 9, 0)).unwrap().0.unwrap();
+    remember(&db, id).unwrap();
+    fleet.settle(&mut db, claim, Ended::Answer { body: "Awal".into(), tasks: vec![] }, at(1, 9, 1)).unwrap();
+    db.execute_batch("ALTER TABLE tasks DROP COLUMN due_date").unwrap();
+    assert!(matches!(look(&db, &job_of(&db, id)), Look::Unreadable(_)));
+    let (claim, _) = fleet.claim_at(&mut db, at(2, 9, 0)).unwrap();
+    assert!(claim.is_none(), "no model call on an unreadable source");
+    let last = history::of(&db, id, 1).pop().unwrap();
+    assert_eq!(last.came, history::Came::Partly);
+    assert!(last.run.is_none(), "no message saying nothing changed");
+}
+
+#[test]
+fn an_ordinary_routine_is_not_logged_as_a_change_check() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let id = routine(&mut fleet, &mut db, "Ringkas tugas hari ini");
+    task(&db, "Lama", None);
+    for day in 1..=2 {
+        let claim = fleet.claim_at(&mut db, at(day, 9, 0)).unwrap().0.expect("ordinary routine runs");
+        remember(&db, id).unwrap();
+        fleet.settle(&mut db, claim, Ended::Answer { body: "Hari ini".into(), tasks: vec![] }, at(day, 9, 1)).unwrap();
+    }
+    assert_eq!(look(&db, &job_of(&db, id)), Look::Plain);
+    assert!(history::of(&db, id, 10).iter().all(|e| e.came != history::Came::Quiet));
 }
