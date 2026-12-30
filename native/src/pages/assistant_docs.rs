@@ -6,8 +6,13 @@ use crate::i18n::t;
 
 const LARGEST: usize = 12 * 1024 * 1024;
 const UNPACKED: u64 = 8 * 1024 * 1024;
-const SHEETS: usize = 8;
-const ROWS: usize = 400;
+pub const XLSX_INCOMPLETE: &str = "Excel coverage incomplete:";
+pub const XLSX_COMPLETE: &str = "Vestra XLSX extract v2 (complete within limits; formula results NOT VERIFIED)";
+pub const XLSX_MAX_SHEETS: usize = 8;
+pub const XLSX_MAX_ROWS: usize = 400;
+pub const XLSX_MAX_CHARS: usize = 24_000;
+const SHEETS: usize = XLSX_MAX_SHEETS;
+const ROWS: usize = XLSX_MAX_ROWS;
 
 type Archive = zip::ZipArchive<Cursor<Vec<u8>>>;
 

@@ -1236,6 +1236,11 @@ fn proposal_details(s: &App, order: &Order, destination: Option<i64>) -> String 
         Order::Search(words) => add(l, "Search", words.join(", ")),
         Order::Look(_) => {}
         Order::Unread(words) | Order::Barred(words) => add(l, "Contents", words),
+        Order::EditExcel { source, summary, .. } => {
+            add(l, "Type", "Edit Excel");
+            add(l, "File", std::path::Path::new(source).file_name().and_then(|n| n.to_str()).unwrap_or(source));
+            add(l, "Summary", summary);
+        }
     }
 
     let named = match order {

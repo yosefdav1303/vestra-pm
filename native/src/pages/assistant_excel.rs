@@ -34,11 +34,11 @@ Rules:
 - Do not delete data, do not overwrite the input file, and do not output Python, shell, VBA, or any other script.
 - If the request is impossible, output {"summary":"why", "operations":[]}."#;
 
-const MOST_OPERATIONS: usize = 80;
+pub const MOST_OPERATIONS: usize = 80;
 const MOST_VALUES: usize = 40;
 const MOST_COLUMN_ROWS: usize = 500;
 const MOST_CELL_CHARS: usize = 10_000;
-const WORKBOOK_CHARS: usize = 24_000;
+pub const WORKBOOK_CHARS: usize = 24_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
@@ -406,4 +406,50 @@ pub fn finish(target: &Target, answer: &str) -> Result<String, String> {
         output.display(),
         t("The original file was left unchanged.")
     ))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeEntry {
+    pub sheet: String,
+    pub location: String,
+    pub old_value: String,
+    pub new_value: String,
+    pub kind: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pending {
+    pub source: PathBuf,
+    pub source_sha256: String,
+    pub name: String,
+    pub changes: Vec<ChangeEntry>,
+    pub diff_summary: String,
+    pub verified_totals: Option<super::calc_engine::Reconciliation>,
+    pub saved: Option<PathBuf>,
+    pub rejected: bool,
+    #[allow(dead_code)]
+    bytes: Vec<u8>,
+}
+
+pub fn propose(_target: &Target, _plan: &Plan) -> Result<Pending, String> {
+    Err("not implemented".to_owned())
+}
+
+pub fn accept(_folder: &Path, _pending: &mut Pending) -> Result<PathBuf, String> {
+    Err("not implemented".to_owned())
+}
+
+pub fn reject(_pending: &mut Pending) {}
+
+pub fn audit_journal_plan(_target: &Target) -> Result<Plan, String> {
+    Err("not implemented".to_owned())
+}
+
+pub fn prepare_proposal(_target: &Target, _answer: &str) -> Result<(String, crate::bots::orders::Order), String> {
+    Err("not implemented".to_owned())
+}
+
+pub fn planner_batches(_target: &Target, _context: &str, _max_chars: usize) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
 }
