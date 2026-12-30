@@ -404,3 +404,53 @@ fn the_profile_shows_a_skill_with_its_steps_and_versions() {
     forget(&mut rt.state, id);
     assert!(kept(&rt.state).is_empty() && rt.state.bot_ui.learn.open.is_none());
 }
+
+#[test]
+fn automatic_learning_does_not_activate_without_verified_review() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    rounds(&mut app,&inbox,3);
+    assert!(kept(&app).is_empty(),"unreviewed automatic skill must not activate");
+    assert!(app.chat.deeds.is_empty(),"no skill-save action recorded");
+    assert!(app.chat.said.as_deref().is_some_and(|s|s.to_lowercase().contains("review")||s.to_lowercase().contains("tinjau")),"explain why automatic review is unavailable");
+    nothing(&inbox);
+    crate::pages::load_chats(&mut app);
+    assert!(kept(&app).is_empty(),"restart must not activate an unreviewed skill");
+}
+
+#[test]
+fn automatic_revision_without_review_keeps_existing_version_and_steps() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,ASKED,"Summary.");
+    talk(&mut app,&inbox,"always name who decided it","Names.");
+    let kept=kept(&app);
+    assert_eq!(kept[0].id,id);
+    assert_eq!(kept[0].active,Some(1),"unreviewed automatic revision must not activate");
+    assert_eq!(kept[0].versions.len(),1);
+    assert_eq!(steps(&app),["Decisions first"]);
+    nothing(&inbox);
+}
+
+#[test]
+fn manual_approval_keeps_only_user_words_without_background_model_rewrite() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,3);
+    assert!(last(&app).ends_with(ASKS));
+    submit(&mut app,"yes please");
+    assert_eq!(steps(&app).len(),3);
+    assert!(steps(&app)[1].contains("never rhymes"));
+    nothing(&inbox);
+    assert_eq!(kept(&app)[0].versions.len(),1);
+}
