@@ -675,3 +675,115 @@ fn active_retest_durable_interrupted_claim_never_replays(){
     assert_eq!(app.store.read(|db|active_review::latest(db,bot,skill,1)).unwrap().unwrap().1,"running");
     assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
 }
+
+fn finish_failed_active_version(app:&mut App,bot:i64,skill:i64,version:i64,inbox:&std::sync::mpsc::Receiver<crate::pages::test_model::Call>)->String{
+    let e=app.store.read(|db|active_review::active_evidence(db,bot,skill)).unwrap();
+    assert_eq!(e.version,version);
+    app.bot_ui.learn.open=Some(skill);
+    active_ui::start(app,bot,skill,version,&e.identity);
+    let call=next(inbox);
+    assert_eq!(call.model(),"reviewer");
+    call.reply.send("- Blue notebook\n- Green kite".into()).unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    loop{
+        active_ui::poll(app,&mut rune::Tx::default());
+        if let Some((_,_,_,digest))=app.store.read(active_review::pending_active_failures).unwrap().into_iter().find(|(b,s,v,_)|(*b,*s,*v)==(bot,skill,version)){
+            assert!(active_ui::verified_active_failure(app,bot,skill,version,&digest).is_ok());
+            return digest
+        }
+        assert!(Instant::now()<until,"actual independent failure receipt missing");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn actual_failed_active_retest_is_consumed_once_and_rolls_back_to_exact_prior_version(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    let skill=activate_for_retest(&mut app,&base,&inbox);
+    let bot=app.bot_ui.active;
+    let path=active_file(dir.path(),bot,skill);
+    let prior=std::fs::read(&path).unwrap();
+    talk(&mut app,&inbox,"Summarize planning meeting","- One\n- Two\n- Three");
+    talk(&mut app,&inbox,"always use exactly 4 bullets","- One\n- Two\n- Three\n- Four");
+    let(revision,_)=candidate_id(&app);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug\n- Yellow pencil".into()).unwrap();
+    settle_review(&mut app,revision,"verified");
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(2));
+    let second=std::fs::read(&path).unwrap();
+    assert_ne!(second,prior);
+    let digest=finish_failed_active_version(&mut app,bot,skill,2,&inbox);
+    // The worker only stores a receipt. The real application polling path consumes it
+    // under the exact route/journal checks, not a model instruction or a test-only setter.
+    bot_view::poll(&mut app,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1),"one evaluated independent active retest failure must roll back to exact prior version");
+    assert_eq!(std::fs::read(&path).unwrap(),prior);
+    assert!(app.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    assert!(active_ui::verified_active_failure(&app,bot,skill,2,&digest).is_err(),"receipt consumed cannot replay");
+    let count=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_changelog WHERE skill=? AND operation='rollback-retest'",[skill],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(count,1);
+    nothing(&inbox);
+    drop(app);
+    let mut app=crate::pages::migration_gate_tests::start();
+    bot_view::poll(&mut app,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(),prior);
+    nothing(&inbox);
+}
+
+#[test]
+fn first_reviewed_version_failed_retest_pauses_but_preserves_exact_version_and_file(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    let skill=activate_for_retest(&mut app,&base,&inbox);
+    let bot=app.bot_ui.active;
+    let path=active_file(dir.path(),bot,skill);
+    let prior=std::fs::read(&path).unwrap();
+    let digest=finish_failed_active_version(&mut app,bot,skill,1,&inbox);
+    bot_view::poll(&mut app,&mut rune::Tx::default());
+    let kept=bot_learn::kept(&app);
+    assert!(kept[0].paused,"failed first version without prior approved version must disable the skill");
+    assert_eq!(kept[0].active,Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(),prior);
+    assert!(app.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    assert!(active_ui::verified_active_failure(&app,bot,skill,1,&digest).is_err());
+    nothing(&inbox);
+    bot_learn::pause(&mut app,skill,false);
+    bot_view::poll(&mut app,&mut rune::Tx::default());
+    assert!(!bot_learn::kept(&app)[0].paused,"explicit user resume must not replay the old failure");
+    nothing(&inbox);
+}
+
+#[test]
+fn off_then_auto_preserves_consumed_activation_audit_but_never_replays_pending_review(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    let skill=activate_for_retest(&mut app,&base,&inbox);
+    let bot=app.bot_ui.active;
+    let proof=app.store.read(|db|active_review::active_evidence(db,bot,skill)).unwrap();
+    let path=active_file(dir.path(),bot,skill);
+    let raw=std::fs::read(&path).unwrap();
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Off);
+    assert_eq!(bot_learn::pending(&app),Some(0));
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    let historical=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_candidates c JOIN bot_skill_review_results r ON r.candidate=c.id WHERE c.id=?1 AND c.bot=?2 AND c.state='stale' AND r.state='verified'",rusqlite::params![proof.activation_candidate,bot],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(historical,1,"Off clears unused pending work, not consumed approved activation provenance");
+    assert_eq!(std::fs::read(&path).unwrap(),raw);
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    bot_view::poll(&mut app,&mut rune::Tx::default());
+    nothing(&inbox);
+    skill_review::enable(&mut app,fixture_model(&base,"reviewer"));
+    let fresh=app.store.read(|db|active_review::active_evidence(db,bot,skill)).unwrap();
+    assert_eq!(fresh.activation_candidate,proof.activation_candidate);
+    assert_ne!(fresh.config.epoch,proof.config.epoch);
+    nothing(&inbox);
+}
+
