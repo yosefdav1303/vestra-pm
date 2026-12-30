@@ -206,24 +206,24 @@ fn to_tsv(table: &str) -> String {
 pub(super) fn reply(words: &str, index: usize, room: f32, k: &Kit) -> El {
     let pieces = reply_pieces(words);
     if pieces.iter().all(|piece| matches!(piece, Piece::Text(_))) {
-        return markdown(words, k);
+        return markdown(words, index, 0, k);
     }
     let mut body = col().w_full().gap(8.0);
     let (mut table, mut flow) = (0, 0);
-    for piece in pieces {
+    for (part, piece) in pieces.into_iter().enumerate() {
         body = body.child(match piece {
-            Piece::Text(text) => markdown(&text, k),
+            Piece::Text(text) => markdown(&text, index, part, k),
             Piece::Flow(source) => {
                 flow += 1;
                 super::assistant_flow::card(&source, index, flow - 1, room, k)
-                    .unwrap_or_else(|| markdown(&format!("```\n{source}\n```"), k))
+                    .unwrap_or_else(|| markdown(&format!("```\n{source}\n```"), index, part, k))
             }
             Piece::Table { source, tsv } => {
                 let n = table;
                 table += 1;
                 let shown = match openings(&source) {
                     Some(rows) => compared(rows, index, n, room, k),
-                    None => markdown(&source, k),
+                    None => markdown(&source, index, part, k),
                 };
                 col()
                     .w_full()
@@ -371,10 +371,26 @@ fn safe(address: &str) -> bool {
 
 /// The chat's markdown: wide tables keep their natural column widths and scroll sideways.
 /// Code blocks keep wrapping, as before.
-fn markdown(words: &str, k: &Kit) -> El {
+fn markdown(words: &str, index: usize, part: usize, k: &Kit) -> El {
+    let copy_kit = k.clone();
     Markdown::new(words.to_owned())
         .scroll_wide(true)
         .wrap_code(true)
+        .code_frame(move |card, code| {
+            // Use Rune's raw code source, not syntax-coloured glyphs or a Markdown slice.
+            let source = code.source.to_owned();
+            col().w_full().gap(2.0)
+                .child(row().w_full().child(spacer()).child(
+                    tool(&ui::COPY, t("Copy code"), &copy_kit)
+                        .size(26.0, 26.0)
+                        .key(format!("chat-code-copy-{index}-{part}-{}", code.index))
+                        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                            tx.copy(source.clone());
+                            s.chat.said = Some(t("Code copied").to_owned());
+                        }),
+                ))
+                .child(card)
+        })
         .on_link_tx(|_: &mut App, destination, tx: &mut Tx| {
             if let Ok(url) = url::Url::parse(destination)
                 && matches!(url.scheme(), "https" | "http")
