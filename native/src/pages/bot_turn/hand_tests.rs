@@ -392,7 +392,7 @@ fn delegated_brd_with_web_is_a_reviewable_exact_project_note_not_a_saved_claim()
     answer(&mut app, &final_call, &format!("Sudah disimpan di proyek Launch dan mencakup 75 kebutuhan.\n{}", block(&order.to_string())));
     assert_eq!(app.store.notes.len(), notes);
     assert_eq!(app.store.tasks.len(), tasks);
-    assert!(last(&app).contains("Nothing has been saved") && !last(&app).contains("75"));
+    assert!(!last(&app).contains("75") && !last(&app).contains("Sudah disimpan") && (last(&app).contains("Nothing has been saved") || last(&app).contains("Belum ada yang disimpan")));
     let turn = app.chat.thread.len() - 1;
     assert!(bot_do::document_waits(&app, turn));
     assert!(app.chat.helped.iter().any(|h| h.bot == researcher && h.outside) && app.chat.helped.iter().any(|h| h.bot == analyst));

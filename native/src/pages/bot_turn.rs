@@ -767,7 +767,10 @@ impl Trip {
             self.orders.extend(super::assistant_side::stated(&self.asked).into_iter().map(Order::Remember));
         }
         let mut text = text;
-        if self.blocked_note || self.note_review.is_some() && !self.orders.iter().any(|order| matches!(order, Order::ReviewNote { .. })) && claims(&text) {
+        let stated_save = claims(&text) || ["sudah disimpan", "sudah gue gabungkan", "sudah saya gabungkan", "already saved", "saved to project", "tersimpan di"].iter().any(|phrase| text.to_lowercase().contains(phrase));
+        if (self.blocked_note || self.note_review.is_some() && !self.orders.iter().any(|order| matches!(order, Order::ReviewNote { .. }))) && stated_save {
+            // A false completion claim is not a document. Keep normal advisory answers when no
+            // save was claimed, rather than replacing unrelated useful research.
             text = t("No saveable document was returned. Nothing was saved; request the complete draft for review.").to_owned();
         }
         let empty = self.orders.is_empty() && tells(&self.asked) && claims(&text);
