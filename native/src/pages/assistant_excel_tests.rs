@@ -106,7 +106,7 @@ fn finish_reports_the_copy_and_preserves_the_original_notice() {
       {"type":"set_cell","sheet":"QA","cell":"A1","value":"OK"}
     ]}"#;
     let text = finish(&target, answer).unwrap();
-    assert!(text.contains("Analisa QA ditambahkan."));
+    assert!(text.contains("not independently verified") && !text.contains("Analisa QA ditambahkan."));
     assert!(text.contains("Updated Excel copy") || text.contains("Salinan Excel"));
     assert!(text.contains("_fixed.xlsx"));
     std::fs::remove_dir_all(dir).ok();
@@ -200,6 +200,126 @@ fn finance_jurnal_kas_error_fixture_fixes_all_four_errors_with_engine_and_change
         .join("src/pages/fixtures/finance_jurnal_kas_error.xlsx");
     let src = dir.join("finance_jurnal_kas_error.xlsx");
     std::fs::copy(&fixture, &src).unwrap();
+    let orig_hash = sha256_file(&src);
+
+    let target = Target {
+        name: "finance_jurnal_kas_error.xlsx".into(),
+        path: src.clone(),
+    };
+    assert!(wants_edit("benerin file excel ini", true));
+
+    let plan = audit_journal_plan(&target).unwrap();
+    let mut pending = propose(&target, &plan).unwrap();
+
+    // AC6: No output file written to destination folder before Accept.
+    let entries_before: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries_before, vec!["finance_jurnal_kas_error.xlsx"]);
+
+    // Engine-verified golden numbers (hand-computed from fixture after removing duplicate row 5,
+    // normalizing F7 "Rp 28.000.000" -> 28_000_000, swapping Biaya Listrik 3_500_000 to Kredit):
+    // Debit  = 150_000_000 + 45_000_000 + 32_000_000 + 27_500_000 = 254_500_000
+    // Kredit = 12_500_000 + 28_000_000 + 3_500_000 + 15_000_000 = 59_000_000
+    // Saldo  = 254_500_000 - 59_000_000 = 195_500_000
+    let totals = pending.verified_totals.as_ref().expect("calc_engine reconciliation");
+    assert_eq!(totals.debit, 254_500_000);
+    assert_eq!(totals.credit, 59_000_000);
+    assert_eq!(totals.balance, 195_500_000);
+
+    let out = accept(&dir, &mut pending).unwrap();
+    assert!(out.file_name().unwrap().to_string_lossy().ends_with("_fixed.xlsx"));
+    assert!(out.exists());
+    assert_eq!(sha256_file(&src), orig_hash, "original file must remain untouched");
+
+    // Reopen saved copy and verify all 4 error classes fixed 100%.
+    let book = umya_spreadsheet::reader::xlsx::read(&out).unwrap();
+    let sheet = book.sheet_by_name("Jurnal_Kas_Q4_2026").unwrap();
+
+    // 1. Duplicate row deleted: only 1 occurrence of INV-2026-102, Total is now on Row 10.
+    let inv102_count = (2..=sheet.highest_row())
+        .filter(|r| sheet.value((4, *r)).contains("INV-2026-102"))
+        .count();
+    assert_eq!(inv102_count, 1, "duplicate row must be removed");
+    assert_eq!(sheet.value("C10"), "TOTAL");
+
+    // 2. Text-as-number normalized: Gaji Karyawan Oktober (now Row 6) Kredit F6 == 28000000 numeric.
+    let gaji = sheet.cell("F6").unwrap();
+    assert_eq!(gaji.value_number(), Some(28_000_000.0));
+
+    // 3. Swapped Debit/Kredit fixed: Biaya Listrik & Air (now Row 7) E7 == 0, F7 == 3500000.
+    assert_eq!(sheet.cell("E7").unwrap().value_number(), Some(0.0));
+    assert_eq!(sheet.cell("F7").unwrap().value_number(), Some(3_500_000.0));
+
+    // 4. Hardcoded totals replaced with active Excel formulas.
+    let e10 = sheet.cell("E10").unwrap();
+    let f10 = sheet.cell("F10").unwrap();
+    let g10 = sheet.cell("G10").unwrap();
+    assert!(e10.is_formula() && e10.formula().eq_ignore_ascii_case("SUM(E2:E9)"), "E10: {:?}", e10.formula());
+    assert!(f10.is_formula() && f10.formula().eq_ignore_ascii_case("SUM(F2:F9)"), "F10: {:?}", f10.formula());
+    assert!(g10.is_formula() && g10.formula().eq_ignore_ascii_case("E10-F10"), "G10: {:?}", g10.formula());
+
+    // 5. Change Log sheet present with all required columns and all 4 repair kinds.
+    let log = book.sheet_by_name("Change Log").expect("Change Log sheet required");
+    assert_eq!(log.value("A1"), "Sheet Asal");
+    assert_eq!(log.value("B1"), "Baris/Sel");
+    assert_eq!(log.value("C1"), "Nilai Lama");
+    assert_eq!(log.value("D1"), "Nilai Baru");
+    assert_eq!(log.value("E1"), "Jenis Perbaikan");
+    assert_eq!(log.value("F1"), "Alasan");
+    let kinds: Vec<String> = (2..=log.highest_row())
+        .map(|r| log.value((5, r)))
+        .collect();
+    for required in [
+        "delete_duplicate",
+        "normalize_number",
+        "swap_debit_credit",
+        "replace_hardcoded_total",
+    ] {
+        assert!(kinds.iter().any(|k| k == required), "missing kind {required} in {kinds:?}");
+    }
+
+    // 6. Verify raw OOXML forces recalculation on load and clears stale formula caches.
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+    let mut wb_xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("xl/workbook.xml").unwrap(), &mut wb_xml).unwrap();
+    assert!(wb_xml.contains(r#"fullCalcOnLoad="1""#), "workbook.xml must force fullCalcOnLoad");
+
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn generated_cash_journal_fixture_has_explicit_zeroes_and_known_totals() {
+    let dir = temp_dir("jurnal");
+    // Synthetic values derived from the documented oracle; no company workbook.
+    let src=dir.join("finance_jurnal_kas_error.xlsx");
+    let mut fixture=umya_spreadsheet::new_file();
+    let ws=fixture.active_sheet_mut();
+    ws.set_name("Jurnal_Kas_Q4_2026");
+    for (i,h) in ["No","Tanggal","Keterangan","Ref","Debit","Kredit","Saldo"].iter().enumerate(){ws.cell_mut((i as u32+1,1)).set_value_string(*h);}
+    let items=[("2026-10-01","Penjualan","INV-2026-101",150_000_000,0),
+        ("2026-10-02","Pembelian","EXP-1",0,12_500_000),
+        ("2026-10-03","Penjualan","INV-2026-102",45_000_000,0),
+        ("2026-10-03","Penjualan","INV-2026-102",45_000_000,0),
+        ("2026-10-04","Pelunasan","INV-2026-103",32_000_000,0),
+        ("2026-10-05","Gaji Karyawan Oktober","EXP-2",0,28_000_000),
+        ("2026-10-06","Biaya Listrik & Air","EXP-3",3_500_000,0),
+        ("2026-10-07","Sewa","EXP-4",0,15_000_000),
+        ("2026-10-08","Penjualan","INV-2026-104",27_500_000,0)];
+    for (i,(date,desc,reference,debit,credit)) in items.into_iter().enumerate(){
+        let row=i as u32+2;
+        ws.cell_mut((1,row)).set_value_number(i as f64+1.);
+        ws.cell_mut((2,row)).set_value_string(date);
+        ws.cell_mut((3,row)).set_value_string(desc);
+        ws.cell_mut((4,row)).set_value_string(reference);
+        ws.cell_mut((5,row)).set_value_number(debit as f64);
+        if i==5 {ws.cell_mut((6,row)).set_value_string("Rp 28.000.000");}else{ws.cell_mut((6,row)).set_value_number(credit as f64);}
+        ws.cell_mut((7,row)).set_value_number((debit-credit) as f64);
+    }
+    ws.cell_mut("C11").set_value_string("TOTAL");
+    ws.cell_mut("E11").set_value_number(999.);ws.cell_mut("F11").set_value_number(999.);ws.cell_mut("G11").set_value_number(0.);
+    umya_spreadsheet::writer::xlsx::write(&fixture,&src).unwrap();
     let orig_hash = sha256_file(&src);
 
     let target = Target {
@@ -514,15 +634,59 @@ fn approval_refuses_a_changed_source_after_the_reviewed_preview() {
     let plan = r#"{"summary":"One cell","operations":[{"type":"set_cell","sheet":"Data","cell":"B2","value":8}]}"#;
     let (preview, order) = prepare_proposal(&target, plan).unwrap();
     assert!(preview.contains("B2") && preview.contains("4") && preview.contains("8"));
-    let Order::EditExcel { source, plan_json, .. } = order else { panic!("missing edit proposal") };
+    let Order::EditExcel { source, plan_json, source_sha256, review_sha256, .. } = order else { panic!("missing edit proposal") };
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     let mut changed = umya_spreadsheet::reader::xlsx::read(&target.path).unwrap();
     changed.sheet_by_name_mut("Data").unwrap().cell_mut("B2").set_value_number(99);
     umya_spreadsheet::writer::xlsx::write(&changed, &target.path).unwrap();
     let latest = std::fs::read(&target.path).unwrap();
-    let result = super::assistant_excel::accept_order(&source, &plan_json);
+    let result = super::assistant_excel::accept_order(&source, &plan_json, &source_sha256, &review_sha256);
     assert!(result.is_err(), "stale preview accepted against changed B2 source: {result:?}");
     assert_eq!(std::fs::read(&target.path).unwrap(), latest);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+
+#[test]
+fn exact_requested_cells_reject_extra_row_and_formula_mismatch() {
+    let (dir,target)=workbook();
+    let request="Update file excel ini. Pada sheet Data, set E5 menjadi =B5-C5, dan F7 menjadi =E7-D7. Tidak perlu memperbaiki sel lain.";
+    assert!(wants_edit(request,true));
+    let (_,digest)=super::assistant_excel::planner_input_with_digest(&target,request).unwrap();
+    let valid=r#"{"operations":[{"type":"set_cell","sheet":"Data","cell":"E5","value":"=B5-C5"},{"type":"set_cell","sheet":"Data","cell":"F7","value":"=E7-D7"}]}"#;
+    let extra=r#"{"operations":[{"type":"set_cell","sheet":"Data","cell":"E5","value":"=B5-C5"},{"type":"set_cell","sheet":"Data","cell":"F7","value":"=E7-D7"},{"type":"append_row","sheet":"Data","values":["unrequested"]}]}"#;
+    assert!(super::assistant_excel::prepare_proposal_for(&target,extra,Some(request),Some(&digest)).is_err());
+    let wrong=valid.replace("=E7-D7","=E7+D7");
+    assert!(super::assistant_excel::prepare_proposal_for(&target,&wrong,Some(request),Some(&digest)).is_err());
+    let (text,order)=super::assistant_excel::prepare_proposal_for(&target,valid,Some(request),Some(&digest)).unwrap();
+    assert!(text.contains("E5") && text.contains("F7") && text.contains("not verified"));
+    let crate::bots::orders::Order::EditExcel{source,plan_json,source_sha256,review_sha256,..}=order else{panic!("proposal")};
+    assert!(super::assistant_excel::accept_order(&source,&plan_json,"",&review_sha256).is_err());
+    assert!(super::assistant_excel::accept_order(&source,&plan_json,&source_sha256,"tampered").is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(),1);
+    let source_bytes=std::fs::read(&target.path).unwrap();
+    let output=super::assistant_excel::accept_order(&source,&plan_json,&source_sha256,&review_sha256).unwrap();
+    assert_eq!(std::fs::read(&target.path).unwrap(),source_bytes);
+    let book=umya_spreadsheet::reader::xlsx::read(output).unwrap();
+    let ws=book.sheet_by_name("Data").unwrap();
+    assert_eq!(ws.cell("E5").unwrap().formula(),"B5-C5");
+    assert_eq!(ws.cell("F7").unwrap().formula(),"E7-D7");
+    assert_eq!(ws.value("B2"),"4");
+    assert!(book.sheet_by_name("Change Log").is_ok());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn complete_review_includes_every_cell_and_refuses_unreviewable_size() {
+    let (dir,target)=workbook();
+    let operations=(1..=25).map(|r|serde_json::json!({"type":"set_cell","sheet":"Data","cell":format!("C{r}"),"value":r})).collect::<Vec<_>>();
+    let plan=serde_json::json!({"summary":"false success claim","operations":operations}).to_string();
+    let (preview,_)=prepare_proposal(&target,&plan).unwrap();
+    for row in 1..=25 {assert!(preview.contains(&format!("C{row}:")),"missing {row}");}
+    assert!(!preview.contains("false success claim"));
+    let huge=(1..=10).map(|r|serde_json::json!({"type":"set_cell","sheet":"Data","cell":format!("D{r}"),"value":"x".repeat(9_000)})).collect::<Vec<_>>();
+    assert!(prepare_proposal(&target,&serde_json::json!({"operations":huge}).to_string()).is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(),1);
     std::fs::remove_dir_all(dir).ok();
 }

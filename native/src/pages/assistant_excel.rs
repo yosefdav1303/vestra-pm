@@ -6,7 +6,7 @@
 //! Formula cache clearing, forced recalculation on load, atomic no-overwrite copy
 //! saving, and coordinate integrity checks are absorbed from PR #355.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -203,123 +203,92 @@ pub fn workspace_target(s: &crate::App) -> Option<Target> {
     })
 }
 
-/// True for an imperative workbook edit, not an advisory question or negated request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditIntent { Edit, Discuss, Ambiguous, Other }
+
 pub fn wants_edit(prompt: &str, has_target: bool) -> bool {
-    if !has_target {
-        return false;
-    }
+    edit_intent(prompt, has_target) == EditIntent::Edit
+}
+
+pub(super) fn edit_intent(prompt: &str, has_target: bool) -> EditIntent {
     let lower = prompt.trim().to_lowercase();
-    if lower.is_empty() || lower.contains('?') {
-        return false;
+    if lower.is_empty() {return EditIntent::Other;}
+    if !has_target && !lower.contains("terlampir") && !lower.contains("attached") {
+        return EditIntent::Other;
     }
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let advisory_start = lower.starts_with("apa ")
-        || lower.starts_with("apakah ")
-        || lower.starts_with("what ")
-        || lower.starts_with("should ")
-        || lower.starts_with("bagaimana ")
-        || lower.starts_with("gimana ")
-        || lower.starts_with("how ")
-        || lower.contains("apa yang perlu")
-        || lower.contains("apa saja yang perlu")
-        || lower.contains("kasih saran")
-        || lower.contains("saran aja");
-    if advisory_start {
-        return false;
+    // Recognize only demonstrated or unambiguous source-preservation / edit-scope
+    // constraints. Do not strip a general prohibition such as "jangan edit workbook".
+    let mut intent = lower.clone();
+    for preserve in ["tanpa menimpa sumber", "tanpa menimpa file asli", "jangan menimpa sumber",
+        "jangan menimpa file asli", "jangan ubah file asli", "tanpa mengubah file asli",
+        "jangan timpa file sumber", "jangan menimpa file sumber", "tanpa menimpa file sumber",
+        "tidak perlu memperbaiki sel lain", "jangan ubah sel lain",
+        "without overwriting the original", "without changing the original",
+        "do not overwrite the original", "don't overwrite the original", "do not change the original",
+        "do not modify other cells", "do not change other cells"] {
+        intent = intent.replace(preserve, " ");
     }
-    if words.iter().any(|w| {
-        matches!(
-            *w,
-            "jangan"
-                | "tanpa"
-                | "tidak"
-                | "nggak"
-                | "ngga"
-                | "gak"
-                | "not"
-                | "never"
-                | "without"
-                | "dont"
-                | "don"
-                | "saran"
-                | "rekomendasi"
-                | "advice"
-                | "advisory"
-                | "contoh"
-                | "example"
-                | "fiktif"
-                | "fictional"
-                | "simulasi"
-                | "simulation"
-                | "jelaskan"
-                | "explain"
-        )
-    }) {
-        return false;
+    let lower = intent;
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|s| !s.is_empty()).collect();
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    // Presentation-only requests are handled by the separate document route.
+    if has(&["ppt","pptx","powerpoint","presentasi","presentation","slide","slides"]) {
+        return EditIntent::Other;
     }
-    let token_verb = words.iter().any(|w| {
-        matches!(
-            *w,
-            "benerin"
-                | "perbaiki"
-                | "koreksi"
-                | "betulkan"
-                | "rapikan"
-                | "fix"
-                | "clean"
-                | "audit"
-                | "edit"
-                | "add"
-                | "repair"
-                | "correct"
-                | "benarkan"
-                | "normalisasi"
-        )
-    });
-    if token_verb {
-        return true;
+    let workbook = words.iter().any(|word| word.starts_with("excel") || word.starts_with("workbook")
+        || word.starts_with("sheet") || matches!(*word,"spreadsheet"|"xlsx"|"xlsm"|"xls"|"worksheet"))
+        || lower.contains("file terlampir") || lower.contains("attached file")
+        || lower.contains("file ini") || lower.contains("this file")
+        || has_target && has(&["jurnal","journal","totalnya","tabel","angka","ledger"]);
+    if !workbook { return EditIntent::Other; }
+    let edit = |word: &str| matches!(word,
+        "tambah"|"tambahkan"|"tambahin"|"update"|"perbarui"|"ubah"|"edit"|"revisi"|"masukkan"|"masukin"|
+        "isikan"|"isiin"|"isi"|"sisipkan"|"insert"|"tulis"|"write"|"add"|"perbaiki"|"benerin"|"benarin"|
+        "benarkan"|"koreksi"|"betulkan"|"rapikan"|"clean"|"audit"|"fix"|"repair"|"correct"|"modify");
+    let mut at = 0;
+    while words.get(at).is_some_and(|word| matches!(*word, "oke"|"ok"|"tolong"|"please"|"bro"|"mas"|"ya"|"bisa"|"can"|"could"|"you")) {
+        at += 1;
     }
-    [
-        "tambah",
-        "update",
-        "perbarui",
-        "ubah",
-        "revisi",
-        "masukkan",
-        "masukin",
-        "isikan",
-        "isiin",
-        "isi ",
-        "sisipkan",
-        "insert",
-        "tulis ke",
-        "write to",
-        "hapus baris",
-        "hapus duplikat",
-    ]
-    .iter()
-    .any(|verb| lower.contains(verb))
+    let affirmative = words.get(at).is_some_and(|word| edit(word))
+        || (words.get(at).is_some_and(|word| matches!(*word,"analisis"|"analyse"|"analyze"|"review"|"cek"|"check"))
+            && words[at..].windows(2).any(|pair| matches!(pair[0],"dan"|"and"|"lalu"|"then") && edit(pair[1])));
+    let negative = has(&["jangan","tidak","nggak","gak","not","no","never","without","tanpa","dont","stop"])
+        || lower.contains("don't") || lower.contains("do not");
+    let advisory = lower.contains("apa yang") || lower.contains("apa saja")
+        || lower.contains("should i") || lower.contains("how to")
+        || lower.contains("how should") || lower.contains("what should")
+        || lower.contains("rekomendasi untuk") || lower.contains("saran untuk")
+        || words.get(at).is_some_and(|word| matches!(*word,"apa"|"apakah"|"what"|"should"|"how"|"bagaimana"|"gimana"));
+    if prompt.contains('?') || has(&["contoh","fiktif","fictional","simulation"]) || advisory || (!affirmative && (negative || words.iter().any(|word| edit(word)))) {
+        return EditIntent::Discuss;
+    }
+    if !affirmative { return EditIntent::Other; }
+    if words.get(at+1).is_some_and(|word| matches!(*word,"task"|"tugas"|"project"|"proyek"|"note"|"catatan"|"reminder"|"calendar")) {
+        return EditIntent::Other;
+    }
+    // A clear edit with an unknown prohibition must not turn into a generic
+    // workspace/document request. Ask the user to clarify without output.
+    if negative { return EditIntent::Ambiguous; }
+    EditIntent::Edit
 }
 
 /// Reads the target workbook as a complete extract within the raised M1-6 limits.
 /// Never silently truncates past 24k characters.
 pub fn planner_input(target: &Target, context: &str) -> Result<String, String> {
-    let bytes = std::fs::read(&target.path).map_err(|error| {
-        t("The Excel file could not be read: {0}").replace("{0}", &error.to_string())
-    })?;
-    let workbook = super::assistant_docs::xlsx(bytes)?;
-    if workbook.chars().count() > WORKBOOK_CHARS {
-        return Err(format!(
-            "Excel workbook extract exceeds the maximum {WORKBOOK_CHARS} characters; split or paginate the workbook."
-        ));
-    }
-    Ok(format!(
-        "Workbook file: {}\n\nWorkbook extract (complete):\n{}\n\nConversation and user request:\n{}",
-        target.name, workbook, context
-    ))
+    planner_input_bound(target,context,WORKBOOK_CHARS).map(|(words,_)|words)
+}
+
+/// Bind the model's input to exactly the workbook bytes it actually received.
+pub(super) fn planner_input_with_digest(target:&Target, context:&str)->Result<(String,String),String>{
+    // Batch assembly is not yet wired into Chat; refuse large context instead of pretending complete analysis.
+    planner_input_bound(target,context,24_000)
+}
+fn planner_input_bound(target:&Target,context:&str,limit:usize)->Result<(String,String),String>{
+    let bytes=std::fs::read(&target.path).map_err(|e|e.to_string())?;
+    let digest=sha256_hex(&bytes);
+    let workbook=super::assistant_docs::xlsx(bytes)?;
+    if workbook.chars().count()>limit { return Err(format!("Excel coverage incomplete: extract exceeds {limit} characters for this request. Split into smaller complete ranges.")); }
+    Ok((format!("Workbook file: {}\n\nWorkbook extract (complete):\n{}\n\nConversation and user request:\n{}",target.name,workbook,context),digest))
 }
 
 /// Splits a workbook extract into row-aligned batches for large workbooks so no row is cut mid-line.
@@ -424,6 +393,185 @@ fn coordinate(cell: &str) -> Option<(u32, u32)> {
     let column = column_number(&cell[..split].to_ascii_uppercase())?;
     let row: u32 = cell[split..].parse().ok()?;
     (column <= 100 && (1..=MOST_ROWS).contains(&row)).then_some((column, row))
+}
+
+#[derive(Debug, Default)]
+struct Scope {
+    cells: BTreeMap<(String, (u32,u32)), Option<String>>,
+    new_sheets: BTreeSet<String>,
+}
+const SCOPE_ERROR: &str = "Excel edit scope could not be established. Specify each existing sheet and cell (for example: On sheet Summary set E5 to =B5-C5), or explicitly name the new sheet to create. No workbook was changed.";
+const OUTSIDE_SCOPE: &str = "Excel edit plan exceeded or did not complete the requested scope. No workbook was changed. Ask again with the exact sheet and cells or explicitly named new sheets.";
+
+fn token_name(raw: &str) -> &str {
+    raw.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | ',' | ':' | '(' | ')' ))
+}
+fn sheet_mentioned(clause: &str, name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    clause.to_ascii_lowercase().match_indices(&name).any(|(at,_)| {
+        let before=clause[..at].chars().next_back();
+        let end=at+name.len();
+        let after=clause.get(end..).and_then(|s|s.chars().next());
+        let explicit=clause[..at].trim_end().split_whitespace().next_back()
+            .is_some_and(|word| matches!(word.to_ascii_lowercase().as_str(),"sheet"|"worksheet"|"pada"|"on"|"di"));
+        explicit && before.is_none_or(|c| !c.is_alphanumeric() && c!='_')
+            && after.is_none_or(|c| !c.is_alphanumeric() && c!='_')
+    })
+}
+
+fn clauses(request:&str)->Vec<&str>{
+    let mut start=0;
+    let mut depth=0usize;
+    let mut out=Vec::new();
+    for (at,ch) in request.char_indices(){
+        match ch { '('=>depth+=1, ')'=>depth=depth.saturating_sub(1), _=>{} }
+        let next=request[at+ch.len_utf8()..].chars().next();
+        if depth==0 && (ch=='\n'|| (matches!(ch,'.'|';') && next.is_none_or(char::is_whitespace))){
+            out.push(&request[start..at]);
+            start=at+ch.len_utf8();
+        }
+    }
+    out.push(&request[start..]);
+    out
+}
+
+fn requested_scope(book: &umya_spreadsheet::Workbook, request: &str) -> Result<Scope,String> {
+    let mut scope=Scope::default();
+    let existing: Vec<String>=book.sheet_collection().iter().map(|sheet|sheet.name().to_owned()).collect();
+    for clause in clauses(request) {
+        let trimmed=clause.trim();
+        let lower=trimmed.to_ascii_lowercase();
+        // Explicit named new-sheet clauses. The entire tail must be a simple
+        // list; don't infer names out of commentary or provider output.
+        let create = ["tambahkan sheet ","tambah sheet ","buat sheet ","buat worksheet ",
+            "create sheet ","create a sheet ","create a new sheet ","add sheet ","add a new sheet ","add worksheet "]
+            .iter().filter_map(|lead|lower.find(lead).map(|at|(at,lead.len()))).min_by_key(|(at,_)|*at);
+        if let Some((at,len))=create {
+            let tail=trimmed.get(at+len..).ok_or(SCOPE_ERROR)?;
+            let mut need_name=true;
+            for raw in tail.split_whitespace() {
+                if !need_name {
+                    if matches!(raw.to_ascii_lowercase().as_str(),"dan"|"serta"|"and"|",") {
+                        need_name=true; continue;
+                    }
+                    return Err(SCOPE_ERROR.into());
+                }
+                let name=token_name(raw);
+                if name.is_empty() || !valid_sheet(name) || !name.chars().all(|c|c.is_alphanumeric()||c=='_'||c=='-')
+                    || existing.iter().any(|old|old.eq_ignore_ascii_case(name))
+                    || !scope.new_sheets.insert(name.to_owned()) {
+                    return Err(SCOPE_ERROR.into());
+                }
+                need_name=raw.ends_with(',');
+            }
+            if need_name { return Err(SCOPE_ERROR.into()); }
+            continue;
+        }
+        let raw_words: Vec<_>=trimmed.split_whitespace().collect();
+        let words: Vec<_>=raw_words.iter().map(|word|token_name(word)).collect();
+        let mutating=words.iter().any(|word|matches!(word.to_ascii_lowercase().as_str(),
+            "ubah"|"edit"|"perbaiki"|"benerin"|"benarkan"|"update"|"set"|"change"|"fix"|"modify"|"correct"|"repair"|"replace"));
+        if !mutating { continue; }
+        // A generic introduction ("Edit the attached workbook") is not authority
+        // over every sheet. A named existing sheet mutation must specify targets.
+        let names: Vec<_>=existing.iter().filter(|name|sheet_mentioned(trimmed,name)).collect();
+        if names.is_empty() {
+            if words.windows(2).any(|pair| coordinate(pair[0]).is_some() && matches!(pair[1].to_ascii_lowercase().as_str(),"menjadi"|"to"|"=")) {
+                return Err(SCOPE_ERROR.into());
+            }
+            continue;
+        }
+        if names.len()!=1 { return Err(SCOPE_ERROR.into()); }
+        let mut found=0;
+        for (i,word) in words.iter().enumerate() {
+            let Some(at)=coordinate(word) else { continue; };
+            // Formula references such as =B5-C5 are not targets. Only a cell
+            // immediately followed by an explicit assignment word is a target.
+            let Some(next)=words.get(i+1) else { continue; };
+            if !matches!(next.to_ascii_lowercase().as_str(),"menjadi"|"to"|"=") { continue; }
+            let value=raw_words.get(i+2).ok_or(SCOPE_ERROR)?.trim_matches(['`',',']);
+            let exact=Some(value.to_string());
+            if scope.cells.insert((names[0].to_string(),at),exact).is_some() {
+                return Err(SCOPE_ERROR.into());
+            }
+            found+=1;
+        }
+        if found==0 { return Err(SCOPE_ERROR.into()); }
+    }
+    if scope.cells.is_empty() && scope.new_sheets.is_empty() { return Err(SCOPE_ERROR.into()); }
+    Ok(scope)
+}
+
+fn authorize(scope: &Scope, plan: &Plan) -> Result<(),String> {
+    let mut created=BTreeSet::new();
+    let mut changed=BTreeSet::new();
+    for operation in &plan.operations {
+        match operation {
+            Operation::CreateSheet{name,..} => {
+                if !scope.new_sheets.contains(name) || !created.insert(name.clone()) {
+                    return Err(OUTSIDE_SCOPE.into());
+                }
+            }
+            Operation::SetCell{sheet,cell,value,..} => {
+                if created.contains(sheet) { continue; }
+                let at=coordinate(cell).ok_or(OUTSIDE_SCOPE)?;
+                let key=(sheet.clone(),at);
+                let expected=scope.cells.get(&key).ok_or(OUTSIDE_SCOPE)?;
+                if let Some(exact)=expected
+                    && (value_display(value)!=*exact || exact.chars().count()>MOST_CELL_CHARS || exact.starts_with('=') && outward(exact.trim_start_matches('='))) {
+                    return Err(OUTSIDE_SCOPE.into());
+                }
+                if !changed.insert(key) { return Err(OUTSIDE_SCOPE.into()); }
+            }
+            Operation::SetRow{sheet,..}|Operation::AppendRow{sheet,..}|Operation::AddColumn{sheet,..} => {
+                if !created.contains(sheet) { return Err(OUTSIDE_SCOPE.into()); }
+            }
+            _ => return Err(OUTSIDE_SCOPE.into()),
+        }
+    }
+    if changed.len()!=scope.cells.len() || created!=scope.new_sheets { return Err(OUTSIDE_SCOPE.into()); }
+    Ok(())
+}
+
+
+fn scope_constrained(request: &str) -> bool {
+    let lower=request.to_ascii_lowercase();
+    let words: Vec<_>=request.split_whitespace().map(token_name).collect();
+    ["jangan ubah sel lain","tidak perlu memperbaiki sel lain","do not change other cells","do not modify other cells",
+        "tambahkan sheet ","tambah sheet ","buat sheet ","buat worksheet ","create sheet ","create a sheet ","create a new sheet ","add sheet ","add a new sheet ","add worksheet "]
+        .iter().any(|p|lower.contains(p))
+        || words.windows(2).any(|p|coordinate(p[0]).is_some() && matches!(p[1].to_ascii_lowercase().as_str(),"menjadi"|"to"|"="))
+}
+
+fn authorize_request(book:&umya_spreadsheet::Workbook,request:&str,plan:&Plan)->Result<(),String>{
+    if scope_constrained(request) { authorize(&requested_scope(book,request)?,plan) } else { Ok(()) }
+}
+
+pub(super) fn planner_scope_hint(target:&Target,request:&str,digest:&str)->Result<String,String>{
+    if !scope_constrained(request){return Ok("\nHOST: every change must be reviewed by the user. Do not claim saved, verified calculations or invent unrelated operations.".into());}
+    let bytes=std::fs::read(&target.path).map_err(|e|e.to_string())?;
+    if sha256_hex(&bytes)!=digest{return Err("Excel source changed while preparing the planner. Reattach it.".into());}
+    let temp=tempfile::NamedTempFile::new().map_err(|e|e.to_string())?;
+    std::fs::write(temp.path(),bytes).map_err(|e|e.to_string())?;
+    let book=umya_spreadsheet::reader::xlsx::read(temp.path()).map_err(|e|e.to_string())?;
+    let scope=requested_scope(&book,request)?;
+    let cells:Vec<_>=scope.cells.iter().map(|((sheet,(col,row)),exact)|serde_json::json!({"sheet":sheet,"cell":format!("{}{}",column_letters(*col),row),"exact":exact})).collect();
+    Ok(format!("\nHOST AUTHORIZATION: exact existing cells {} and explicitly named new sheets {}. No other existing cells, rows, formulas, or sheets may be edited. Return only these operations.",serde_json::to_string(&cells).unwrap(),serde_json::to_string(&scope.new_sheets).unwrap()))
+}
+
+/// Formula caches are deliberately excluded; actual cell types, values, formulas and sheet
+/// dimensions are compared after writing and reopening.
+type Snapshot = Vec<(String,u32,u32,BTreeMap<(u32,u32),(u8,String)>)>;
+fn snapshot(book:&umya_spreadsheet::Workbook)->Snapshot {
+    book.sheet_collection().iter().map(|sheet|{
+        let cells=sheet.cells().into_iter().filter_map(|cell|{
+            let value=if cell.is_formula(){cell.formula().to_owned()}else{cell.value().into_owned()};
+            if value.is_empty() && !cell.is_formula(){ return None; }
+            let at=cell.coordinate();
+            Some(((at.col_num(),at.row_num()),(if cell.is_formula(){2}else if cell.value_number().is_some(){1}else{0},value)))
+        }).collect();
+        (sheet.name().to_owned(),sheet.highest_column(),sheet.highest_row(),cells)
+    }).collect()
 }
 
 /// Whether a formula reaches out of the workbook: to the web, another file or a program.
@@ -677,8 +825,9 @@ fn apply_operation(book: &mut umya_spreadsheet::Workbook, operation: &Operation,
             if *row == 0 || *row > ws.highest_row() {
                 return Err(format!("Row {row} does not exist in sheet {name}."));
             }
-            let d_val = calc_engine::parse_number(&cell_display(ws, (d_col, *row))).unwrap_or(0.0);
-            let c_val = calc_engine::parse_number(&cell_display(ws, (c_col, *row))).unwrap_or(0.0);
+            if ws.cell((d_col,*row)).is_some_and(|cell|cell.is_formula()) || ws.cell((c_col,*row)).is_some_and(|cell|cell.is_formula()) {return Err("Cannot swap unverified formula results.".into());}
+            let d_val = calc_engine::parse_number(&cell_display(ws, (d_col, *row))).ok_or("Debit value unavailable; cannot assume zero.")?;
+            let c_val = calc_engine::parse_number(&cell_display(ws, (c_col, *row))).ok_or("Credit value unavailable; cannot assume zero.")?;
             ws.cell_mut((d_col, *row)).set_value_number(c_val);
             ws.cell_mut((c_col, *row)).set_value_number(d_val);
             changes.push(ChangeEntry {
@@ -720,23 +869,24 @@ fn format_number(n: f64) -> String {
     }
 }
 
-fn write_change_log(book: &mut umya_spreadsheet::Workbook, changes: &[ChangeEntry]) -> Result<(), String> {
-    const LOG_SHEET: &str = "Change Log";
-    if book.sheet_by_name(LOG_SHEET).is_err() {
-        book.new_sheet(LOG_SHEET).map_err(|e| e.to_string())?;
+fn change_log_name(book:&umya_spreadsheet::Workbook)->Result<String,String>{
+    for n in 1..=1_000 {
+        let name=if n==1 {"Change Log".to_owned()}else{format!("Change Log ({n})")};
+        if book.sheet_by_name(&name).is_err(){return Ok(name);}
     }
-    let log = book.sheet_by_name_mut(LOG_SHEET).map_err(|e| e.to_string())?;
-    let headers = ["Sheet Asal", "Baris/Sel", "Nilai Lama", "Nilai Baru", "Jenis Perbaikan", "Alasan"];
-    let mut start_row = 2u32;
-    if log.value("A1").is_empty() {
-        for (idx, h) in headers.iter().enumerate() {
-            let col = idx as u32 + 1;
-            log.cell_mut((col, 1)).set_value_string(*h);
-            log.style_mut((col, 1)).font_mut().set_bold(true);
-        }
-    } else {
-        start_row = log.highest_row() + 1;
+    Err("No unused Change Log sheet name.".into())
+}
+fn write_change_log(book: &mut umya_spreadsheet::Workbook, log_name:&str, changes: &[ChangeEntry]) -> Result<(), String> {
+    // Never append to or overwrite a pre-existing user worksheet, even one named Change Log.
+    book.new_sheet(log_name).map_err(|e|e.to_string())?;
+    let log=book.sheet_by_name_mut(log_name).map_err(|e|e.to_string())?;
+    let headers=["Sheet Asal","Baris/Sel","Nilai Lama","Nilai Baru","Jenis Perbaikan","Alasan"];
+    for (idx,h) in headers.iter().enumerate(){
+        let col=idx as u32+1;
+        log.cell_mut((col,1)).set_value_string(*h);
+        log.style_mut((col,1)).font_mut().set_bold(true);
     }
+    let start_row=2u32;
     for (i, entry) in changes.iter().enumerate() {
         let r = start_row + i as u32;
         log.cell_mut((1, r)).set_value_string(&entry.sheet);
@@ -877,8 +1027,15 @@ fn reconcile_workbook(book: &umya_spreadsheet::Workbook) -> Option<calc_engine::
             if is_total_row(ws, r) {
                 break;
             }
-            let d = calc_engine::parse_number(&cell_display(ws, (d_col, r))).unwrap_or(0.0).round() as i128;
-            let c = calc_engine::parse_number(&cell_display(ws, (c_col, r))).unwrap_or(0.0).round() as i128;
+            let exact_integer = |at| -> Option<i128> {
+                let cell=ws.cell(at)?;
+                if cell.is_formula(){return None;}
+                let raw=cell.value();
+                let value=calc_engine::parse_number(raw.as_ref())?;
+                (value.is_finite() && value.fract()==0.0 && value.abs()<=9_007_199_254_740_991.0).then_some(value as i128)
+            };
+            let d=exact_integer((d_col,r))?;
+            let c=exact_integer((c_col,r))?;
             debits.push(d);
             credits.push(c);
         }
@@ -1026,81 +1183,79 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn build_diff_summary(plan: &Plan, suggested_name: &str, changes: &[ChangeEntry], totals: Option<&calc_engine::Reconciliation>) -> String {
-    let mut lines = Vec::new();
-    let header = if plan.summary.trim().is_empty() {
-        format!("Siap menyimpan {} perubahan ke `{suggested_name}`.", changes.len())
-    } else {
-        plan.summary.trim().to_owned()
-    };
-    lines.push(header);
-    lines.push(format!("\n**Ringkasan perubahan ({} item):**", changes.len()));
-    for entry in changes.iter().take(20) {
-        lines.push(format!("- `{}` {} [{}]: `{}` -> `{}` ({})", entry.sheet, entry.location, entry.kind, entry.old_value, entry.new_value, entry.reason));
+const MAX_REVIEW_CHARS: usize = 48_000;
+fn bounded_review(before:&Snapshot, after:&Snapshot, suggested_name:&str, log_name:&str, changes:&[ChangeEntry], totals:Option<&calc_engine::Reconciliation>, journal_sheet:Option<&str>)->Result<String,String>{
+    let mut lines=vec![format!("Draft only; no workbook copy has been saved. Review every change before approving. Output: {suggested_name} (unique name if occupied)."), 
+        format!("\n**Complete cell comparison ({} proposed operation-log entries):**",changes.len())];
+    for (name,cols,rows,cells) in after {
+        let prior=before.iter().find(|(sheet,..)|sheet==name);
+        if prior.is_none() { lines.push(format!("New worksheet: {name:?}")); }
+        let old=prior.map(|(_,_,_,cells)|cells);
+        if prior.is_some_and(|(_,c,r,_)| c!=cols||r!=rows) {
+            let (_,c,r,_)=prior.unwrap();
+            lines.push(format!("{name:?}: dimensions {c} x {r} -> {cols} x {rows}"));
+        }
+        let keys:BTreeSet<_>=cells.keys().chain(old.into_iter().flat_map(|x|x.keys())).copied().collect();
+        for at in keys {
+            let from=old.and_then(|m|m.get(&at)); let to=cells.get(&at);
+            if from!=to {
+                let label=|v:Option<&(u8,String)>| match v { None=>"blank".into(), Some((kind,text))=>format!("{} {:?}",match kind {2=>"formula (result not verified)",1=>"number",_=>"text"},text) };
+                lines.push(format!("- {name:?} {}{}: {} -> {}",column_letters(at.0),at.1,label(from),label(to)));
+            }
+        }
     }
-    if changes.len() > 20 {
-        lines.push(format!("- ... dan {} perubahan lainnya di sheet `Change Log`.", changes.len() - 20));
+    lines.push(format!("\n**Operation audit:** Vestra creates a new {log_name:?} worksheet with the following exact log entries; existing worksheets are not overwritten. Model reasons are unverified."));
+    for entry in changes {
+        lines.push(format!("- {:?} {:?} [{}]: {:?} -> {:?}; reason: {:?}",entry.sheet,entry.location,entry.kind,entry.old_value,entry.new_value,entry.reason));
     }
-    if let Some(rec) = totals {
-        lines.push(format!("\n**Verifikasi mesin hitung:** Debit = {}, Kredit = {}, Saldo = {}.", rec.debit, rec.credit, rec.balance));
-    }
-    lines.push(format!("\nFile tujuan (setelah Accept): `{suggested_name}`. File asli tidak diubah."));
-    lines.join("\n")
+    if let Some(rec)=totals {
+        lines.push(format!("\nComplete numeric integer journal rows in {:?} (until total row): Debit = {}, Kredit = {}, Saldo = {}. This is not formula recalculation.",journal_sheet.unwrap_or("unidentified"),rec.debit,rec.credit,rec.balance));
+    } else { lines.push("\nNo independently verified journal totals are available.".into()); }
+    lines.push("Formula caches are cleared; open and recalculate the copy locally before relying on numeric formula results. The original is not changed.".into());
+    let text=lines.join("\n");
+    if text.chars().count()>MAX_REVIEW_CHARS {return Err("This edit contains too many changes to review completely. Split into smaller requests; no workbook copy was saved.".into());}
+    Ok(text)
 }
 
-/// Prepares an edited workbook copy in memory with a Change Log sheet.
-/// Writes NOTHING to the destination folder until accept is called.
-pub fn propose(target: &Target, plan: &Plan) -> Result<Pending, String> {
-    if plan.operations.len() > MOST_OPERATIONS {
-        return Err(t("The Excel edit plan is too large.").to_owned());
+/// Generate the preview from a single immutable byte snapshot. The raw planning digest must
+/// still match. Reopening a different path/version can never silently produce new edits.
+fn propose_checked(target:&Target,plan:&Plan,request:Option<&str>,expected_digest:Option<&str>)->Result<Pending,String>{
+    if plan.operations.len()>MOST_OPERATIONS {return Err(t("The Excel edit plan is too large.").to_owned());}
+    if plan.operations.is_empty(){return Err(t("The provider did not propose any Excel change.").to_owned());}
+    let orig_bytes=std::fs::read(&target.path).map_err(|e|e.to_string())?;
+    let source_sha256=sha256_hex(&orig_bytes);
+    if expected_digest.is_some_and(|expected|expected.is_empty()||expected!=source_sha256){
+        return Err("The Excel source changed after it was read/reviewed. Reattach it and request a new preview; nothing was saved.".into());
     }
-    if plan.operations.is_empty() {
-        return Err(t("The provider did not propose any Excel change.").to_owned());
-    }
-    let orig_bytes = std::fs::read(&target.path).map_err(|error| {
-        t("The Excel file could not be read: {0}").replace("{0}", &error.to_string())
-    })?;
-    let source_sha256 = sha256_hex(&orig_bytes);
-
-    let mut book = umya_spreadsheet::reader::xlsx::read(&target.path).map_err(|error| {
-        t("The Excel workbook could not be opened: {0}").replace("{0}", &error.to_string())
-    })?;
-    let mut changes = Vec::new();
-    for operation in &plan.operations {
-        apply_operation(&mut book, operation, &mut changes)?;
-    }
-    let verified_totals = reconcile_workbook(&book);
-    write_change_log(&mut book, &changes)?;
-
-    let raw_tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-    umya_spreadsheet::writer::xlsx::write(&book, raw_tmp.path()).map_err(|error| {
-        t("The updated Excel workbook could not be written: {0}").replace("{0}", &error.to_string())
-    })?;
-    let raw_bytes = std::fs::read(raw_tmp.path()).map_err(|e| e.to_string())?;
-    let (clean_bytes, _formulas) = recalc_copy_bytes(raw_bytes)?;
-
-    let check_tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-    std::fs::write(check_tmp.path(), &clean_bytes).map_err(|e| e.to_string())?;
-    umya_spreadsheet::reader::xlsx::read(check_tmp.path()).map_err(|e| {
-        format!("Generated Excel copy failed round-trip verification: {e}")
-    })?;
-
-    let stem = target.path.file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "workbook".to_owned());
-    let name = format!("{stem}_fixed.xlsx");
-    let diff_summary = build_diff_summary(plan, &name, &changes, verified_totals.as_ref());
-
-    Ok(Pending {
-        source: target.path.clone(),
-        source_sha256,
-        name,
-        changes,
-        diff_summary,
-        verified_totals,
-        saved: None,
-        rejected: false,
-        bytes: clean_bytes,
-    })
+    let source_tmp=tempfile::NamedTempFile::new().map_err(|e|e.to_string())?;
+    std::fs::write(source_tmp.path(),&orig_bytes).map_err(|e|e.to_string())?;
+    let mut book=umya_spreadsheet::reader::xlsx::read(source_tmp.path()).map_err(|e|e.to_string())?;
+    if let Some(request)=request { authorize_request(&book,request,plan)?; }
+    let before=snapshot(&book);
+    let mut changes=Vec::new();
+    for operation in &plan.operations { apply_operation(&mut book,operation,&mut changes)?; }
+    if changes.is_empty(){return Err("No actual edit was proposed.".into());}
+    let after=snapshot(&book);
+    let verified_totals=reconcile_workbook(&book);
+    let stem=target.path.file_stem().map(|s|s.to_string_lossy().into_owned()).filter(|s|!s.is_empty()).unwrap_or_else(||"workbook".to_owned());
+    let name=format!("{stem}_fixed.xlsx");
+    let log_name=change_log_name(&book)?;
+    let journal_sheet=verified_totals.as_ref().and_then(|_|book.sheet_collection().iter().find(|ws|{let cols=detect_journal_cols(ws);cols.debit.is_some()&&cols.credit.is_some()&&ws.name()!="Change Log"}).map(|ws|ws.name().to_owned()));
+    let diff_summary=bounded_review(&before,&after,&name,&log_name,&changes,verified_totals.as_ref(),journal_sheet.as_deref())?;
+    write_change_log(&mut book,&log_name,&changes)?;
+    let expected=snapshot(&book);
+    let raw_tmp=tempfile::NamedTempFile::new().map_err(|e|e.to_string())?;
+    umya_spreadsheet::writer::xlsx::write(&book,raw_tmp.path()).map_err(|e|e.to_string())?;
+    let raw_bytes=std::fs::read(raw_tmp.path()).map_err(|e|e.to_string())?;
+    let (clean_bytes,_formulas)=recalc_copy_bytes(raw_bytes)?;
+    let check_tmp=tempfile::NamedTempFile::new().map_err(|e|e.to_string())?;
+    std::fs::write(check_tmp.path(),&clean_bytes).map_err(|e|e.to_string())?;
+    let reopened=umya_spreadsheet::reader::xlsx::read(check_tmp.path()).map_err(|e|format!("Generated Excel copy failed round-trip verification: {e}"))?;
+    if snapshot(&reopened)!=expected {return Err("Excel output changed values, formula types or sheet dimensions during export. Nothing was saved.".into());}
+    Ok(Pending{source:target.path.clone(),source_sha256,name,changes,diff_summary,verified_totals,saved:None,rejected:false,bytes:clean_bytes})
 }
+
+pub fn propose(target:&Target,plan:&Plan)->Result<Pending,String>{propose_checked(target,plan,None,None)}
 
 /// Saves the proposed workbook after explicit user Accept.
 /// Consumes pending: a second accept returns an error and writes nothing.
@@ -1130,6 +1285,8 @@ pub fn accept(folder: &Path, pending: &mut Pending) -> Result<PathBuf, String> {
         if path == pending.source {
             continue;
         }
+        // Check again immediately before publishing the reviewed bytes; never re-read changed values into the plan.
+        if sha256_hex(&std::fs::read(&pending.source).map_err(|e|e.to_string())?)!=pending.source_sha256 {return Err("Excel source changed before saving. Request a fresh preview.".into());}
         match file.persist_noclobber(&path) {
             Ok(_) => {
                 pending.saved = Some(path.clone());
@@ -1150,32 +1307,34 @@ pub fn reject(pending: &mut Pending) {
 
 /// Parses and validates a model edit answer into an in-memory diff summary and a #358
 /// Order::EditExcel proposal. Writes NOTHING to disk.
-pub fn prepare_proposal(target: &Target, answer: &str) -> Result<(String, crate::bots::orders::Order), String> {
-    let plan = parse(answer)?;
-    let pending = propose(target, &plan)?;
-    let plan_json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
-    let summary = if plan.summary.trim().is_empty() {
-        format!("{} perubahan -> {}", pending.changes.len(), pending.name)
-    } else {
-        format!("{} ({} perubahan -> {})", plan.summary.trim(), pending.changes.len(), pending.name)
-    };
-    let order = crate::bots::orders::Order::EditExcel {
-        source: target.path.to_string_lossy().into_owned(),
-        plan_json,
-        summary,
-    };
-    Ok((pending.diff_summary, order))
+pub fn prepare_proposal(target:&Target,answer:&str)->Result<(String,crate::bots::orders::Order),String>{
+    prepare_proposal_for(target,answer,None,None)
 }
 
-/// Executes an approved #358 Order::EditExcel by proposing and accepting into the source folder.
-pub(super) fn accept_order(source: &str, plan_json: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(source);
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("workbook.xlsx").to_owned();
-    let target = Target { name, path: path.clone() };
-    let plan: Plan = serde_json::from_str(plan_json).map_err(|_| t("The provider returned an invalid Excel edit plan.").to_owned())?;
-    let mut pending = propose(&target, &plan)?;
-    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    accept(folder, &mut pending)
+pub(super) fn prepare_proposal_for(target:&Target,answer:&str,request:Option<&str>,planning_digest:Option<&str>)->Result<(String,crate::bots::orders::Order),String>{
+    let plan=parse(answer)?;
+    let pending=propose_checked(target,&plan,request,planning_digest)?;
+    let plan_json=serde_json::to_string(&plan).map_err(|e|e.to_string())?;
+    let summary=format!("{} audited changes -> {}",pending.changes.len(),pending.name);
+    let order=crate::bots::orders::Order::EditExcel{
+        source:target.path.to_string_lossy().into_owned(),plan_json,summary,
+        source_sha256:pending.source_sha256.clone(),review_sha256:sha256_hex(pending.diff_summary.as_bytes()),
+    };
+    Ok((pending.diff_summary,order))
+}
+
+/// Only the exact persisted source and complete review may be accepted. Legacy proposals lack
+/// digests and must be replaced, never reconstructed against a new source.
+pub(super) fn accept_order(source:&str,plan_json:&str,source_sha256:&str,review_sha256:&str)->Result<PathBuf,String>{
+    if source_sha256.is_empty()||review_sha256.is_empty(){return Err("This older Excel proposal has no reviewed fingerprint. Request a fresh preview; nothing was saved.".into());}
+    let path=PathBuf::from(source);
+    let name=path.file_name().and_then(|n|n.to_str()).unwrap_or("workbook.xlsx").to_owned();
+    let target=Target{name,path:path.clone()};
+    let plan:Plan=serde_json::from_str(plan_json).map_err(|_|t("The provider returned an invalid Excel edit plan.").to_owned())?;
+    let mut pending=propose_checked(&target,&plan,None,Some(source_sha256))?;
+    if sha256_hex(pending.diff_summary.as_bytes())!=review_sha256 {return Err("The full Excel review changed. Request a fresh preview; nothing was saved.".into());}
+    let folder=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or_else(||Path::new("."));
+    accept(folder,&mut pending)
 }
 
 /// Writes the validated plan to a new copy beside the input; the original workbook is never changed.
@@ -1189,7 +1348,6 @@ pub fn apply(target: &Target, plan: &Plan) -> Result<PathBuf, String> {
 pub fn finish(target: &Target, answer: &str) -> Result<String, String> {
     let plan = parse(answer)?;
     let output = apply(target, &plan)?;
-    let summary = plan.summary.trim();
-    let summary = if summary.is_empty() { t("I updated the workbook copy.").to_owned() } else { summary.to_owned() };
+    let summary = "Workbook copy saved. Values and formula results are not independently verified; recalculate locally before numerical use.";
     Ok(format!("{summary}\n\n**{}:** `{}`\n\n{}", t("Updated Excel copy"), output.display(), t("The original file was left unchanged.")))
 }

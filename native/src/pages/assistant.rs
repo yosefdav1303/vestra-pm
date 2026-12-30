@@ -586,8 +586,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    if let Some(error)=attach::workbook_budget_error(&s.chat.docs){s.chat.error=Some(error);return;}
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
-    let bare = !design && s.chat.docs.is_empty();
+    if !design && excel_intent(s,&prompt)==super::assistant_excel::EditIntent::Ambiguous {s.chat.error=Some("Excel edit restrictions are unclear. Specify exact cells or sheets in a copy; nothing was changed.".into());return;}
+    let bare = !design && s.chat.docs.is_empty() && !excel_edit(s,&prompt);
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
     if bare && super::bot_documents::follow_up(s, &prompt) {
         return;
@@ -625,7 +627,23 @@ pub(super) fn ask(s: &mut App, design: bool) {
 
 /// Whether the answer has a format of its own: a design, a diagram, a document, a skill the
 /// user called or a change to a workbook. "Bikin task: susun laporan" is none of these.
+fn excel_intent(s: &App, prompt: &str) -> super::assistant_excel::EditIntent {
+    let sheet = |name: &str| super::assistant_excel::is_excel(name);
+    let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
+        || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
+    super::assistant_excel::edit_intent(prompt, has_sheet)
+}
+fn excel_edit(s: &App, prompt: &str) -> bool {
+    excel_intent(s, prompt) == super::assistant_excel::EditIntent::Edit
+}
+
 fn shaped(s: &App, prompt: &str) -> bool {
+    // A bounded attached-workbook edit is native file work, not a generic workspace action.
+    match excel_intent(s, prompt) {
+        super::assistant_excel::EditIntent::Edit => return true,
+        super::assistant_excel::EditIntent::Discuss | super::assistant_excel::EditIntent::Ambiguous => return false,
+        super::assistant_excel::EditIntent::Other => {}
+    }
     let called = super::skills::called(&s.set.pack.skills, prompt).is_some();
     // A flow stands in the answer itself, so the bot answers as it always does.
     if !called && super::assistant_flow::asked(prompt) {
@@ -634,16 +652,12 @@ fn shaped(s: &App, prompt: &str) -> bool {
     if called || prompt.starts_with('/') && super::assistant_make::wanted(prompt).0 != Want::Chat {
         return true;
     }
-    let sheet = |name: &str| super::assistant_excel::is_excel(name);
-    let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
-        || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
-    !bot_turn::for_vestra(prompt)
-        && (super::assistant_make::wanted(prompt).0 != Want::Chat
-            || super::assistant_excel::wants_edit(prompt, has_sheet))
+    !bot_turn::for_vestra(prompt) && super::assistant_make::wanted(prompt).0 != Want::Chat
 }
 
 /// Without an AI Vestra does what it understands by itself, and says what the rest needs.
 fn without_model(s: &mut App, prompt: &str) {
+    if excel_edit(s,prompt){s.chat.error=Some("Connect a model to prepare an Excel review. Nothing was changed.".into());return;}
     let facts = super::assistant_side::stated(prompt);
     if s.chat.docs.is_empty() && !facts.is_empty() {
         s.chat.thread.push((true, prompt.to_owned()));
@@ -711,6 +725,13 @@ fn file_skill(s: &App, prompt: &str) -> Option<String> {
 }
 
 /// Gives the message to the bot's model, which answers and may ask Vestra to do things.
+fn finance_caution(s: &App, system: &mut String) {
+    let excel = |name: &str| super::assistant_excel::is_excel(name);
+    if s.chat.docs.iter().any(|d| excel(&d.name)) || s.chat.attachments.iter().any(|d| excel(&d.name)) {
+        system.push_str("\n\nFinancial integrity: earlier chat excerpts, legacy workbook extracts, and prior assistant answers are unverified, not current financial evidence. Never claim a forecast, total, or workbook formula is independently verified. Do not treat missing or NOT VERIFIED formula values as zero. Ask the user to reattach the original complete workbook if the current question needs data that is not present; distinguish assumptions and estimates from facts.");
+    }
+}
+
 fn converse(s: &mut App, line: Line, prompt: String) {
     let docs = s.chat.docs.clone();
     let mut system = bot_turn::system(s, &prompt);
@@ -739,21 +760,38 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             (*user, if public { format!("{PUBLIC}\n{words}") } else { words.clone() })
         })
         .collect();
-    let remembered = docs.iter().rev()
-        .find(|doc| super::assistant_excel::is_excel(&doc.name))
-        .and_then(DocRef::of)
-        .or_else(|| s.chat.attachments.iter().rev()
-            .find(|doc| super::assistant_excel::is_excel(&doc.name)).cloned())
-        .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
-        .filter(|target| target.path.is_file());
+    let attached: Vec<_> = docs.iter().filter(|doc| super::assistant_excel::is_excel(&doc.name)).collect();
+    let remembered = if attached.is_empty() {
+        {
+            let candidates: Vec<_>=s.chat.attachments.iter().filter(|doc|super::assistant_excel::is_excel(&doc.name)).collect();
+            if candidates.len()==1 {Some((*candidates[0]).clone())} else {
+                let named: Vec<_>=candidates.into_iter().filter(|doc|asked.contains(&doc.name)).collect();
+                if named.len()==1 {Some((*named[0]).clone())}else{None}
+            }
+        }
+    } else if attached.len() == 1 {
+        DocRef::of(attached[0])
+    } else { None }
+    .map(|doc| super::assistant_excel::Target { name: doc.name, path: doc.path })
+    .filter(|target| target.path.is_file());
     let anywhere = bot_view::scope(s).is_none() && bot_view::allows(s, Builtin::Workspace);
     let (mut want, task) = match design {
         true => (Want::Design, asked.as_str()),
         false => super::assistant_make::wanted(&asked),
     };
-    let excel_target = Some(())
-        .filter(|()| !design && want != Want::Diagram && super::assistant_excel::wants_edit(&asked, true))
-        .and_then(|()| remembered.or_else(|| super::assistant_excel::workspace_target(s).filter(|_| anywhere)));
+    let explicit_edit = !design && excel_edit(s, &asked);
+    let excel_target = if explicit_edit {
+        // Never substitute a historical/workspace file when the current attachment is missing
+        // or ambiguous; never silently send this request to the generic model route.
+        let Some(target) = remembered else {
+            s.chat.error = Some("Excel edit refused: attach exactly one accessible workbook. No workbook was changed.".into());
+            return;
+        };
+        Some(target)
+    } else if !design && want != Want::Diagram && attached.is_empty()
+        && super::assistant_excel::wants_edit(&asked, true) && anywhere {
+        super::assistant_excel::workspace_target(s)
+    } else { None };
     if excel_target.is_some() {
         want = Want::Chat;
     }
@@ -802,6 +840,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     {
         s.chat.attachments.push(DocRef { name: target.name.clone(), path: target.path.clone() });
     }
+    let edit_request=asked.clone();
     let mut known = begin(s, asked, docs, design);
     if !line.account() {
         known.push(Step::Waiting(line.to.model.clone()));
@@ -816,10 +855,15 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     let (reply, inbox) = channel();
     let waiting_for = line.to.model.clone();
     let work = move || {
+        let mut planning_digest=None;
         if let Some(target) = excel_target.as_ref() {
-            match super::assistant_excel::planner_input(target, &prompt) {
-                Ok(input) => {
+            match super::assistant_excel::planner_input_with_digest(target, &prompt) {
+                Ok((input,digest)) => {
                     system = super::assistant_excel::PROMPT.to_owned();
+                    match super::assistant_excel::planner_scope_hint(target,&edit_request,&digest){
+                        Ok(hint)=>system.push_str(&hint),Err(error)=>{reply.send(Err(error)).ok();return super::focus::wake_windows();}
+                    }
+                    planning_digest=Some(digest);
                     prompt = input;
                 }
                 Err(error) => {
@@ -841,7 +885,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         }
         let answer = answer.and_then(|mut answer| {
             if let Some(target) = excel_target.as_ref() {
-                let (diff, order) = super::assistant_excel::prepare_proposal(target, &answer.text)?;
+                let (diff, order) = super::assistant_excel::prepare_proposal_for(target, &answer.text, Some(&edit_request), planning_digest.as_deref())?;
                 answer.text = diff;
                 answer.orders.push(order);
             }

@@ -52,6 +52,7 @@ pub enum Kind {
     Skill { id: i64, was: Option<i64>, now: Option<i64> },
     /// A model proposal, never executed until the exact card is pressed.
     Proposed(Box<Order>, Option<i64>, Option<i64>, Option<i64>),
+    ExcelCopy(String),
     None,
 }
 
@@ -150,13 +151,14 @@ pub(super) fn record_skill(s: &mut App, turn: usize, title: String, kind: Kind, 
 /// name, attachment text, earlier reply or a queued "yes". Only literal simple task creation
 /// can be automatic; other recognized write requests preview each complete model order.
 fn write_requests(typed: &str) -> Vec<String> {
+    let excel=super::assistant_excel::wants_edit(typed,true);
     let words: Vec<String> = typed.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
     // Conservative: a negated or advice-only request cannot authorize workspace writes.
     if typed.contains('?') || words.iter().any(|w| matches!(w.as_str(),
         "jangan" | "tanpa" | "tidak" | "nggak" | "ngga" | "gak" | "not" | "never" | "without" | "dont" | "don" | "no" |
         "saran" | "rekomendasi" | "recommend" | "recommendation" | "advice" | "advisory" | "triase" | "triage" |
         "jelaskan" | "explain" | "contoh" | "example" | "fictional" | "fiktif" | "simulasi" | "simulation" | "hanya" | "only")) {
-        return Vec::new();
+        return if excel {vec!["excel".to_owned()]}else{Vec::new()};
     }
     // A leading /skill name only calls a skill. Its words never ask for a workspace change.
     // The placeholder keeps the words right after it from starting a leading action.
@@ -174,7 +176,7 @@ fn write_requests(typed: &str) -> Vec<String> {
         let words: Vec<String> = clause.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
         words.split(|w| matches!(w.as_str(), "dan" | "sama" | "terus" | "lalu" | "kemudian" | "and" | "then")).filter_map(write_clause).collect::<Vec<_>>()
     }).collect();
-    if super::assistant_excel::wants_edit(typed, true) {
+    if excel {
         intents.push("excel".to_owned());
     }
     intents
@@ -462,14 +464,14 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
                     .ok_or_else(|| t("Nothing like this is remembered.").to_owned()),
             },
             Order::Delete { what, pick } => doomed(s, what, &pick).map(|(title, what)| (title, Kind::Delete(what), None)),
-            Order::EditExcel { source, plan_json, .. } => {
+            Order::EditExcel { source, plan_json, source_sha256, review_sha256, .. } => {
                 if !allows(s, Builtin::Workspace) {
                     Err(asks::off_words(Builtin::Workspace))
                 } else if shut {
                     Err(t("The project of this bot is archived. Restore it in Archive & Trash first.").to_owned())
                 } else {
-                    super::assistant_excel::accept_order(&source, &plan_json)
-                        .map(|output| (title.clone(), Kind::None, Some(output.display().to_string())))
+                    super::assistant_excel::accept_order(&source, &plan_json, &source_sha256, &review_sha256)
+                        .map(|output| (title.clone(), Kind::ExcelCopy(output.display().to_string()), Some(output.display().to_string())))
                 }
             }
             order => {
@@ -865,7 +867,7 @@ fn decide(s: &mut App, turn: usize, go: bool) {
 fn reversible(deed: &Deed) -> bool {
     deed.state == State::Done
         && match &deed.kind {
-            Kind::None | Kind::Proposed(..) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
+            Kind::None | Kind::ExcelCopy(_) | Kind::Proposed(..) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
             _ => true,
         }
 }
@@ -929,7 +931,7 @@ pub(super) fn undo(s: &mut App, turn: usize) {
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
             Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
-            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::None => false,
+            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::ExcelCopy(_) | Kind::None => false,
         };
         if done {
             s.chat.deeds[at].state = State::Undone;
@@ -962,6 +964,7 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Skill { now: None, .. } => "forget the way of working".to_owned(),
                 Kind::Skill { .. } => "way of working kept".to_owned(),
                 Kind::Proposed(..) => "workspace proposal".to_owned(),
+                Kind::ExcelCopy(_) => "Excel copy saved".to_owned(),
                 Kind::None => "request".to_owned(),
             };
             let state = match &deed.state {
@@ -994,6 +997,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Skill { was: None, .. } => ("Skill saved", &ui::BOOK),
         Kind::Skill { .. } => ("Skill updated", &ui::BOOK),
         Kind::Proposed(..) => ("Workspace proposal (not executed)", &ui::TASKS),
+        Kind::ExcelCopy(_) => ("Excel copy", &ui::NOTES),
         Kind::None => ("Not done", &ui::CLOSE),
     }
 }
@@ -1108,6 +1112,7 @@ fn open(s: &mut App, kind: &Kind) {
         Kind::Canvas(id, ..) => super::flow_canvas::open(s, *id),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
         Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
+        Kind::ExcelCopy(path) => {if let Err(error)=vestra_core::open_in_os(std::path::Path::new(path)){s.chat.error=Some(error);}},
         Kind::Delete(_) | Kind::Reminder(_) | Kind::Proposed(..) | Kind::None => {}
     }
 }

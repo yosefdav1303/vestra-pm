@@ -30,7 +30,7 @@ pub enum Order {
     /// An order a page or a file asked for and the user did not. It is named, never done.
     Barred(String),
     /// Write an edited Excel copy to the workspace only after explicit user approval.
-    EditExcel { source: String, plan_json: String, summary: String },
+    EditExcel { source: String, plan_json: String, summary: String, #[serde(default)] source_sha256: String, #[serde(default)] review_sha256: String },
 }
 
 impl Order {
