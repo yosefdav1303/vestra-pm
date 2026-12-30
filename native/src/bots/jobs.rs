@@ -118,11 +118,11 @@ pub(super) fn moment(at: DateTime<Local>) -> String {
     format!("{}, {}", day_name(day, day), at.format("%H:%M"))
 }
 
-pub(super) fn clock_text(minute: u32) -> String {
+pub(crate) fn clock_text(minute: u32) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
-pub(super) fn day_names(days: u8) -> String {
+pub(crate) fn day_names(days: u8) -> String {
     match days {
         DAILY => t("Every day").to_owned(),
         WEEKDAYS => t("Weekdays").to_owned(),

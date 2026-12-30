@@ -56,6 +56,9 @@ mod assistant_ctx;
 mod assistant_ctx_tests;
 mod assistant_docs;
 mod bot_documents;
+mod bot_pptx;
+#[cfg(test)]
+mod bot_pptx_tests;
 #[cfg(test)]
 mod assistant_docs_tests;
 mod assistant_excel;

@@ -5,9 +5,10 @@
 use super::routine::When;
 use crate::i18n::t;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Order {
     Bot { name: String, job: String },
     Project { name: String, about: String },
@@ -55,7 +56,7 @@ impl Order {
 }
 
 /// What the bot may look at on this computer and its network. Nothing here changes anything.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Look {
     Folder(String),
     /// Files whose name or text holds these words, in one folder or in every allowed one.
@@ -68,13 +69,13 @@ pub enum Look {
 }
 
 /// An item named by its number in the workspace list, or by its title.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Pick {
     Id(i64),
     Named(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Item {
     Task,
     Note,
@@ -82,7 +83,7 @@ pub enum Item {
     Routine,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub title: String,
     pub project: Option<String>,
@@ -98,7 +99,7 @@ pub struct Task {
 }
 
 /// Only what changes. `due` holds `Some(None)` when the date is taken away.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Change {
     pub title: Option<String>,
     pub about: Option<String>,
@@ -109,7 +110,7 @@ pub struct Change {
     pub odd: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Routine {
     /// A routine that already exists.
     pub id: Option<i64>,
