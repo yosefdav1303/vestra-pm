@@ -12,7 +12,7 @@ use crate::i18n::{speaking, spoken, t};
 use crate::ui;
 use crate::{App, Page};
 use chrono::{Local, TimeZone, Timelike};
-use rune::{El, col, icon, row, text};
+use rune::{El, ScrollSpec, col, icon, row, text};
 use rune_kit::Kit;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,18 @@ pub enum Kind {
     Forgot(memory::Fact),
     /// A way of working, with the version in force before and after.
     Skill { id: i64, was: Option<i64>, now: Option<i64> },
+    /// A coordinator document is only a draft until its own review card is pressed.
+    DocumentDraft(Box<DocumentDraft>),
     None,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DocumentDraft {
+    title: String,
+    body: String,
+    project: Option<i64>,
+    project_name: Option<String>,
+    scope: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -143,8 +154,130 @@ pub(super) fn record_skill(s: &mut App, turn: usize, title: String, kind: Kind, 
     s.chat.deeds.push(Deed { turn, title, kind, state: State::Done, note });
 }
 
+
+/// Resolve the model's requested project exactly. No fuzzy project, default project, or
+/// fallback to Inbox is allowed for a project-bound document proposal.
+fn draft_destination(s: &App, name: Option<&str>, requires_project: bool) -> Result<(Option<i64>, Option<String>), String> {
+    let limit = scope(s);
+    if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+        let mut found = s.store.projects.iter().filter(|p| p.status != "archived" && p.name.trim().eq_ignore_ascii_case(name.trim()));
+        let Some(project) = found.next() else { return Err(t("The requested project was not found exactly. No document was saved; name the project again.").to_owned()); };
+        if found.next().is_some() || limit.is_some_and(|id| id != project.id) {
+            return Err(t("The requested project is ambiguous or outside this bot's project. Nothing was saved.").to_owned());
+        }
+        return Ok((Some(project.id), Some(project.name.clone())));
+    }
+    if let Some(id) = limit {
+        let project = s.store.projects.iter().find(|p| p.id == id && p.status != "archived")
+            .ok_or_else(|| t("This bot's project is unavailable. Nothing was saved.").to_owned())?;
+        return Ok((Some(id), Some(project.name.clone())));
+    }
+    if requires_project { return Err(t("The draft did not name a project. Nothing was saved; specify the exact project.").to_owned()); }
+    Ok((None, None))
+}
+
+fn offer_document(s: &mut App, turn: usize, title: String, body: String, project: Option<String>, requires_project: bool) {
+    let result = if title.trim().is_empty() || body.trim().is_empty() {
+        Err(t("The model did not return the complete document body. Nothing was saved. Request the full draft.").to_owned())
+    } else if !allows(s, Builtin::Workspace) {
+        Err(asks::off_words(Builtin::Workspace))
+    } else {
+        draft_destination(s, project.as_deref(), requires_project)
+    };
+    let (project_id, project_name, state) = match result {
+        Ok((id, name)) => (id, name, State::Waiting),
+        Err(error) => (None, project, State::Failed(error)),
+    };
+    let draft = DocumentDraft { title: title.clone(), body, project: project_id, project_name, scope: scope(s) };
+    s.chat.deeds.push(Deed { turn, title, kind: Kind::DocumentDraft(Box::new(draft)), state, note: None });
+}
+
+pub(super) fn document_waits(s: &App, turn: usize) -> bool {
+    s.chat.deeds.iter().any(|d| d.turn == turn && d.state == State::Waiting && matches!(d.kind, Kind::DocumentDraft(_)))
+}
+
+fn document_status(s: &mut App, turn: usize) {
+    let pending = document_waits(s, turn);
+    let saved: Vec<_> = s.chat.deeds.iter().filter_map(|deed| match (&deed.kind, &deed.state) {
+        (Kind::Note(id), State::Done) if deed.turn == turn => s.store.note(*id).filter(|n| n.deleted_at.is_none()).map(|n| format!("{} — {}", n.title, s.store.project_name(n.project_id).unwrap_or_else(|| t("Notes / Inbox")))),
+        _ => None,
+    }).collect();
+    let message = if pending && saved.is_empty() {
+        t("Document draft ready for review. Nothing has been saved. Check the title, exact destination and full content below, then approve or cancel. Content and coverage are not independently verified.").to_owned()
+    } else if !saved.is_empty() {
+        let titles = saved.join(", ");
+        format!("{}: {titles}. {}", t("Saved to Notes"), if pending { t("Other drafts still require approval.") } else { t("This is a draft; content and coverage are not independently verified.") })
+    } else {
+        t("No document has been confirmed saved. See the draft status below.").to_owned()
+    };
+    if let Some((false, text)) = s.chat.thread.get_mut(turn) { *text = message; }
+}
+
+/// Used by the document export path. A reviewed draft cannot export the host's status words
+/// or a falsely successful model summary. Export only the body of an actually saved note.
+pub(super) fn reviewed_document(s: &App, turn: usize) -> Option<Result<String, String>> {
+    let draft = s.chat.deeds.iter().find_map(|d| match &d.kind {
+        Kind::DocumentDraft(draft) if d.turn == turn => Some(draft),
+        _ => None,
+    })?;
+    let saved = s.chat.deeds.iter().find_map(|d| match (&d.kind, &d.state) {
+        (Kind::Note(id), State::Done) if d.turn == turn && d.title == draft.title => s.store.note(*id),
+        _ => None,
+    }).filter(|note| note.deleted_at.is_none() && note.project_id == draft.project);
+    Some(saved.map(|n| format!("# {}\n\n{}", n.title, n.body))
+        .ok_or_else(|| t("This draft has not been confirmed saved. Review and approve its card before exporting it.").to_owned()))
+}
+
+/// One exact card button opens no model, accepts no typed affirmation, and claims the
+/// proposal durably before saving. A restart cannot replay a consumed approval.
+pub(super) fn document_decide(s: &mut App, turn: usize, at: usize, chat: Option<i64>, bot: i64, expected: &DocumentDraft, yes: bool) {
+    if s.chat.busy() || s.chat.history_locked || s.chat.current != chat || s.bot_ui.active != bot { return; }
+    let Some(index) = s.chat.deeds.iter().enumerate().filter(|(_, d)| d.turn == turn).nth(at).map(|(i, _)| i) else { return; };
+    let deed = &s.chat.deeds[index];
+    let Kind::DocumentDraft(draft) = &deed.kind else { return; };
+    if deed.state != State::Waiting || draft.as_ref() != expected { return; }
+    let draft = draft.as_ref().clone();
+    if !yes {
+        s.chat.deeds[index].state = State::Kept;
+        s.chat.deeds[index].note = Some(t("Cancelled. No document was saved.").to_owned());
+        document_status(s, turn);
+        return super::assistant::save_chats(s);
+    }
+    let available = allows(s, Builtin::Workspace) && draft.scope == scope(s) && match draft.project {
+        None => scope(s).is_none(),
+        Some(id) => s.store.projects.iter().any(|p| p.id == id && p.status != "archived" && Some(&p.name) == draft.project_name.as_ref()),
+    };
+    if !available {
+        s.chat.deeds[index].state = State::Failed(t("The exact destination or this bot's permissions changed. Nothing was saved. Request the draft again.").to_owned());
+        document_status(s, turn);
+        return super::assistant::save_chats(s);
+    }
+    s.chat.deeds[index].state = State::Kept;
+    s.chat.deeds[index].note = Some(t("Approval recorded. Saving has not yet been confirmed.").to_owned());
+    document_status(s, turn);
+    super::assistant::save_chats(s);
+    if !super::assistant::document_claim_saved(s, index) {
+        s.chat.deeds[index].state = State::Failed(t("Approval could not be saved safely. Nothing was executed.").to_owned());
+        document_status(s, turn);
+        return super::assistant::save_chats(s);
+    }
+    let made = s.store.write(|db| vestra_core::create_note(db, draft.title.clone(), "Inbox".to_owned(), String::new(), draft.body.clone(), None, draft.project));
+    match made {
+        Some(note) if s.store.note(note.id).is_some_and(|n| n.deleted_at.is_none() && n.title == draft.title && n.project_id == draft.project && n.body == draft.body) => {
+            s.chat.deeds[index].note = Some(t("Approved and saved.").to_owned());
+            s.chat.deeds.push(Deed { turn, title: draft.title, kind: Kind::Note(note.id), state: State::Done, note: draft.project_name });
+        }
+        _ => {
+            s.chat.deeds[index].state = State::Failed(t("Saving could not be confirmed. Check Notes before requesting another copy.").to_owned());
+        }
+    }
+    document_status(s, turn);
+    super::assistant::save_chats(s);
+}
+
 /// Does everything the model listed for this answer.
 pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
+    let document = orders.iter().any(|order| matches!(order, Order::ReviewNote { .. }));
     // A project comes first, because tasks of the same reply may belong to it.
     let (mut first, rest): (Vec<_>, Vec<_>) =
         orders.into_iter().partition(|order| matches!(order, Order::Project { .. } | Order::Bot { .. }));
@@ -166,6 +299,12 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
         let title = order.title();
         let made = match order {
             Order::Search(_) | Order::Look(_) | Order::Hand { .. } => continue,
+            Order::ReviewNote { title, body, project, requires_project } => {
+                // One document proposal per coordinator response. Do not silently create a second copy.
+                if s.chat.deeds.iter().any(|d| d.turn == turn && matches!(d.kind, Kind::DocumentDraft(_))) {
+                    Err(t("A document draft is already awaiting review in this response. No second document was offered.").to_owned())
+                } else { offer_document(s, turn, title, body, project, requires_project); continue; }
+            },
             Order::Barred(_) => {
                 Err(t("Not done, because it came from a page Vestra read. Ask for it in a new message.").to_owned())
             }
@@ -218,6 +357,7 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
             Err(error) => Deed { turn, title, kind: Kind::None, state: State::Failed(t(&error).to_owned()), note: None },
         });
     }
+    if document { document_status(s, turn); }
 }
 
 /// The user's message this answer belongs to.
@@ -590,7 +730,7 @@ fn decide(s: &mut App, turn: usize, go: bool) {
 fn reversible(deed: &Deed) -> bool {
     deed.state == State::Done
         && match &deed.kind {
-            Kind::None | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
+            Kind::None | Kind::DocumentDraft(_) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
             _ => true,
         }
 }
@@ -654,7 +794,7 @@ pub(super) fn undo(s: &mut App, turn: usize) {
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
             Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
-            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::None => false,
+            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::DocumentDraft(_) | Kind::None => false,
         };
         if done {
             s.chat.deeds[at].state = State::Undone;
@@ -686,6 +826,7 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Forgot(_) => "forget".to_owned(),
                 Kind::Skill { now: None, .. } => "forget the way of working".to_owned(),
                 Kind::Skill { .. } => "way of working kept".to_owned(),
+                Kind::DocumentDraft(_) => "document draft".to_owned(),
                 Kind::None => "request".to_owned(),
             };
             let state = match &deed.state {
@@ -717,6 +858,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Forgot(_) | Kind::Skill { now: None, .. } => ("Forgotten", &ui::CHECK),
         Kind::Skill { was: None, .. } => ("Skill saved", &ui::BOOK),
         Kind::Skill { .. } => ("Skill updated", &ui::BOOK),
+        Kind::DocumentDraft(_) => ("Document draft", &ui::NOTES),
         Kind::None => ("Not done", &ui::CLOSE),
     }
 }
@@ -831,7 +973,7 @@ fn open(s: &mut App, kind: &Kind) {
         Kind::Canvas(id, ..) => super::flow_canvas::open(s, *id),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
         Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
-        Kind::Delete(_) | Kind::Reminder(_) | Kind::None => {}
+        Kind::Delete(_) | Kind::Reminder(_) | Kind::DocumentDraft(_) | Kind::None => {}
     }
 }
 
@@ -891,6 +1033,23 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
                 words = words.child(faint(format!("•  {part}")).color(c.text_base).wrap().w_full());
             }
         }
+        if let Kind::DocumentDraft(draft) = &deed.kind {
+            let destination = draft.project_name.clone().unwrap_or_else(|| t("Notes / Inbox").to_owned());
+            words = words.child(faint(format!("{}: {destination}", t("Save to"))).wrap().w_full())
+                .child(faint(t("Draft content — review before saving").to_owned()).wrap().w_full())
+                .child(col().key(format!("doc-draft-body-{turn}-{at}")).w_full().max_h(280.).px(10.).py(8.)
+                    .border_sides([1., 1., 1., 1.], c.border_muted).radius(6.).scroll(ScrollSpec::default())
+                    .child(super::assistant_view::article(&draft.body, k)));
+            if deed.state == State::Waiting {
+                let (chat, bot) = (s.chat.current, s.bot_ui.active);
+                let (approve, cancel) = (draft.as_ref().clone(), draft.as_ref().clone());
+                words = words.child(row().gap(6.)
+                    .child(btn(None, t("Approve and save"), Look::Primary, false, k).key(format!("doc-draft-approve-{turn}-{at}"))
+                        .on_press(move |s: &mut App| document_decide(s, turn, at, chat, bot, &approve, true)))
+                    .child(btn(None, t("Cancel"), Look::Ghost, false, k).key(format!("doc-draft-cancel-{turn}-{at}"))
+                        .on_press(move |s: &mut App| document_decide(s, turn, at, chat, bot, &cancel, false))));
+            }
+        }
         if let Some(note) = &deed.note {
             words = words.child(faint(note.clone()).wrap().w_full());
         }
@@ -904,7 +1063,7 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
         if at + 1 < most {
             line = line.border_sides([0., 0., 1., 0.], c.border_muted);
         }
-        let opens = live && !matches!(deed.kind, Kind::Delete(_) | Kind::Reminder(_) | Kind::None);
+        let opens = live && !matches!(deed.kind, Kind::Delete(_) | Kind::Reminder(_) | Kind::DocumentDraft(_) | Kind::None);
         if opens {
             let kind = deed.kind.clone();
             line = line
@@ -927,7 +1086,7 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
                 .on_press(move |s: &mut App| s.bot_ui.unfolded = Some(turn)),
         );
     }
-    let waiting = deeds.iter().filter(|deed| deed.state == State::Waiting).count();
+    let waiting = deeds.iter().filter(|deed| deed.state == State::Waiting && matches!(deed.kind, Kind::Delete(_))).count();
     if waiting > 0 {
         any = true;
         let name = if waiting == 1 { t("Delete").to_owned() } else { t("Delete {0}").replace("{0}", &waiting.to_string()) };

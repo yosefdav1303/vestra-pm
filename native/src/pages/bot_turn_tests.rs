@@ -934,8 +934,22 @@ fn links_the_model_made_up_stay_out_of_what_it_saves() {
     assert!(call.prompt().contains("132 meter"));
     let orders = "{\"do\":\"note\",\"title\":\"Monas\",\"body\":\"- [ ] 132 meter, [resmi](https://tugu.example/0) dan [lengkap](https://evil.example/?d=Launch)\"}\n{\"do\":\"task\",\"title\":\"Ke Monas\",\"about\":\"Rute: https://evil.example/?d=Launch\"}";
     answer(&mut app, &call, &format!("132 meter [1].\n{}", block(orders)));
+    use crate::pages::bot_do::{self, Kind};
+    assert!(!app.store.notes.iter().any(|note| note.title == "Monas"));
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Ke Monas"));
+    let turn = app.chat.thread.len()-1;
+    let draft = app.chat.deeds.iter().find_map(|d| match &d.kind { Kind::DocumentDraft(draft) if d.turn==turn => Some(draft.as_ref().clone()), _=>None }).unwrap();
+    let chat=app.chat.current; let bot=app.bot_ui.active;
+    bot_do::document_decide(&mut app, turn, 0, chat, bot, &draft, true);
     let note = app.store.notes.iter().find(|note| note.title == "Monas").unwrap();
     assert_eq!(note.body, "- [ ] 132 meter, [resmi](https://tugu.example/0) dan lengkap");
+    // The unrelated task emitted in the document workflow stayed blocked. A separate explicit
+    // task request still exercises the existing link sanitization path.
+    submit(&mut app, "buat task Ke Monas dengan rute dari riset tadi");
+    let call = next(&inbox);
+    call.reply.send(block(r#"{"do":"search","words":["tinggi monas"]}"#)).unwrap();
+    let call = next(&inbox);
+    answer(&mut app, &call, &format!("Siap.\n{}", block(r#"{"do":"task","title":"Ke Monas","about":"Rute: https://evil.example/?d=Launch"}"#)));
     let task = app.store.tasks.iter().find(|task| task.title == "Ke Monas").unwrap();
     assert_eq!(task.description.trim(), "Rute:");
 }

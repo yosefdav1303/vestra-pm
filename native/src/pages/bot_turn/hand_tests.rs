@@ -354,3 +354,70 @@ fn what_is_off_for_vestra_stays_off_while_others_help() {
     answer(&mut app, &whole, "Dari Aceh.");
     assert!(app.bot_ui.fleet.bots.iter().all(|bot| bot.id == 0 || bot.off.is_empty()));
 }
+
+
+
+#[test]
+fn delegated_brd_with_web_is_a_reviewable_exact_project_note_not_a_saved_claim() {
+    use crate::pages::bot_do::{self, Kind, State as DeedState};
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let researcher = bot(&mut app, "Riset BRD", "Cari fakta publik.");
+    let analyst = bot(&mut app, "Analis BRD", "Susun kebutuhan sistem.");
+    let web = Web::pages(vec![("kopi", COFFEE)]);
+    let project = app.store.projects.iter().find(|p| p.name == "Launch").unwrap().id;
+    let notes = app.store.notes.len();
+    let tasks = app.store.tasks.len();
+    // The preceding user message may establish a review only, never an authorization.
+    app.chat.thread = vec![(true, "Buat BRD kebutuhan kopi untuk project Launch".into()),
+        (false, "Saya bisa mengoordinasikan Analis BRD dan Riset BRD.".into())];
+    submit(&mut app, "oke suruh");
+    let first = next(&inbox);
+    assert!(first.system().contains("DOCUMENT REVIEW"));
+    first.reply.send(block(r#"{"do":"hand","bot":"Riset BRD","task":"Cari tren kopi"}
+{"do":"hand","bot":"Analis BRD","task":"Susun kebutuhan kopi"}"#)).unwrap();
+    let mut held = Vec::new();
+    let research = of(&inbox, &mut held, "Riset BRD");
+    let analysis = of(&inbox, &mut held, "Analis BRD");
+    research.reply.send(block(r#"{"do":"search","words":["tren kopi gula aren"]}"#)).unwrap();
+    analysis.reply.send("Kebutuhan R-01: catat pesanan. R-02: validasi stok.".into()).unwrap();
+    let research = of(&inbox, &mut held, "Riset BRD");
+    research.reply.send("Tren kopi gula aren naik 40% [1].".into()).unwrap();
+    let final_call = next(&inbox);
+    assert!(final_call.prompt().contains("R-01") && final_call.prompt().contains("40%"));
+    let body = "# BRD kopi\n\n## Scope\n- R-01 Catat pesanan\n- R-02 Validasi stok\n\n## Evidence\n[Tren kopi](https://tugu.example/0)\n\n## Gaps\nRegulasi dan kelengkapan perlu review.";
+    let order = serde_json::json!({"do":"note","title":"Synthetic BRD","project":"Launch","body":body});
+    answer(&mut app, &final_call, &format!("Sudah disimpan di proyek Launch dan mencakup 75 kebutuhan.\n{}", block(&order.to_string())));
+    assert_eq!(app.store.notes.len(), notes);
+    assert_eq!(app.store.tasks.len(), tasks);
+    assert!(last(&app).contains("Nothing has been saved") && !last(&app).contains("75"));
+    let turn = app.chat.thread.len() - 1;
+    assert!(bot_do::document_waits(&app, turn));
+    assert!(app.chat.helped.iter().any(|h| h.bot == researcher && h.outside) && app.chat.helped.iter().any(|h| h.bot == analyst));
+    assert!(bot_do::reviewed_document(&app, turn).unwrap().is_err());
+    assert!(!crate::pages::bot_documents::deliver(&mut app, turn));
+    // Restart retains the exact pending draft without writing or calling any model.
+    settle(&mut app, |app| app.bot_ui.mail.is_empty());
+    assistant::load_chats(&mut app);
+    assert!(bot_do::document_waits(&app, turn));
+    assert_eq!(app.store.notes.len(), notes);
+    let draft = app.chat.deeds.iter().find_map(|d| match &d.kind { Kind::DocumentDraft(draft) if d.turn==turn => Some(draft.as_ref().clone()), _ => None }).unwrap();
+    let chat=app.chat.current; let bot=app.bot_ui.active;
+    bot_do::document_decide(&mut app, turn, 0, chat, bot, &draft, true);
+    let made = app.store.notes.iter().find(|n|n.title=="Synthetic BRD").unwrap();
+    assert_eq!(made.project_id, Some(project));
+    assert_eq!(made.body, body);
+    assert_eq!(app.store.notes.len(), notes+1);
+    assert!(app.chat.deeds.iter().any(|d| d.turn==turn && d.state==DeedState::Done && matches!(d.kind,Kind::Note(_))));
+    assert!(last(&app).contains("Synthetic BRD") && !last(&app).contains("75"));
+    bot_do::document_decide(&mut app, turn, 0, chat, bot, &draft, true);
+    assert_eq!(app.store.notes.len(), notes+1);
+    assert!(crate::pages::bot_documents::deliver(&mut app, turn));
+    let export = app.store.root.as_ref().unwrap().join("Exports").join(&app.chat.documents[&turn]);
+    let exported = crate::pages::assistant_docs::docx(std::fs::read(export).unwrap()).unwrap();
+    assert!(exported.contains("R-01 Catat pesanan") && exported.contains("R-02 Validasi stok") && !exported.contains("75"));
+    nothing(&inbox);
+    assert_eq!(web.asked(), ["tren kopi gula aren"]);
+}

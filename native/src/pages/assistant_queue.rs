@@ -315,6 +315,7 @@ fn asks(s: &App) -> bool {
         return false;
     }
     bot_requests::asks(s, turn)
+        || super::bot_do::document_waits(s, turn)
         || s.chat.halt.as_ref().is_some_and(|held| held.asks(s, turn))
         || s.chat
             .acts
@@ -988,4 +989,39 @@ mod tests {
         model::answer(&mut s, &second, "Second answer.");
         assert!(!s.chat.queue.any());
     }
+
+    #[test]
+    fn document_review_pauses_prequeued_yes_and_cancel_never_saves() {
+        use crate::pages::bot_do::{self, Kind};
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = app(&dir);
+        let (base, inbox) = model::receiver();
+        local_model(&mut s, &base);
+        s.store.write(|db| vestra_core::create_project(db, "Launch".into(), String::new(), None)).unwrap();
+        let notes = s.store.notes.len();
+        model::submit(&mut s, "Buat BRD untuk project Launch");
+        let first = model::next(&inbox);
+        put(&mut s, "iya");
+        first.reply.send(concat!("Sudah disimpan.\n~~~vestra\n",
+            r#"{"do":"note","title":"Draft to cancel","project":"Launch","body":"# Draft\n\n- R-01 Test requirement"}"#,"\n~~~").into()).unwrap();
+        model::settle(&mut s, |s| !s.chat.busy());
+        let turn = s.chat.thread.len()-1;
+        assert!(bot_do::document_waits(&s, turn));
+        assert_eq!(states(&s), [State::Paused]);
+        assert_eq!(s.store.notes.len(), notes);
+        resume(&mut s, &mut Tx::default());
+        assert_eq!(states(&s), [State::Paused]);
+        model::nothing(&inbox);
+        let draft = s.chat.deeds.iter().find_map(|d| match &d.kind { Kind::DocumentDraft(draft) if d.turn==turn => Some(draft.as_ref().clone()), _ => None }).unwrap();
+        let chat=s.chat.current; let bot=s.bot_ui.active;
+        bot_do::document_decide(&mut s, turn, 0, chat, bot, &draft, false);
+        assert!(!bot_do::document_waits(&s, turn));
+        assert_eq!(s.store.notes.len(), notes);
+        assert!(!super::super::bot_documents::deliver(&mut s, turn));
+        assistant::load_chats(&mut s);
+        assert_eq!(s.store.notes.len(), notes);
+        assert_eq!(states(&s), [State::Paused]);
+        model::nothing(&inbox);
+    }
+
 }

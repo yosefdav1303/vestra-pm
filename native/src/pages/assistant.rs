@@ -637,6 +637,9 @@ fn shaped(s: &App, prompt: &str) -> bool {
     let sheet = |name: &str| super::assistant_excel::is_excel(name);
     let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
         || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
+    // A project-bound document must become the coordinator's reviewed Note, not an
+    // automatic generic Word export that has no exact project linkage.
+    if !has_sheet && bot_turn::document_review_request(s, prompt) == Some(true) { return false; }
     !bot_turn::for_vestra(prompt)
         && (super::assistant_make::wanted(prompt).0 != Want::Chat
             || super::assistant_excel::wants_edit(prompt, has_sheet))
@@ -1023,8 +1026,18 @@ pub(super) fn within<T>(s: &mut App, bot: i64, work: impl FnOnce(&mut App) -> T)
 pub(super) fn waits(s: &App) -> bool {
     s.chat.thread.last().is_some_and(|(mine, _)| {
         let turn = s.chat.thread.len() - 1;
-        *mine || bot_requests::asks(s, turn) || s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, turn))
+        *mine || bot_requests::asks(s, turn) || bot_do::document_waits(s, turn) || s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, turn))
     })
+}
+
+/// Read back the exact consumed document-review deed before any workspace mutation.
+pub(super) fn document_claim_saved(s: &App, index: usize) -> bool {
+    let Some(chat) = s.chat.current else { return false; };
+    let key = bot_key(CHATS, s.bot_ui.active);
+    let Ok(Some(raw)) = s.store.read(|db| vestra_core::read_setting(db, &key)) else { return false; };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { return false; };
+    let Some(expected) = s.chat.deeds.get(index).and_then(|deed| serde_json::to_value(deed).ok()) else { return false; };
+    value["chats"].as_array().is_some_and(|chats| chats.iter().any(|held| held["id"].as_i64() == Some(chat) && held["deeds"].get(index) == Some(&expected)))
 }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
