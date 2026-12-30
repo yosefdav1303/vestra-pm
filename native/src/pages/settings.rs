@@ -1054,3 +1054,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
         .key(format!("settings-scroll-{}", s.set.section));
     row().w_full().h_full().child(nav).child(main)
 }
+
+#[cfg(test)]
+#[path = "settings_phone_tests.rs"]
+mod phone_capture_tests;
