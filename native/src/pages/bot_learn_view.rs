@@ -29,12 +29,20 @@ pub(super) fn mode(s: &App, k: &Kit) -> El {
     });
     let about = match now {
         Mode::Ask => "It notes what you correct in chat, and asks once before a repeated way of working becomes a skill.",
-        Mode::Auto => "It saves skills by itself and says so under the answer, with Undo.",
+        Mode::Auto => "Automatic review requires independent evidence and explicit reviewer consent.",
         Mode::Off => "It only keeps what you tell it to remember.",
     };
     section(t("How it learns"), k)
         .child(row().w_full().child(segments(k).children(choices)))
         .child(hint(t(about), k))
+        .children((now == Mode::Auto).then(|| {
+            let message = match learning::pending(s) {
+                Some(n) => t("Pending skill reviews: {0}").replace("{0}", &n.to_string()),
+                None => t("Skill review candidate could not be saved.").to_owned(),
+            };
+            hint(&message, k).key("bot-skill-review-pending")
+        }))
+        .children((now == Mode::Auto).then(|| super::skill_review::reviewer_panel(s,k)))
 }
 
 /// Every way of working, each a press away from its steps.
@@ -106,15 +114,69 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
     if !held.body.purpose.is_empty() {
         parts.push(section(t("When it is used"), k).child(hint(&held.body.purpose, k)));
     }
-    parts.push(section(t("Steps"), k).child(steps(s, &held.body.steps, k)));
+    let managed=learning::markdown(s,id);
+    if let Some(warning)=learning::managed_warning(s,id) {parts.push(hint(&warning,k));}
+    if let Some(raw)=managed.as_deref() {
+        parts.push(section(t("Markdown"),k).child(markdown_editor(s,raw,k)));
+    } else {
+        parts.push(section(t("Steps"), k).child(steps(s, &held.body.steps, k)));
+    }
     let more = held.body.limits.iter().chain(&held.body.stops);
     let more: Vec<El> = more.map(|line| hint(line, k)).collect();
     if !more.is_empty() {
         parts.push(section(t("It asks you when"), k).children(more));
     }
-    parts.push(section(t("Versions"), k).child(versions(skill, k)));
+    if managed.is_some(){
+        if let Some(current)=learning::performance(s,id,held.number){
+            let words=match (current.comparable_success,held.base.and_then(|base|learning::performance(s,id,base))){
+                (Some(now),Some(prior)) if prior.route==current.route&&prior.comparable_success.is_some() =>
+                    t("Current {0}/10, previous {1}/10 verified comparable uses.").replace("{0}",&now.to_string()).replace("{1}",&prior.comparable_success.unwrap().to_string()),
+                (Some(now),None)=>t("{0}/10 verified uses; no comparable previous version.").replace("{0}",&now.to_string()),
+                _=>t("Insufficient comparable evidence: {0}/10 ordinary uses, {1} verified.").replace("{0}",&current.observations.to_string()).replace("{1}",&current.verified.to_string()),
+            };
+            parts.push(section(t("Skill performance"),k).child(hint(&words,k).key("bot-skill-performance")));
+        }
+        let changes=learning::changelog(s,id);
+        if !changes.is_empty(){
+            let rows=changes.into_iter().map(|(version,base,operation,_)|{
+                let label=t(match operation.as_str(){
+                    "reviewed-publish"=>"Reviewed and activated",
+                    "disk-edit"=>"Edited on disk",
+                    "markdown-edit"=>"Edited in Markdown",
+                    "switch"=>"Selected version",
+                    "rollback-performance"=>"Automatic rollback after measured decline",
+                    "rollback-inactive"=>"Disabled after failed retest",
+                    _=>"Saved skill version",
+                });
+                let line=if let Some(base)=base{format!("{}: v{base} → v{version}",label)}else{format!("{}: v{version}",label)};
+                hint(&line,k)
+            }).collect::<Vec<_>>();
+            parts.push(section(t("Skill changelog"),k).children(rows));
+        }
+    }
+    parts.push(section(t("Versions"), k).child(versions(s,skill,k)));
+    if let Some(other)=s.bot_ui.learn.compare.and_then(|n|skill.version(n)) {
+        let old=learning::version_markdown(s,id,other.number).unwrap_or_else(||other.body.steps.join("\n"));
+        let now=managed.clone().unwrap_or_else(||held.body.steps.join("\n"));
+        let diff=learning::line_diff(&old,&now);
+        let shown=if diff.is_empty(){t("No line changes.")}else{diff.as_str()};
+        parts.push(section(t("Version changes"),k).key("bot-skill-diff").child(hint(shown,k)));
+    }
     parts.push(buttons(s, skill, &held.body.steps, k));
     Some(col().key("bot-skill-open").w_full().gap(22.0).children(parts))
+}
+
+fn markdown_editor(s:&App,raw:&str,k:&Kit)->El {
+    if let Some(edit)=&s.bot_ui.learn.markdown {
+        return col().w_full().gap(8.0).child(
+            TextArea::new(edit).width(None).auto_grow(8,360)
+                .on_edit(|s:&mut App|s.bot_ui.learn.markdown.get_or_insert_with(||TextEdit::new("")))
+                .build(k).key("bot-skill-markdown")
+        ).child(row().gap(8.0)
+            .child(btn(None,t("Save"),Look::Primary,true,k).key("bot-skill-markdown-save").on_press(learning::save_markdown))
+            .child(btn(None,t("Cancel"),Look::Ghost,true,k).key("bot-skill-markdown-cancel").on_press(|s:&mut App|s.bot_ui.learn.markdown=None)));
+    }
+    text(raw.to_owned()).font(face(13.0,400.0)).color(k.c.text_base).wrap()
 }
 
 fn steps(s: &App, steps: &[String], k: &Kit) -> El {
@@ -160,7 +222,7 @@ fn why(origin: &crate::bots::Origin, base: Option<i64>) -> &'static str {
     }
 }
 
-fn versions(skill: &Skill, k: &Kit) -> El {
+fn versions(_s:&App,skill: &Skill, k: &Kit) -> El {
     let id = skill.id;
     let rows = skill.versions.iter().rev().filter(|version| version.approved).map(|version| {
         let number = version.number;
@@ -175,10 +237,14 @@ fn versions(skill: &Skill, k: &Kit) -> El {
                 .key(format!("bot-skill-use-{number}"))
                 .on_press(move |s: &mut App| {
                     s.bot_ui.learn.steps = None;
+                    s.bot_ui.learn.markdown = None;
+                    s.bot_ui.learn.compare = None;
                     learning::switch(s, id, number);
                 })
         };
-        super::assistant_side::kept_row(&title, Some(t(why(&version.origin, version.base))), k).child(end)
+        let compare=(skill.active!=Some(number)).then(||btn(None,t("Compare"),Look::Ghost,true,k)
+            .key(format!("bot-skill-compare-{number}")).on_press(move |s:&mut App|{s.bot_ui.learn.compare=if s.bot_ui.learn.compare==Some(number){None}else{Some(number)}}));
+        super::assistant_side::kept_row(&title, Some(t(why(&version.origin, version.base))), k).children(compare).child(end)
     });
     col().w_full().children(rows.collect::<Vec<_>>())
 }
@@ -186,9 +252,10 @@ fn versions(skill: &Skill, k: &Kit) -> El {
 fn buttons(s: &App, skill: &Skill, steps: &[String], k: &Kit) -> El {
     let (id, paused) = (skill.id, skill.paused);
     let line = row().w_full().gap(8.0).center_y().flex_wrap();
+    let markdown=learning::markdown(s,id);
     if s.bot_ui.learn.deleting {
         return line
-            .child(hint(t("Delete this skill with all its versions?"), k))
+            .child(hint(t(if markdown.is_some(){"Delete this skill and its versions from the bot? Its local file is retained as a backup."}else{"Delete this skill with all its versions?"}), k))
             .child(spacer())
             .child(btn(None, t("Cancel"), Look::Ghost, true, k).key("bot-skill-keep").on_press(|s: &mut App| {
                 s.bot_ui.learn.deleting = false;
@@ -200,15 +267,24 @@ fn buttons(s: &App, skill: &Skill, steps: &[String], k: &Kit) -> El {
             );
     }
     let words = steps.join("\n");
-    let edit = s.bot_ui.learn.steps.is_none().then(|| {
-        btn(Some(&ui::PENCIL), t("Edit steps"), Look::Outline, true, k).key("bot-skill-edit").on_press(move |s: &mut App| {
-            let mut edit = TextEdit::new(&words);
-            edit.focused = true;
-            s.bot_ui.learn.steps = Some(edit);
+    let edit = if let Some(raw)=markdown.clone(){
+        s.bot_ui.learn.markdown.is_none().then(||btn(Some(&ui::PENCIL),t("Edit Markdown"),Look::Outline,true,k)
+            .key("bot-skill-edit").on_press(move |s:&mut App|{
+                let mut edit=TextEdit::new(&raw);edit.focused=true;s.bot_ui.learn.markdown=Some(edit);
+            }))
+    }else{
+        s.bot_ui.learn.steps.is_none().then(|| {
+            btn(Some(&ui::PENCIL), t("Edit steps"), Look::Outline, true, k).key("bot-skill-edit").on_press(move |s: &mut App| {
+                let mut edit = TextEdit::new(&words);
+                edit.focused = true;
+                s.bot_ui.learn.steps = Some(edit);
+            })
         })
-    });
+    };
     let (glyph, name) = if paused { (&ui::PLAY, "Resume") } else { (&ui::PAUSE, "Pause") };
     line.children(edit)
+        .children(markdown.is_some().then(||btn(None,t("Open in Explorer"),Look::Outline,true,k).key("bot-skill-explorer")
+            .on_press(move |s:&mut App|learning::open_managed_folder(s,id))))
         .child(
             btn(Some(glyph), t(name), Look::Outline, true, k)
                 .key("bot-skill-pause")
