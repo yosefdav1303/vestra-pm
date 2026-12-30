@@ -24,6 +24,11 @@ public static class W {
     EnumWindows((w, d) => { R r; if (IsWindowVisible(w) && Ours(w) && Title(w) == "Vestra" && GetWindowRect(w, out r) && r.b - r.t > 380) { found = w; return false; } return true; }, IntPtr.Zero);
     return found;
   }
+  public static IntPtr Widget() {
+    var found = IntPtr.Zero;
+    EnumWindows((w,d) => { if (IsWindowVisible(w) && Ours(w) && Title(w) == "Vestra widget") { found = w; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
   public static string All() {
     var s = "";
     EnumWindows((w, d) => { R r; GetWindowRect(w, out r); if (Ours(w)) s += Title(w) + " " + IsWindowVisible(w) + " " + r.l + "," + r.t + "," + r.r + "," + r.b + "\n"; return true; }, IntPtr.Zero);
@@ -117,7 +122,7 @@ function Click-Name([string]$name) {
   Start-Sleep -Seconds 2
 }
 function Widget-Shot([string]$name) {
-  $w=[W]::FindWindow($null,"Vestra widget")
+  $w=[W]::Widget()
   if ($w -eq [IntPtr]::Zero) { throw "widget did not open" }
   $rect=New-Object W+R; [W]::GetWindowRect($w,[ref]$rect) | Out-Null
   [W]::SetForegroundWindow($w) | Out-Null; Start-Sleep -Seconds 2
