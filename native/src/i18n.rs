@@ -1459,6 +1459,8 @@ pub fn t(source: &str) -> &str {
         "Archived chats" => "Chat diarsipkan",
         "Chat title" => "Judul chat",
         "Copy answer" => "Salin jawaban",
+        "Copy code" => "Salin kode",
+        "Code copied" => "Kode disalin",
         "Copy message" => "Salin pesan",
         "Message copied" => "Pesan disalin",
         "Continue with" => "Lanjutkan dengan",
