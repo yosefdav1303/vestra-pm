@@ -137,3 +137,327 @@ fn tasks_are_read_by_column_name_and_rows_without_a_title_are_skipped() {
     assert!(tasks_from(&csv_rows("owner,when\nme,now\n")).is_err());
     assert!(tasks_from(&csv_rows("title\n")).is_err());
 }
+
+// Real Settings backup/export/restore entry points. All fixture procedures and
+// attachment bytes are synthetic; approved versions are created by the native
+// managed publisher, never by manually constructing approval rows.
+#[derive(Clone)]
+struct KnownSkill {
+    bot: i64,
+    id: i64,
+    active: i64,
+    paused: bool,
+    raw: Vec<(i64, String)>,
+}
+
+const FIXTURE_ATTACHMENT: &[u8] = b"synthetic backup attachment";
+
+fn skill_backup_fixture() -> (tempfile::TempDir, App, Vec<KnownSkill>, String) {
+    use crate::bots::{Origin, Procedure, skill_files};
+    let root = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(root.path());
+    super::super::bot_view::load(&mut app);
+    let asset = app
+        .store
+        .write(|db| {
+            vestra_core::write_setting(db, "native.onboarded", "1")?;
+            vestra_core::import_file_bytes(
+                root.path(),
+                db,
+                "fixture.txt",
+                "text/plain",
+                FIXTURE_ATTACHMENT,
+                "Files",
+            )
+        })
+        .unwrap();
+    let bot = super::super::bot_view::change(&mut app, |fleet, db| {
+        fleet.add_scoped_with_floor(db, "Synthetic skill owner".into(), String::new(), None, 0)
+    })
+    .unwrap();
+    let origin = Origin {
+        manual: true,
+        ..Default::default()
+    };
+    let mut known = Vec::new();
+    for (owner, paused) in [(0, false), (bot, true)] {
+        let mut body = Procedure {
+            name: format!("Synthetic classification {owner}"),
+            purpose: "Classify labels".into(),
+            triggers: vec!["classify labels".into()],
+            steps: vec!["Use uppercase labels".into()],
+            limits: vec!["Only classify supplied words".into()],
+            stops: vec![],
+        };
+        let (id, v1) = super::super::bot_view::change(&mut app, |fleet, db| {
+            fleet.publish_manual_skill(db, root.path(), owner, None, None, &body, &origin, None)
+        })
+        .unwrap();
+        assert_eq!(v1, 1);
+        let first = skill_files::read_managed(root.path(), owner, id)
+            .unwrap()
+            .unwrap();
+        body.steps.push("Include the count".into());
+        let (_, v2) = super::super::bot_view::change(&mut app, |fleet, db| {
+            fleet.publish_manual_skill(db, root.path(), owner, None, Some(id), &body, &origin, None)
+        })
+        .unwrap();
+        assert_eq!(v2, 2);
+        let second = skill_files::read_managed(root.path(), owner, id)
+            .unwrap()
+            .unwrap();
+        if paused {
+            super::super::bot_view::change(&mut app, |fleet, db| {
+                fleet.pause_skill(db, owner, id, true)
+            })
+            .unwrap();
+        }
+        known.push(KnownSkill {
+            bot: owner,
+            id,
+            active: v2,
+            paused,
+            raw: vec![(v1, first), (v2, second)],
+        });
+    }
+    app.page = crate::Page::Settings;
+    super::super::settings::load_settings(&mut app);
+    super::super::settings::select_settings(&mut app, 5);
+    app.set.advanced = true;
+    (root, app, known, asset.relative_path)
+}
+
+fn skill_backup_window(app: App) -> rune::Runtime<App> {
+    let mut rt = rune::Runtime::new(app, crate::view, (1560., 2600.), rune::Env::new(true, 1.));
+    for _ in 0..6 {
+        rt.frame(1. / 60.);
+    }
+    rt
+}
+
+fn one_new_root(parent: &Path, prefix: &str) -> PathBuf {
+    let mut found = std::fs::read_dir(parent)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name.starts_with(prefix))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found.len(),
+        1,
+        "expected exactly one {prefix} output in {}",
+        parent.display()
+    );
+    found.pop().unwrap()
+}
+
+fn assert_skill_backup_root(root: &Path, known: &[KnownSkill], attachment: &str) {
+    use crate::bots::{Fleet, skill_files};
+    let db = vestra_core::open_database(&vestra_core::database_path(root)).unwrap();
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    assert_eq!(
+        std::fs::read(root.join(attachment)).unwrap(),
+        FIXTURE_ATTACHMENT,
+        "known ordinary attachment preserved"
+    );
+    let fleet = Fleet::load(&db).unwrap();
+    for k in known {
+        let skill = fleet
+            .skills(&db, k.bot)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.id == k.id)
+            .unwrap();
+        assert_eq!(
+            (skill.bot, skill.active, skill.paused),
+            (k.bot, Some(k.active), k.paused),
+            "owner/active/paused unchanged"
+        );
+        assert_eq!(skill.versions.len(), k.raw.len());
+        for (version, raw) in &k.raw {
+            assert!(skill.version(*version).unwrap().approved);
+            assert_eq!(
+                fleet
+                    .managed_version_markdown(&db, k.bot, k.id, *version)
+                    .unwrap()
+                    .as_deref(),
+                Some(raw.as_str()),
+                "approved history preserved"
+            );
+        }
+        let current = &k.raw.last().unwrap().1;
+        let digest = skill_files::digest(current);
+        assert_eq!(
+            fleet.approved_skill_markdown(&db, k.bot, k.id).unwrap(),
+            Some((current.clone(), digest))
+        );
+        assert_eq!(
+            skill_files::read_managed(root, k.bot, k.id)
+                .unwrap()
+                .as_deref(),
+            Some(current.as_str()),
+            "restored/exported approved canonical SKILL.md must exist with exact bytes, even when paused"
+        );
+        assert!(
+            !fleet.managed_needs_sync(&db, root, k.bot).unwrap(),
+            "ready to use the exact approved skill, without recovery errors"
+        );
+        assert_eq!(
+            skill.in_force().is_some(),
+            !k.paused,
+            "paused status retained"
+        );
+    }
+}
+
+#[test]
+fn backup_export_recovers_exact_approved_and_paused_skill_files() {
+    let (root, app, known, attachment) = skill_backup_fixture();
+    let mut rt = skill_backup_window(app);
+    rt.click("set-backup-export");
+    assert!(rt.state.store.error.is_none(), "{:?}", rt.state.store.error);
+    let copy = one_new_root(&root.path().join("Exports"), "Workspace-");
+    assert_skill_backup_root(root.path(), &known, &attachment);
+    assert_skill_backup_root(&copy, &known, &attachment);
+}
+
+#[test]
+fn workspace_copy_recovers_exact_approved_and_paused_skill_files() {
+    let (root, app, known, attachment) = skill_backup_fixture();
+    let mut rt = skill_backup_window(app);
+    rt.click("set-backup-copy");
+    assert!(rt.state.store.error.is_none(), "{:?}", rt.state.store.error);
+    let copy = one_new_root(&root.path().join("Exports"), "Workspace-");
+    assert_skill_backup_root(root.path(), &known, &attachment);
+    assert_skill_backup_root(&copy, &known, &attachment);
+}
+
+#[test]
+fn restore_point_recovers_exact_approved_and_paused_skill_files() {
+    let (root, app, known, attachment) = skill_backup_fixture();
+    let mut rt = skill_backup_window(app);
+    rt.click("set-backup-now");
+    assert_eq!(rt.state.set.safety.points.len(), 1);
+    rt.click("set-point-restore-0");
+    assert!(rt.state.store.error.is_none(), "{:?}", rt.state.store.error);
+    let restored = one_new_root(root.path(), "Restored-");
+    assert_skill_backup_root(root.path(), &known, &attachment);
+    assert_skill_backup_root(&restored, &known, &attachment);
+}
+
+#[test]
+fn chosen_backup_file_recovers_exact_approved_and_paused_skill_files() {
+    let (root, app, known, attachment) = skill_backup_fixture();
+    // Old portable copy deliberately contains only approved DB bytes and attachments.
+    let portable = PathBuf::from(vestra_core::export_workspace_copy(root.path()).unwrap());
+    let source = vestra_core::database_path(&portable);
+    let mut rt = skill_backup_window(app);
+    rt.click("set-restore-file");
+    assert!(rt.file_dialog().is_some(), "actual native file picker");
+    rt.resolve_file_dialog_files(Some(vec![source])).unwrap();
+    for _ in 0..6 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.state.store.error.is_none(), "{:?}", rt.state.store.error);
+    let restored = one_new_root(root.path(), "Restored-");
+    assert_skill_backup_root(root.path(), &known, &attachment);
+    assert_skill_backup_root(&restored, &known, &attachment);
+}
+
+fn snapshot_companion(snapshot: &Path) -> PathBuf {
+    snapshot.with_file_name(format!(
+        "{}-files",
+        snapshot.file_stem().unwrap().to_string_lossy()
+    ))
+}
+
+#[test]
+fn restore_point_refuses_unlisted_companion_content() {
+    let (root, app, known, attachment) = skill_backup_fixture();
+    let mut rt = skill_backup_window(app);
+    rt.click("set-backup-now");
+    let companion = snapshot_companion(Path::new(&rt.state.set.safety.points[0].path));
+    std::fs::write(
+        companion.join("unlisted.txt"),
+        b"synthetic unlisted content",
+    )
+    .unwrap();
+    rt.click("set-point-restore-0");
+    assert_skill_backup_root(root.path(), &known, &attachment);
+    assert!(
+        rt.state.store.error.is_some(),
+        "unexpected companion path must cause an explicit restore error, not be silently copied"
+    );
+    assert!(
+        !std::fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with("Restored-")),
+        "known-invalid snapshot must not create a restore destination"
+    );
+}
+
+#[test]
+fn restore_point_refuses_companion_directory_alias() {
+    let (root, app, known, attachment) = skill_backup_fixture();
+    let mut rt = skill_backup_window(app);
+    rt.click("set-backup-now");
+    let companion = snapshot_companion(Path::new(&rt.state.set.safety.points[0].path));
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        outside.path().join("fixture.txt"),
+        b"synthetic external substitute",
+    )
+    .unwrap();
+    std::fs::write(
+        outside.path().join("unlisted.txt"),
+        b"synthetic unlisted content",
+    )
+    .unwrap();
+    let files = companion.join("Files");
+    std::fs::remove_dir_all(&files).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), &files).unwrap();
+    #[cfg(windows)]
+    {
+        // Directory junctions require no elevation; this tests the Windows reparse boundary.
+        let result = std::process::Command::new("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(&files)
+            .arg(outside.path())
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "synthetic Windows junction setup failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    rt.click("set-point-restore-0");
+    #[cfg(unix)]
+    std::fs::remove_file(&files).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(&files).unwrap();
+    assert_skill_backup_root(root.path(), &known, &attachment);
+    assert!(
+        rt.state.store.error.is_some(),
+        "linked/reparse companion must cause an explicit restore error"
+    );
+    assert!(
+        !std::fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with("Restored-")),
+        "unsafe snapshot must not create a restore destination"
+    );
+}
