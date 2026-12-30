@@ -26,6 +26,7 @@ mod managed_skills;
 mod skill_uses;
 pub mod skill_files;
 pub mod skill_review;
+pub mod skill_routine;
 mod timing;
 mod web;
 pub use edits::Impact;
@@ -162,6 +163,7 @@ impl Fleet {
         lessons::migrate(db)?;
         managed_skills::migrate(db)?;
         skill_review::migrate(db)?;
+        skill_routine::migrate(db)?;
         skill_uses::migrate(db)?;
         let migrated: bool = db
             .query_row(

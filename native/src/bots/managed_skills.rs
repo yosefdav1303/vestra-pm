@@ -227,14 +227,22 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
         // to activate another candidate. Keep the local evidence rows for provenance.
         let (project,refs):(Option<i64>,String)=tx.query_row("SELECT project,correction_ids FROM bot_skill_review_candidates WHERE id=?1 AND bot=?2",params![candidate,j.bot],|r|Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
         let refs:Vec<i64>=serde_json::from_str(&refs).map_err(err)?;
-        tx.execute("INSERT INTO bot_lessons(bot,question,state,skill,at) VALUES(?1,'',1,?2,unixepoch())",params![j.bot,j.skill]).map_err(err)?;
-        let lesson=tx.last_insert_rowid();
-        for correction in refs{
-            let count=tx.execute("UPDATE bot_corrections SET lesson=?1 WHERE id=?2 AND bot=?3 AND project IS ?4 AND lesson IS NULL",params![lesson,correction,j.bot,project]).map_err(err)?;
-            if count!=1{return Err(RECOVERY.into())}
+        let routine=super::skill_routine::is_source(&tx,j.bot,candidate)?;
+        if routine {
+            if !refs.is_empty(){return Err(RECOVERY.into())}
+        }else{
+            if refs.is_empty(){return Err(RECOVERY.into())}
+            tx.execute("INSERT INTO bot_lessons(bot,question,state,skill,at) VALUES(?1,'',1,?2,unixepoch())",params![j.bot,j.skill]).map_err(err)?;
+            let lesson=tx.last_insert_rowid();
+            for correction in refs{
+                let count=tx.execute("UPDATE bot_corrections SET lesson=?1 WHERE id=?2 AND bot=?3 AND project IS ?4 AND lesson IS NULL",params![lesson,correction,j.bot,project]).map_err(err)?;
+                if count!=1{return Err(RECOVERY.into())}
+            }
+    
         }
         tx.execute("UPDATE bot_skill_review_candidates SET state='stale' WHERE id=?1 AND bot=?2 AND state='pending'",params![candidate,j.bot]).map_err(err)?;
-        "reviewed-publish".to_owned()
+
+        if routine{"reviewed-publish-routine".to_owned()}else{"reviewed-publish".to_owned()}
     }else if let Some(reason)=j.rollback_reason.as_deref(){
         tx.execute("DELETE FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current IS ?3",params![j.bot,j.skill,j.base]).map_err(err)?;
         format!("rollback-{reason}")
@@ -291,7 +299,11 @@ impl Fleet {
         self.recover_managed_skills(db,root,e.bot)?;
         let (body,chat,turn):(String,i64,i64)=db.query_row("SELECT body,source_chat,source_turn FROM bot_skill_review_candidates WHERE bot=?1 AND id=?2 AND state='pending'",params![e.bot,e.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
         let body:Procedure=serde_json::from_str(&body).map_err(err)?;
-        let origin=Origin{chat:Some(chat),turn:Some(usize::try_from(turn).map_err(err)?),manual:false};
+        let origin=if super::skill_routine::is_source(db,e.bot,e.id)?{
+            Origin{chat:None,turn:None,manual:false}
+        }else{
+            Origin{chat:Some(chat),turn:Some(usize::try_from(turn).map_err(err)?),manual:false}
+        };
         let j=prepare(db,e.bot,e.project,e.target,&body,&origin,None,Some(proof))?;
         files::publish_managed(root,e.bot,j.skill,j.expected_digest.as_deref(),&j.raw)?;
         finish(db,root,&j)?;
