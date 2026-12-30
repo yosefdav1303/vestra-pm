@@ -588,7 +588,13 @@ fn active_retest_ui_evaluates_exact_synthetic_result_and_durable_failure_without
     assert_eq!(bot_learn::kept(&rt.state)[0].active,Some(1));
     assert_eq!(std::fs::read(&path).unwrap(),original);
     drop(rt);
-    let mut app=crate::pages::migration_gate_tests::start();
+    // Reopen the actual local store and fleet, before normal application polling.
+    // This specific regression exercises worker proof durability and transactional
+    // invalidation. The separate real startup test below exercises consumption.
+    let mut app=crate::workspace(false);
+    assert!(app.store.error.is_none());
+    bot_view::load(&mut app);
+    assert!(app.bot_ui.error.is_none());
     assert!(active_ui::verified_active_failure(&app,bot,skill,1,&digest).is_ok());
     nothing(&inbox);
     app.store.write(|db|{
