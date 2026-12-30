@@ -42,6 +42,7 @@ pub struct Answer {
     /// What other bots did for it, and what their models used by provider.
     pub(super) helped: Vec<Help>,
     pub(super) spent: Vec<(&'static str, u64)>,
+    pub(super) skill_review_plain: bool,
 }
 
 impl Answer {
@@ -59,6 +60,8 @@ struct Sent {
     prompt: String,
     docs: Vec<super::assistant_attach::Doc>,
     design: bool,
+    author: Option<crate::bots::ModelRef>,
+    skill_use: Option<crate::bots::UseTicket>,
 }
 
 pub struct Chat {
@@ -332,6 +335,7 @@ pub fn load_chats(s: &mut App) {
         super::assistant_more::reopen(s, id);
     }
     super::assistant_queue::load(s);
+    if !s.chat.history_locked {bot_learn::sync_managed(s);}
     super::bot_hunt_view::deliver(s);
 }
 
@@ -589,6 +593,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         return;
     }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
+    bot_learn::sync_managed(s);
     let bare = !design && s.chat.docs.is_empty();
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
     if bare && super::bot_documents::follow_up(s, &prompt) {
@@ -704,7 +709,7 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
         known.push(Step::Sources(s.chat.used.iter().map(|used| used.title.clone()).collect()));
     }
     let (chat, turns) = (s.chat.current, s.chat.thread.len());
-    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design });
+    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None, skill_use: None });
     known
 }
 
@@ -718,16 +723,19 @@ fn file_skill(s: &App, prompt: &str) -> Option<String> {
 /// Gives the message to the bot's model, which answers and may ask Vestra to do things.
 fn converse(s: &mut App, line: Line, prompt: String) {
     let docs = s.chat.docs.clone();
-    let mut system = bot_turn::system(s, &prompt);
+    let (mut system,mut skill_use)=bot_turn::system_bound(s,&prompt);
+    bot_learn::pin_use_model(&mut skill_use,line.skill_use_route_digest());
     let file_skill = file_skill(s, &prompt);
     let has_file_skill = file_skill.is_some();
     if let Some(skill) = file_skill {
         system = format!("{system}\n\n{skill}");
     }
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
+    let author = (!line.account()).then(||line.to.clone());
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs).with_skill_context(has_file_skill);
     let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
     let known = begin(s, prompt, docs, false);
+    if let Some(sent)=&mut s.chat.sent {sent.author=author;sent.skill_use=skill_use;}
     bot_turn::launch(s, trip, known);
 }
 
@@ -762,18 +770,22 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     if excel_target.is_some() {
         want = Want::Chat;
     }
-    let mut system = match super::assistant_make::system(want) {
-        Some(system) => system,
+    let (mut system,mut skill_use) = match super::assistant_make::system(want) {
+        Some(system) => (system,None),
         // A design asked for in plain words takes the same JSON screen format as the
         // Design on Canvas mode, so `draw` can read the answer.
-        None if want == Want::Design => design_prompt(design_preset(&s.preset)),
-        None => bot_turn::told(s, &asked),
+        None if want == Want::Design => (design_prompt(design_preset(&s.preset)),None),
+        None => bot_turn::told_bound(s, &asked),
     };
-    if want == Want::Document
-        && let Some(rule) = bot_learn::rule(s, &asked)
-    {
-        system = format!("{system}\n\n{rule}");
+    if want == Want::Document && let Some(rule)=bot_learn::bound_rule(s,&asked){
+        system=format!("{system}\n\n{}",rule.text);
+        if rule.ticket.is_some(){skill_use=rule.ticket;}
     }
+    // The workbook planner replaces this system message. Do not pretend its earlier rule
+    // was dispatched. Other shaped replies are real observations but unscorable.
+    if excel_target.is_some(){skill_use=None;}
+    bot_learn::pin_use_model(&mut skill_use,line.skill_use_route_digest());
+    if let Some(ticket)=&mut skill_use{ticket.score_eligible=false;}
     let mut task = task.to_owned();
     let mut called_skill = None;
     if let Some((skill, rest)) = super::skills::called(&s.set.pack.skills, &task) {
@@ -808,6 +820,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         s.chat.attachments.push(DocRef { name: target.name.clone(), path: target.path.clone() });
     }
     let mut known = begin(s, asked, docs, design);
+    if let Some(sent)=&mut s.chat.sent{sent.skill_use=skill_use;}
     if !line.account() {
         known.push(Step::Waiting(line.to.model.clone()));
     }
@@ -1084,6 +1097,9 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     let attached = sent.is_none_or(|sent| !sent.docs.is_empty());
     let requested_draw = sent.is_some_and(|sent| sent.design) || bot_do::can_draw(typed.as_deref());
     let mut halt = None;
+    let mut review_author = None;
+    let actual_use=sent.and_then(|sent|sent.skill_use.clone());
+    let mut skill_plain=false;
     let partial = reply.as_ref().is_ok_and(|answer| answer.partial);
     let mut success = reply.as_ref().is_ok_and(|answer| !answer.partial);
     match reply {
@@ -1104,6 +1120,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
                 true if !answer.partial => crate::bots::orders::split(&answer.text),
                 _ => (answer.text, answer.orders),
             };
+            skill_plain=!answer.partial && answer.skill_review_plain && answer.halt.is_none() && orders.is_empty() && want==Want::Chat && !attached && !quotes;
+            if skill_plain {review_author=sent.and_then(|sent|sent.author.clone());}
             let asked = s.chat.thread.last().map(|(_, words)| words.clone()).unwrap_or_default();
             let turn = s.chat.thread.len();
             s.chat.thread.push((false, text));
@@ -1134,14 +1152,31 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         sent.chat = s.chat.current;
     }
     if let Some(mut held) = halt {
+        if let Some(sent)=&mut s.chat.sent {sent.author=None;if let Some(ticket)=&mut sent.skill_use{ticket.score_eligible=false;}}
         held.place(s.chat.thread.len() - 1, s.chat.current);
         s.chat.halt = Some(held);
     } else if partial {
-        s.chat.sent = None;
+        // A real dispatched skill use that ended in helper fallback is not an evaluated
+        // success. Retain the ordinary unknown observation, but never learn from it or
+        // release the coordinator's paused queue.
+        let completed=s.chat.sent.take();
+        if let (Some(ticket),Some(sent))=(actual_use.as_ref(),completed.as_ref()){
+            let turn=s.chat.thread.len()-1;
+            bot_learn::record_actual_use(s,ticket,turn,&sent.prompt,false);
+        }
     } else if s.chat.error.is_none() {
         // A file that came along may hold the words of someone else.
-        let typed = s.chat.sent.take().filter(|sent| matches!(want, Want::Chat | Want::Document) && sent.docs.is_empty());
+        let completed=s.chat.sent.take();
         let turn = s.chat.thread.len() - 1;
+        if let (Some(ticket),Some(sent))=(actual_use.as_ref(),completed.as_ref()){
+            bot_learn::record_actual_use(s,ticket,turn,&sent.prompt,skill_plain&&success);
+        }
+        let typed=completed.filter(|sent|matches!(want,Want::Chat|Want::Document)&&sent.docs.is_empty());
+        if bot_learn::mode(s)==bot_learn::Mode::Auto && let (Some(author),Some(chat))=(review_author,s.chat.current) {
+            let (bot,project)=(s.bot_ui.active,bot_view::scope(s));
+            let answer=s.chat.thread[turn].1.clone();
+            let _=s.store.write(|db|Ok(crate::bots::skill_review::record(db,bot,project,chat,turn,&answer,&author)));
+        }
         bot_learn::landed(s, turn, typed.map(|sent| sent.prompt).as_deref());
         bot_fold::start(s);
     }
@@ -1202,6 +1237,8 @@ mod tests {
             prompt: "BRO".to_owned(),
             docs: Vec::new(),
             design: false,
+            author: None,
+            skill_use: None,
         });
         assert!(chat.can_retry());
         chat.current = Some(4);
@@ -1476,3 +1513,4 @@ mod tests {
         }
     }
 }
+

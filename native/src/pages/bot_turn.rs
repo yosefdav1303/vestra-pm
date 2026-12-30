@@ -30,7 +30,7 @@ mod aim;
 mod brief;
 #[path = "bot_turn/hand.rs"]
 pub(super) mod hand;
-pub(super) use brief::{prompt, system, told};
+pub(super) use brief::{prompt, system, told, system_bound, told_bound};
 
 /// How often the model is asked for one message, at most.
 const ROUNDS: usize = 5;
@@ -86,6 +86,8 @@ pub(super) struct Trip {
     /// Notes, tasks, a way of working or an earlier answer from the web go along. Any of them can
     /// hold text that someone else wrote.
     mixed: bool,
+    /// Prior external or delegated context cannot count as a clean use.
+    review_clean: bool,
     /// The model asked to read something, whatever came of it.
     looked: bool,
     shelf: Shelf,
@@ -194,6 +196,7 @@ impl Trip {
             || !s.chat.attachments.is_empty() || !s.chat.documents.is_empty()
             || !s.chat.used.is_empty() || !super::assistant_side::context(s, asked).is_empty()
             || super::bot_learn::words(s, asked).is_some() || !posted.is_empty();
+        let review_clean = !reported && s.chat.helped.is_empty() && !from_pages(s) && s.chat.attachments.is_empty() && s.chat.documents.is_empty() && posted.is_empty();
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
@@ -214,6 +217,7 @@ impl Trip {
             passed: hand::passed(s),
             reported,
             mixed: reported || !s.chat.helped.is_empty() || !s.chat.used.is_empty() || from_pages(s) || super::bot_learn::words(s, asked).is_some(),
+            review_clean,
             looked: false,
             shelf: Shelf::default(),
             found: Vec::new(),
@@ -255,6 +259,7 @@ impl Trip {
     /// A local SKILL.md and its companion files are private context for sharing.
     pub(super) fn with_skill_context(mut self, loaded: bool) -> Self {
         self.share_context |= loaded;
+        self.review_clean &= !loaded; // Ordinary imported instructions cannot become creator evidence.
         self
     }
 
@@ -823,11 +828,13 @@ impl Trip {
     /// An answer that is ready as it stands, with all that was used for it.
     fn carried(self, text: String) -> Answer {
         let (context_used, context_size) = self.used;
+        let skill_review_plain = self.review_clean && !self.outside() && !self.looked && self.helped.is_empty() && self.orders.is_empty() && self.part.is_none() && self.failed.is_none() && self.images.is_empty() && self.texts.is_empty();
         Answer {
             tokens: Some(self.tokens).filter(|tokens| *tokens > 0),
             context_used,
             context_size,
             orders: self.orders,
+            skill_review_plain,
             helped: self.helped,
             spent: self.spent,
             ..Answer::plain(text)
@@ -1388,3 +1395,4 @@ pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
 #[cfg(test)]
 #[path = "bot_turn_tests.rs"]
 mod tests;
+

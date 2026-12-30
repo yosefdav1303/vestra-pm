@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 
 use crate::*;
 
+#[path = "backup_restore_files.rs"]
+pub(crate) mod restore_files;
+
 static BACKUP_LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) fn open_workspace_database(root: &Path) -> Result<(PathBuf, Connection), String> {
@@ -159,7 +162,13 @@ pub(crate) fn snapshot_manifest_path(path: &Path) -> PathBuf {
 }
 
 pub(crate) fn count_files(path: &Path) -> i64 {
-    if path.is_file() {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if restore_files::linked(&meta) {
+        return 0;
+    }
+    if meta.is_file() {
         return 1;
     }
     let Ok(entries) = fs::read_dir(path) else {
@@ -344,7 +353,9 @@ pub(crate) fn workspace_fingerprint(
         .prepare("SELECT relative_path, external_path FROM file_assets ORDER BY relative_path")
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|error| error.to_string())?;
     for row in rows {
         let (relative_path, external_path) = row.map_err(|error| error.to_string())?;
@@ -390,26 +401,6 @@ pub(crate) fn backup_state_path(root: &Path) -> PathBuf {
     backup_directory(root).join("content.sha256")
 }
 
-pub(crate) fn copy_directory_contents(source: &Path, target: &Path) -> Result<(), String> {
-    if !source.exists() {
-        return Ok(());
-    }
-    fs::create_dir_all(target).map_err(|error| error.to_string())?;
-    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        let destination = target.join(path.file_name().ok_or("Invalid backup file name")?);
-        if path.is_dir() {
-            copy_directory_contents(&path, &destination)?;
-        } else if path.is_file() {
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-            }
-            fs::copy(&path, &destination).map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn file_assets_have_external_path(connection: &Connection) -> bool {
     connection
         .prepare("PRAGMA table_info(file_assets)")
@@ -446,7 +437,9 @@ pub(crate) fn copy_snapshot_attachments(
 ) -> Result<(), String> {
     fs::create_dir_all(companion).map_err(|error| error.to_string())?;
     let mut statement = connection
-        .prepare("SELECT relative_path FROM file_assets WHERE external_path = '' ORDER BY relative_path")
+        .prepare(
+            "SELECT relative_path FROM file_assets WHERE external_path = '' ORDER BY relative_path",
+        )
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| row.get::<_, String>(0))
@@ -713,30 +706,18 @@ pub fn list_workspace_snapshots(root: &Path) -> Result<Vec<WorkspaceSnapshot>, S
 }
 
 pub(crate) fn validate_workspace_db_path(root: &Path, path: &str) -> Result<PathBuf, String> {
-    let canonical_root = fs::canonicalize(root).map_err(|error| error.to_string())?;
-    let target = fs::canonicalize(path).map_err(|error| error.to_string())?;
-    if !target.starts_with(&canonical_root) {
-        return Err("Snapshot path is outside the workspace".to_string());
-    }
-    if target.extension().and_then(|value| value.to_str()) != Some("db") {
-        return Err("Choose a workspace database snapshot".to_string());
-    }
-    Ok(target)
+    restore_files::snapshot_path(root, Path::new(path))
 }
 
 pub(crate) fn restore_workspace_database(root: &Path, source: &Path) -> Result<String, String> {
     ensure_layout(root)?;
     let stamp = now_unix();
     let base_name = format!("Restored-{stamp}");
-    let mut restore_root = root.join(&base_name);
-    let mut suffix = 1;
-    while restore_root.exists() {
-        restore_root = root.join(format!("{base_name}-{suffix}"));
-        suffix += 1;
-    }
+    let restore_root = restore_files::new_workspace_dir(root, &base_name)?;
     ensure_layout(&restore_root)?;
+    restore_files::mark_skill_fork_pending(&restore_root)?;
     let database = database_path(&restore_root);
-    if let Err(error) = fs::copy(source, &database) {
+    if let Err(error) = restore_files::copy_database(source, &restore_root) {
         let _ = fs::remove_dir_all(&restore_root);
         return Err(error.to_string());
     }
@@ -773,10 +754,10 @@ pub(crate) fn restore_workspace_database(root: &Path, source: &Path) -> Result<S
 
 pub fn restore_workspace_snapshot(root: &Path, path: String) -> Result<String, String> {
     let target = validate_workspace_db_path(root, &path)?;
+    let attachments = restore_files::verify_snapshot(&target)?;
     let restored = restore_workspace_database(root, &target)?;
-    let companion = snapshot_companion_path(&target);
-    if companion.is_dir() {
-        copy_directory_contents(&companion, Path::new(&restored))?;
+    if let Err(error) = restore_files::copy_verified(attachments, Path::new(&restored)) {
+        return Err(format!("Restore incomplete in {restored}: {error}"));
     }
     Ok(restored)
 }

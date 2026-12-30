@@ -166,7 +166,7 @@ fn deleting_a_bot_takes_only_what_is_its_own() {
     assert!(!keys.iter().any(|key| key.ends_with(&format!(".bot.{gone}"))));
     let title: String = db.query_row("SELECT title FROM tasks WHERE id=?", [kept], |r| r.get(0)).unwrap();
     assert_eq!(title, "Made by the bot");
-    // A new bot starts empty, also when it gets the same number.
+    // A new bot starts empty with a new durable identity.
     let next = fleet.add(&mut db, "Rani".into(), "Review".into()).unwrap();
     assert!(!fleet.jobs.iter().any(|job| job.bot == next) && !fleet.runs.iter().any(|run| run.bot == next));
 }
@@ -989,4 +989,17 @@ fn leaving_priority_filter_is_not_a_removed_deadline() {
     db.execute("UPDATE tasks SET priority='medium' WHERE id=?", [id]).unwrap();
     fleet.tick_at(&mut db, at(2, 9)).unwrap();
     assert!(fleet.runs.is_empty());
+}
+
+#[test]
+fn bot_identity_watermark_survives_delete_and_database_reload() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let old=fleet.add(&mut db,"Former".into(),String::new()).unwrap();
+    fleet.delete_bot(&mut db,old).unwrap();
+    let mut fleet=Fleet::load(&db).unwrap();
+    let fresh=fleet.add(&mut db,"Fresh".into(),String::new()).unwrap();
+    assert!(fresh>old);
+    let high: i64=db.query_row("SELECT high FROM bot_identity_watermark WHERE singleton=1",[],|r|r.get(0)).unwrap();
+    assert_eq!(high,fresh);
 }

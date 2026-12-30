@@ -133,17 +133,13 @@ pub fn export_workspace_backup(root: &Path) -> Result<String, String> {
 
 pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
     let (_, source) = open_workspace_database(root)?;
-    let export_dir = root.join("Exports");
-    fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
+    let export_dir = crate::backup::restore_files::export_parent(root)?;
     let base_name = format!("Workspace-{}", now_unix());
-    let mut copy_root = export_dir.join(&base_name);
-    let mut suffix = 1;
-    while copy_root.exists() {
-        copy_root = export_dir.join(format!("{base_name}-{suffix}"));
-        suffix += 1;
-    }
+    let copy_root = crate::backup::restore_files::new_workspace_dir(&export_dir, &base_name)?;
     ensure_layout(&copy_root)?;
-    let target_db = database_path(&copy_root);
+    crate::backup::restore_files::mark_skill_fork_pending(&copy_root)?;
+    let (target_db, reserved) = crate::backup::restore_files::reserve_database(&copy_root)?;
+    drop(reserved);
     let mut target = match Connection::open(&target_db) {
         Ok(connection) => connection,
         Err(error) => {
@@ -226,7 +222,9 @@ pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
             }
             let checksum = sha256_file(&target_file)?;
             if checksum != sha256_file(&source_file)? {
-                return Err("Managed file checksum changed while exporting workspace copy".to_string());
+                return Err(
+                    "Managed file checksum changed while exporting workspace copy".to_string(),
+                );
             }
             Ok(Some(format!(
                 "    {{\"path\": \"{escaped}\", \"size\": {size}, \"sha256\": \"{checksum}\"}}"
@@ -265,98 +263,6 @@ pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
     Ok(copy_root.display().to_string())
 }
 
-pub(crate) fn copy_portable_workspace_contents(
-    source_database: &Path,
-    restored_root: &Path,
-) -> Result<(), String> {
-    let Some(vestra_dir) = source_database.parent() else {
-        return Ok(());
-    };
-    if vestra_dir.file_name().and_then(|name| name.to_str()) != Some(".vestra") {
-        return Ok(());
-    }
-    let Some(source_root) = vestra_dir.parent() else {
-        return Ok(());
-    };
-
-    // Hanya file yang memang tercatat sebagai managed asset yang disalin. Ini
-    // menghindari recursive self-copy, backup nested yang membengkak, dan file
-    // arbitrer di luar daftar workspace. Symlink tidak pernah diikuti.
-    let connection = Connection::open(source_database).map_err(|error| error.to_string())?;
-    let files_sql = format!(
-        "SELECT relative_path FROM file_assets{}",
-        managed_file_assets_where(&connection, true)
-    );
-    let files = connection
-        .prepare(&files_sql)
-        .map_err(|error| error.to_string())?
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    for relative_path in files {
-        let relative = Path::new(&relative_path);
-        let mut parts = relative.components();
-        let valid_root = matches!(
-            parts.next().and_then(|part| part.as_os_str().to_str()),
-            Some("Notes" | "Projects" | "Files" | "Exports")
-        );
-        if !valid_root
-            || relative.is_absolute()
-            || relative
-                .components()
-                .any(|component| matches!(component, Component::ParentDir))
-        {
-            return Err("Workspace file path is outside the restore root".to_string());
-        }
-        let source_file = source_root.join(relative);
-        let metadata = match fs::symlink_metadata(&source_file) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.to_string()),
-        };
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            continue;
-        }
-        // Parent directories can themselves be symlinks in a shared backup.
-        // Canonicalize both sides and refuse anything that resolves outside
-        // the selected workspace copy.
-        let canonical_root = fs::canonicalize(source_root).map_err(|error| error.to_string())?;
-        let canonical_file = match fs::canonicalize(&source_file) {
-            Ok(path) => path,
-            Err(error) => return Err(error.to_string()),
-        };
-        if !canonical_file.starts_with(&canonical_root) {
-            continue;
-        }
-        let target_file = restored_root.join(relative);
-        if let Some(parent) = target_file.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        fs::copy(&source_file, &target_file).map_err(|error| error.to_string())?;
-    }
-
-    for history in [
-        assistant_history_path(source_root),
-        assistant_history_temp_path(&assistant_history_path(source_root)),
-        assistant_history_backup_path(&assistant_history_path(source_root)),
-    ] {
-        if !history.is_file() {
-            continue;
-        }
-        let target_history = restored_root.join(".vestra").join(
-            history
-                .file_name()
-                .ok_or("Invalid assistant history name")?,
-        );
-        if let Some(parent) = target_history.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        fs::copy(&history, &target_history).map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
 /// Restore backup yang dipilih lewat dialog OS. Berbeda dengan input file web,
 /// path aslinya terlihat di sini sehingga workspace copy portable juga membawa
 /// lampiran dan riwayat Assistant. Workspace aktif tidak pernah ditimpa.
@@ -364,8 +270,15 @@ pub fn restore_workspace_backup_file(root: &Path, source: &Path) -> Result<Strin
     if source.extension().and_then(|value| value.to_str()) != Some("db") {
         return Err("Choose a Vestra workspace database (.db)".to_string());
     }
+    let attachments = crate::backup::restore_files::verify_selected(source)?;
     let restored = restore_workspace_database(root, source)?;
-    copy_portable_workspace_contents(&source, Path::new(&restored))?;
+    if let Some(attachments) = attachments {
+        if let Err(error) =
+            crate::backup::restore_files::copy_verified(attachments, Path::new(&restored))
+        {
+            return Err(format!("Restore incomplete in {restored}: {error}"));
+        }
+    }
     Ok(restored)
 }
 

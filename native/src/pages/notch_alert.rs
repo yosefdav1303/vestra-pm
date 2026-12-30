@@ -25,6 +25,8 @@ const BELL: u32 = 0xc98a14;
 pub(super) enum What {
     Reminder(i64),
     Report(i64),
+    SkillRoutine(i64,i64), // exact owner, candidate
+    SkillPermission(i64,i64,i64,[u8;64]), // owner, candidate, base, exact SHA-256 hex
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +70,8 @@ impl Card {
 /// What waits for the user now: the latest of the reminders and reports that are still open.
 pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
     let reports = s.store.reader().map(bots::waiting).unwrap_or_default();
+    let skills=s.store.read(bots::skill_routine::waiting).unwrap_or_default();
+    let permissions=s.store.read(bots::skill_permission::waiting).unwrap_or_default();
     let mut found: Vec<Alert> = notch::ringing(s, now)
         .into_iter()
         .map(|(id, words, at)| Alert { what: What::Reminder(id), words, from: None, at, more: 0 })
@@ -77,6 +81,20 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             from: (!report.reminder).then_some(report.bot),
             at: report.at,
             more: 0,
+        }))
+        .chain(skills.into_iter().map(|skill|Alert{
+            what:What::SkillRoutine(skill.bot,skill.candidate),
+            words:if let Some((_,version))=skill.activated{format!("{} · v{version}",t(if skill.active{"Verified routine skill activated"}else{"Verified routine skill version saved"}))}else{t("Verified routine skill suggestion").into()},
+            from:Some(skill.name),at:skill.at,more:0,
+        }))
+        .chain(permissions.into_iter().filter_map(|notice|{
+            let c=notice.candidate;
+            let hash:[u8;64]=c.digest.as_bytes().try_into().ok()?;
+            Some(Alert{
+                what:What::SkillPermission(c.bot,c.id,c.base,hash),
+                words:format!("{}: [] → [{}]",t("Sensitive skill permission"),c.permission.word()),
+                from:Some(format!("{} · {}",notice.name,t(c.permission.label()))),at:c.at,more:0,
+            })
         }))
         .collect();
     let more = found.len().saturating_sub(1);
@@ -122,6 +140,8 @@ pub(super) fn close(s: &mut App, what: What) {
     match what {
         What::Reminder(id) => _ = notch::close_reminder(s, id),
         What::Report(id) => _ = s.store.write(|db| bots::close_waiting(db, id)),
+        What::SkillRoutine(bot,id)=>_ = s.store.write(|db|bots::skill_routine::close_notice(db,bot,id)),
+        What::SkillPermission(bot,id,_,hash)=>_ = s.store.write(|db|bots::skill_permission::reject(db,bot,id,String::from_utf8_lossy(&hash).as_ref())),
     }
 }
 
@@ -141,9 +161,11 @@ fn when(at: i64) -> String {
 }
 
 fn about(alert: &Alert) -> String {
-    let mut words = match &alert.from {
-        Some(bot) => format!("{bot} · {} · {}", t("New report"), when(alert.at)),
-        None => format!("{} · {}", t("Reminder"), when(alert.at)),
+    let mut words=match (alert.what,&alert.from){
+        (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
+        (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
+        (_,Some(bot))=>format!("{bot} · {} · {}",t("New report"),when(alert.at)),
+        (_,None)=>format!("{} · {}",t("Reminder"),when(alert.at)),
     };
     if alert.more > 0 {
         words.push_str(&format!(" · +{}", alert.more));
@@ -172,6 +194,22 @@ fn buttons(alert: &Alert) -> El {
                 .key("notch-alert-open")
                 .on_press_tx(move |_: &mut App, tx| crate::open_in_main(NotchJump::Report(id), tx)),
         ),
+        What::SkillRoutine(bot,id)=>line.child(close(false)).child(
+            button(None,t("Review skill"),true).key("notch-skill-review-open")
+                .on_press_tx(move |_:&mut App,tx|crate::open_in_main(NotchJump::SkillReview(bot,id),tx)),
+        ),
+        What::SkillPermission(bot,id,_,hash)=>line.child(
+            button(None,t("Reject"),false).key("notch-skill-permission-reject")
+                .on_press_tx(move |s:&mut App,tx|press(s,tx,|s|{
+                    let _=s.store.write(|db|bots::skill_permission::reject(db,bot,id,String::from_utf8_lossy(&hash).as_ref()));
+                })),
+        ).child(
+            button(None,t("Accept"),true).key("notch-skill-permission-accept")
+                .on_press_tx(move |s:&mut App,tx|press(s,tx,|s|{
+                    let Some(root)=s.store.root.clone() else{return};
+                    let _=super::bot_view::change(s,|fleet,db|fleet.accept_sensitive_permission(db,&root,bot,id,String::from_utf8_lossy(&hash).as_ref()));
+                })),
+        ),
     }
 }
 
@@ -186,6 +224,8 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::Reminder(id) => (&ui::BELL, BELL, id),
         What::Report(id) if alert.from.is_none() => (&ui::BELL, BELL, id),
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
+        What::SkillRoutine(_,id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
+        What::SkillPermission(_,id,..)=>(&ui::BELL,BELL,id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -210,6 +250,8 @@ fn told(alert: &Alert, lines: usize) -> El {
         .key("notch-alert-words")
         .on_press_tx(move |s: &mut App, tx| match what {
             What::Report(id) => crate::open_in_main(NotchJump::Report(id), tx),
+            What::SkillRoutine(bot,id)=>crate::open_in_main(NotchJump::SkillReview(bot,id),tx),
+            What::SkillPermission(bot,id,_,_)=>crate::open_in_main(NotchJump::SkillPermission(bot,id),tx),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })

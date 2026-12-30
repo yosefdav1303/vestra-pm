@@ -34,7 +34,25 @@ pub(super) fn migrate(db: &Connection) -> Result<(), String> {
             id INTEGER PRIMARY KEY AUTOINCREMENT, bot INTEGER NOT NULL REFERENCES bots(id),
             question TEXT NOT NULL, state INTEGER NOT NULL, skill INTEGER, at INTEGER NOT NULL
          );
-         CREATE INDEX IF NOT EXISTS bot_lesson_owner ON bot_lessons(bot);",
+         CREATE INDEX IF NOT EXISTS bot_lesson_owner ON bot_lessons(bot);
+         CREATE TABLE IF NOT EXISTS bot_skill_review_evidence (
+            correction INTEGER PRIMARY KEY REFERENCES bot_corrections(id) ON DELETE CASCADE,
+            bot INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+            project INTEGER, chat INTEGER NOT NULL, turn INTEGER NOT NULL,
+            result_digest TEXT NOT NULL, UNIQUE(bot,chat,turn)
+         );
+         CREATE TRIGGER IF NOT EXISTS bot_skill_review_evidence_deleted AFTER DELETE ON bot_corrections
+         BEGIN
+            UPDATE bot_skill_review_candidates SET state='stale'
+                WHERE bot=OLD.bot AND state='pending' AND OLD.id IN (SELECT value FROM json_each(correction_ids));
+            DELETE FROM bot_skill_review_evidence WHERE correction=OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS bot_skill_review_evidence_decided AFTER UPDATE OF lesson ON bot_corrections
+         WHEN OLD.lesson IS NOT NEW.lesson
+         BEGIN
+            UPDATE bot_skill_review_candidates SET state='stale'
+                WHERE bot=OLD.bot AND state='pending' AND OLD.id IN (SELECT value FROM json_each(correction_ids));
+         END;",
     )
     .map_err(err)
 }
@@ -49,6 +67,25 @@ fn rows(db: &Connection, filter: &str, values: &[&dyn rusqlite::ToSql]) -> Resul
 }
 
 impl Fleet {
+    /// Binds a locally observed correction to the saved response. The digest is not a score,
+    /// nor evidence that the response succeeded. No answer text is copied into the ledger.
+    pub fn bind_skill_review_evidence(
+        &self, db: &Connection, bot: i64, project: Option<i64>, id: i64, chat: i64, turn: usize, digest: &str
+    ) -> Result<(), String> {
+        let bad = || crate::i18n::t("Skill review candidate could not be saved.").to_owned();
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(bad()); }
+        let valid: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_corrections WHERE id=?1 AND bot=?2 AND project IS ?3 AND lesson IS NULL)",
+            params![id,bot,project], |r|r.get(0)
+        ).map_err(err)?;
+        if !valid { return Err(bad()); }
+        db.execute(
+            "INSERT INTO bot_skill_review_evidence(correction,bot,project,chat,turn,result_digest) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![id,bot,project,chat,i64::try_from(turn).map_err(err)?,digest]
+        ).map_err(err)?;
+        Ok(())
+    }
+
     /// Notes a correction and gives back every open one about the same kind of work, the new
     /// one last. Empty when the user does not want this counted, or when it was noted before.
     pub fn note_correction(

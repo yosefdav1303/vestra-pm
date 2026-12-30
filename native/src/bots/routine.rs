@@ -669,8 +669,19 @@ impl Fleet {
         ended: Ended,
         now: DateTime<Local>,
     ) -> Result<Settled, String> {
-        let at = now.timestamp_millis();
-        let tx = write(db)?;
+        self.settle_with_skill_source(db,claim,ended,now,None)
+    }
+
+    pub fn settle_with_skill_source(
+        &mut self,
+        db:&mut Connection,
+        claim:Claim,
+        ended:Ended,
+        now:DateTime<Local>,
+        source:Option<&super::skill_routine::Source>,
+    )->Result<Settled,String>{
+        let at=now.timestamp_millis();
+        let mut tx=write(db)?;
         let (id, period) = (claim.job.id, claim.period.as_deref());
         let over = |came, words, run, next| {
             history::end(&tx, claim.log, &End { came, words, run, cost: claim.cost, next, now })
@@ -744,6 +755,15 @@ impl Fleet {
                 [now.date_naive().to_string()],
             )
             .map_err(err)?;
+        }
+        // A source receipt is born only after the same lease-checked real report is stored.
+        // Its optional local offer must never break the completed routine itself.
+        if let (Ended::Answer{body,..},Some(source))=(&ended,source){
+            if let Ok(save)=tx.savepoint(){
+                if super::skill_routine::stage(&save,&claim.job,run,body,source,now.timestamp()).is_ok(){
+                    let _=save.commit();
+                }
+            }
         }
         tx.commit().map_err(err)?;
         self.refresh(db)?;

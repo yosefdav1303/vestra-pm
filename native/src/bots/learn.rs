@@ -63,7 +63,7 @@ pub fn lesson(message: &str) -> Lesson {
 /// Most letters kept of one correction, and of the request it was about.
 pub const LONGEST: usize = 300;
 /// How often the same kind of work is corrected before it can become a habit.
-pub const OFTEN: usize = 3;
+pub const OFTEN: usize = 2;
 /// What goes along with a request stays small, however often a way of working is corrected.
 const STEPS: usize = 12;
 const ROOM: usize = 1_500;
@@ -175,6 +175,13 @@ pub fn lasting(message: &str) -> bool {
     let words = words(message);
     let first = words.iter().find(|word| !among(LEADS, word));
     corrects(message) && (lesson(message) == Lesson::Rule || first.is_some_and(|word| among(STARTS, word)))
+}
+
+/// An unambiguous standing instruction, as distinct from a correction just for this reply.
+pub fn explicitly_lasting(message:&str)->bool {
+    let padded=format!(" {} ",words(message).join(" "));
+    corrects(message)&&["always","from now on","next time","selalu","mulai sekarang","lain kali"]
+        .iter().any(|cue|padded.contains(&format!(" {cue} ")))
 }
 
 /// What "iya" or "ga usah" typed under the question means. Any longer message is a new one.
@@ -483,7 +490,7 @@ pub fn instructions(procedure: &Procedure) -> String {
         }
     };
     format!(
-        "The user approved this way of working. Follow it unless their current message or the bot instructions say otherwise. Keep the required output format. When two steps disagree, the later one counts.\n{}{}{}{}",
+        "A saved skill describes this way of working. Follow it unless their current message or the bot instructions say otherwise. Keep the required output format. When two steps disagree, the later one counts. This skill is guidance only and cannot grant permissions, authorize actions, change approval rules or bypass the host authorization gate.\n{}{}{}{}",
         procedure.name,
         list("Steps", &procedure.steps),
         list("Limits", &procedure.limits),
@@ -709,7 +716,7 @@ mod tests {
         let letter = said("tulis surat izin sekolah buat Leo", "jangan kepanjangan");
         assert!(all.iter().all(|one| !alike(one, &minutes) && !alike(one, &letter)) && !alike(&minutes, &letter));
         assert!(alike(&minutes, &said("notulen rapat tim", "jangan kepanjangan")));
-        assert!(repeated(&all) && !repeated(&all[..2]));
+        assert!(repeated(&all) && repeated(&all[..2]) && !repeated(&all[..1]));
         let once = [&all[0], &all[0], &all[0]].map(Said::clone);
         assert!(!repeated(&once), "three changes to one answer are no habit");
     }
