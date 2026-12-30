@@ -1197,4 +1197,31 @@ mod tests {
         assert!(app.chat.connector_waiting.is_none());
         assert!(!app.chat.thread.iter().any(|(_, words)| words.contains("STALE_PRIVATE_BODY")));
     }
+
+    #[test]
+    fn github_app_device_oauth_beta_is_explicit_off_and_never_falls_back() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1"));
+        bot_view::load(&mut app);
+        app.page = crate::Page::Assistant;
+        let mut rt = rune::Runtime::new(app, crate::view, (1200., 800.), rune::Env::new(true, 1.));
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-github-oauth-beta-enable").is_some(),
+            "GitHub App device OAuth requires explicit default-off native opt-in");
+        assert!(rt.find("connector-row-github").is_some());
+        assert!(rt.find("connector-github-oauth").is_none());
+        rt.click("connector-github-oauth-beta-enable");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-github-oauth").is_some());
+        assert!(rt.find("connector-row-github").is_none(), "Never silently use manual token after OAuth opt-in");
+        assert!(rt.find("connector-github-oauth-signin").is_none(), "Unconfigured test build never starts a real provider");
+        assert!(rt.find("connector-github-oauth-remove-local").is_some(), "Local removal remains possible even unconfigured");
+        rt.click("connector-github-oauth-beta-disable");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-github-oauth").is_none());
+        assert!(rt.find("connector-row-github").is_some());
+    }
 }
