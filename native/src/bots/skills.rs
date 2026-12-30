@@ -80,7 +80,31 @@ pub(super) fn migrate(db: &Connection) -> Result<(), String> {
          CREATE TABLE IF NOT EXISTS bot_skill_rejections (
             bot INTEGER NOT NULL REFERENCES bots(id), project INTEGER NOT NULL,
             body TEXT NOT NULL, PRIMARY KEY(bot,project,body)
-         );",
+         );
+         CREATE TABLE IF NOT EXISTS bot_skill_review_candidates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, bot INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+            project INTEGER, target INTEGER, base_version INTEGER, base_digest TEXT,
+            body TEXT NOT NULL, body_digest TEXT NOT NULL, fingerprint TEXT NOT NULL,
+            source_chat INTEGER NOT NULL, source_turn INTEGER NOT NULL, result_digest TEXT NOT NULL, correction_ids TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','rejected','stale')),
+            created INTEGER NOT NULL, UNIQUE(bot,fingerprint)
+         );
+         CREATE INDEX IF NOT EXISTS bot_skill_review_owner ON bot_skill_review_candidates(bot, state);
+         CREATE TRIGGER IF NOT EXISTS bot_skill_review_changed AFTER UPDATE OF active,paused ON bot_skills
+         WHEN OLD.active IS NOT NEW.active OR OLD.paused IS NOT NEW.paused
+         BEGIN
+            UPDATE bot_skill_review_candidates SET state='stale' WHERE bot=OLD.bot AND target=OLD.id AND state='pending';
+         END;
+         CREATE TRIGGER IF NOT EXISTS bot_skill_review_reworded AFTER UPDATE OF body ON bot_skill_versions
+         WHEN OLD.body IS NOT NEW.body
+         BEGIN
+            UPDATE bot_skill_review_candidates SET state='stale' WHERE target=OLD.skill AND base_version=OLD.version AND state='pending';
+         END;
+         CREATE TRIGGER IF NOT EXISTS bot_skill_review_deleted AFTER DELETE ON bot_skills
+         BEGIN
+            UPDATE bot_skill_review_candidates SET state='stale' WHERE bot=OLD.bot AND target=OLD.id AND state='pending';
+         END;
+",
     )
     .map_err(err)
 }
@@ -135,7 +159,7 @@ fn read(db: &Connection, bot: i64) -> Result<Vec<Skill>, String> {
 }
 
 /// The skill, if this live bot owns it.
-fn owned(db: &Connection, bot: i64, id: i64) -> Result<Skill, String> {
+pub(super) fn owned(db: &Connection, bot: i64, id: i64) -> Result<Skill, String> {
     live(db, bot)?;
     read(db, bot)?
         .into_iter()
@@ -144,7 +168,7 @@ fn owned(db: &Connection, bot: i64, id: i64) -> Result<Skill, String> {
 }
 
 /// The project a live bot is limited to.
-fn live(db: &Connection, bot: i64) -> Result<Option<i64>, String> {
+pub(super) fn live(db: &Connection, bot: i64) -> Result<Option<i64>, String> {
     db.query_row(
         "SELECT project FROM bots WHERE id=? AND archived=0",
         [bot],
@@ -155,7 +179,7 @@ fn live(db: &Connection, bot: i64) -> Result<Option<i64>, String> {
     .ok_or_else(|| t("Bot not found").into())
 }
 
-fn write_version(
+pub(super) fn write_version(
     db: &Connection,
     skill: i64,
     number: i64,
@@ -178,6 +202,92 @@ fn write_version(
 }
 
 impl Fleet {
+
+    /// Stage only, never authorize or activate. Candidate identity binds the complete procedure
+    /// and the target/base it was derived from; source references are local only.
+    pub fn stage_skill_review(
+        &self, db: &mut Connection, bot: i64, project: Option<i64>,
+        target: Option<(i64, i64)>, body: &Procedure, origin: &Origin,
+        correction_ids: &[i64], result_digest: &str, now: i64,
+    ) -> Result<i64, String> {
+        use sha2::{Digest, Sha256};
+        let digest = |value: &str| format!("{:x}", Sha256::digest(value.as_bytes()));
+        let body_json = serde_json::to_string(body).map_err(err)?;
+        let invalid = || t("Skill review candidate could not be saved.").to_owned();
+        if body.name.trim().is_empty() || body.triggers.is_empty() || body.steps.is_empty()
+            || body_json.len() > 16 * 1024
+            || std::iter::once(&body.name).chain(std::iter::once(&body.purpose))
+                .chain(&body.triggers).chain(&body.steps).chain(&body.limits).chain(&body.stops)
+                .any(|line| super::skill_files::mask(line) != line.as_str())
+            || origin.manual || correction_ids.len() > 200
+            || result_digest.len() != 64 || !result_digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || (target.is_none() && correction_ids.len() < super::learn::OFTEN) {
+            return Err(invalid());
+        }
+        let source_chat = origin.chat.ok_or_else(invalid)?;
+        let source_turn = i64::try_from(origin.turn.ok_or_else(invalid)?).map_err(err)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let limit = live(&tx, bot)?;
+        if limit.is_some() && limit != project {
+            return Err(invalid());
+        }
+        let mut ids = correction_ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() != correction_ids.len() { return Err(invalid()); }
+        let mut latest_bound = false;
+        for id in &ids {
+            let valid: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_corrections c JOIN bot_skill_review_evidence e ON e.correction=c.id AND e.bot=c.bot AND e.project IS c.project WHERE c.id=?1 AND c.bot=?2 AND c.project IS ?3 AND c.lesson IS NULL AND c.at>?4)",
+                params![id, bot, project, now - 60 * 86_400], |r| r.get(0)
+            ).map_err(err)?;
+            if !valid { return Err(invalid()); }
+            latest_bound |= tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_skill_review_evidence WHERE correction=?1 AND bot=?2 AND project IS ?3 AND chat=?4 AND turn=?5 AND result_digest=?6)",
+                params![id, bot, project, source_chat, source_turn, result_digest], |r|r.get::<_,bool>(0)
+            ).map_err(err)?;
+        }
+        if target.is_none() && !latest_bound { return Err(invalid()); }
+        let (target_id, base_version, base_digest) = match target {
+            Some((id, version)) => {
+                let held = owned(&tx, bot, id)?;
+                let base = held.in_force().filter(|v| v.approved && v.number == version).ok_or_else(invalid)?;
+                if held.project != project || base.body == *body { return Err(invalid()); }
+                (Some(id), Some(version), Some(digest(&serde_json::to_string(&base.body).map_err(err)?)))
+            },
+            None => (None, None, None),
+        };
+        let body_digest = digest(&body_json);
+        let fingerprint = digest(&serde_json::to_string(&(bot, project, target_id, base_version, &base_digest, &body_digest)).map_err(err)?);
+        let existing: Option<(i64, String)> = tx.query_row(
+            "SELECT id,state FROM bot_skill_review_candidates WHERE bot=?1 AND fingerprint=?2",
+            params![bot, fingerprint], |r| Ok((r.get(0)?,r.get(1)?))
+        ).optional().map_err(err)?;
+        if let Some((id,state)) = existing { return if state == "pending" { Ok(id) } else { Err(invalid()) }; }
+        let count: i64 = tx.query_row("SELECT COUNT(*) FROM bot_skill_review_candidates WHERE bot=?", [bot], |r|r.get(0)).map_err(err)?;
+        if count >= 200 { return Err(invalid()); }
+        tx.execute(
+            "INSERT INTO bot_skill_review_candidates(bot,project,target,base_version,base_digest,body,body_digest,fingerprint,source_chat,source_turn,result_digest,correction_ids,state,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'pending',?13)",
+            params![bot, project, target_id, base_version, base_digest, body_json, body_digest, fingerprint, source_chat, source_turn, result_digest, serde_json::to_string(&ids).map_err(err)?, now]
+        ).map_err(err)?;
+        let id = tx.last_insert_rowid();
+        tx.commit().map_err(err)?;
+        Ok(id)
+    }
+
+    /// Only count the open bot's candidates; a failed store read stays visibly unavailable.
+    pub fn pending_skill_reviews(&self, db: &Connection, bot: i64) -> Result<i64, String> {
+        live(db, bot)?;
+        db.query_row("SELECT COUNT(*) FROM bot_skill_review_candidates WHERE bot=?1 AND state='pending'",[bot], |r|r.get(0)).map_err(err)
+    }
+
+    /// User can discard pending examples without touching active skill versions.
+    pub fn discard_skill_reviews(&self, db: &Connection, bot: i64) -> Result<(), String> {
+        live(db, bot)?;
+        db.execute("DELETE FROM bot_skill_review_candidates WHERE bot=?1",[bot]).map_err(err)?;
+        Ok(())
+    }
+
     pub fn skills(&self, db: &Connection, bot: i64) -> Result<Vec<Skill>, String> {
         read(db, bot)
     }
@@ -270,6 +380,12 @@ impl Fleet {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
         owned(&tx, bot, id)?;
+        for sql in [
+            "DELETE FROM bot_skill_file_journal WHERE skill=?",
+            "DELETE FROM bot_skill_file_versions WHERE skill=?",
+            "DELETE FROM bot_skill_file_heads WHERE skill=?",
+            "DELETE FROM bot_skill_changelog WHERE skill=?",
+        ] { tx.execute(sql,[id]).map_err(err)?; }
         tx.execute("DELETE FROM bot_skill_versions WHERE skill=?", [id])
             .map_err(err)?;
         tx.execute("DELETE FROM bot_skills WHERE id=?", [id])
