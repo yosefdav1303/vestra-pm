@@ -8,7 +8,7 @@ permissions:
 jobs:
   installed:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -18,9 +18,9 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="52697453880"
-          $expectedHead="b26f7c588f20a6b4386bee5b56ab8785a9ff7385"
-          for ($i=0; $i -lt 130; $i++) {
+          $runId="52704402986"
+          $expectedHead="2865ed8cd7c080118417f6aeb55f07b2fbd4929a"
+          for ($i=0; $i -lt 220; $i++) {
             $run=gh api "repos/$repo/actions/runs/$runId" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead) { throw "Exact candidate mismatch" }
             if ($run.status -eq "completed") { break }
