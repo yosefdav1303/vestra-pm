@@ -37,6 +37,8 @@ pub struct Answer {
     pub(super) halt: Option<Box<bot_turn::Halt>>,
     /// Said below the answer.
     pub(super) note: Option<String>,
+    /// Helper results recovered after an unsuccessful final synthesis.
+    pub(super) partial: bool,
     /// What other bots did for it, and what their models used by provider.
     pub(super) helped: Vec<Help>,
     pub(super) spent: Vec<(&'static str, u64)>,
@@ -759,6 +761,11 @@ fn shaped(s: &App, prompt: &str) -> bool {
     if called || prompt.starts_with('/') && super::assistant_make::wanted(prompt).0 != Want::Chat {
         return true;
     }
+    let sheet = |name: &str| super::assistant_excel::is_excel(name);
+    let has_sheet = s.chat.docs.iter().any(|doc| sheet(&doc.name))
+        || s.chat.attachments.iter().any(|doc| sheet(&doc.name));
+    // Project-bound documents remain coordinator-reviewed Notes, not automatic Word exports.
+    if !has_sheet && bot_turn::document_review_request(s, prompt) == Some(true) { return false; }
     !bot_turn::for_vestra(prompt) && super::assistant_make::wanted(prompt).0 != Want::Chat
 }
 
@@ -1184,7 +1191,7 @@ pub(super) fn within<T>(s: &mut App, bot: i64, work: impl FnOnce(&mut App) -> T)
 pub(super) fn waits(s: &App) -> bool {
     s.chat.thread.last().is_some_and(|(mine, _)| {
         let turn = s.chat.thread.len() - 1;
-        *mine || bot_requests::asks(s, turn) || bot_do::proposal_waits(s, turn) || s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, turn))
+        *mine || bot_requests::asks(s, turn) || bot_do::proposal_waits(s, turn) || bot_do::document_waits(s, turn) || s.chat.halt.as_ref().is_some_and(|halt| halt.asks(s, turn))
     })
 }
 
@@ -1197,6 +1204,8 @@ pub(super) fn proposal_claim_saved(s: &App, index: usize) -> bool {
     let Some(expected) = s.chat.deeds.get(index).and_then(|deed| serde_json::to_value(deed).ok()) else { return false; };
     value["chats"].as_array().is_some_and(|chats| chats.iter().any(|held| held["id"].as_i64() == Some(chat) && held["deeds"].get(index) == Some(&expected)))
 }
+
+pub(super) fn document_claim_saved(s: &App, index: usize) -> bool { proposal_claim_saved(s, index) }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     if s.chat.connector_waiting.is_some() {
@@ -1236,7 +1245,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     let attached = sent.is_none_or(|sent| !sent.docs.is_empty());
     let requested_draw = sent.is_some_and(|sent| sent.design) || bot_do::can_draw(typed.as_deref());
     let mut halt = None;
-    let mut success = reply.is_ok();
+    let partial = reply.as_ref().is_ok_and(|answer| answer.partial);
+    let mut success = reply.as_ref().is_ok_and(|answer| !answer.partial);
     match reply {
         Ok(answer) if matches!(want, Want::Diagram | Want::Design) && !requested_draw => {
             s.chat.thread.push((false, format!("{}\n\n{}", answer.text, t("No canvas was created. Request a diagram or design explicitly to draw one."))));
@@ -1252,8 +1262,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         Ok(answer) => {
             // A workbook or a called skill answers in one piece, so its orders are read here.
             let (text, orders) = match answer.orders.is_empty() && answer.halt.is_none() && want == Want::Chat {
-                true => crate::bots::orders::split(&answer.text),
-                false => (answer.text, answer.orders),
+                true if !answer.partial => crate::bots::orders::split(&answer.text),
+                _ => (answer.text, answer.orders),
             };
             let asked = s.chat.thread.last().map(|(_, words)| words.clone()).unwrap_or_default();
             let turn = s.chat.thread.len();
@@ -1287,6 +1297,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     if let Some(mut held) = halt {
         held.place(s.chat.thread.len() - 1, s.chat.current);
         s.chat.halt = Some(held);
+    } else if partial {
+        s.chat.sent = None;
     } else if s.chat.error.is_none() {
         // A file that came along may hold the words of someone else.
         let typed = s.chat.sent.take().filter(|sent| matches!(want, Want::Chat | Want::Document) && sent.docs.is_empty());
