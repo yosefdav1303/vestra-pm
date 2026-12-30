@@ -59,6 +59,9 @@ mod bot_documents;
 #[cfg(test)]
 mod assistant_docs_tests;
 mod assistant_excel;
+mod calc_engine;
+#[cfg(test)]
+mod calc_engine_tests;
 #[cfg(test)]
 mod assistant_excel_tests;
 mod assistant_flow;
