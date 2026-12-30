@@ -53,6 +53,7 @@ const MOST_COLUMN_ROWS: usize = 5_000;
 const MOST_ROWS: u32 = 10_000;
 const MOST_CELL_CHARS: usize = 10_000;
 pub const WORKBOOK_CHARS: usize = 500_000;
+const LOCAL_JOURNAL_V1:&str="LOCAL_CASH_JOURNAL_V1: ";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
@@ -343,6 +344,7 @@ pub fn parse(answer: &str) -> Result<Plan, String> {
     };
     let plan: Plan = serde_json::from_str(answer.get(start..=end).unwrap_or_default())
         .map_err(|_| t("The provider returned an invalid Excel edit plan.").to_owned())?;
+    if plan.summary.starts_with(LOCAL_JOURNAL_V1){return Err("Provider may not claim the host-only local journal audit provenance.".into());}
     if plan.operations.len() > MOST_OPERATIONS {
         return Err(t("The Excel edit plan is too large.").to_owned());
     }
@@ -1196,9 +1198,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 const MAX_REVIEW_CHARS: usize = 48_000;
-fn bounded_review(before:&Snapshot, after:&Snapshot, suggested_name:&str, log_name:&str, changes:&[ChangeEntry], totals:Option<&calc_engine::Reconciliation>, journal_sheet:Option<&str>)->Result<String,String>{
+fn bounded_review(before:&Snapshot, after:&Snapshot, suggested_name:&str, log_name:&str, changes:&[ChangeEntry], totals:Option<&calc_engine::Reconciliation>, journal_sheet:Option<&str>, local_summary:Option<&str>)->Result<String,String>{
     let mut lines=vec![format!("Draft only; no workbook copy has been saved. Review every change before approving. Output: {suggested_name} (unique name if occupied)."), 
         format!("\n**Complete cell comparison ({} proposed operation-log entries):**",changes.len())];
+    if let Some(summary)=local_summary{lines.insert(1,summary.to_owned());}
     for (name,cols,rows,cells) in after {
         let prior=before.iter().find(|(sheet,..)|sheet==name);
         if prior.is_none() { lines.push(format!("New worksheet: {name:?}")); }
@@ -1216,7 +1219,8 @@ fn bounded_review(before:&Snapshot, after:&Snapshot, suggested_name:&str, log_na
             }
         }
     }
-    lines.push(format!("\n**Operation audit:** Vestra creates a new {log_name:?} worksheet with the following exact log entries; existing worksheets are not overwritten. Model reasons are unverified."));
+    let cautions=if local_summary.is_some(){"Local rule reasons are proposed; verify against your business records."}else{"Model reasons are unverified."};
+    lines.push(format!("\n**Operation audit:** Vestra creates a new {log_name:?} worksheet with the following exact log entries; existing worksheets are not overwritten. {cautions}"));
     for entry in changes {
         lines.push(format!("- {:?} {:?} [{}]: {:?} -> {:?}; reason: {:?}",entry.sheet,entry.location,entry.kind,entry.old_value,entry.new_value,entry.reason));
     }
@@ -1252,7 +1256,7 @@ fn propose_checked(target:&Target,plan:&Plan,request:Option<&str>,expected_diges
     let stem=target.path.file_stem().map(|s|s.to_string_lossy().into_owned()).filter(|s|!s.is_empty()).unwrap_or_else(||"workbook".to_owned());
     let name=format!("{stem}_fixed.xlsx");
     let log_name=change_log_name(&book)?;
-    let diff_summary=bounded_review(&before,&after,&name,&log_name,&changes,verified_totals.as_ref(),journal_sheet.as_deref())?;
+    let diff_summary=bounded_review(&before,&after,&name,&log_name,&changes,verified_totals.as_ref(),journal_sheet.as_deref(),plan.summary.strip_prefix(LOCAL_JOURNAL_V1))?;
     write_change_log(&mut book,&log_name,&changes)?;
     let expected=snapshot(&book);
     let raw_tmp=tempfile::NamedTempFile::new().map_err(|e|e.to_string())?;
@@ -1361,4 +1365,164 @@ pub fn finish(target: &Target, answer: &str) -> Result<String, String> {
     let output = apply(target, &plan)?;
     let summary = "Workbook copy saved. Values and formula results are not independently verified; recalculate locally before numerical use.";
     Ok(format!("{summary}\n\n**{}:** `{}`\n\n{}", t("Updated Excel copy"), output.display(), t("The original file was left unchanged.")))
+}
+
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) enum BroadRepair{Other,Local,Clarify}
+/// Broad repair is never a blank authorization for a model to invent accounting edits.
+pub(super) fn broad_repair(prompt:&str,has_target:bool)->BroadRepair{
+ if edit_intent(prompt,has_target)!=EditIntent::Edit||scope_constrained(prompt){return BroadRepair::Other;}
+ let mut lower=prompt.to_lowercase();
+ for preserve in ["tanpa menimpa sumber","tanpa menimpa file asli","jangan menimpa sumber","jangan menimpa file asli","jangan ubah file asli","tanpa mengubah file asli","without overwriting the original","without changing the original","do not overwrite the original","don\'t overwrite the original"]{lower=lower.replace(preserve," ");}
+ let words:Vec<_>=lower.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).collect();
+ let mut words=words.iter().copied().skip_while(|w|matches!(*w,"tolong"|"please"|"bro"|"mas"|"mohon"|"oke"|"ok"|"bisa"|"can"|"could"|"you"));
+ if !matches!(words.next(),Some("benerin"|"benarin"|"perbaiki"|"koreksi"|"betulkan"|"rapikan"|"fix"|"clean"|"audit"|"repair"|"correct")){return BroadRepair::Other;}
+ if words.all(|w|matches!(w,"file"|"excel"|"xlsx"|"workbook"|"spreadsheet"|"ini"|"itu"|"terlampir"|"attached"|"this"|"the"|"jurnal"|"kas"|"cash"|"journal"|"ledger"|"semua"|"all"|"error"|"errors"|"kesalahan"|"dong"|"ya"|"please")){
+  BroadRepair::Local
+ }else{BroadRepair::Clarify}
+}
+fn local_whole(ws:&umya_spreadsheet::Worksheet,at:(u32,u32))->Result<(i128,bool),String>{
+ let cell=ws.cell(at).ok_or_else(||format!("Missing literal amount at {}{}.",column_letters(at.0),at.1))?;
+ if cell.is_formula(){return Err(format!("Formula result at {}{} is not verified.",column_letters(at.0),at.1));}
+ let (value,text)=if let Some(n)=cell.value_number(){
+  if !n.is_finite()||n.fract()!=0.0||n.abs()>9_007_199_254_740_991.0{return Err("Cash journal requires exact whole-rupiah numeric inputs.".into());}
+  (n as i128,false)
+ }else{
+  if cell.data_type()!="s"{return Err("Missing/non-numeric journal amount; cannot assume zero.".into());}
+  let table=calc_engine::Table{headers:vec!["amount".into()],rows:vec![vec![cell.value().into_owned()]]};
+  let n=calc_engine::exact_totals(&table,"amount",None,None)?.grand;
+  if n.unsigned_abs()>9_007_199_254_740_991u128{return Err("Journal amount exceeds exact numeric range.".into());}
+  (n,true)
+ };
+ Ok((value,text))
+}
+fn literal_text(ws:&umya_spreadsheet::Worksheet,at:(u32,u32))->Result<String,String>{
+ let cell=ws.cell(at).ok_or_else(||format!("Missing text at {}{}.",column_letters(at.0),at.1))?;
+ if cell.is_formula()||cell.data_type()!="s"{return Err(format!("Expected literal text at {}{}.",column_letters(at.0),at.1));}
+ let value=cell.value().into_owned();
+ if value.trim().is_empty()||value.chars().count()>512{return Err("Missing or oversized journal description/date/account.".into());}
+ Ok(value)
+}
+fn explicit_invoice(desc:&str)->Option<String>{
+ let refs:Vec<_>=desc.split(|c:char|!(c.is_ascii_alphanumeric()||c=='-')).filter_map(|word|{
+  let upper=word.to_ascii_uppercase();
+  upper.strip_prefix("INV-").filter(|tail|!tail.is_empty()&&tail.bytes().any(|b|b.is_ascii_digit())).map(|_|upper.clone())
+ }).collect();
+ (refs.len()==1).then(||refs[0].clone())
+}
+#[derive(Clone)]
+struct JournalRow{
+ source:u32, debit:i128,credit:i128,balance:i128,debit_text:bool,credit_text:bool,swap:bool
+}
+fn supported_cash_journal(book:&umya_spreadsheet::Workbook,extract_chars:usize)->Result<Plan,String>{
+ if book.sheet_collection().len()!=1{return Err("Broad local repair supports exactly one cash-journal worksheet; select one complete journal. No accounting changes guessed.".into());}
+ let ws=&book.sheet_collection()[0];let name=ws.name().to_owned();
+ if !name.to_ascii_lowercase().starts_with("jurnal_kas")||ws.highest_column()!=7||ws.highest_row()<4||ws.highest_row()>2002{
+  return Err("Supported local repair requires one Jurnal_Kas worksheet with seven known columns and 2–2000 complete transactions.".into());
+ }
+ let headers=["No","Tanggal","Kode_Akun","Keterangan","Debit","Kredit","Saldo_Baris"];
+ for (i,expected) in headers.iter().enumerate(){if !ws.value((i as u32+1,1)).trim().eq_ignore_ascii_case(expected){return Err(format!("Unsupported cash-journal schema: expected column {} {expected}. Specify exact cells for other workbooks.",i+1));}}
+ let last=ws.highest_row();
+ if !ws.value((3,last)).trim().eq_ignore_ascii_case("TOTAL")||!ws.value((1,last)).trim().is_empty()||!ws.value((2,last)).trim().is_empty(){return Err("Expected exactly one final TOTAL row with blank No/Tanggal. No partial journal audit.".into());}
+ for c in 5..=7{local_whole(ws,(c,last))?;}
+ let mut seen:BTreeMap<Vec<String>,(u32,Vec<String>)>=BTreeMap::new();
+ let mut refs:BTreeMap<String,Vec<String>>=BTreeMap::new();
+ let mut duplicates=Vec::new();let mut rows=Vec::new();let mut raw_balance=0i128;
+ for r in 2..last{
+  if is_total_row(ws,r){return Err("Unexpected TOTAL before the final row; clarify journal range.".into());}
+  let (no,no_text)=local_whole(ws,(1,r))?;if no_text||no!=i128::from(r-1){return Err("Expected original sequential numeric No; do not guess row identities.".into());}
+  literal_text(ws,(2,r))?;
+  let account=literal_text(ws,(3,r))?;
+  if account.len()!=4||!account.bytes().all(|c|c.is_ascii_digit()){return Err("Expected four-digit literal account code.".into());}
+  let desc=literal_text(ws,(4,r))?;
+  let (debit,debit_text)=local_whole(ws,(5,r))?;let(credit,credit_text)=local_whole(ws,(6,r))?;let(balance,balance_text)=local_whole(ws,(7,r))?;
+  if debit<0||credit<0||(debit==0)==(credit==0)||balance_text{return Err(format!("Row {r}: expected one-sided nonnegative debit/credit and literal numeric running balance; no amounts guessed."));}
+  raw_balance=raw_balance.checked_add(debit).and_then(|n|n.checked_sub(credit)).ok_or("Running balance overflow.")?;
+  if raw_balance!=balance{return Err(format!("Row {r}: Saldo_Baris is not the original cumulative debit minus credit. Clarify balance convention before repair."));}
+  let words=desc.to_ascii_lowercase();
+  let outflow=account.starts_with('5')&&["biaya","beban","gaji","sewa","pembelian"].iter().any(|w|words.contains(w));
+  let inflow=account.starts_with('4')&&["penjualan","pelunasan","pendapatan"].iter().any(|w|words.contains(w));
+  let mismatch=(outflow&&debit>0)||(inflow&&credit>0);
+  let marked=words.contains("salah kolom");
+  if mismatch!=marked{return Err(format!("Row {r}: direction is not explicitly marked and consistent with the supported cash-journal convention. Review manually; no debit/kredit guess."));}
+  // Duplicate keys match the operation's exact display key AND literal types. An
+  // explicit invoice reference is also mandatory; same amounts alone are not evidence.
+  let key:Vec<_>=(2..=6).map(|c|cell_display(ws,(c,r)).trim().to_owned()).collect();
+  let types:Vec<_>=(2..=6).map(|c|ws.cell((c,r)).unwrap().data_type().to_owned()).collect();
+  let reference=explicit_invoice(&desc);
+  if let Some(reference)=reference.as_ref(){
+   if refs.get(reference).is_some_and(|old|old!=&key){return Err(format!("Conflicting rows share invoice {reference}; cannot assume duplicate rather than separate payment."));}
+   refs.entry(reference.clone()).or_insert_with(||key.clone());
+  }
+  if let Some((keep,old_types))=seen.get(&key){
+   if reference.is_none()||old_types!=&types{return Err(format!("Rows {keep} and {r} are similar but lack exact typed invoice evidence. No duplicate deletion proposed."));}
+   duplicates.push((r,*keep,reference.unwrap()));
+  }else{
+   seen.insert(key,(r,types));
+   rows.push(JournalRow{source:r,debit,credit,balance,debit_text,credit_text,swap:marked});
+  }
+ }
+ if rows.is_empty(){return Err("No complete transaction rows.".into());}
+ let mut operations=Vec::new();
+ if !duplicates.is_empty(){
+  let exact=duplicates.iter().map(|(drop,keep,reference)|format!("source Row {drop} duplicate of retained Row {keep}, invoice {reference}")).collect::<Vec<_>>().join("; ");
+  operations.push(Operation::DeleteDuplicate{sheet:name.clone(),columns:["B","C","D","E","F"].iter().map(|s|s.to_string()).collect(),start_row:Some(2),reason:format!("Exact same typed date/account/description/debit/credit and explicit invoice reference; {exact}. Confirm these are not legitimate repeated payments. Original No identifiers retained.")});
+ }
+ let mut normalizations=0;let mut swaps=0;let mut running=0;
+ let mut corrected_balance=0i128;let mut debit_total=0i128;let mut credit_total=0i128;
+ for (i,row) in rows.iter().enumerate(){
+  let r=i as u32+2;
+  for (col,text) in [("E",row.debit_text),("F",row.credit_text)]{
+   if text{
+    normalizations+=1;
+    operations.push(Operation::NormalizeNumber{sheet:name.clone(),cell:format!("{col}{r}"),reason:format!("Normalize literal whole-rupiah text; source Row {}, target Row {r}.",row.source)});
+   }
+  }
+  let (debit,credit)=if row.swap{
+   swaps+=1;
+   operations.push(Operation::SwapDebitCredit{sheet:name.clone(),row:r,debit_col:"E".into(),credit_col:"F".into(),reason:format!("Explicit 'salah kolom' marker and account/description agree with cash-in Debit / cash-out Kredit convention; source Row {}, target Row {r}.",row.source)});
+   (row.credit,row.debit)
+  }else{(row.debit,row.credit)};
+  debit_total=debit_total.checked_add(debit).ok_or("Debit total overflow.")?;
+  credit_total=credit_total.checked_add(credit).ok_or("Credit total overflow.")?;
+  corrected_balance=corrected_balance.checked_add(debit).and_then(|v|v.checked_sub(credit)).ok_or("Running balance overflow.")?;
+  if [debit_total,credit_total,corrected_balance].iter().any(|n|n.unsigned_abs()>9_007_199_254_740_991u128){return Err("Journal total exceeds exact Excel numeric range.".into());}
+  if row.balance!=corrected_balance{
+   running+=1;
+   operations.push(Operation::SetCell{sheet:name.clone(),cell:format!("G{r}"),value:Value::String(format!("=SUM(E2:E{r})-SUM(F2:F{r})")),reason:format!("Running balance changed by reviewed duplicate/direction correction; source Row {}, expected local integer balance {corrected_balance}; formula cache unverified.",row.source)});
+  }
+ }
+ let end=rows.len() as u32+1;let total=end+1;
+ for (col,formula) in [("E",format!("=SUM(E2:E{end})")),("F",format!("=SUM(F2:F{end})")),("G",format!("=E{total}-F{total}"))]{
+  operations.push(Operation::ReplaceHardcodedTotal{sheet:name.clone(),cell:format!("{col}{total}"),formula,reason:format!("Replace hardcoded final journal total from source Row {last} with active Excel formula; output formula cache unverified.")});
+ }
+ if operations.len()>MOST_OPERATIONS{return Err("Complete journal repair exceeds 1000 operations; split into complete smaller cash journals. No partial copy.".into());}
+ let summary=format!("{LOCAL_JOURNAL_V1}Local deterministic cash-journal audit, no workbook values sent to a model. Full source coverage: {name}, {} original transaction rows (2–{}), {extract_chars} extract characters; {} retained, {} exact invoice duplicate candidate(s), {normalizations} text-number normalizations, {swaps} explicitly marked direction correction(s), {running} affected cumulative-balance formulas, 3 hardcoded total formulas. Assumption: cash Debit = receipt, Kredit = payment, Saldo_Baris = cumulative Debit minus Kredit. Review all exact changes; duplicate/transaction classification is not an independently audited accounting conclusion. Expected local integer totals: Debit {debit_total}, Kredit {credit_total}, Saldo {corrected_balance}. No file saved.",
+  last-2,last-1,rows.len(),duplicates.len());
+ Ok(Plan{summary,operations})
+}
+pub(super) fn prepare_local_journal(target:&Target,staged_extract:&str)->Result<(String,crate::bots::orders::Order),String>{
+ if !staged_extract.starts_with(super::assistant_docs::XLSX_COMPLETE){return Err("Reattach a complete current XLSX workbook before local repair.".into());}
+ if std::fs::metadata(&target.path).map_err(|e|e.to_string())?.len()>12*1024*1024{return Err("Workbook too large for bounded local repair.".into());}
+ let bytes=std::fs::read(&target.path).map_err(|e|e.to_string())?;
+ if bytes.len()>12*1024*1024{return Err("Workbook too large for bounded local repair.".into());}
+ let mut zip=zip::ZipArchive::new(Cursor::new(&bytes)).map_err(|e|e.to_string())?;let mut total=0u64;
+ for i in 0..zip.len(){
+  let file=zip.by_index(i).map_err(|e|e.to_string())?;total=total.checked_add(file.size()).ok_or("Workbook size overflow.")?;
+  if total>32*1024*1024{return Err("Workbook expands beyond bounded local repair.".into());}
+  let name=file.name();
+  if ["xl/externalLinks/","xl/drawings/","xl/tables/","xl/pivot","xl/charts/","xl/worksheets/_rels/","xl/vbaProject"].iter().any(|prefix|name.starts_with(prefix)){return Err("Cash-journal local repair does not rewrite linked objects, tables or drawings. Clarify exact edits; source unchanged.".into());}
+ }
+ drop(zip);
+ let extract=super::assistant_docs::xlsx(bytes.clone())?;
+ if extract!=staged_extract{return Err("The workbook changed after attachment. Reattach the current source before review.".into());}
+ let digest=sha256_hex(&bytes);
+ let book=umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes),true).map_err(|e|e.to_string())?;
+ let plan=supported_cash_journal(&book,extract.chars().count())?;
+ let pending=propose_checked(target,&plan,None,Some(&digest))?;
+ let plan_json=serde_json::to_string(&plan).map_err(|e|e.to_string())?;
+ let summary=format!("{} audited changes -> {}",pending.changes.len(),pending.name);
+ let order=crate::bots::orders::Order::EditExcel{source:target.path.to_string_lossy().into_owned(),plan_json,summary,source_sha256:pending.source_sha256.clone(),review_sha256:sha256_hex(pending.diff_summary.as_bytes())};
+ Ok((pending.diff_summary,order))
 }
