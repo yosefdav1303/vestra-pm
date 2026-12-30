@@ -1,0 +1,55 @@
+name: Installed exact GitHub App OAuth foundation UAT (synthetic)
+on:
+  push:
+    branches: [diag/m3-github-440-installed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 35
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate native automation syntax
+        shell: pwsh
+        run: |
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path check/github-installed.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {throw ($errors | Out-String)}
+      - name: Verify the exact candidate CI artifact and installer archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $run=gh api repos/${{ github.repository }}/actions/runs/52845355185 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "cf4b07a40e088204cb28d7eb55d1933b57c1d501" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52845355185/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18282139045 -or $setup[0].digest -ne "sha256:1100351de8745bbd8c075a4b7500826b8131f1b1990e27f8487e85f1e90d5482" -or $setup[0].expired) {throw "wrong exact installer artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18282139045/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "1100351de8745bbd8c075a4b7500826b8131f1b1990e27f8487e85f1e90d5482") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=cf4b07a40e088204cb28d7eb55d1933b57c1d501 artifact=18282139045 zip=$hash"
+      - name: Installed GitHub App Settings opt-in and no-grant protected read UAT
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          Get-FileHash $setup[0].FullName -Algorithm SHA256
+          & check/github-installed.ps1 -Setup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-github-synthetic-evidence
+          path: |
+            github-*.png
+            github-*.txt
+          if-no-files-found: warn
