@@ -121,6 +121,13 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
     } else {
         parts.push(section(t("Steps"), k).child(steps(s, &held.body.steps, k)));
     }
+    if let (Some(old),Some(c))=(managed.as_deref(),learning::permission_proposal(s,id)){
+        parts.push(section(t("Sensitive skill permission"),k).key("bot-skill-permission-diff")
+            .child(hint(&format!("{} · {} · v{}",super::bot_view::name(s),t(c.permission.label()),c.base),k))
+            .child(hint(&format!("SHA-256: {}",c.digest),k))
+            .child(hint(&learning::line_diff(old,&c.raw),k))
+            .child(hint(t("Sensitive declaration only; each action still needs approval."),k)));
+    }
     let more = held.body.limits.iter().chain(&held.body.stops);
     let more: Vec<El> = more.map(|line| hint(line, k)).collect();
     if !more.is_empty() {
@@ -143,6 +150,7 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
                     "reviewed-publish"=>"Reviewed and activated",
                     "disk-edit"=>"Edited on disk",
                     "markdown-edit"=>"Edited in Markdown",
+                    "permission-accepted"=>"Sensitive declaration accepted in Notch",
                     "switch"=>"Selected version",
                     "rollback-performance"=>"Automatic rollback after measured decline",
                     "rollback-inactive"=>"Disabled after failed retest",
