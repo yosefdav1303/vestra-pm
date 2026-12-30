@@ -575,6 +575,16 @@ impl Fleet {
                 told = true;
                 continue;
             }
+            // A routine that asks to hear about changes looks locally first, without the model.
+            let look = super::events::look(&tx, &job);
+            if matches!(look, super::events::Look::Same | super::events::Look::Unreadable(_)) {
+                super::events::note_quiet(&tx, &job, &period, now, &look)?;
+                continue;
+            }
+            if super::events::watch_of(&tx, job.id).is_some() {
+                // A file routine runs on its events, not on its schedule.
+                continue;
+            }
             if job.hunt().is_none() && full(&tx, &today)? {
                 close(&tx, &job, Some(&period), at)?;
                 // Said once a day, not once per skipped run.
@@ -686,6 +696,8 @@ impl Fleet {
             self.refresh(db)?;
             return Ok(Settled::Dropped);
         }
+        super::events::forget_batch(id);
+        let _ = super::events::remember(&tx, id);
         let ended = match ended {
             Ended::Hunted(hunted) => {
                 let settled = hunted.settle(&tx, &claim, now)?;
@@ -869,3 +881,30 @@ pub fn material(
 #[cfg(test)]
 #[path = "routine_tests.rs"]
 mod tests;
+
+impl Fleet {
+    /// Starts one run because a watched event happened. Not a run by hand.
+    pub fn claim_event(
+        &mut self,
+        db: &mut Connection,
+        id: i64,
+        now: DateTime<Local>,
+    ) -> Result<Option<Claim>, String> {
+        let tx = write(db)?;
+        let Some(job) = Job::read(&tx)?.into_iter().find(|job| job.id == id && job.ask().is_some() && job.enabled) else {
+            return Ok(None);
+        };
+        let state = held(&tx, id)?;
+        if ahead(state.lease, now.timestamp_millis(), LEASE) {
+            return Ok(None);
+        }
+        let mut claim = start(&tx, job, Some(format!("event-{}", now.timestamp_millis())), 1, now)?;
+        tx.execute("UPDATE bot_executions SET period=NULL WHERE id=?", [claim.log]).map_err(err)?;
+        claim.period = None;
+        // Not a run the user started: settle treats it as planned.
+        claim.period = Some(String::new());
+        tx.commit().map_err(err)?;
+        self.refresh(db)?;
+        Ok(Some(claim))
+    }
+}

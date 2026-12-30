@@ -20,6 +20,8 @@ pub struct State {
     full: bool,
     deleting: bool,
     wish: Option<Wish>,
+    /// Folder, extensions and hourly limit of a file trigger, while they are edited.
+    files: Option<[TextEdit; 3]>,
 }
 
 /// A change in the user's own words, and what it comes to once they looked.
@@ -37,7 +39,7 @@ const LINES: usize = 7;
 
 pub(super) fn open(s: &mut App, job: i64) {
     s.bot_ui.error = None;
-    s.bot_ui.panel.detail = Some(State { job, history: false, finds: false, full: false, deleting: false, wish: None });
+    s.bot_ui.panel.detail = Some(State { job, history: false, finds: false, full: false, deleting: false, wish: None, files: None });
 }
 
 pub(super) fn open_history(s: &mut App, job: i64) {
@@ -59,6 +61,7 @@ fn wish(s: &mut App) -> &mut Wish {
         full: false,
         deleting: false,
         wish: None,
+        files: None,
     });
     state.wish.get_or_insert_with(Wish::default)
 }
@@ -217,6 +220,9 @@ fn facts(job: &Job, one: &Execution) -> String {
     if one.came != Came::Running {
         parts.push(cost(one));
     }
+    if let Some(estimate) = crate::bots::events::estimate_run(job).filter(|_| one.cost.is_some_and(|c| c.calls > 0)) {
+        parts.push(t("Estimate ~{0} tokens").replace("{0}", &estimate.to_string()));
+    }
     parts.join(" · ")
 }
 
@@ -298,6 +304,17 @@ fn times(s: &App, job: &Job, k: &Kit) -> El {
         .child(line(t("Runs"), said(&job.plan(now), k), false, k))
         .child(line(t("Next run"), said(&next, k), false, k))
         .child(line(t("Last run"), said(&last, k), true, k))
+        .children(s.store.reader().map(|db| {
+            let events = crate::bots::events::watch_of(db, id).is_some();
+            let mut rows = vec![line(t("Token estimate"), said(&crate::bots::events::estimate_words(db, job), k), false, k)];
+            if let Some(used) = crate::bots::events::used_tokens(db, id) {
+                rows.push(line(t("Tokens used"), said(&used.to_string(), k), false, k));
+            }
+            if events {
+                rows.push(line(t("Events"), said(&crate::bots::events::badge(&crate::bots::events::metrics(db, id)), k), false, k));
+            }
+            rows
+        }).unwrap_or_default())
 }
 
 fn instruction(state: &State, job: &Job, k: &Kit) -> El {
@@ -367,6 +384,69 @@ fn way(key: &str, words: &str, glyph: &'static rune::Icon, k: &Kit) -> El {
         .child(text(words.to_owned()).font(face(13., 500.)).color(k.c.text_base))
         .child(spacer())
         .child(icon(&ui::CHEVRON_RIGHT, 14.).color(k.c.text_muted))
+}
+
+
+/// File/folder trigger of one routine: the folder the user chose, extensions, runs per hour.
+fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
+    let saved = s.store.reader().and_then(|db| crate::bots::events::watch_of(db, id));
+    let mut body = col().w_full().gap(6.).child(label(t("File trigger"), k));
+    if let Some(w) = &saved {
+        body = body.child(hint(&t("Watches {0}").replace("{0}", &w.folder), k));
+    }
+    let Some(edits) = &state.files else {
+        return body.child(
+            btn(None, t(if saved.is_some() { "Change file trigger" } else { "Add file trigger" }), Look::Outline, false, k)
+                .key("routine-files-edit")
+                .on_press(move |s: &mut App| {
+                    let saved = s.store.reader().and_then(|db| crate::bots::events::watch_of(db, id));
+                    let mut edits: [TextEdit; 3] = Default::default();
+                    if let Some(w) = saved {
+                        edits[0] = TextEdit::new(&w.folder);
+                        edits[1] = TextEdit::new(&w.filter.extensions.join(", "));
+                        edits[2] = TextEdit::new(&w.hourly.map(|h| h.to_string()).unwrap_or_default());
+                    }
+                    with(s, |state| state.files = Some(edits));
+                }),
+        );
+    };
+    let field = |at: usize, placeholder: &str| {
+        TextArea::new(&edits[at])
+            .width(None)
+            .auto_grow(1, 40)
+            .placeholder(t(placeholder))
+            .on_edit(move |s: &mut App| {
+                let state = s.bot_ui.panel.detail.as_mut().expect("routine detail");
+                &mut state.files.get_or_insert_with(Default::default)[at]
+            })
+            .build(k)
+    };
+    body.child(field(0, "Full path of the folder to watch"))
+        .child(field(1, "Extensions, for example xlsx, csv"))
+        .child(field(2, "Most runs per hour, empty for no limit"))
+        .child(
+            row()
+                .gap(8.)
+                .child(btn(None, t("Save file trigger"), Look::Primary, false, k).key("routine-files-save").on_press(move |s: &mut App| {
+                    let Some(edits) = s.bot_ui.panel.detail.as_ref().and_then(|st| st.files.clone()) else { return };
+                    let extensions = edits[1].text.split(',').map(|e| e.trim().trim_start_matches('.').to_owned()).filter(|e| !e.is_empty()).collect();
+                    let hourly = edits[2].text.trim().parse::<u32>().ok().filter(|n| *n > 0);
+                    let watch = crate::bots::events::Watch { job: id, folder: edits[0].text.trim().to_owned(), filter: crate::bots::events::Filter { extensions, ..Default::default() }, hourly, budget: None };
+                    let result = s.store.with_bots(|db| crate::bots::events::save_watch(db, &watch));
+                    match result {
+                        Some(Ok(())) => with(s, |state| state.files = None),
+                        Some(Err(error)) => s.bot_ui.error = Some(error),
+                        None => {}
+                    }
+                }))
+                .children(saved.is_some().then(|| {
+                    btn(None, t("Remove file trigger"), Look::Danger, false, k).key("routine-files-remove").on_press(move |s: &mut App| {
+                        s.store.with_bots(|db| crate::bots::events::remove_watch(db, id));
+                        with(s, |state| state.files = None);
+                    })
+                }))
+                .child(btn(None, t("Cancel"), Look::Ghost, false, k).key("routine-files-cancel").on_press(|s: &mut App| with(s, |state| state.files = None))),
+        )
 }
 
 pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
@@ -474,6 +554,9 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
             }
         };
     } else {
+        if words {
+            body = body.child(file_trigger(s, id, state, k));
+        }
         body = body
             .child(times(s, job, k))
             .child(label(t("Instructions"), k))
