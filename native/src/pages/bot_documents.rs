@@ -20,9 +20,10 @@ pub(super) fn word_output(prompt: &str) -> bool {
     !other
 }
 
-fn source(s: &App, turn: usize) -> Option<&str> {
+fn source(s: &App, turn: usize) -> Option<String> {
+    if let Some(review) = super::bot_do::reviewed_document(s, turn) { return review.ok(); }
     let (mine, words) = s.chat.thread.get(turn)?;
-    (!mine && !words.trim().is_empty()).then_some(words.trim())
+    (!mine && !words.trim().is_empty()).then(|| words.trim().to_owned())
 }
 
 fn path(s: &App, turn: usize) -> Option<PathBuf> {
@@ -63,6 +64,10 @@ fn write(root: &Path, words: &str) -> Result<String, String> {
 pub(super) fn deliver(s: &mut App, turn: usize) -> bool {
     if super::bot_do::chart_document_turn(s, turn) { s.chat.error=Some(t("Use the reviewed Word chart card; no plain Word copy made.").into()); return false; }
     if super::bot_do::presentation_turn(s,turn){s.chat.error=Some("This is a PowerPoint review. Use the exact approval or saved presentation card; no Word copy made.".into());return false;}
+    if let Some(Err(error)) = super::bot_do::reviewed_document(s, turn) {
+        s.chat.said = Some(error);
+        return false;
+    }
     let Some(words) = source(s, turn) else {
         return false;
     };
@@ -71,7 +76,7 @@ pub(super) fn deliver(s: &mut App, turn: usize) -> bool {
             s.chat.error = Some(t("Not saved").into());
             return false;
         };
-        match write(root, words) {
+        match write(root, &words) {
             Ok(name) => {
                 s.chat.documents.insert(turn, name);
             }
@@ -139,6 +144,7 @@ pub(super) fn follow_up(s: &mut App, prompt: &str) -> bool {
             {
                 return false;
             }
+            if super::bot_do::reviewed_document(s, *i).is_some() { return true; }
             let start = body.chars().take(240).collect::<String>().to_lowercase();
             ![
                 "belum tersedia",
@@ -161,6 +167,11 @@ pub(super) fn follow_up(s: &mut App, prompt: &str) -> bool {
         s.chat.halt = None;
         s.chat.thread.push((true, prompt.to_owned()));
         s.chat.thread.push((false, s.chat.documents[&turn].clone()));
+        s.chat.prompt = super::assistant::cleared_prompt();
+        super::assistant::save_chats(s);
+    } else if let Some(Err(error)) = super::bot_do::reviewed_document(s, turn) {
+        s.chat.thread.push((true, prompt.to_owned()));
+        s.chat.thread.push((false, error));
         s.chat.prompt = super::assistant::cleared_prompt();
         super::assistant::save_chats(s);
     }
@@ -229,7 +240,7 @@ pub(super) fn panel(s: &App, k: &Kit, base: El) -> El {
                 .on_press(move |s: &mut App| s.chat.preview = Some(at)),
         );
     }
-    let words = source(s, turn).unwrap_or_else(|| t("Preview unavailable"));
+    let words = source(s, turn).unwrap_or_else(|| t("Preview unavailable").to_owned());
     base.child(list)
         .child(
             row()
@@ -265,7 +276,7 @@ pub(super) fn panel(s: &App, k: &Kit, base: El) -> El {
                 .px(22.)
                 .py(16.)
                 .scroll(ScrollSpec::default())
-                .child(super::assistant_view::article(words, k)),
+                .child(super::assistant_view::article(&words, k)),
         )
 }
 #[cfg(test)]
