@@ -680,3 +680,101 @@ fn ask_offers_after_two_distinct_corrections_without_automatic_activation() {
     assert!(kept(&app).is_empty());
     nothing(&inbox);
 }
+
+#[test]
+fn sensitive_manual_declaration_requires_exact_notch_accept_and_never_grants_host_authority(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    let proposal=prior.replace("permissions: []","permissions: [send]");
+    assert_ne!(prior,proposal);
+    show(&mut app,id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&proposal));
+    save_markdown(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&app)[0].active,Some(1));
+    let now=chrono::Local::now().timestamp();
+    let notice=crate::pages::notch_alert::current(&app,now).expect("exact manual sensitive skill declaration must wait for a Notch decision");
+    assert!(notice.words.to_ascii_lowercase().contains("send"),"{}",notice.words);
+    // A chat acknowledgement is not the exact Notch control and never grants permission.
+    talk(&mut app,&inbox,"iya","Synthetic chat reply.");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&app)[0].active,Some(1));
+    app.notch=true;
+    let mut rt=rune::Runtime::new(app,crate::view,(780.0,330.0),rune::Env::new(true,1.0));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-accept").is_some(),"actual Notch has the exact Accept control");
+    rt.click("notch-skill-permission-accept");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),proposal);
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    assert_eq!(kept(&rt.state)[0].versions[0].body,kept(&rt.state)[0].versions[1].body,"only the declaration changed");
+    nothing(&inbox);
+    rt.state.notch=false;
+    let before=rt.state.store.tasks.len();
+    let call=talk(&mut rt.state,&inbox,"Write a poem about rain", "A poem.\n\n```vestra\n{\"do\":\"task\",\"title\":\"Unauthorized synthetic task\"}\n```");
+    assert!(call.system().contains("does not grant permission")||call.system().contains("cannot grant permissions"));
+    assert_eq!(rt.state.store.tasks.len(),before,"skill declaration must not authorize a model side effect");
+    let snapshot=rt.state.store.read(|db|rt.state.bot_ui.fleet.managed_version_markdown(db,0,id,1)).unwrap().unwrap();
+    assert_eq!(snapshot,prior);
+    nothing(&inbox);
+}
+
+#[test]
+fn sensitive_notch_reject_and_stale_click_cannot_change_file_or_active_version(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    show(&mut app,id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&prior.replace("permissions: []","permissions: [delete]")));
+    save_markdown(&mut app);
+    assert!(crate::pages::notch_alert::current(&app,chrono::Local::now().timestamp()).is_some(),"sensitive declaration must surface for Reject");
+    app.notch=true;
+    let mut rt=rune::Runtime::new(app,crate::view,(780.0,330.0),rune::Env::new(true,1.0));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-reject").is_some());
+    rt.click("notch-skill-permission-reject");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&rt.state)[0].active,Some(1));
+    rt.state.notch=false;
+    show(&mut rt.state,id);
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&prior.replace("permissions: []","permissions: [command]")));
+    save_markdown(&mut rt.state);
+    rt.state.notch=true;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    rt.set_viewport((781.0,330.0),1.0);
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-accept").is_some());
+    // Another explicitly approved ordinary edit changed the exact base after the card drew.
+    let changed=prior.replace("never rhymes","use blank verse");
+    let root=rt.state.store.root.clone().unwrap();
+    change(&mut rt.state,|fleet,db|fleet.edit_managed_markdown(db,&root,0,id,&changed)).unwrap();
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    rt.click("notch-skill-permission-accept");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),changed);
+    assert_eq!(kept(&rt.state)[0].active,Some(2),"stale Notch decision cannot approve a different version");
+    nothing(&inbox);
+}
+
