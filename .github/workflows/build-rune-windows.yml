@@ -75,6 +75,13 @@ jobs:
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" "/DWHATSAPP_BUNDLE=whatsapp-stage" installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: vestra-rune-windows-x64
+          path: native/Vestra_*_x64-setup.exe
+          if-no-files-found: error
+
       - name: Verify installed WhatsApp beta stays off and bundle matches (no pairing)
         shell: pwsh
         run: native\scripts\windows-whatsapp-beta.ps1
@@ -85,10 +92,3 @@ jobs:
         with:
           name: vestra-rune-windows-shots
           path: shots
-
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: vestra-rune-windows-x64
-          path: native/Vestra_*_x64-setup.exe
-          if-no-files-found: error
