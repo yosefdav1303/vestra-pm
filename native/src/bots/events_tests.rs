@@ -460,3 +460,86 @@ fn an_ordinary_routine_is_not_logged_as_a_change_check() {
     assert_eq!(look(&db, &job_of(&db, id)), Look::Plain);
     assert!(history::of(&db, id, 10).iter().all(|e| e.came != history::Came::Quiet));
 }
+
+ 
+// Release review: desired safety invariants. All inputs are synthetic, no real provider calls.
+#[test]
+fn review_regression_workspace_denied_never_yields_private_task_change() {
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let eve = at(1, 0, 0) - Duration::hours(4);
+    let mut job = Job::asking(0, crate::bots::routine::Ask {
+        what: "Notify me if a new task appears or deadline changes".into(),
+        reads: false,
+        ..Default::default()
+    }, When::Days(0b1111111, 9 * 60), eve).unwrap();
+    job.approve(eve);
+    let id = fleet.save_job(&mut db, &job).unwrap();
+    task(&db, "SYNTHETIC_OLD", None);
+    remember(&db, id).unwrap();
+    task(&db, "SYNTHETIC_PRIVATE_MARKER", Some(1_800_000_000));
+    let job = job_of(&db, id);
+    let (material, _) = crate::bots::routine::material(&db, &job, &[crate::bots::Builtin::Workspace], at(2, 9, 0)).unwrap();
+    assert!(material.is_empty());
+    if let Look::Changed(words) = look(&db, &job) {
+        assert!(!words.contains("SYNTHETIC_PRIVATE_MARKER"), "new change path returns private marker despite read denial: {words}");
+    }
+}
+
+#[test]
+fn review_regression_hourly_limit_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let id = routine(&mut fleet, &mut db, "Summarize file event");
+    save_watch(&db, &Watch { job: id, folder: dir.path().display().to_string(), filter: xlsx(), hourly: Some(1), budget: None }).unwrap();
+    let mut engine = Engine::default();
+    engine.file(&db, &event(id, "a.xlsx"), 1000).unwrap();
+    assert!(matches!(engine.due(&db, 3000).unwrap()[0].1, Batch::Run(_)));
+    drop(engine);
+    let mut engine = Engine::default();
+    engine.file(&db, &event(id, "b.xlsx"), 10_000).unwrap();
+    assert!(matches!(engine.due(&db, 12_000).unwrap()[0].1, Batch::Limited(_)), "fresh runtime must respect the already-used hour cap");
+}
+
+#[test]
+fn review_regression_cross_workspace_pending_event_not_reinterpreted() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let mut db_a = db();
+    let mut db_b = db();
+    let mut fleet_a = Fleet::load(&db_a).unwrap();
+    let mut fleet_b = Fleet::load(&db_b).unwrap();
+    let id_a = routine(&mut fleet_a, &mut db_a, "Summarize file event A");
+    let id_b = routine(&mut fleet_b, &mut db_b, "Summarize file event B");
+    assert_eq!(id_a, id_b, "isolated workspace IDs naturally repeat");
+    watch(&db_a, id_a, a.path(), xlsx());
+    watch(&db_b, id_b, b.path(), xlsx());
+    let mut engine = Engine::default();
+    engine.file(&db_a, &event(id_a, "PRIVATE_A_MARKER.xlsx"), 0).unwrap();
+    // poll_events keeps its thread-local engine when the app's workspace DB changes.
+    let due = engine.due(&db_b, 2_000).unwrap();
+    assert!(due.is_empty(), "old workspace batch must never be issued in the new workspace: {due:?}");
+}
+
+#[test]
+fn review_regression_due_batch_waits_until_second_routine_can_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = db();
+    let mut fleet = Fleet::load(&db).unwrap();
+    let a = routine(&mut fleet, &mut db, "Summarize file A");
+    let b = routine(&mut fleet, &mut db, "Summarize file B");
+    watch(&db, a, dir.path(), xlsx());
+    watch(&db, b, dir.path(), xlsx());
+    let mut engine = Engine::default();
+    engine.file(&db, &event(a, "a.xlsx"), 0).unwrap();
+    engine.file(&db, &event(b, "b.xlsx"), 0).unwrap();
+    // The UI caller launches first, then breaks/discards all extra results under busy().
+    let ready = engine.due(&db, 2_000).unwrap();
+    let (id, batch) = &ready[0];
+    let Batch::Run(files) = batch else { panic!("first synthetic batch not ready") };
+    let claim = claim_batch(&mut fleet, &mut db, *id, files, at(2, 10, 0)).unwrap().unwrap();
+    fleet.settle(&mut db, claim, Ended::Answer { body: "ok".into(), tasks: vec![] }, at(2, 10, 1)).unwrap();
+    let later = engine.due(&db, 3_000).unwrap();
+    assert!(!later.is_empty(), "busy caller discarded the second drained batch; no run remains after first settles");
+}

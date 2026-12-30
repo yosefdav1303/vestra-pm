@@ -1,0 +1,19 @@
+name: Event routines 396 safety regression (expected red)
+on:
+  push:
+    branches: ["diag/event-routine-396-safety-review"]
+permissions:
+  contents: read
+jobs:
+  safety-regression:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Synthetic desired safety invariants
+        working-directory: native
+        run: cargo test --locked review_regression_ -- --nocapture --test-threads=1
