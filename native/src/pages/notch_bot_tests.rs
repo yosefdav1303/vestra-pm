@@ -87,6 +87,32 @@ fn the_main_window_tells_the_notch_and_a_press_opens_that_chat() {
     assert!(MARKS.lock().unwrap().is_empty());
 }
 
+/// Installed Windows UAT clicked a visibly completed Make pill immediately;
+/// ordinary settle protection opened Today instead of the committed output.
+#[test]
+fn a_new_make_completion_is_immediately_clickable_but_normal_marks_still_settle() {
+    use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(dir.path());
+    let time = Arc::new(AtomicU64::new(10_000));
+    s.island.bots.clock = Clock::Manual(time.clone());
+    let mut done = mark(7, Stage::Done, 10_000);
+    done.make = Some((42, [9; 32]));
+    s.island.bots.shown = vec![done.clone()];
+    assert_eq!(waiting(&s), Some(7), "a displayed Make output must be clickable even inside the ordinary 700ms settle interval");
+    s.island.bots.shown[0].make = None;
+    assert_eq!(waiting(&s), None, "ordinary completion still honors settle");
+    time.store(10_000 + SETTLE, Ordering::Relaxed);
+    assert_eq!(waiting(&s), Some(7));
+    s.island.bots.shown = vec![done.clone()];
+    time.store(10_000 + DONE, Ordering::Relaxed);
+    assert_eq!(waiting(&s), None, "expired Make mark cannot hand off stale output");
+    time.store(10_000, Ordering::Relaxed);
+    done.seen = true;
+    s.island.bots.shown = vec![done];
+    assert_eq!(waiting(&s), None, "a seen Make mark cannot be replayed");
+}
+
 #[test]
 fn every_state_fits_its_pill() {
     let dir = tempfile::tempdir().unwrap();

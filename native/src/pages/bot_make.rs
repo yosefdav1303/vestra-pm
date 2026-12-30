@@ -1454,6 +1454,19 @@ mod tests {
         );
         assert!(preview_text(&s, &rows[0]).unwrap().contains("slides"));
         assert!(preview_text(&s, &rows[1]).unwrap().len() > 20);
+        // The real user may leave Make on XLSX before another bot finishes PPTX.
+        // The exact notification must not hide that committed target under a stale filter.
+        s.bot_ui.make.filter = Some(Format::Xlsx);
+        let root = root_fingerprint(&s).unwrap();
+        let mut wrong_root = root;
+        wrong_root[0] ^= 1;
+        open_item(&mut s, rows[0].id, wrong_root);
+        assert_eq!(s.bot_ui.make.filter, Some(Format::Xlsx));
+        assert!(s.bot_ui.make.selected.is_none(), "stale root does not select or change filter");
+        open_item(&mut s, rows[0].id, root);
+        assert_eq!(s.bot_ui.make.selected, Some(rows[0].id));
+        assert_eq!(s.bot_ui.make.filter, Some(Format::Pptx), "exact committed PPTX must be visible despite the previous XLSX filter");
+        assert!(s.bot_ui.make.preview.as_ref().is_some_and(|(id, text)| *id == rows[0].id && text.contains("slides")));
     }
 
     #[test]
