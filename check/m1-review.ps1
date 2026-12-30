@@ -164,7 +164,7 @@ function Click-Text([string]$pattern,[string]$label) {
 function Attach([string]$name) {
   Press-Control "Files and tools"
   Shot "m1-plus-menu"
-  Click-Text "(?i)From\s+computer" "from-computer"
+  try { Press-Control "From computer"; Shot "m1-after-from-computer" } catch { Click-Text "(?i)From\s+(?:computer|cornputer)" "from-computer" }
   Start-Sleep -Seconds 3
   $env:M1_ATTACH=(Resolve-Path ("m1-fixtures/"+$name)).Path
   & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:M1_ATTACH)'
@@ -209,9 +209,9 @@ try {
  Stop-Vestra;Open "notes";Shot "m1-note-list"
  Click-Text "(?i)Calc\s+UAT" "note-open"
  Rest 650 360
- Click-Text "(?i)\bCalculate\b" "note-calculate"
+ Click-Text "(?i)(?:Calculate|Hitung)" "note-calculate"
  Click-Text "(?i)Preview\s+calculation" "note-preview";Check "note_before"
- Click-Text "(?i)(?:Dihitung\s+Engine\s+Lokal|Calculated\s+by\s+Local\s+Engine)" "note-method"
+ try { Press-Control "Calculated by Local Engine: method"; Shot "m1-note-method" } catch { Click-Text "(?i)(?:Dihitung\s+Engine\s+Lokal:?\s+metode|Calculated\s+by\s+Local\s+Engine:?\s+method)" "note-method" }
  Click-Text "(?i)Accept.*insert\s+result\s+into\s+note" "note-accept"
  Stop-Vestra;Open "notes";Check "note_after";Shot "m1-note-persisted"
  "INSTALLED_M1_UAT_PASS"

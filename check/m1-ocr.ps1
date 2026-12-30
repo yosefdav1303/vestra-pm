@@ -30,7 +30,7 @@ $matchesList=@()
 foreach ($line in $r.Lines) {
   $words=@($line.Words)
   for ($i=0; $i -lt $words.Count; $i++) {
-    for ($n=1; $n -le [Math]::Min(5,$words.Count-$i); $n++) {
+    for ($n=1; $n -le [Math]::Min(8,$words.Count-$i); $n++) {
       $part=@($words[$i..($i+$n-1)])
       $phrase=($part | ForEach-Object {$_.Text}) -join " "
       if ($phrase -match ("^"+$Pattern+"$")) {
