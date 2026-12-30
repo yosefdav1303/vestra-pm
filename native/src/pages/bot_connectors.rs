@@ -913,4 +913,27 @@ mod tests {
         assert!(state.token.text.is_empty());
         assert!(state.modal.is_none());
     }
+    #[test]
+    fn oauth_google_workspace_is_one_opt_in_and_no_unconfigured_sign_in() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1"));
+        bot_view::load(&mut app);
+        app.page = crate::Page::Assistant;
+        let mut rt = rune::Runtime::new(app, crate::view, (1200., 800.), rune::Env::new(true, 1.));
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-oauth-beta-enable").is_some(),
+            "Settings must expose explicit OAuth beta opt-in, default off");
+        assert!(rt.find("connector-google-oauth").is_none());
+        rt.click("connector-oauth-beta-enable");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-google-oauth").is_some(), "Gmail and Calendar share one OAuth connection");
+        assert!(rt.find("connector-oauth-beta-disable").is_some());
+        assert!(rt.find("connector-google-oauth-signin").is_none(), "Unconfigured test build must never launch sign-in");
+        rt.click("connector-oauth-beta-disable");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-google-oauth").is_none());
+    }
 }
