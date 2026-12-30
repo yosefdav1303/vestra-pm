@@ -1564,6 +1564,8 @@ mod tests {
         s.page = crate::Page::Settings;
         super::super::settings::load_settings(&mut s);
         super::super::settings::select_settings(&mut s, 5);
+        super::super::settings_backup::refresh(&mut s);
+        assert!(!s.set.safety.points.is_empty());
         s.set.advanced = true;
         let mut rt = rune::Runtime::new(s, crate::view, (1560., 2600.), rune::Env::new(true, 1.));
         for _ in 0..6 {
