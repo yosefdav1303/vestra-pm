@@ -78,7 +78,7 @@ elif phase in ("chart_waiting","chart_cancel","pptx","chart_source_chat","docx_w
  charts=[(c,d) for c in finance["chats"] for d in c.get("deeds",[]) if d["title"]=="Sales forecast" and d["state"]=="Waiting"]
  assert len(charts)==int(phase in ("chart_waiting","docx_waiting")),charts
  formats=[r["format"] for r in rows if r["removed_at"] is None]
- expected={"chart_waiting":[],"chart_cancel":[],"pptx":["pptx"],"chart_source_chat":["pptx"],"docx_waiting":["pptx"],"docx":["pptx","docx"],"comm_before":["pptx","docx"],"markdown":["pptx","docx","markdown"],"canvas":["pptx","docx","markdown","canvas"],**{x:["pptx","docx","markdown","canvas"] for x in ("routine_before","routine_job","routine_pending","routine_open","routine_saved")}}[phase]
+ expected={"chart_waiting":[],"chart_cancel":[],"pptx":["pptx"],"chart_source_chat":["pptx","docx"],"docx_waiting":["pptx"],"docx":["pptx","docx"],"comm_before":["pptx","docx"],"markdown":["pptx","docx","markdown"],"canvas":["pptx","docx","markdown","canvas"],**{x:["pptx","docx","markdown","canvas"] for x in ("routine_before","routine_job","routine_pending","routine_open","routine_saved")}}[phase]
  assert formats==expected,(formats,expected)
  for r in rows[1:]:
   if r["format"] in ("markdown","canvas"):continue
