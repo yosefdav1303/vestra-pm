@@ -35,12 +35,15 @@ $script:proc=$null;$script:db=$null
 function Stop-App {
  if($script:proc -and -not $script:proc.HasExited){Stop-Process -Id $script:proc.Id;$script:proc.WaitForExit()}
  $script:proc=$null
+ $exact=Join-Path $installed 'Vestra.exe'
+ Get-Process Vestra -ErrorAction SilentlyContinue|Where-Object{$_.Path -eq $exact}|Stop-Process -Force
+ Start-Sleep -Seconds 2
 }
 function Start-App([string]$root,[string]$page){
  $env:VESTRA_WORKSPACE_ROOT=$root;$script:db=Join-Path $root '.vestra\workspace.db'
  $script:proc=Start-Process (Join-Path $installed 'Vestra.exe') -ArgumentList $page -PassThru
  Start-Sleep -Seconds 10
- if($script:proc.HasExited){throw 'Installed synthetic app exited'}
+ if($script:proc.HasExited){throw "Installed synthetic app exited: page=$page exit=$($script:proc.ExitCode)"}
 }
 function Window {
  $until=(Get-Date).AddSeconds(30)
@@ -151,10 +154,10 @@ try {
  if($installer.ExitCode -ne 0){throw 'Exact installer failed'}
  Start-Sleep -Seconds 3
  $appPath=Join-Path $installed 'Vestra.exe'
- Get-Process Vestra -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $appPath} | Stop-Process -Force
+ Stop-App
  $appHash=(Get-FileHash (Join-Path $installed 'Vestra.exe') -Algorithm SHA256).Hash
  "setup SHA256 $setupHash; installed exe SHA256 $appHash"|Tee-Object oauth-hashes.txt
- Start-App $src '--autostart';Stop-App
+ Start-App $src 'settings';Stop-App
  $seed=@'
 import sqlite3,sys
 c=sqlite3.connect(sys.argv[1]); assert c.execute('select max(version) from schema_migrations').fetchone()[0]>0
