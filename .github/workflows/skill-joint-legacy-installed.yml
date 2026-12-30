@@ -1,7 +1,7 @@
 name: Installed legacy skill SQLite upgrade UAT (synthetic)
 on:
   push:
-    branches: [diag/m1-425-skill-installed]
+    branches: [diag/m1-426-skill-installed]
 permissions:
   contents: read
   actions: read
@@ -30,22 +30,22 @@ jobs:
           $ErrorActionPreference="Stop"
           $deadline=(Get-Date).AddMinutes(10)
           do {
-            $run=gh api repos/${{ github.repository }}/actions/runs/52763378236 | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "cb15323486af514afd00e6cd10436ae012b57356") {throw "wrong candidate"}
+            $run=gh api repos/${{ github.repository }}/actions/runs/52809774557 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "bdd4dbf3068731a16c79c3e74d727a27952e15d9") {throw "wrong candidate"}
             if ($run.status -eq "completed") {break}
             if ((Get-Date) -gt $deadline) {throw "SIT timeout"}
             Start-Sleep -Seconds 15
           } while ($true)
           if ($run.conclusion -ne "success") {throw "SIT not successful"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/52763378236/artifacts | ConvertFrom-Json
+          $a=gh api repos/${{ github.repository }}/actions/runs/52809774557/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18249291344 -or $setup[0].digest -ne "sha256:bd7863c3009f3b99bb48eb1b777903e36bc86952ade187c40bd0531c05d9c388" -or $setup[0].expired) {throw "wrong artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18249291344/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18267223711 -or $setup[0].digest -ne "sha256:0e41cf9f25edaec4aa54fdc1e63003331e128c2cdb7e74b7f39e2088e9ac4e46" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18267223711/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "bd7863c3009f3b99bb48eb1b777903e36bc86952ade187c40bd0531c05d9c388") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "0e41cf9f25edaec4aa54fdc1e63003331e128c2cdb7e74b7f39e2088e9ac4e46") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=cb15323486af514afd00e6cd10436ae012b57356 artifact=18249291344 zip=$hash"
+          "Verified exact head=bdd4dbf3068731a16c79c3e74d727a27952e15d9 artifact=18267223711 zip=$hash"
       - name: Verify exact public baseline installer
         shell: pwsh
         run: |
