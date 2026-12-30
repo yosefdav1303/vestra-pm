@@ -1,5 +1,7 @@
 # Computer Control Beta — #311 safety foundation only
 
+The dependent #312 synthetic testbed is documented separately in [CONTROL-LAB.md](CONTROL-LAB.md). The general desktop/browser actuator remains unavailable. This document records the original #311 safety substrate and its acceptance.
+
 The current implementation deliberately has **no production Windows input, screenshot, browser, shell, code, or model tool adapter**. The per-bot profile setting enables only this safety substrate. No user desktop is operated. The only actuator in the native tests is a synthetic fake that returns a typed result, never OS input or data.
 
 ## User control

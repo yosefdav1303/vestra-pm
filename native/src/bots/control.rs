@@ -1,7 +1,6 @@
-//! #311: local host control permission/review barrier. No OS actuator is wired in.
-//! Targets are host attestations, never model-provided claims. The only backend
-//! in this foundation is synthetic under cfg(test). A future live backend must
-//! re-probe identity/risk and enforce hard operation timeout before using this gate.
+//! #311/#312: local host control review barrier. Only the app-owned synthetic
+//! Windows fixture is connected; no general OS, browser, shell or model tool.
+//! Targets are trusted host attestations, never model-provided claims.
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -9,7 +8,7 @@ use std::{
     path::Path,
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -19,7 +18,22 @@ const MAX_PENDING: usize = 16;
 static SESSION: OnceLock<String> = OnceLock::new();
 static STOP_EPOCH: AtomicU64 = AtomicU64::new(0);
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-/// Future real overlay subscribes to this host-owned in-flight signal.
+static FIXTURE_DECISION: Mutex<()> = Mutex::new(());
+static FIXTURE_ENQUEUED: AtomicBool = AtomicBool::new(false);
+struct FixtureEnqueued;
+impl Drop for FixtureEnqueued {
+    fn drop(&mut self) {
+        FIXTURE_ENQUEUED.store(false, Ordering::SeqCst);
+    }
+}
+static FIXTURE_BOT: AtomicI64 = AtomicI64::new(-1);
+struct FixtureDecision;
+impl Drop for FixtureDecision {
+    fn drop(&mut self) {
+        FIXTURE_BOT.store(-1, Ordering::SeqCst);
+    }
+}
+/// Synthetic lab/Notch subscribe to this host-owned in-flight signal.
 pub fn overlay_active() -> bool {
     ACTIVE.load(Ordering::SeqCst) > 0
 }
@@ -167,6 +181,9 @@ pub fn set_enabled(db: &Connection, bot: i64, on: bool) -> Result<(), String> {
     )
     .map_err(err)?;
     tx.commit().map_err(err)?;
+    if !on && (FIXTURE_BOT.load(Ordering::SeqCst) == bot || crate::control_fixture::is_owner(bot)) {
+        stop_now();
+    }
     Ok(())
 }
 
@@ -176,6 +193,7 @@ pub fn stop_now() {
     let _ = STOP_EPOCH.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
         Some(n.saturating_add(1))
     });
+    crate::control_fixture::request_stop();
 }
 fn stop_epoch() -> u64 {
     STOP_EPOCH.load(Ordering::SeqCst)
@@ -309,7 +327,7 @@ impl TargetKind {
 }
 /// Fields private: an LLM or browser page cannot construct a "safe" proof.
 /// Only a trusted host adapter may create this, after inspecting a real target.
-/// In #311, the sole constructor is synthetic and only compiled for tests.
+/// Only the #312 fixed synthetic-lab adapter and test fixtures create proofs.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct AttestedTarget {
     kind: TargetKind,
@@ -501,7 +519,7 @@ pub fn recover(db: &Connection, root: &Path) -> Result<(), String> {
     Ok(())
 }
 /// This is the host-only proposal seam. No model Orders variant is registered,
-/// and there is no production actuator/attestation constructor in this PR.
+/// and only the fixed app-owned synthetic-lab adapter can attest a real target.
 pub(crate) fn propose(
     db: &Connection,
     root: &Path,
@@ -667,7 +685,7 @@ pub(crate) enum Decision {
 /// Only the physical review handler should call this; no model/queue/text path.
 /// Re-probe the exact target and current origin immediately before one-use
 /// claim. The adapter must honor Cancel and enforce its real operation timeout.
-/// There is deliberately no live adapter in #311.
+/// The sole real adapter here is the isolated synthetic fixture, not the desktop.
 fn decide_with(
     db: &Connection,
     root: &Path,
@@ -768,9 +786,179 @@ fn decide_with(
     }
     Ok(state)
 }
-/// Production has no actuator. The actual Notch card can safely reject, or
-/// report "unavailable" if an implementation is not connected. Tests use the
-/// same handler with the synthetic-only backend below.
+/// Fixed host-only fixture route. No model provider or credentials are used.
+fn fixture_route() -> String {
+    digest("vestra-synthetic-control-host-v1")
+}
+fn fixture_origin(db: &Connection, bot: i64, chat: i64) -> Option<Origin> {
+    if !supported() || chat <= 0 || !eligible(db, bot).ok()? {
+        return None;
+    }
+    let key = if bot == 0 {
+        "native.chats".to_owned()
+    } else {
+        format!("native.chats.bot.{bot}")
+    };
+    let selected:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM settings s WHERE s.key=?1 AND json_valid(s.value) AND json_extract(s.value,'$.current')=?2 AND EXISTS(SELECT 1 FROM json_each(s.value,'$.chats') c WHERE json_extract(c.value,'$.id')=?2))",params![key,chat],|r|r.get(0)).ok()?;
+    if !selected {
+        return None;
+    }
+    Some(Origin {
+        bot,
+        chat,
+        route: fixture_route(),
+    })
+}
+fn fixture_target(proof: &crate::control_fixture::Proof) -> AttestedTarget {
+    AttestedTarget {
+        kind: proof.kind,
+        identity: proof.identity.clone(),
+        display: proof.display.clone(),
+        risk: Risk::Safe,
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) enum LabAction {
+    Launch,
+    Click,
+    Type,
+    Capture,
+}
+impl LabAction {
+    fn action(self) -> Action {
+        match self {
+            Self::Launch => Action::OpenApp(crate::control_fixture::LAB.into()),
+            Self::Click => Action::Click { i: 120, j: 100 },
+            Self::Type => Action::Type(crate::control_fixture::SAMPLE.into()),
+            Self::Capture => Action::Screenshot,
+        }
+    }
+}
+pub(crate) fn fixture_propose(
+    db: &Connection,
+    root: &Path,
+    bot: i64,
+    chat: i64,
+    which: LabAction,
+) -> Result<Review, String> {
+    let origin = fixture_origin(db, bot, chat)
+        .ok_or("Select a saved chat to review a synthetic lab action.")?;
+    let action = which.action();
+    // Only this host-only fixed adapter can create an actual Safe target.
+    let target = crate::control_fixture::attest(root, &origin, &action)
+        .map(|p| fixture_target(&p))
+        .unwrap_or(AttestedTarget {
+            kind: match which {
+                LabAction::Launch => TargetKind::App,
+                LabAction::Click | LabAction::Type => TargetKind::Field,
+                LabAction::Capture => TargetKind::Window,
+            },
+            identity: String::new(),
+            display: String::new(),
+            risk: if crate::control_fixture::safe_standard() {
+                Risk::Unknown
+            } else {
+                Risk::Uac
+            },
+        });
+    propose(db, root, origin, action, target)
+}
+pub(crate) fn fixture_review(review: &Review) -> bool {
+    review.origin.route == fixture_route()
+}
+pub(crate) fn fixture_leave(root: &Path, bot: i64) {
+    let pending = reviews(root)
+        .iter()
+        .any(|r| r.bot() == bot && fixture_review(r));
+    if pending || FIXTURE_BOT.load(Ordering::SeqCst) == bot || crate::control_fixture::is_owner(bot)
+    {
+        stop_now();
+    }
+}
+pub(crate) fn fixture_active() -> bool {
+    FIXTURE_BOT.load(Ordering::SeqCst) >= 0 && overlay_active()
+}
+fn decide_fixture(
+    db: &Connection,
+    root: &Path,
+    review: &Review,
+    decision: Decision,
+) -> Result<&'static str, String> {
+    let _guard = FIXTURE_DECISION
+        .try_lock()
+        .map_err(|_| "Another synthetic lab review is active.")?;
+    FIXTURE_BOT.store(review.bot(), Ordering::SeqCst);
+    let _active = FixtureDecision;
+    let nonce = random(db)?;
+    let op = std::cell::RefCell::new(None);
+    let result = decide_with(
+        db,
+        root,
+        review,
+        decision,
+        |origin, action| {
+            let fresh = fixture_origin(db, origin.bot, origin.chat)?;
+            let proof = crate::control_fixture::attest(root, &fresh, action)?;
+            let target = fixture_target(&proof);
+            let revision = permission(db, fresh.bot).ok()?;
+            if !revision.0 {
+                return None;
+            }
+            op.replace(Some((fresh.clone(), proof, revision)));
+            Some((fresh, target))
+        },
+        |action, cancel| {
+            let Some((origin, proof, revision)) = op.borrow_mut().take() else {
+                return Execution::Failed;
+            };
+            crate::pages::wake_windows();
+            let still = || {
+                fixture_origin(db, origin.bot, origin.chat).as_ref() == Some(&origin)
+                    && permission(db, origin.bot).ok() == Some(revision)
+            };
+            crate::control_fixture::execute(root, &origin, action, &proof, &nonce, cancel, &still)
+        },
+    );
+    crate::pages::wake_windows();
+    result
+}
+/// Physical Accept of the exact fixture review runs off the UI thread. The
+/// Notch Stop remains responsive; duplicate cards still hit the same CAS.
+pub(crate) fn decide_fixture_async(root: std::path::PathBuf, review: Review, decision: Decision) {
+    if FIXTURE_ENQUEUED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("vestra-synthetic-review".into())
+        .spawn(move || {
+            let _queued = FixtureEnqueued;
+            let path = vestra_core::database_path(&root);
+            let exact = root
+                .canonicalize()
+                .ok()
+                .zip(path.canonicalize().ok())
+                .is_some_and(|(r, p)| p.starts_with(r) && p.is_file());
+            if exact {
+                if let Ok(db) = rusqlite::Connection::open_with_flags(
+                    &path,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+                ) {
+                    let _ = db.busy_timeout(Duration::from_millis(250));
+                    let _ = decide_fixture(&db, &root, &review, decision);
+                }
+            }
+            crate::pages::wake_windows();
+        })
+        .is_err()
+    {
+        FIXTURE_ENQUEUED.store(false, Ordering::SeqCst);
+    }
+}
+/// Only the fixed host synthetic route can reach an actual fixture. Other
+/// production routes remain unavailable; cfg(test) preserves #431 fake adapter.
 pub(crate) fn decide_ui(
     db: &Connection,
     root: &Path,
@@ -799,6 +987,9 @@ pub(crate) fn decide_ui(
                 },
             );
         }
+    }
+    if fixture_review(review) {
+        return decide_fixture(db, root, review, decision);
     }
     decide_with(
         db,

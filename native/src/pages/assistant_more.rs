@@ -35,6 +35,10 @@ pub(super) fn reopen(s: &mut App, id: i64) -> bool {
     let Some(chat) = s.chat.chats.iter().find(|chat| chat.id == id) else {
         return false;
     };
+    if !s.notch && s.widget.is_none() && s.chat.current.is_some_and(|old|old!=id){
+        if let Some(root)=s.store.root.as_deref(){crate::bots::control::fixture_leave(root,s.bot_ui.active);}
+    }
+
     s.chat.slots = chat.slots.clone();
     s.chat.drafts = chat.drafts.clone();
     s.chat.outcomes = chat.outcomes.clone();
