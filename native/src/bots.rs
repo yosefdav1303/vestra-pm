@@ -22,6 +22,7 @@ mod reports;
 pub mod routine;
 mod routine_words;
 mod skills;
+pub mod skill_files;
 mod timing;
 mod web;
 pub use edits::Impact;
