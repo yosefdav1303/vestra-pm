@@ -968,6 +968,9 @@ pub fn accept(folder: &Path, pending: &mut Pending, overwrite: bool) -> Result<P
     if pending.rejected {
         return Err("Presentasi ini sudah ditolak.".into());
     }
+    if pending.saved.is_some() {
+        return Err("Presentasi ini sudah disimpan.".into());
+    }
     if pending.bytes.is_empty() {
         return Err("Tidak ada presentasi untuk disimpan.".into());
     }
