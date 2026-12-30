@@ -58,7 +58,7 @@ elif phase=="chain":
             for private in ["PRIVATE_GROUP_ORDINARY_777","PRIVATE_GROUP_ANSWER_777","PRIVATE_GROUP_NOTE_777","LEADER_GROUP_ROLE","TWO_GROUP_ROLE","THREE_GROUP_ROLE","FOUR_GROUP_ROLE"]:
                 if private!=role:assert private not in all_,private
         exact_history(db);pathlib.Path("group-chain.json").write_text(json.dumps(r,indent=2),encoding="utf-8")
-    print("PASS actual group 0→21→22→23 (3 hops), fresh Continue, exact roles/colors/order/model/consent and privacy")
+    print("PASS actual group 0 -> 21 -> 22 -> 23 (3 hops), fresh Continue, exact roles/colors/order/model/consent and privacy")
 elif phase=="stop":
     click=int(sys.argv[3]);deadline=time.monotonic()+3;disconnected=[]
     while time.monotonic()<deadline:
