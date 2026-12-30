@@ -247,6 +247,12 @@ impl Trip {
         }
     }
 
+    /// A local SKILL.md and its companion files are private context for sharing.
+    pub(super) fn with_skill_context(mut self, loaded: bool) -> Self {
+        self.share_context |= loaded;
+        self
+    }
+
     pub(super) fn with_files(mut self, docs: &[super::assistant_attach::Doc]) -> Self {
         self.images = super::assistant_attach::images(docs);
         self.share_files = docs.iter().map(|doc| doc.name.clone()).collect();
