@@ -159,7 +159,7 @@ fn read(db: &Connection, bot: i64) -> Result<Vec<Skill>, String> {
 }
 
 /// The skill, if this live bot owns it.
-fn owned(db: &Connection, bot: i64, id: i64) -> Result<Skill, String> {
+pub(super) fn owned(db: &Connection, bot: i64, id: i64) -> Result<Skill, String> {
     live(db, bot)?;
     read(db, bot)?
         .into_iter()
@@ -168,7 +168,7 @@ fn owned(db: &Connection, bot: i64, id: i64) -> Result<Skill, String> {
 }
 
 /// The project a live bot is limited to.
-fn live(db: &Connection, bot: i64) -> Result<Option<i64>, String> {
+pub(super) fn live(db: &Connection, bot: i64) -> Result<Option<i64>, String> {
     db.query_row(
         "SELECT project FROM bots WHERE id=? AND archived=0",
         [bot],
@@ -179,7 +179,7 @@ fn live(db: &Connection, bot: i64) -> Result<Option<i64>, String> {
     .ok_or_else(|| t("Bot not found").into())
 }
 
-fn write_version(
+pub(super) fn write_version(
     db: &Connection,
     skill: i64,
     number: i64,
@@ -380,6 +380,12 @@ impl Fleet {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
         owned(&tx, bot, id)?;
+        for sql in [
+            "DELETE FROM bot_skill_file_journal WHERE skill=?",
+            "DELETE FROM bot_skill_file_versions WHERE skill=?",
+            "DELETE FROM bot_skill_file_heads WHERE skill=?",
+            "DELETE FROM bot_skill_changelog WHERE skill=?",
+        ] { tx.execute(sql,[id]).map_err(err)?; }
         tx.execute("DELETE FROM bot_skill_versions WHERE skill=?", [id])
             .map_err(err)?;
         tx.execute("DELETE FROM bot_skills WHERE id=?", [id])

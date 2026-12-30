@@ -590,3 +590,45 @@ fn direct_local_markdown_edit_is_used_next_turn_and_older_version_restores_exact
     assert_eq!(kept(&app)[0].versions.len(),2);
     nothing(&inbox);
 }
+
+#[test]
+fn managed_profile_markdown_editor_and_diff_preserve_prior_file_on_reject() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,3);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    bot_view::enter(&mut app,true);
+    show(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.0,1600.0),rune::Env::new(true,1.0));
+    for _ in 0..4 {drop(rt.frame(1.0/60.0));}
+    let has=|rt:&rune::Runtime<App>,key:&str|rt.elements().iter().any(|el|el.key.as_deref()==Some(key)&&!el.exiting);
+    assert!(has(&rt,"bot-skill-edit")&&has(&rt,"bot-skill-explorer"));
+    let bad=prior.replace("permissions: []","permissions: [delete]");
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&bad));
+    save_markdown(&mut rt.state);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&rt.state)[0].active,Some(1));
+    let hidden=prior.replace("permissions: []","permissions: []\npermissions: [send]");
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&hidden));
+    save_markdown(&mut rt.state);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior,"duplicate permission metadata is rejected");
+    assert_eq!(kept(&rt.state)[0].active,Some(1));
+    let changed=prior.replace("never rhymes","use blank verse only");
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&changed));
+    save_markdown(&mut rt.state);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),changed);
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    assert!(line_diff(&prior,&changed).contains("- - Use plain words, never rhymes"));
+    assert!(line_diff(&prior,&changed).contains("+ - Use plain words, use blank verse only"));
+    rt.state.bot_ui.learn.compare=Some(1);
+    for _ in 0..4 {drop(rt.frame(1.0/60.0));}
+    assert!(has(&rt,"bot-skill-compare-1"));
+    nothing(&inbox);
+}

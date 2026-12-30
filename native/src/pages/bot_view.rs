@@ -389,6 +389,10 @@ pub fn escape(s: &mut App) -> bool {
         s.bot_ui.remind.close();
     } else if s.bot_ui.removing.is_some() {
         s.bot_ui.removing = None;
+    } else if profile_open(s) && s.bot_ui.learn.markdown.is_some() {
+        s.bot_ui.learn.markdown=None;
+    } else if profile_open(s) && s.bot_ui.learn.compare.is_some() {
+        s.bot_ui.learn.compare=None;
     } else if profile_open(s) && s.bot_ui.learn.open.is_some() {
         s.bot_ui.learn = Default::default();
     } else if s.bot_ui.mode != Mode::Chat {

@@ -2827,6 +2827,18 @@ pub fn t(source: &str) -> &str {
         "Skill review candidate could not be saved." => "Kandidat tinjauan skill tidak dapat disimpan.",
         "Skill candidate saved locally for review. No skill was changed." => "Kandidat skill disimpan secara lokal untuk ditinjau. Tidak ada skill yang diubah.",
         "Pending skill reviews: {0}" => "Tinjauan skill tertunda: {0}",
+        "The skill file changed before it could be saved." => "File skill berubah sebelum dapat disimpan.",
+        "A skill file needs review before recovery can continue." => "File skill perlu ditinjau sebelum pemulihan dapat dilanjutkan.",
+        "This skill edit needs permission review before it can be used." => "Perubahan skill ini perlu tinjauan izin sebelum dapat digunakan.",
+        "The skill could not be saved. Existing skills were not changed." => "Skill tidak dapat disimpan. Skill yang ada tidak diubah.",
+        "The local skill file differs from its approved version. Review it before replacing the prior version." => "File skill lokal berbeda dari versi yang disetujui. Tinjau sebelum mengganti versi sebelumnya.",
+        "Version changes" => "Perubahan versi",
+        "No line changes." => "Tidak ada perubahan baris.",
+        "Compare" => "Bandingkan",
+        "Edit Markdown" => "Edit Markdown",
+        "Open in Explorer" => "Buka di Explorer",
+        "Delete this skill and its versions from the bot? Its local file is retained as a backup." => "Hapus skill ini dan seluruh versinya dari bot? File lokalnya tetap disimpan sebagai cadangan.",
+        "Markdown" => "Markdown",
         other => crate::i18n_excel::words(other),
     }
 }
