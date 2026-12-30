@@ -1439,3 +1439,59 @@ fn copied_pending_routine_and_running_claim_are_held_until_fresh_enable() {
     assert_eq!(oracle(root.path()),original,"target fresh enable/event cannot mutate original source");
 }
 
+
+#[test]
+fn copied_workflow_launch_and_pending_batch_hold_until_fresh_root_enable(){
+    use crate::bots::{Fleet,Origin,Procedure,ModelRef,events::{FileEvent,Change}};
+    use super::super::{canvas_workflow as graph,canvas_workflow_live as live,canvas_workflow_run,canvas_workflow_triggers as triggers};
+    let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let(root,mut app,known,attachment)=skill_backup_fixture();
+    let watched=tempfile::tempdir().unwrap();let fresh_folder=tempfile::tempdir().unwrap();
+    for(k,v)in[("provider.kind","ollama"),("provider.name","Synthetic trigger"),("provider.model","fake"),("provider.url","http://127.0.0.1:11434")]{app.store.write(|db|vestra_core::write_setting(db,k,v)).unwrap();}
+    let canvas=app.store.canvas;
+    let bind=app.store.write(|db|{
+        let mut fleet=Fleet::load(db)?;let bot=fleet.add(db,"Trigger copy QA".into(),String::new())?;
+        let(skill,version)=fleet.publish_manual_skill(db,root.path(),bot,None,None,&Procedure{name:"Portable trigger QA".into(),purpose:"Synthetic current text only".into(),steps:vec!["Return one sentence".into()],..Default::default()},&Origin{manual:true,..Default::default()},None)?;
+        let(_,skill_digest)=fleet.approved_skill_markdown(db,bot,skill)?.unwrap();
+        Ok(live::Bind{bot,name:"Trigger copy QA".into(),project:None,off:String::new(),skill,version,skill_digest,model:ModelRef{provider:"custom".into(),via:"custom".into(),model:"fake".into(),base:Some("http://127.0.0.1:11434".into())},route_digest:live::digest("Synthetic exact route")})
+    }).unwrap();
+    let def=graph::Definition{nodes:vec![
+        graph::Node{id:1,label:"File".into(),kind:graph::Kind::Trigger{source:graph::Trigger::File,pattern:".xlsx".into()}},
+        graph::Node{id:2,label:"Bot".into(),kind:graph::Kind::BotStep{bot_id:bind.bot,skill:bind.skill_ref(),cloud_model:bind.model_ref(),sample:"not forwarded".into(),fail_sample:false}},
+        graph::Node{id:3,label:"Note".into(),kind:graph::Kind::Action{output:graph::Action::Note,title:"Copy QA".into()}}],edges:vec![graph::Edge{from:1,to:2,route:graph::Route::Next},graph::Edge{from:2,to:3,route:graph::Route::Next}],hop_limit:8,timeout_ms:30000};
+    let revision=app.store.write(|db|graph::save(db,canvas,0,&def)).unwrap();
+    let ctx=canvas_workflow_run::context(&app).unwrap();let now=chrono::Local::now().timestamp_millis() as u64;
+    let config=app.store.write(|db|triggers::arm(db,&ctx,canvas,revision,&def,&bind,triggers::Mode::File{folder:watched.path().canonicalize().unwrap().display().to_string(),extension:".xlsx".into(),hourly:4},now-10_000)).unwrap();
+    std::fs::write(watched.path().join("old-offer.xlsx"),b"private synthetic source only").unwrap();
+    std::fs::write(watched.path().join("old-pending.xlsx"),b"private synthetic pending only").unwrap();
+    app.store.write(|db|triggers::observe(db,&ctx,&FileEvent{job:triggers::watch_id(&config).unwrap(),name:"old-offer.xlsx".into(),change:Change::Created},now-5_000)).unwrap();
+    assert_eq!(app.store.write(|db|triggers::stage_due(db,&ctx,now)).unwrap(),1);
+    let prior=app.store.read(|db|triggers::pending(db,&ctx,now)).unwrap().pop().unwrap();
+    app.store.write(|db|triggers::observe(db,&ctx,&FileEvent{job:triggers::watch_id(&config).unwrap(),name:"old-pending.xlsx".into(),change:Change::Created},now-1_000)).unwrap();
+    let oracle=|db:&rusqlite::Connection|["canvas_workflow_trigger_configs","canvas_workflow_trigger_batches","canvas_workflow_launch_intents"].iter().map(|table|db.query_row(&format!("SELECT json_group_array(record) FROM {table}"),[],|r|r.get::<_,String>(0)).unwrap()).collect::<Vec<_>>();
+    let before=oracle(app.store.reader().unwrap());
+    // Actual Settings backup/restore controls, not a direct SQLite copy.
+    let mut rt=skill_backup_window(app);rt.click("set-backup-now");assert_eq!(rt.state.set.safety.points.len(),1);
+    rt.click("set-point-restore-0");assert!(rt.state.store.error.is_none(),"{:?}",rt.state.store.error);
+    assert!(rt.state.set.said.as_deref().is_some_and(|words|words.contains("Copied workflow triggers held for fresh review: 1")));
+    let restored=one_new_root(root.path(),"Restored-");assert_ne!(restored,root.path());
+    assert_eq!(oracle(rt.state.store.reader().unwrap()),before,"source trigger authority and batch remain exact");
+    assert_skill_backup_root(&restored,&known,&attachment);
+    let mut copied=crate::test_app(&restored);let copied_ctx=canvas_workflow_run::context(&copied).unwrap();
+    assert!(!copied.store.read(|db|triggers::config(db,canvas)).unwrap().unwrap().enabled);
+    assert_eq!(copied.store.read(|db|triggers::get(db,prior.id)).unwrap().unwrap().phase,triggers::Phase::Held);
+    assert_eq!(copied.store.read(|db|db.query_row("SELECT count(*) FROM canvas_workflow_trigger_batches",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),0);
+    assert!(copied.store.read(|db|db.query_row("SELECT count(*) FROM canvas_workflow_trigger_holds",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap()>=3);
+    assert!(copied.store.read(|db|triggers::pending(db,&copied_ctx,now+20_000)).unwrap().is_empty());
+    assert_eq!(copied.store.write(|db|triggers::stage_due(db,&copied_ctx,now+20_000)).unwrap(),0);
+    assert!(copied.store.read(|db|live::active(db,&copied_ctx)).unwrap().is_none());
+    assert!(copied.store.write(|db|triggers::consume(db,&copied_ctx,&prior.reference(),&def,&bind,"never replay",now+20_000)).is_none());
+    let new=copied.store.write(|db|triggers::arm(db,&copied_ctx,canvas,revision,&def,&bind,triggers::Mode::File{folder:fresh_folder.path().canonicalize().unwrap().display().to_string(),extension:".xlsx".into(),hourly:4},now+20_001)).unwrap();
+    assert!(new.epoch>config.epoch);assert_eq!(copied.store.write(|db|triggers::stage_due(db,&copied_ctx,now+20_002)).unwrap(),0);
+    std::fs::write(fresh_folder.path().join("fresh-only.xlsx"),b"fresh synthetic data").unwrap();
+    assert!(copied.store.write(|db|triggers::observe(db,&copied_ctx,&FileEvent{job:triggers::watch_id(&new).unwrap(),name:"fresh-only.xlsx".into(),change:Change::Created},now+20_003)).unwrap());
+    assert_eq!(copied.store.write(|db|triggers::stage_due(db,&copied_ctx,now+22_003)).unwrap(),1);
+    let fresh=copied.store.read(|db|triggers::pending(db,&copied_ctx,now+22_003)).unwrap().pop().unwrap();
+    assert_eq!(fresh.files,vec!["fresh-only.xlsx"]);assert!(copied.store.read(|db|live::active(db,&copied_ctx)).unwrap().is_none());
+    assert_eq!(oracle(rt.state.store.reader().unwrap()),before);assert_eq!(std::fs::read(watched.path().join("old-offer.xlsx")).unwrap(),b"private synthetic source only");
+}
