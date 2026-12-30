@@ -1013,7 +1013,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Proposed(..) => ("Workspace proposal (not executed)", &ui::TASKS),
         Kind::ExcelCopy(_) => ("Excel copy", &ui::NOTES),
         Kind::PresentationCopy(_) => ("PowerPoint presentation", &ui::NOTES),
-        Kind::Calculation => ("Dihitung Engine Lokal", &ui::CHECK),
+        Kind::Calculation => ("Calculated by Local Engine", &ui::CHECK),
         Kind::None => ("Not done", &ui::CLOSE),
     }
 }

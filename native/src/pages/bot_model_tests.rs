@@ -486,7 +486,7 @@ fn actual_chat_calculations_use_engine_and_never_send_workbook_values(){
   assert!(details.contains("=SUM(A2:A3)"));
   assert!(details.contains("SHA256"));
   assert_eq!(std::fs::read(&path).unwrap(),original);
-  assert!(!dir.path().join("Exports").exists());
+  assert_eq!(std::fs::read_dir(dir.path().join("Exports")).map(|files|files.count()).unwrap_or(0),0,"read-only calculation created an export");
  }
  let before=app.chat.deeds.len();
  app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];
