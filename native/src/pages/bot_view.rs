@@ -1559,3 +1559,38 @@ pub fn assistant(
                 .child(rail(s, false, lead, k)),
         )
 }
+
+
+#[cfg(test)]
+#[test]
+fn group_room_opens_from_real_bot_rail_and_creates_two_stable_members_without_changing_private_chat() {
+    let dir=tempfile::tempdir().unwrap();
+    let mut app=crate::test_app(dir.path());
+    load(&mut app);
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    let peer=change(&mut app,|fleet,db|fleet.add_scoped_with_floor(db,"Group tester".into(),"Synthetic group role".into(),None,0)).unwrap();
+    enter(&mut app,true);
+    app.chat.thread=vec![(true,"Private ordinary chat marker".into()),(false,"Private ordinary answer".into())];
+    super::assistant::save_chats(&mut app);
+    let before=app.chat.thread.clone();
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.,860.),rune::Env::new(true,1.));
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("bot-group-open").is_some(),"real Bot rail must provide a Group chat entry");
+    rt.click("bot-group-open");
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("bot-group-create").is_some());
+    rt.click("group-member-0");
+    rt.click(&format!("group-member-{peer}"));
+    rt.click("bot-group-create");
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("bot-group-shell").is_some(),"actual two-member group room must open");
+    assert!(rt.find("group-member-live-0").is_some());
+    assert!(rt.find(&format!("group-member-live-{peer}")).is_some());
+    assert!(rt.find("group-input").is_some());
+    assert!(rt.find("group-stop").is_some(),"Stop must stay visible");
+    assert_eq!(rt.state.chat.thread,before,"isolated group entry must not alter private Bot timeline");
+    rt.click("bot-0");
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("chat-thread-scroll").is_some());
+    assert_eq!(rt.state.chat.thread,before);
+}
