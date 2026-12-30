@@ -29,10 +29,10 @@ jobs:
         shell: pwsh
         run: |
           $repo="yosefdav1303/vestra-pm"
-          $runId="52763378236"
-          $expectedHead="cb15323486af514afd00e6cd10436ae012b57356"
-          $expectedArtifact="18249291344"
-          $expectedZipSha="bd7863c3009f3b99bb48eb1b777903e36bc86952ade187c40bd0531c05d9c388"
+          $runId="52809774557"
+          $expectedHead="bdd4dbf3068731a16c79c3e74d727a27952e15d9"
+          $expectedArtifact="18267223711"
+          $expectedZipSha="0e41cf9f25edaec4aa54fdc1e63003331e128c2cdb7e74b7f39e2088e9ac4e46"
           $fixture=(git hash-object native/src/pages/fixtures/company_sales_30m_forecast.xlsx).Trim()
           if($fixture -ne "8bc6feeeaaad438c8a6b55074656099bc4e50a9b"){throw "Synthetic sales fixture blob differs from exact candidate"}
           $run=gh api "repos/$repo/actions/runs/$runId" | ConvertFrom-Json
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-425-chart-output-evidence
+          name: installed-426-chart-output-evidence
           path: |
             m1-*.jpg
             m1-*.json
