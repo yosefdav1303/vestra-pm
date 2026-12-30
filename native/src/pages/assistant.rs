@@ -1370,4 +1370,22 @@ mod tests {
     fn fictional_example_that_starts_with_create_task_writes_nothing() {
         assert_advisory_task_request_is_blocked("buat task contoh fiktif", "contoh fiktif");
     }
+
+    #[test]
+    fn literal_task_request_with_an_attachment_waits_for_approve_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        let doc = Doc {name:"notes.txt".into(), text:"Some attached notes".into(), image:None, source:None};
+        let turn = mock_order_reply(&mut app, "buat task X", vec![doc], r#"{"do":"task","title":"X"}"#);
+        assert!(app.store.tasks.is_empty(), "a literal task with an attachment must not run directly");
+        assert!(bot_do::proposal_waits(&app, turn));
+        let deeds: Vec<_> = app.chat.deeds.iter().filter(|deed| deed.turn == turn).collect();
+        assert_eq!(deeds.len(), 1);
+        assert_eq!(deeds[0].state, bot_do::State::Waiting);
+        assert!(matches!(&deeds[0].kind, bot_do::Kind::Proposed(order, ..) if matches!(order.as_ref(), crate::bots::orders::Order::Task(task) if task.title == "X")));
+
+        let (chat, bot, kind) = (app.chat.current, app.bot_ui.active, deeds[0].kind.clone());
+        bot_do::proposal_decision(&mut app, turn, 0, chat, bot, &kind, true);
+        assert_eq!(app.store.tasks.iter().map(|task| task.title.as_str()).collect::<Vec<_>>(), ["X"]);
+    }
 }
