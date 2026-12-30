@@ -1093,7 +1093,7 @@ fn fill_of(s: &App, lyrics: bool) -> Fill {
     match s.island.detail {
         Some(Detail::Search) => return Fill::Hits(super::notch::search_hits(s).len()),
         Some(Detail::Tasks) => return Fill::Rows(super::notch::pickable(s).count() + 1),
-        Some(Detail::MorningBrief) => return Fill::Brief,
+        Some(Detail::MorningBrief | Detail::WhatsAppApproval(..)) => return Fill::Brief,
         Some(Detail::CaptureProject) => {
             let open = s.store.projects.iter().filter(|p| p.status != "archived");
             return Fill::Rows(open.count() + 1);

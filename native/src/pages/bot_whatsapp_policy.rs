@@ -240,8 +240,20 @@ impl Gate {
             && self.role(&permit.sender) == Some((permit.role, permit.serial))
             && self.issued.get(&permit.request) == Some(&permit.sender)
     }
+    /// The local review lease is narrower than a reply. It remains valid after the one-use
+    /// pending acknowledgement, but only for the same verified Owner grant/session.
+    pub fn owner_review_live(&self,permit:&Permit)->bool {
+        permit.role==Role::Owner && permit.epoch==self.epoch && self.role(&permit.sender)==Some((Role::Owner,permit.serial))
+    }
+    pub fn review_identity(&self,permit:&Permit)->Option<String>{
+        (self.allowed(permit)&&self.owner_review_live(permit)).then(||{
+            let data=serde_json::to_vec(&(self.account.as_deref(),&permit.sender,permit.epoch,permit.serial,permit.request,&permit.message)).expect("fixed serializable review identity");
+            format!("{:x}",Sha256::digest(data))
+        })
+    }
     /// A reply is bound to the original admitted sender. Revocation, stop and workspace change
     /// discard the in-flight answer rather than forwarding it to another destination.
+    pub fn discard(&mut self,permit:&Permit){if self.allowed(permit){self.issued.remove(&permit.request);}}
     pub fn reply(&mut self, permit: &Permit, now: u64) -> bool {
         if !self.allowed(permit) || !self.slot(now) {
             return false;
@@ -299,10 +311,21 @@ impl Gate {
 pub(super) enum Request<'a> {
     AddTask(&'a str),
     OwnTasks,
+    OwnerNote(i64,&'a str),
     Chat(&'a str),
     DesktopOnly,
 }
 pub(super) fn request(input: &str) -> Request<'_> {
+    // Exact typed request; never infer a Note id or replacement from free text/model output.
+    // Keep the replacement bytes verbatim rather than silently trimming them.
+    if let Some(rest)=input.strip_prefix("/note edit "){
+        if let Some((id,body))=rest.split_once(" | "){
+            if !id.is_empty()&&id.bytes().all(|b|b.is_ascii_digit()){
+                if let Ok(id)=id.parse::<i64>(){if id>0&&!body.trim().is_empty(){return Request::OwnerNote(id,body);}}
+            }
+        }
+        return Request::DesktopOnly;
+    }
     let input = input.trim();
     if matches!(input, "/tasks" | "daftar task saya" | "daftar tugas saya") {
         return Request::OwnTasks;

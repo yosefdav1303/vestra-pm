@@ -70,6 +70,19 @@ pub fn t(source: &str) -> &str {
         return source;
     }
     match source {
+        "Clear other Notch alerts before reviewing owner note" => "Selesaikan pemberitahuan Notch lain sebelum meninjau catatan Owner",
+        "Review WhatsApp owner note edit" => "Tinjau edit catatan Owner WhatsApp",
+        "Review owner request" => "Tinjau permintaan Owner",
+        "Current revision" => "Revisi saat ini",
+        "Verified Owner" => "Owner terverifikasi",
+        "Replace entire current body" => "Ganti seluruh isi saat ini",
+        "Current body (exact escaped text)" => "Isi saat ini (teks literal)",
+        "Replacement body (exact escaped text)" => "Isi pengganti (teks literal)",
+        "Owner review expired or changed" => "Tinjauan Owner kedaluwarsa atau berubah",
+        "Waiting for local desktop result" => "Menunggu hasil desktop lokal",
+        "Owner note updated" => "Catatan Owner diperbarui",
+        "Owner review rejected" => "Tinjauan Owner ditolak",
+        "WhatsApp owner note review" => "Tinjauan catatan Owner WhatsApp",
         "WhatsApp Beta" => "WhatsApp Beta",
         "Unofficial linked-device beta. A separate number is recommended because WhatsApp may restrict or ban unofficial clients." => "Beta perangkat tertaut tidak resmi. Sebaiknya gunakan nomor terpisah karena WhatsApp dapat membatasi atau memblokir klien tidak resmi.",
         "Off by default. Chat text is sent only to your configured API model; no desktop history or files are included." => "Nonaktif secara default. Teks chat hanya dikirim ke model API yang dikonfigurasi; riwayat atau file desktop tidak disertakan.",
@@ -92,7 +105,7 @@ pub fn t(source: &str) -> &str {
         "Six-digit code" => "Kode enam digit",
         "Verify" => "Verifikasi",
         "Revoke" => "Cabut akses",
-        "Own tasks: /task title or /tasks. Other workspace actions remain in desktop. No broadcast or media in this beta. Official WhatsApp Business API is a future option." => "Task sendiri: /task judul atau /tasks. Aksi workspace lain tetap di desktop. Tidak ada broadcast atau media dalam beta ini. WhatsApp Business API resmi adalah opsi mendatang.",
+        "Own tasks: /task title or /tasks. Owner only: /note edit ID | replacement requires desktop Notch review (current and new body up to 96 UTF-8 bytes, title up to 64, words up to 24 characters). Other actions remain in desktop. No broadcast or media in this beta. Official WhatsApp Business API is a future option." => "Task sendiri: /task judul atau /tasks. Khusus Owner: /note edit ID | isi pengganti wajib ditinjau melalui Notch desktop (isi lama dan baru maksimal 96 byte UTF-8, judul 64, kata 24 karakter). Aksi lain tetap di desktop. Tidak ada broadcast atau media dalam beta ini. WhatsApp Business API resmi adalah opsi mendatang.",
         "Waiting for WhatsApp" => "Menunggu WhatsApp",
         "WhatsApp sidecar is not installed" => "Komponen lokal WhatsApp belum terpasang",
         "Credential store unavailable" => "Penyimpanan kredensial tidak tersedia",

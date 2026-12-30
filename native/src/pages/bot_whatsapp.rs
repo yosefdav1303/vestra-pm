@@ -2,7 +2,7 @@
 //! No ordinary Assistant conversation, local history, file, skill or connector is passed through.
 
 use super::bot_whatsapp_policy::{self as policy, Gate, Incoming, Mode, Permit, Request, Role};
-use super::{ai, settings};
+use super::{ai, settings, bot_whatsapp_approval as owner_review};
 use crate::{App, i18n::t};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{El, TextEdit, Tx, col, el, row, text};
@@ -333,10 +333,12 @@ pub(super) struct Form {
     qr_at: Option<Instant>,
     status: Option<&'static str>,
     work: Option<Work>,
+    approval: Option<owner_review::Pending>,
     ending: Option<Instant>,
     histories: HashMap<String, Vec<(String, String)>>,
 }
 impl Form {
+    pub(super) fn has_approval(&self)->bool{self.approval.is_some()}
     fn now(&self) -> u64 {
         self.clock.map_or(0, |at| at.elapsed().as_millis() as u64)
     }
@@ -345,7 +347,11 @@ impl Form {
         self.cache = None;
         self.qr_at = None;
     }
+    fn cancel_approval(&mut self) {
+        if let Some(pending)=self.approval.take(){pending.finish("Owner review expired or changed");}
+    }
     fn stop(&mut self, words: &'static str) {
+        self.cancel_approval();
         self.gate.stop();
         self.online = false;
         self.clear_qr();
@@ -384,6 +390,7 @@ impl Form {
 }
 impl Drop for Form {
     fn drop(&mut self) {
+        self.cancel_approval();
         if self.ending.is_some() {
             self.pipe = None;
             let _ = self.binding.as_ref().map(Binding::forget);
@@ -443,6 +450,7 @@ fn end(s: &mut App, unlink: bool) {
         return;
     }
     let form = &mut s.set.whatsapp;
+    form.cancel_approval();
     form.gate.stop();
     form.online = false;
     form.clear_qr();
@@ -538,6 +546,7 @@ fn revoke(s: &mut App, jid: &str) {
         return;
     }
     let form = &mut s.set.whatsapp;
+    if form.approval.as_ref().is_some_and(|p|p.permit.sender()==jid){form.cancel_approval();}
     form.gate.revoke(jid);
     form.histories.remove(jid);
     if form.work.as_ref().is_some_and(|w| w.permit.sender() == jid) {
@@ -609,6 +618,16 @@ fn receive(s: &mut App, msg: Incoming) {
     match request {
         Request::AddTask(title)=>{let result=s.store.write(|db|policy::create_task(db,&principal,permit.message(),title)).unwrap_or_else(||"Task was not created.".into());reply(s,permit,result);}
         Request::OwnTasks=>{let result=s.store.read(|db|policy::own_tasks(db,&principal)).unwrap_or_else(|_|"Tasks unavailable.".into());reply(s,permit,result);}
+        Request::OwnerNote(id,body)=>{
+            let session=form.gate.review_identity(&permit);
+            let result=if let Some(session)=session{owner_review::Pending::offer(s,permit.clone(),principal,session,id,body)}
+                else{Err("Only a verified Owner may request this action. No workspace action was taken.".into())};
+            match result{
+                Ok(Some(pending))=>{s.set.whatsapp.approval=Some(pending);reply(s,permit,"Menunggu Accept di desktop Windows".into());}
+                Ok(None)=>s.set.whatsapp.gate.discard(&permit),
+                Err(words)=>reply(s,permit,words),
+            }
+        }
         Request::DesktopOnly=>reply(s,permit,"This action is not available in the WhatsApp beta. Use the desktop app; no workspace action was taken.".into()),
         Request::Chat(prompt)=>{
             // Only a normal API model route, never an ACP subscription/account agent (which may
@@ -641,6 +660,7 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     }
     tx.wake_after(Duration::from_millis(150));
     let mut changed = false;
+    let mut drained=false;
     for _ in 0..8 {
         let event = s
             .set
@@ -664,6 +684,7 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         match event {
             Ok(Event::Qr { png }) => {
                 let form = &mut s.set.whatsapp;
+                form.cancel_approval();
                 form.online = false;
                 form.work = None;
                 form.clear_qr();
@@ -682,6 +703,7 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             }
             Ok(Event::Connected { account }) => {
                 let form = &mut s.set.whatsapp;
+                if form.online {form.cancel_approval();}
                 if !form.gate.bind(&account) {
                     form.stop("WhatsApp session identity changed");
                     return true;
@@ -698,6 +720,7 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             }
             Ok(Event::Disconnected) => {
                 let form = &mut s.set.whatsapp;
+                form.cancel_approval();
                 form.online = false;
                 form.work = None;
                 form.gate.invalidate_in_flight();
@@ -747,11 +770,20 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 announce(s, "WhatsApp sidecar disconnected");
                 return true;
             }
-            Err(TryRecvError::Empty) => break,
+            Err(TryRecvError::Empty) => {drained=true;break;},
         }
         if s.set.whatsapp.pipe.is_none() {
             return true;
         }
+    }
+    if let Some(pending)=s.set.whatsapp.approval.take(){
+        if !s.set.whatsapp.online||!s.set.whatsapp.gate.owner_review_live(&pending.permit)||!pending.valid(s){pending.finish("Owner review expired or changed");changed=true;}
+        else if !drained{s.set.whatsapp.approval=Some(pending);}
+        else{match pending.decision(){
+            Some(false)=>{pending.finish("Owner review rejected");changed=true;}
+            Some(true)=>{let result=pending.commit(s);pending.finish(if result.is_ok(){"Owner note updated"}else{"Owner review expired or changed"});changed=true;}
+            None=>s.set.whatsapp.approval=Some(pending),
+        }}
     }
     let form = &mut s.set.whatsapp;
     if form
@@ -880,7 +912,7 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
     if let Some(words) = form.status {
         content = content.child(text(t(words)).wrap().color(k.c.text_muted).key("wa-status"));
     }
-    content.child(text(t("Own tasks: /task title or /tasks. Other workspace actions remain in desktop. No broadcast or media in this beta. Official WhatsApp Business API is a future option.")).wrap().color(k.c.text_muted))
+    content.child(text(t("Own tasks: /task title or /tasks. Owner only: /note edit ID | replacement requires desktop Notch review (current and new body up to 96 UTF-8 bytes, title up to 64, words up to 24 characters). Other actions remain in desktop. No broadcast or media in this beta. Official WhatsApp Business API is a future option.")).wrap().color(k.c.text_muted))
 }
 
 #[cfg(test)]
