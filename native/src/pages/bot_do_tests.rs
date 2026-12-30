@@ -496,3 +496,19 @@ fn one_off_routine_proposal_roundtrips_the_date_without_chrono_serde() {
     let saved = serde_json::to_string(&kind).unwrap();
     assert_eq!(serde_json::from_str::<Kind>(&saved).unwrap(), kind);
 }
+
+#[test]
+fn approved_chat_bot_creation_reserves_orphan_local_owner_directory() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let orphan=dir.path().join("bots/1/skills/former/SKILL.md");
+    std::fs::create_dir_all(orphan.parent().unwrap()).unwrap();
+    let words=b"---\nname: Former\n---\nSYNTHETIC OLD OWNER\n";
+    std::fs::write(&orphan,words).unwrap();
+    let mut app=start();
+    let turn=done(&mut app,"bikinin bot buat riset",r#"{"do":"bot","title":"Riset","job":"Cari bahan bacaan"}"#);
+    all_done(&app,turn);
+    let bot=app.bot_ui.fleet.bots.iter().find(|b|b.name=="Riset").unwrap();
+    assert!(bot.id>1,"chat-driven creation must reserve the stale directory too");
+    assert_eq!(std::fs::read(orphan).unwrap().as_slice(),words.as_slice());
+}

@@ -151,6 +151,8 @@ impl Fleet {
         {
             db.execute_batch("ALTER TABLE bots ADD COLUMN project INTEGER; ALTER TABLE bots ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;").map_err(err)?;
         }
+        db.execute_batch("CREATE TABLE IF NOT EXISTS bot_identity_watermark (singleton INTEGER PRIMARY KEY CHECK(singleton=1), high INTEGER NOT NULL CHECK(high>=0));
+            INSERT OR IGNORE INTO bot_identity_watermark(singleton,high) SELECT 1,MAX(0,COALESCE(MAX(id),0)) FROM bots;").map_err(err)?;
         profile::migrate(db)?;
         skills::migrate(db)?;
         lessons::migrate(db)?;
@@ -290,6 +292,7 @@ impl Fleet {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn add(
         &mut self,
         db: &mut Connection,
@@ -299,12 +302,26 @@ impl Fleet {
         self.add_scoped(db, name, instructions, None)
     }
 
+    #[cfg(test)]
     pub fn add_scoped(
         &mut self,
         db: &mut Connection,
         name: String,
         instructions: String,
         project: Option<i64>,
+    ) -> Result<i64, String> {
+        self.add_scoped_with_floor(db, name, instructions, project, 0)
+    }
+
+    /// A bot's ID is also its on-disk ownership boundary; never recycle IDs.
+    /// Actual workspace callers reserve all historical numeric directories too.
+    pub fn add_scoped_with_floor(
+        &mut self,
+        db: &mut Connection,
+        name: String,
+        instructions: String,
+        project: Option<i64>,
+        disk_floor: i64,
     ) -> Result<i64, String> {
         if let Some(id) = project
             && !db
@@ -320,16 +337,21 @@ impl Fleet {
         if name.trim().is_empty() {
             return Err(t("Enter a bot name.").into());
         }
-        let inserted = db
-            .execute(
-                "INSERT INTO bots(name,instructions,project) VALUES(?1,?2,?3) ON CONFLICT(name) DO NOTHING",
-                params![name.trim(), instructions.trim(),project],
-            )
-            .map_err(err)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let high: i64 = tx.query_row(
+            "SELECT MAX(high,COALESCE((SELECT MAX(id) FROM bots),0),?1) FROM bot_identity_watermark WHERE singleton=1",
+            [disk_floor.max(0)], |r|r.get(0)
+        ).map_err(err)?;
+        let id = high.checked_add(1).ok_or_else(|| t("No unused bot identity is available.").to_owned())?;
+        let inserted = tx.execute(
+            "INSERT INTO bots(id,name,instructions,project) VALUES(?1,?2,?3,?4) ON CONFLICT(name) DO NOTHING",
+            params![id,name.trim(),instructions.trim(),project]
+        ).map_err(err)?;
         if inserted == 0 {
             return Err(t("Bot name already in use.").into());
         }
-        let id = db.last_insert_rowid();
+        tx.execute("UPDATE bot_identity_watermark SET high=?1 WHERE singleton=1",[id]).map_err(err)?;
+        tx.commit().map_err(err)?;
         self.refresh(db)?;
         Ok(id)
     }
@@ -376,6 +398,8 @@ impl Fleet {
             return Err(t("Bot not found").into());
         }
         let tx = db.transaction().map_err(err)?;
+        // Keep the ID reserved even after the row is removed.
+        tx.execute("UPDATE bot_identity_watermark SET high=MAX(high,COALESCE((SELECT id FROM bots WHERE id=?1),0)) WHERE singleton=1",[id]).map_err(err)?;
         for sql in [
             "DELETE FROM bot_web_checks WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?1)",
             "DELETE FROM bot_asks WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?1)",
@@ -391,7 +415,7 @@ impl Fleet {
             "DELETE FROM bot_skills WHERE bot=?1",
             "DELETE FROM bot_corrections WHERE bot=?1",
             "DELETE FROM bot_lessons WHERE bot=?1",
-            // The number is given to a later bot, which must not find the old chats.
+            // Old settings are deleted even though the identity is no longer recycled.
             "DELETE FROM settings WHERE key GLOB '*.bot.' || ?1",
             "DELETE FROM bots WHERE id=?1",
         ] {

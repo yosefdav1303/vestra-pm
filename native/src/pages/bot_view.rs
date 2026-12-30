@@ -474,7 +474,7 @@ pub(super) fn add(s: &mut App, name: &str, role: &str) {
     ui.instructions = TextEdit::new(role);
     ui.project = None;
     ui.projects_open = false;
-    let next_id = ui.fleet.bots.iter().map(|b| b.id).max().unwrap_or(0) + 1;
+    let next_id = ui.fleet.bots.iter().map(|b| b.id).max().unwrap_or(0).saturating_add(1);
     ui.look = (crate::bots::Animal::default_for(next_id), crate::bots::Motion::default());
     ui.color = Default::default();
     ui.saved_color = Default::default();
@@ -506,6 +506,12 @@ pub(super) fn profile(s: &mut App) {
     s.bot_ui.mode = Mode::Profile;
 }
 
+/// The workspace is part of bot identity. Never allocate against an unverifiable owner path.
+pub(super) fn identity_floor(s: &App) -> Result<i64, String> {
+    let root = s.store.root.as_deref().ok_or_else(|| t("The skill path could not be verified").to_owned())?;
+    crate::bots::skill_files::reserved_bot_floor(root).map_err(|error| t(&error).to_owned())
+}
+
 pub(super) fn create(s: &mut App) {
     let name = s.bot_ui.name.text.trim().to_owned();
     let role = s.bot_ui.instructions.text.trim().to_owned();
@@ -533,8 +539,12 @@ pub(super) fn create(s: &mut App) {
         }
     } else {
         let (animal, motion) = s.bot_ui.look;
+        let floor = match identity_floor(s) {
+            Ok(floor) => floor,
+            Err(error) => { s.bot_ui.error = Some(error); return; }
+        };
         if let Some(id) = change(s, |f, db| {
-            let id = f.add_scoped(db, name, role.clone(), scope)?;
+            let id = f.add_scoped_with_floor(db, name, role.clone(), scope, floor)?;
             f.set_look(db, id, animal, motion)?;
             if color.is_some() {
                 f.set_color(db, id, color)?;
