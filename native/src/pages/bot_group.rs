@@ -514,4 +514,54 @@ mod tests{
         assert!(room.jobs.last().unwrap().error.as_ref().unwrap().contains("already in the chain"));
         test_model::nothing(&inbox);
     }
+    // C06: model proposals stay inert until the exact fresh physical Accept.
+    fn workspace_reply(kind:&str,title:&str,body:Option<&str>)->String{
+        let wire=if let Some(body)=body{serde_json::json!({"kind":kind,"title":title,"body":body})}else{serde_json::json!({"kind":kind,"title":title})};
+        format!("Synthetic proposal.\n```group-workspace\n{}\n```",wire)
+    }
+    fn task_count(rt:&Runtime<App>,title:&str)->i64{
+        rt.state.store.read(|db|db.query_row("SELECT count(*) FROM tasks WHERE title=?1",[title],|r|r.get(0)).map_err(|e|e.to_string())).unwrap()
+    }
+    fn note_count(rt:&Runtime<App>,title:&str,body:&str)->i64{
+        rt.state.store.read(|db|db.query_row("SELECT count(*) FROM notes WHERE title=?1 AND body=?2",[title,body],|r|r.get(0)).map_err(|e|e.to_string())).unwrap()
+    }
+    #[test]
+    fn actual_group_workspace_accept_requires_fresh_exact_card_and_never_replays(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,ids)=setup(&base,&root);
+        let original=rt.state.chat.thread.clone();
+        ask(&mut rt,&format!("@#{} Please propose a task Review the sample",ids[1]));
+        let call=test_model::next(&inbox);assert_eq!(call.model(),"two");
+        call.reply.send(workspace_reply("create_task","C06 Exact sample task",None)).unwrap();finished(&mut rt,1);
+        assert_eq!(task_count(&rt,"C06 Exact sample task"),0);
+        test_model::nothing(&inbox);
+        assert!(rt.find("group-workspace-accept").is_some(),"C06 actual group workspace Accept card missing");
+        assert!(rt.find("group-workspace-reject").is_some());
+        rt.click("group-workspace-accept");frames(&mut rt);
+        assert_eq!(task_count(&rt,"C06 Exact sample task"),1);
+        assert!(rt.find("group-workspace-accept").is_none());
+        assert_eq!(rt.state.chat.thread,original);
+        test_model::nothing(&inbox);
+        ask(&mut rt,"Propose a note about this fictional sample");
+        let note=test_model::next(&inbox);note.reply.send(workspace_reply("create_note","C06 Exact sample note",Some("Exact body"))).unwrap();finished(&mut rt,2);
+        assert_eq!(note_count(&rt,"C06 Exact sample note","Exact body"),0);
+        assert!(rt.find("group-workspace-reject").is_some());
+        rt.click("group-workspace-reject");frames(&mut rt);
+        assert_eq!(note_count(&rt,"C06 Exact sample note","Exact body"),0);
+        ask(&mut rt,"Propose a new sample task for review");
+        let pending=test_model::next(&inbox);pending.reply.send(workspace_reply("create_task","C06 Pending interrupted",None)).unwrap();finished(&mut rt,3);
+        assert!(rt.find("group-workspace-accept").is_some());
+        drop(rt);
+        let app=super::super::migration_gate_tests::start();
+        let mut reopened=Runtime::new(app,crate::view,(1280.,860.),Env::new(true,1.));
+        frames(&mut reopened);super::super::bot_view::enter(&mut reopened.state,true);reopened.invalidate();frames(&mut reopened);
+        reopened.click("bot-group-open");frames(&mut reopened);
+        assert!(reopened.find("group-workspace-accept").is_none());
+        assert_eq!(task_count(&reopened,"C06 Exact sample task"),1);
+        assert_eq!(task_count(&reopened,"C06 Pending interrupted"),0);
+        assert_eq!(note_count(&reopened,"C06 Exact sample note","Exact body"),0);
+        test_model::nothing(&inbox);
+    }
+
 }
