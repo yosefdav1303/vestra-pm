@@ -1,6 +1,8 @@
 """Synthetic installed M1 acceptance assertions; paths local only."""
 import pathlib,sys,json,time,sqlite3,hashlib,zipfile,io,shutil
 import openpyxl,datetime
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
 dbpath=pathlib.Path(sys.argv[1]);phase=sys.argv[2];root=dbpath.parent.parent;fixtures=pathlib.Path("m1-fixtures").resolve()
 db=sqlite3.connect(dbpath,timeout=20);db.row_factory=sqlite3.Row
 def raw(k):
@@ -83,7 +85,21 @@ elif phase=="sales_after":
   expected=[344800523.4192277,353242233.61626345,437200987.85450834,442602441.3023263,394304458.3404155,402515210.6184184]
   forecast=[r[2] for r in rows[-6:]]
   assert all(abs(x-y)/y<=0.001 for x,y in zip(forecast,expected)),forecast
- shutil.copyfile(saved()[0],"m1-forecast.pptx");log({"phase":phase,"history_total":8118700000,"forecast":forecast})
+ original_pptx=saved()[0];original_sha=hashfile(original_pptx)
+ presentation=Presentation(original_pptx)
+ charts=[shape.chart for slide in presentation.slides for shape in slide.shapes if shape.has_chart]
+ assert len(charts)==3 and len(charts[0].series)==2
+ line=charts[0];chart_values=[list(series.values) for series in line.series]
+ assert all(len(values)==len(rows) for values in chart_values)
+ assert all((a is None and b is None) or (a is not None and b is not None and abs(a-b)<=abs(b)*1e-12+1e-8) for values,col in zip(chart_values,(1,2)) for a,b in zip(values,[r[col] for r in rows]))
+ edit_data=CategoryChartData();edit_data.categories=[r[0] for r in rows]
+ changed=forecast[-1]+12345;chart_values[1][-1]=changed
+ for series,values in zip(line.series,chart_values):edit_data.add_series(series.name,values)
+ line.replace_data(edit_data);presentation.save("m1-forecast-edit-probe.pptx")
+ edited=Presentation("m1-forecast-edit-probe.pptx");edited_line=next(shape.chart for slide in edited.slides for shape in slide.shapes if shape.has_chart)
+ assert abs(edited_line.series[1].values[-1]-changed)<=1e-6
+ assert hashfile(original_pptx)==original_sha,"independent chart edit modified original presentation"
+ shutil.copyfile(original_pptx,"m1-forecast.pptx");log({"phase":phase,"history_total":8118700000,"forecast":forecast,"independent_editable_chart_probe":changed})
 elif phase=="generic_before":
  assert len(saved())==1 and any(d["state"]=="Waiting" for d in deed("Synthetic proposal"))
 elif phase=="generic_cancel":
@@ -97,6 +113,7 @@ elif phase=="generic_after":
   if b"Synthetic proposal" in xml:
    assert b"not independently verified" in xml;file=candidate;break
  assert file is not None
+ assert len(Presentation(file).slides)>0
  shutil.copyfile(file,"m1-generic-proposal.pptx")
 elif phase=="calc":
  d=current().get("deeds",[]);assert any(x["kind"]=="Calculation" and "=SUM(A2:A3)" in x["note"] and "SHA256" in x["note"] for x in d),d

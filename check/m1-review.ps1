@@ -218,13 +218,15 @@ try {
  Click-Approval "sales-formula-approve";Check "sales_formula"
  Attach "journal.xlsx";Ask '/calc {"op":"reconcile","column":"Debit","other_column":"Kredit","sheet":"Jurnal_Kas_Q4_2026","range":"E2:E10"}';Wait-Turn "190000000" 90;Check "journal"
  Stop-Vestra;Open "notes";Shot "m1-note-list"
- Click-Text "(?i)Calc\s+UAT" "note-open"
+ try { Press-Control "Calc UAT"; Shot "m1-note-open" } catch { Click-Text "(?i)Calc\s+UAT" "note-open" }
  Rest 650 280
- Click-Text "(?i)(?:Calculate|Hitung)" "note-calculate"
- Click-Text "(?i)Preview\s+calculation" "note-preview";Check "note_before"
+ try { Click-Text "(?i)(?:Calculate|Hitung)" "note-calculate" } catch { Press-Control "Calculate"; Shot "m1-note-calculate" }
+ try { Press-Control "Preview calculation"; Shot "m1-note-preview" } catch { Click-Text "(?i)(?:Preview\s+calculation|Pratinjau\s+hitungan)" "note-preview" };Check "note_before"
  try { Press-Control "Calculated by Local Engine: method"; Shot "m1-note-method" } catch { Click-Text "(?i)(?:Dihitung\s+Engine\s+Lokal:?\s+metode|Calculated\s+by\s+Local\s+Engine:?\s+method)" "note-method" }
- Click-Text "(?i)Accept.*insert\s+result\s+into\s+note" "note-accept"
+ try { Press-Control "Accept: insert result into note"; Shot "m1-note-accept" } catch { Click-Text "(?i)Accept.*insert\s+result\s+into\s+note" "note-accept" }
  Stop-Vestra;Open "notes";Check "note_after";Shot "m1-note-persisted"
+ try { Press-Control "Calculated by Local Engine: saved snapshot" } catch { try { Press-Control "Calc UAT" } catch { Click-Text "(?i)Calc\s+UAT" "note-reopen" };Press-Control "Calculated by Local Engine: saved snapshot" }
+ Shot "m1-note-saved-method"
  "INSTALLED_M1_UAT_PASS"
 } finally {
  Shot "m1-last"
