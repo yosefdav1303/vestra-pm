@@ -1093,7 +1093,7 @@ fn fill_of(s: &App, lyrics: bool) -> Fill {
     match s.island.detail {
         Some(Detail::Search) => return Fill::Hits(super::notch::search_hits(s).len()),
         Some(Detail::Tasks) => return Fill::Rows(super::notch::pickable(s).count() + 1),
-        Some(Detail::MorningBrief) => return Fill::Brief,
+        Some(Detail::MorningBrief | Detail::Workflow) => return Fill::Brief,
         Some(Detail::CaptureProject) => {
             let open = s.store.projects.iter().filter(|p| p.status != "archived");
             return Fill::Rows(open.count() + 1);
@@ -1140,7 +1140,9 @@ pub fn sync_panel_height(s: &mut App) -> bool {
         return false;
     }
     let lyrics = lyrics_locked(s);
-    s.island.shell.pinned = ask_chat_open(s) || lyrics;
+    let workflow_review=s.island.detail==Some(super::notch::Detail::Workflow)
+        && matches!(s.island.card.alert().map(|alert|alert.what),Some(super::notch_alert::What::WorkflowProgress(_)|super::notch_alert::What::WorkflowReview(..)|super::notch_alert::What::WorkflowNotice(_)));
+    s.island.shell.pinned = ask_chat_open(s) || lyrics || workflow_review;
     let mut next = next_panel_height(s.island.shell.open(), fill_of(s, lyrics));
     if s.island.shell.open() && super::notch_alert::panel_alert(s).is_some() {
         // The window is as high as the tallest panel, so the page gives way in that one.

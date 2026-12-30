@@ -28,6 +28,9 @@ pub(super) enum What {
     SkillRoutine(i64,i64), // exact owner, candidate
     SkillPermission(i64,i64,i64,[u8;64]), // owner, candidate, base, exact SHA-256 hex
     Brief,
+    WorkflowProgress(i64),
+    WorkflowReview(i64,[u8;64]),
+    WorkflowNotice(i64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,9 +109,16 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             found.push(Alert{what:What::Brief,words,from:None,at,more:0});
         }
     }
+    if let Some(run)=super::canvas_workflow_run::current(s){
+        let what=run.pending.as_ref().and_then(|p|<[u8;64]>::try_from(p.digest.as_bytes()).ok()).map_or(What::WorkflowProgress(run.id),|hash|What::WorkflowReview(run.id,hash));
+        found.push(Alert{what,words:if run.pending.is_some(){"Canvas workflow: action waiting for review".into()}else{"Canvas workflow: running".into()},from:Some(run.binding.name),at:now,more:0});
+    }
+    if let Some(run)=super::canvas_workflow_run::notice(s){
+        if let Some(p)=run.notice{found.push(Alert{what:What::WorkflowNotice(run.id),words:format!("{}: {}",p.title,p.body),from:Some(run.binding.name),at:now,more:0});}
+    }
     let more = found.len().saturating_sub(1);
     // Preserve the existing newest-first ordering, then the lower priority brief.
-    found.sort_by_key(|alert| (alert.what == What::Brief,std::cmp::Reverse(alert.at)));
+    found.sort_by_key(|alert| (match alert.what{What::Brief|What::WorkflowProgress(_)=>2,What::WorkflowReview(..)|What::WorkflowNotice(_)=>1,_=>0},std::cmp::Reverse(alert.at)));
     found.into_iter().next().map(|alert| Alert { more, ..alert })
 }
 
@@ -154,6 +164,9 @@ pub(super) fn close(s: &mut App, what: What) {
         What::SkillRoutine(bot,id)=>_ = s.store.write(|db|bots::skill_routine::close_notice(db,bot,id)),
         What::SkillPermission(bot,id,_,hash)=>_ = s.store.write(|db|bots::skill_permission::reject(db,bot,id,String::from_utf8_lossy(&hash).as_ref())),
         What::Brief => super::morning_brief::dismiss(s),
+        What::WorkflowNotice(id)=>super::canvas_workflow_run::close_notice(s,id),
+        What::WorkflowProgress(id)=>super::canvas_workflow_run::stop_from_notch(s,id),
+        What::WorkflowReview(..)=>{},
     }
 }
 
@@ -174,6 +187,7 @@ fn when(at: i64) -> String {
 
 fn about(alert: &Alert) -> String {
     let mut words=match (alert.what,&alert.from){
+        (What::WorkflowProgress(_)|What::WorkflowReview(..)|What::WorkflowNotice(_),_)=>"Canvas workflow · Local action".into(),
         (What::Brief,_)=>t("Source: Local").to_owned(),
         (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
         (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
@@ -195,6 +209,9 @@ fn buttons(alert: &Alert) -> El {
     };
     let line = row().gap(6.0).center_y();
     match what {
+        What::WorkflowProgress(id)=>line.child(button(None,"Stop",false).key("notch-workflow-stop").on_press_tx(move|s:&mut App,tx|press(s,tx,|s|super::canvas_workflow_run::stop_from_notch(s,id)))),
+        What::WorkflowReview(id,hash)=>line.child(button(None,"Review",true).key("notch-workflow-review").on_press_tx(move|s:&mut App,tx|{if !s.island.card.fresh(){super::canvas_workflow_run::open_review(s,tx,id,Some(String::from_utf8_lossy(&hash).into_owned()));}})),
+        What::WorkflowNotice(id)=>line.child(close(false)).child(button(None,"Open",true).key("notch-workflow-open").on_press_tx(move|s:&mut App,tx|super::canvas_workflow_run::open_notice(s,tx,id))),
         What::Reminder(id) => line
             .child(
                 button(None, t("Snooze 10 min"), false)
@@ -244,6 +261,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::SkillRoutine(_,id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
         What::SkillPermission(_,id,..)=>(&ui::BELL,BELL,id),
         What::Brief => (&ui::ASSISTANT, notch::ASK_TILE, 0),
+        What::WorkflowProgress(id)|What::WorkflowReview(id,_)|What::WorkflowNotice(id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -271,6 +289,9 @@ fn told(alert: &Alert, lines: usize) -> El {
             What::SkillRoutine(bot,id)=>crate::open_in_main(NotchJump::SkillReview(bot,id),tx),
             What::SkillPermission(bot,id,_,_)=>crate::open_in_main(NotchJump::SkillPermission(bot,id),tx),
             What::Brief => super::morning_brief::open(s,tx),
+            What::WorkflowProgress(id)=>super::canvas_workflow_run::open_review(s,tx,id,None),
+            What::WorkflowReview(id,hash)=>{if !s.island.card.fresh(){super::canvas_workflow_run::open_review(s,tx,id,Some(String::from_utf8_lossy(&hash).into_owned()));}},
+            What::WorkflowNotice(id)=>super::canvas_workflow_run::open_notice(s,tx,id),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })
@@ -295,7 +316,8 @@ pub(super) fn card(s: &App, alert: &Alert) -> El {
 /// continue to wait in their existing strip.
 pub(super) fn panel_alert(s: &App) -> Option<&Alert> {
     s.island.card.alert().filter(|a| {
-        a.what != What::Brief || s.island.detail != Some(notch::Detail::MorningBrief)
+        (a.what != What::Brief || s.island.detail != Some(notch::Detail::MorningBrief))
+            && (!matches!(a.what,What::WorkflowProgress(_)|What::WorkflowReview(..)|What::WorkflowNotice(_))||s.island.detail!=Some(notch::Detail::Workflow))
     })
 }
 

@@ -1,6 +1,7 @@
 //! Canvas workflow inspector and explicit local Test, separate from diagram items.
 use super::canvas_workflow::{self as model, Action, Definition, DryRun, Edge, Kind, Node, Route, Saved, Status, Transform, Trigger, MAX_NODES};
 use super::parts::{btn, face, Look};
+use super::canvas_workflow_run as live;
 use crate::{App, Page};
 use rune::{col, el, row, text, El, TextEdit, Tx, WakeKey};
 use rune_kit::{Kit, TextInput};
@@ -61,10 +62,12 @@ pub(super) struct WorkflowView {
     connect: Option<(u32,Route)>,
     choose_bot: bool,
     choose_model: bool,
+    choose_skill: bool,
     timeout: TextEdit,
     hops: TextEdit,
     input: TextEdit,
     pub run: Option<DryRun>,
+    pub(super) live: live::Live,
     message: String,
     loaded: bool,
 }
@@ -72,8 +75,8 @@ impl Default for WorkflowView {
     fn default()->Self{
         let saved=Saved::default();
         Self{active:false,scope:None,draft:saved.definition.clone(),saved,pick:None,form:Form::default(),
-            connect:None,choose_bot:false,choose_model:false,timeout:TextEdit::new("30000"),hops:TextEdit::new("32"),input:TextEdit::new("sample.xlsx"),
-            run:None,message:String::new(),loaded:false}
+            connect:None,choose_bot:false,choose_model:false,choose_skill:false,timeout:TextEdit::new("30000"),hops:TextEdit::new("32"),input:TextEdit::new("sample.xlsx"),
+            run:None,live:live::Live::default(),message:String::new(),loaded:false}
     }
 }
 fn scope(s:&App)->Option<(PathBuf,i64,u64)>{
@@ -83,7 +86,7 @@ fn current(s:&App)->bool{
     let w=&s.board.workflow;
     w.loaded && w.scope.is_some() && w.scope==scope(s)
 }
-fn running(w:&WorkflowView)->bool{w.run.as_ref().is_some_and(|r|!r.done)}
+fn running(w:&WorkflowView)->bool{w.live.running() || w.run.as_ref().is_some_and(|r|!r.done)}
 fn selected(w:&WorkflowView)->Option<&Node>{w.draft.nodes.iter().find(|n|Some(n.id)==w.pick)}
 fn dirty(w:&WorkflowView)->bool{
     w.draft!=w.saved.definition || w.timeout.text!=w.draft.timeout_ms.to_string() || w.hops.text!=w.draft.hop_limit.to_string()
@@ -91,7 +94,7 @@ fn dirty(w:&WorkflowView)->bool{
 }
 pub(super) fn can_switch(s:&mut App,_id:i64)->bool{
     if !current(s){return true;}
-    if running(&s.board.workflow){s.board.menu=false;s.board.workflow.message="Stop the local test before switching canvases.".into();return false;}
+    if running(&s.board.workflow){s.board.menu=false;s.board.workflow.message="Stop the active workflow before switching canvases.".into();return false;}
     if !dirty(&s.board.workflow){return true;}
     s.board.workflow.active=true;
     s.board.menu=false;
@@ -107,6 +110,13 @@ fn load_here(s:&mut App){
             w.loaded=true;w.timeout=TextEdit::new(saved.definition.timeout_ms.to_string());
             w.hops=TextEdit::new(saved.definition.hop_limit.to_string());
             w.draft=saved.definition.clone(); w.saved=saved;
+            if let Some(ctx)=live::context(s) {
+                if let Ok(Some(run))=s.store.read(|db|super::canvas_workflow_live::latest(db,&ctx,s.store.canvas)){
+                    let usage=run.attempt.as_ref().map(|a|a.usage.total.map_or("usage unknown".to_owned(),|n|format!("{n} reported tokens"))).unwrap_or("no model claim".into());
+                    let result=run.receipt.map_or(String::new(),|r|format!(" · receipt {:?} #{}",r.output,r.id));
+                    w.live.words=format!("Previous run #{}: {} · {}{}",run.id,if run.phase.active(){"Interrupted or waiting; no automatic replay.".into()}else{run.words},usage,result);
+                }
+            }
         }
         Err(error)=>{w.message=error;}
     }
@@ -114,6 +124,7 @@ fn load_here(s:&mut App){
 }
 pub(super) fn toggle(s:&mut App,tx:&mut Tx){
     if s.board.workflow.active{
+        live::stop(s,tx,"Stopped by leaving Workflow");
         if let Some(r)=&mut s.board.workflow.run {r.stop(Instant::now());}
         tx.cancel_wake(DRY_RUN_WAKE);
         s.board.workflow.active=false;
@@ -125,12 +136,14 @@ pub(super) fn toggle(s:&mut App,tx:&mut Tx){
     if !current(s){load_here(s)}else{s.board.workflow.active=true;}
 }
 pub(crate) fn tick(s:&mut App,tx:&mut Tx)->bool{
+    let live_changed=live::tick(s,tx);
     if s.board.workflow.scope.is_some() && s.board.workflow.scope!=scope(s){
+        live::stop(s,tx,"Workspace or canvas changed");
         tx.cancel_wake(DRY_RUN_WAKE);s.board.workflow=WorkflowView::default();return true;
     }
     let w=&mut s.board.workflow;
-    let Some(run)=&mut w.run else{return false;};
-    if run.done{return false;}
+    let Some(run)=&mut w.run else{return live_changed;};
+    if run.done{return live_changed;}
     if s.page!=Page::Canvas || !w.active {run.stop(Instant::now());tx.cancel_wake(DRY_RUN_WAKE);return true;}
     let now=Instant::now();
     let changed=run.tick(now);
@@ -150,7 +163,7 @@ fn apply(w:&mut WorkflowView)->bool{
     let before=w.draft.clone();
     match apply_form(w){Ok(())=>{if before!=w.draft{w.run=None;}true},Err(e)=>{w.message=e;false}}
 }
-fn editable(s:&App)->bool{current(s)&&!running(&s.board.workflow)}
+fn editable(s:&App)->bool{current(s)&&!running(&s.board.workflow)&&s.board.workflow.live.preview.is_none()}
 fn choose(s:&mut App,id:u32){
     if !editable(s){return;}
     let w=&mut s.board.workflow;
@@ -164,7 +177,7 @@ fn choose(s:&mut App,id:u32){
         w.run=None;
     }
     if let Some(n)=w.draft.nodes.iter().find(|n|n.id==id){
-        w.form=Form::for_node(n);w.pick=Some(id);w.choose_bot=false;w.choose_model=false;
+        w.form=Form::for_node(n);w.pick=Some(id);w.choose_bot=false;w.choose_model=false;w.choose_skill=false;
     }
 }
 #[derive(Clone,Copy)]
@@ -194,7 +207,7 @@ fn add(s:&mut App,kind:Add){
         }
     }
     let n=Node{id,label:label.into(),kind};
-    w.form=Form::for_node(&n);w.draft.nodes.push(n);w.pick=Some(id);w.connect=None;w.choose_bot=false;w.choose_model=false;w.run=None;
+    w.form=Form::for_node(&n);w.draft.nodes.push(n);w.pick=Some(id);w.connect=None;w.choose_bot=false;w.choose_model=false;w.choose_skill=false;w.choose_skill=false;w.run=None;
     w.message="Unsaved workflow".into();
 }
 fn remove(s:&mut App){
@@ -202,7 +215,7 @@ fn remove(s:&mut App){
     let w=&mut s.board.workflow;
     if let Some(id)=w.pick.take(){
         w.draft.nodes.retain(|n|n.id!=id);w.draft.edges.retain(|e|e.from!=id&&e.to!=id);
-        w.form=Form::default();w.connect=None;w.choose_bot=false;w.choose_model=false;w.run=None;w.message="Node removed from unsaved definition".into();
+        w.form=Form::default();w.connect=None;w.choose_bot=false;w.choose_model=false;w.choose_skill=false;w.choose_skill=false;w.run=None;w.message="Node removed from unsaved definition".into();
     }
 }
 fn link(s:&mut App,route:Route){
@@ -247,14 +260,29 @@ fn test(s:&mut App,tx:&mut Tx){
     if !editable(s){return;}
     let w=&mut s.board.workflow;
     if !apply(w){return;}
+    w.live=live::Live::default();
     let now=Instant::now();
     match DryRun::start(&w.draft,&w.input.text,now){
         Ok(run)=>{if let Some(delay)=run.next_wake(now){tx.wake_after_key(DRY_RUN_WAKE,delay);}w.run=Some(run);w.connect=None;w.message="Dry run started using typed example input only.".into();}
         Err(e)=>{w.run=None;w.message=e;}
     }
 }
-fn stop(s:&mut App,tx:&mut Tx){if let Some(r)=&mut s.board.workflow.run{r.stop(Instant::now());}tx.cancel_wake(DRY_RUN_WAKE);}
+fn stop(s:&mut App,tx:&mut Tx){live::stop(s,tx,"Stopped by user; no downstream action");if let Some(r)=&mut s.board.workflow.run{r.stop(Instant::now());}tx.cancel_wake(DRY_RUN_WAKE);}
 fn discard(s:&mut App){if !running(&s.board.workflow){load_here(s);}}
+fn review_live(s:&mut App){
+    if !editable(s){return;}
+    let w=&mut s.board.workflow;
+    if dirty(w){w.message="Save the exact workflow before live review.".into();return;}
+    w.run=None;w.live.steps.clear();w.message.clear();
+    let (canvas,revision,d,input)=(s.store.canvas,w.saved.revision,w.saved.definition.clone(),w.input.text.clone());
+    live::review(s,canvas,revision,d,input);
+}
+fn start_live(s:&mut App,tx:&mut Tx){
+    if !current(s)||running(&s.board.workflow){return;}
+    let w=&s.board.workflow;
+    let (canvas,revision,d,input)=(s.store.canvas,w.saved.revision,w.saved.definition.clone(),w.input.text.clone());
+    live::start(s,tx,canvas,revision,d,input);
+}
 
 fn line(words:impl Into<String>,k:&Kit)->El{text(words.into()).font(face(12.0,450.0).lh(16.0)).color(k.c.text_muted).wrap()}
 fn title(words:impl Into<String>,k:&Kit)->El{text(words.into()).font(face(13.0,600.0)).color(k.c.text_base).wrap()}
@@ -270,7 +298,7 @@ fn picker(words:&str,key:&str,k:&Kit)->El{
 fn kind_name(kind:&Kind)->String{match kind{
     Kind::Trigger{source,..}=>format!("{source:?} trigger"),
     Kind::Transform{operation,..}=>format!("Transform · {operation:?}"),
-    Kind::BotStep{..}=>"Bot Step · simulation".into(),
+    Kind::BotStep{..}=>"Bot Step".into(),
     Kind::Condition{..}=>"Condition".into(),
     Kind::Action{output,..}=>format!("Action · {output:?}"),
 }}
@@ -304,7 +332,7 @@ fn graph(s:&App,k:&Kit)->El{
                 .child(el().w(18.0).h(22.0).center().child(text("↓").color(k.c.text_muted)))
                 .child(line(format!("#{from} · {route:?} → #{id}"),k)));
         }
-        let step=w.run.as_ref().and_then(|r|r.steps.iter().find(|x|x.id==id));
+        let step=w.live.steps.iter().find(|x|x.id==id).or_else(||w.run.as_ref().and_then(|r|r.steps.iter().find(|x|x.id==id)));
         let status=step.map_or(Status::Idle,|x|x.status.clone());
         let mut card=col().key(format!("workflow-node-{id}")).w_full().padding(10.0).gap(5.0).radius(9.0)
             .fill(k.c.layer_01).border(1.0,if w.pick==Some(id){crate::ui::rgb("#edbe5a")}else{k.c.border_muted})
@@ -355,37 +383,48 @@ fn inspector(s:&App,k:&Kit)->El{
         };
         if let Kind::BotStep{..}=&n.kind{
             let bot_id=w.form.first.text.parse::<i64>().ok();
-            let selected_bot=s.bot_ui.fleet.bots.iter().find(|b|Some(b.id)==bot_id)
-                .map_or_else(||format!("#{} · sample / unavailable",w.form.first.text),|b|b.name.clone());
+            let bots=s.store.read(super::canvas_workflow_live::bot_choices).unwrap_or_default();
+            let selected_bot=bots.iter().find(|(id,_,_)|Some(*id)==bot_id)
+                .map_or_else(||format!("#{} · sample / unavailable",w.form.first.text),|(_,name,_)|name.clone());
             pane=pane.child(line("Bot reference",k))
                 .child(picker(&selected_bot,"workflow-pick-bot",k)
                     .on_press(|s:&mut App|s.board.workflow.choose_bot=!s.board.workflow.choose_bot));
             if w.choose_bot{
-                for b in &s.bot_ui.fleet.bots{
-                    let id=b.id;
-                    pane=pane.child(picker(&b.name,&format!("workflow-bot-{id}"),k)
-                        .on_press(move|s:&mut App|{if editable(s){s.board.workflow.form.first=TextEdit::new(id.to_string());s.board.workflow.choose_bot=false;}}));
+                for (id,name,_) in &bots{
+                    let id=*id;
+                    pane=pane.child(picker(name,&format!("workflow-bot-{id}"),k)
+                        .on_press(move|s:&mut App|{if editable(s){s.board.workflow.form.first=TextEdit::new(id.to_string());s.board.workflow.form.skill=TextEdit::new("Choose approved skill");s.board.workflow.choose_bot=false;}}));
                 }
-                if s.bot_ui.fleet.bots.is_empty(){pane=pane.child(line("No bot available. Test uses synthetic output only.",k));}
+                if bots.is_empty(){pane=pane.child(line("No bot available. Test uses synthetic output only.",k));}
             }
-            pane=pane.child(field("Skill reference","workflow-skill",&w.form.skill,|s|&mut s.board.workflow.form.skill,k));
-            let models:Vec<_>=super::routine_model::options(s).into_iter().filter(|(value,_,_)|value!="default").collect();
+            let skills=bot_id.zip(s.store.root.as_ref()).and_then(|(bot,root)|s.store.read(|db|super::canvas_workflow_live::skill_choices(db,root,bot)).ok()).unwrap_or_default();
+            let selected_skill=skills.iter().find(|(value,_)|value==&w.form.skill.text).map_or_else(||w.form.skill.text.clone(),|(_,label)|label.clone());
+            pane=pane.child(line("Approved skill reference",k)).child(picker(&selected_skill,"workflow-pick-skill",k)
+                .on_press(|s:&mut App|s.board.workflow.choose_skill=!s.board.workflow.choose_skill));
+            if w.choose_skill{
+                if skills.is_empty(){pane=pane.child(line("No current, approved permission-free managed skill for this bot.",k));}
+                for (value,label) in skills{
+                    pane=pane.child(picker(&label,&format!("workflow-skill-{value}"),k)
+                        .on_press(move|s:&mut App|{if editable(s){s.board.workflow.form.skill=TextEdit::new(value.clone());s.board.workflow.choose_skill=false;}}));
+                }
+            }
+            let models=live::available_models(s);
             let selected_model=models.iter().find(|(value,_,_)|*value==w.form.cloud.text)
                 .map_or_else(||if w.form.cloud.text=="Sample model (simulation only)"{w.form.cloud.text.clone()}else{format!("{} · unavailable",w.form.cloud.text)},|(_,label,_)|label.clone());
-            pane=pane.child(line("Cloud model reference",k))
+            pane=pane.child(line("Exact model reference",k))
                 .child(picker(&selected_model,"workflow-pick-model",k)
                     .on_press(|s:&mut App|s.board.workflow.choose_model=!s.board.workflow.choose_model));
             if w.choose_model{
                 pane=pane.child(btn(None,"Simulation only",Look::Ghost,true,k).key("workflow-model-sample")
                     .on_press(|s:&mut App|{if editable(s){s.board.workflow.form.cloud=TextEdit::new("Sample model (simulation only)");s.board.workflow.choose_model=false;}}));
-                if models.is_empty(){pane=pane.child(line("No connected cloud model available",k));}
+                if models.is_empty(){pane=pane.child(line("No connected direct model available",k));}
                 for (value,label,_) in models{
                     pane=pane.child(picker(&label,&format!("workflow-model-{value}"),k)
                         .on_press(move|s:&mut App|{if editable(s){s.board.workflow.form.cloud=TextEdit::new(value.clone());s.board.workflow.choose_model=false;}}));
                 }
             }
             pane=pane.child(field("Synthetic output","workflow-sample-output",&w.form.sample,|s|&mut s.board.workflow.form.sample,k))
-                .child(line("Test does not load a skill, connect to a model, or access history. Live routing is not enabled.",k));
+                .child(line("Test is synthetic; live requires exact approved skill and explicit direct model review.",k));
         }else{
             pane=pane.child(field(param,"workflow-param",&w.form.first,|s|&mut s.board.workflow.form.first,k));
         }
@@ -405,19 +444,24 @@ fn inspector(s:&App,k:&Kit)->El{
 pub(super) fn view(s:&App,k:&Kit)->El{
     let w=&s.board.workflow;
     let mut footer=col().w_full().gap(5.0).padding(8.0).fill(k.c.layer_01);
-    if current(s)&&!running(w){
-        footer=footer.child(field("Example data / filename","workflow-input",&w.input,|s|&mut s.board.workflow.input,k));
+    if w.live.preview.is_some(){
+        footer=footer.child(row().gap(6.0).child(btn(None,"Start live",Look::Primary,true,k).key("workflow-start-live").on_press_tx(start_live)).child(btn(None,"Cancel review",Look::Ghost,true,k).key("workflow-cancel-live").on_press(|s:&mut App|{s.board.workflow.live.preview=None;s.board.workflow.live.words="Review cancelled; nothing sent.".into();})));
+    }else if current(s)&&!running(w){
+        footer=footer.child(field("Current typed input / test example","workflow-input",&w.input,|s|&mut s.board.workflow.input,k));
         footer=footer.child(row().w_full().gap(6.0)
             .child(btn(None,"Test",Look::Primary,true,k).key("workflow-test").on_press_tx(test))
             .child(btn(None,"Save",Look::Outline,true,k).key("workflow-save").on_press(save))
-            .child(btn(None,"Discard / reload",Look::Ghost,true,k).key("workflow-discard").on_press(discard)));
-    }else if running(w){footer=footer.child(btn(None,"Stop test",Look::Danger,true,k).key("workflow-stop").on_press_tx(stop));}
+            .child(btn(None,"Discard / reload",Look::Ghost,true,k).key("workflow-discard").on_press(discard)))
+            .child(btn(None,"Review live run",Look::Outline,true,k).key("workflow-review-live").on_press(review_live));
+    }else if running(w){footer=footer.child(btn(None,if w.live.running(){"Stop live"}else{"Stop test"},Look::Danger,true,k).key("workflow-stop").on_press_tx(stop));}
+    if !w.live.words.is_empty(){footer=footer.child(line(w.live.words.clone(),k));}
     if !w.message.is_empty(){footer=footer.child(line(w.message.clone(),k));}
     if let Some(r)=&w.run{footer=footer.child(title(r.summary.clone(),k));}
     if !current(s){return col().w_full().h_full().pt(54.0).child(footer).child(btn(None,"Reload workflow",Look::Outline,true,k).on_press(discard));}
+    if let Some(preview)=live::preview(&w.live,k){return col().key("workflow-live-preview").w_full().h_full().pt(54.0).px(12.0).pb(8.0).gap(8.0).child(title("Review live model request",k)).child(preview).child(footer);}
     let left=col().key("workflow-graph").grow(1.0).w(0.0).h_full()
-        .child(title("Workflow · local Test only",k))
-        .child(line("Sample inputs only. No model requests, files, Notes or external messages.",k))
+        .child(title("Workflow · Test or manual live",k))
+        .child(line("Test is synthetic. Manual live uses explicit current input; local actions require Notch Accept.",k))
         .child(col().key("workflow-graph-scroll").grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec::default()).child(graph(s,k)));
     let width=(s.board.workflow_width()*0.42).clamp(156.0,260.0);
     // Keep the synthetic failure toggle reachable while the longer node form scrolls.
