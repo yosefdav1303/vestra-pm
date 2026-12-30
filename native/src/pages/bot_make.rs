@@ -893,10 +893,16 @@ pub(super) fn root_fingerprint(s: &App) -> Option<[u8; 32]> {
     Some(Sha256::digest(root.as_bytes()).into())
 }
 pub fn open_item(s: &mut App, id: i64, root: [u8; 32]) {
-    if root_fingerprint(s) != Some(root) || record(s, id).is_err() {
+    if root_fingerprint(s) != Some(root) {
         return;
     }
+    let Ok(item) = record(s, id) else {
+        return;
+    };
     bot_view::show_make(s);
+    // Only a validated exact notification changes the gallery filter. A prior
+    // incompatible filter must not hide the selected receipt or its preview.
+    s.bot_ui.make.filter = Some(item.format);
     choose(s, id);
 }
 fn remove(s: &mut App, id: i64) {
@@ -1462,11 +1468,24 @@ mod tests {
         wrong_root[0] ^= 1;
         open_item(&mut s, rows[0].id, wrong_root);
         assert_eq!(s.bot_ui.make.filter, Some(Format::Xlsx));
-        assert!(s.bot_ui.make.selected.is_none(), "stale root does not select or change filter");
+        assert!(
+            s.bot_ui.make.selected.is_none(),
+            "stale root does not select or change filter"
+        );
         open_item(&mut s, rows[0].id, root);
         assert_eq!(s.bot_ui.make.selected, Some(rows[0].id));
-        assert_eq!(s.bot_ui.make.filter, Some(Format::Pptx), "exact committed PPTX must be visible despite the previous XLSX filter");
-        assert!(s.bot_ui.make.preview.as_ref().is_some_and(|(id, text)| *id == rows[0].id && text.contains("slides")));
+        assert_eq!(
+            s.bot_ui.make.filter,
+            Some(Format::Pptx),
+            "exact committed PPTX must be visible despite the previous XLSX filter"
+        );
+        assert!(
+            s.bot_ui
+                .make
+                .preview
+                .as_ref()
+                .is_some_and(|(id, text)| *id == rows[0].id && text.contains("slides"))
+        );
     }
 
     #[test]

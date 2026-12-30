@@ -100,6 +100,8 @@ fn a_new_make_completion_is_immediately_clickable_but_normal_marks_still_settle(
     done.make = Some((42, [9; 32]));
     s.island.bots.shown = vec![done.clone()];
     assert_eq!(waiting(&s), Some(7), "a displayed Make output must be clickable even inside the ordinary 700ms settle interval");
+    assert!(jump_for_bot(&s, 7) == NotchJump::Make(42, [9; 32]), "carry the exact receipt and workspace, not the active chat or latest output");
+    assert!(jump_for_bot(&s, 9) == NotchJump::Chat(9), "never use another bot's Make target");
     s.island.bots.shown[0].make = None;
     assert_eq!(waiting(&s), None, "ordinary completion still honors settle");
     time.store(10_000 + SETTLE, Ordering::Relaxed);
@@ -107,6 +109,7 @@ fn a_new_make_completion_is_immediately_clickable_but_normal_marks_still_settle(
     s.island.bots.shown = vec![done.clone()];
     time.store(10_000 + DONE, Ordering::Relaxed);
     assert_eq!(waiting(&s), None, "expired Make mark cannot hand off stale output");
+    assert!(jump_for_bot(&s, 7) == NotchJump::Chat(7));
     time.store(10_000, Ordering::Relaxed);
     done.seen = true;
     s.island.bots.shown = vec![done];

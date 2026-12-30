@@ -323,7 +323,19 @@ fn word(s: &App) -> Option<&'static str> {
 /// The bot whose chat a press on the pill opens.
 pub(super) fn waiting(s: &App) -> Option<i64> {
     let mark = s.island.bots.shown.first().filter(|mark| mark.stage != Stage::Thinks)?;
-    (s.island.bots.clock.now().saturating_sub(mark.since) >= SETTLE).then_some(mark.bot)
+    let now = s.island.bots.clock.now();
+    if mark.stage == Stage::Done && mark.make.is_some() {
+        // Unlike a generic answer, this visibly completed, committed Make item
+        // is an explicit output destination. Opening Today during its first
+        // 700ms made an actual visible result click miss the exact item.
+        return make_target(mark, now).map(|_| mark.bot);
+    }
+    (now.saturating_sub(mark.since) >= SETTLE).then_some(mark.bot)
+}
+
+fn make_target(mark: &Mark, now: u64) -> Option<(i64, [u8; 32])> {
+    (mark.stage == Stage::Done && !mark.seen && now.saturating_sub(mark.since) < DONE)
+        .then_some(mark.make).flatten()
 }
 
 /// Whether a mark came just now, so the pill holds still for a press on it. Later the pill
@@ -335,10 +347,13 @@ pub(super) fn fresh(s: &App) -> bool {
 }
 
 /// Opens that chat in the main window.
+fn jump_for_bot(s: &App, bot: i64) -> NotchJump {
+    let now = s.island.bots.clock.now();
+    s.island.bots.shown.iter().find(|m| m.bot == bot).and_then(|m| make_target(m, now))
+        .map_or(NotchJump::Chat(bot), |(id, root)| NotchJump::Make(id, root))
+}
 pub(super) fn open(s:&App,bot:i64,tx:&mut Tx){
-    let jump=s.island.bots.shown.iter().find(|m|m.bot==bot&&m.stage==Stage::Done).and_then(|m|m.make)
-        .map_or(NotchJump::Chat(bot),|(id,root)|NotchJump::Make(id,root));
-    crate::open_in_main(jump,tx);
+    crate::open_in_main(jump_for_bot(s, bot), tx);
 }
 
 /// What the pill says, for a screen reader.
