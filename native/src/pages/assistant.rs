@@ -714,11 +714,13 @@ fn file_skill(s: &App, prompt: &str) -> Option<String> {
 fn converse(s: &mut App, line: Line, prompt: String) {
     let docs = s.chat.docs.clone();
     let mut system = bot_turn::system(s, &prompt);
-    if let Some(skill) = file_skill(s, &prompt) {
+    let file_skill = file_skill(s, &prompt);
+    let has_file_skill = file_skill.is_some();
+    if let Some(skill) = file_skill {
         system = format!("{system}\n\n{skill}");
     }
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
-    let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs);
+    let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs).with_skill_context(has_file_skill);
     let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
     let known = begin(s, prompt, docs, false);
     bot_turn::launch(s, trip, known);

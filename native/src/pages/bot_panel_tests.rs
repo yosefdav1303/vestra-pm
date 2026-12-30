@@ -307,11 +307,14 @@ fn a_search_goes_to_a_message_however_old_it_is() {
 #[test]
 fn sharing_work_is_set_in_the_card_of_vestra_alone() {
     let mut window = Window::open(WIDE_WINDOW);
+    assert_eq!(hand::mode(window.app()), Mode::Ask);
+    window.click("panel-share-auto");
     assert_eq!(hand::mode(window.app()), Mode::Auto);
-    window.click("panel-share-ask");
-    assert_eq!(hand::mode(window.app()), Mode::Ask);
     let mut window = window.again(WIDE_WINDOW);
-    assert_eq!(hand::mode(window.app()), Mode::Ask);
+    assert_eq!(hand::mode(window.app()), Mode::Auto);
+    window.click("panel-share-off");
+    let mut window = window.again(WIDE_WINDOW);
+    assert_eq!(hand::mode(window.app()), Mode::Off);
     window.click("bot-1");
     assert!(!window.has("panel-share-ask"));
 }
