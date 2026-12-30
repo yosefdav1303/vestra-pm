@@ -1,0 +1,69 @@
+name: 'Exact M2 #363 routine date installed UAT'
+on:
+  push:
+    branches: ["diag/installed-363-routine-date"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed-tasks-make:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate independent synthetic scripts
+        shell: pwsh
+        run: |
+          python -m py_compile check/m363-model.py check/m363-routine.py
+          if($LASTEXITCODE -ne 0){throw "Python diagnostic syntax error"}
+          foreach($file in "check/m363-routine.ps1","check/m1-ocr.ps1"){
+            $tokens=$null; $parseErrors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$parseErrors)|Out-Null
+            if($parseErrors.Count -gt 0){throw ($parseErrors|Out-String)}
+          }
+      - name: Pin and verify completed exact candidate ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="52838509527"
+          $head="02a0379618a8d3b13312fbb496f9ad004e8e58e3"
+          $artifact="18280075997"
+          $digest="e741c994f16c7ecbec985dcb4a0262d9c1eb83360f523f8697777450b892b80e"
+          $r=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $r.head_sha -ne $head -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Exact product CI not complete green"}
+          $a=gh api "repos/$repo/actions/artifacts/$artifact"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $a.id.ToString() -ne $artifact -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:$digest"){throw "Exact artifact metadata/digest mismatch"}
+          curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o candidate.zip "https://api.github.com/repos/$repo/actions/artifacts/$artifact/zip"
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $actual=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($actual -ne $digest){throw "Downloaded exact artifact ZIP SHA256 mismatch: $actual"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          if($exe.Count -ne 1){throw "No unique installer in verified artifact"}
+          "EXACT_CANDIDATE_PIN head $head run $runId artifact $artifact ZIP SHA256 $actual installer SHA256 $((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+      - name: Actual Windows routine pending/saved local date and explicit Note save
+        shell: pwsh
+        run: |
+          $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          & check/m363-routine.ps1 -Setup $exe[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-363-routine-date-evidence
+          path: |
+            m1-*.jpg
+            m6-*.jpg
+            m363-*.jpg
+            m1-*.jsonl
+            m1-*.txt
+            m363-*.json
+            m363-*.jsonl
+            m363-*.txt
+            *.review.txt
+            *.sha
+            m1-fixtures/*.xlsx
+            m363-output-*
+          if-no-files-found: warn
