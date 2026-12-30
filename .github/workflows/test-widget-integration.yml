@@ -1,0 +1,26 @@
+name: Release widget 389 exact integration test
+on:
+  push:
+    branches: ["diag/release-widget-389-39236354"]
+permissions:
+  contents: read
+jobs:
+  widget-runtime:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 65f8965d429caf7066dd6604c0e362e555d5baa2
+      - name: Verify exact release integration tree
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne "65f8965d429caf7066dd6604c0e362e555d5baa2") { throw "head mismatch" }
+          if ((git rev-parse 'HEAD^{tree}') -ne "3b6843da277015e51e834b876eebd9290c3244be") { throw "tree mismatch" }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Native integrated widget and regression tests
+        working-directory: native
+        run: cargo test --locked
