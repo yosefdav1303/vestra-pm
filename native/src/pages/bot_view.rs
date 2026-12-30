@@ -320,6 +320,8 @@ pub fn open_skill_permission(s:&mut App,bot:i64,id:i64){
     open_chat(s,bot);
     if s.bot_ui.active==bot{super::bot_learn::show(s,found.candidate.skill);}
 }
+pub(super) fn crm_settings_visible(s:&App)->bool {s.page==crate::Page::Assistant && s.bot_ui.mode==Mode::Settings}
+
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.connectors.close();
@@ -472,6 +474,7 @@ pub(super) fn change<T>(
     s: &mut App,
     f: impl FnOnce(&mut Fleet, &mut rusqlite::Connection) -> Result<T, String>,
 ) -> Option<T> {
+    super::bot_crm::invalidate(s);
     let ui = &mut s.bot_ui;
     let r = s.store.write(|db| f(&mut ui.fleet, db));
     ui.error = if r.is_none() {
@@ -756,6 +759,7 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
                 show_chat(s);
                 s.chat.prompt.focused = false;
                 s.bot_ui.mode = Mode::Settings;
+                super::bot_crm::sync(s);
                 s.bot_ui.connectors.load();
             })
         }))
@@ -1501,7 +1505,7 @@ pub fn assistant(
             .scroll(ScrollSpec::default())
             .child(match mode {
                 Mode::Work => work(s, k),
-                Mode::Settings => super::bot_connectors::pane(s, k),
+                Mode::Settings => super::bot_connectors::pane(s, k, layer),
                 _ => setup(s, k),
             }),
     };

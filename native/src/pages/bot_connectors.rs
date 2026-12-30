@@ -175,6 +175,7 @@ struct Status {
 }
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) crm: super::bot_crm::State,
     statuses: [Status; 5],
     loaded: bool,
     modal: Option<Provider>,
@@ -183,6 +184,7 @@ pub(super) struct State {
 }
 impl State {
     pub(super) fn close(&mut self) {
+        self.crm.cancel();
         self.modal = None;
         self.token = TextEdit::new("");
         self.pending = None;
@@ -324,15 +326,17 @@ fn start(s: &mut App, p: Provider, replacing: bool) {
     });
 }
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    let crm_changed=super::bot_crm::sync(s);
+    if !bot_view::crm_settings_visible(s){s.bot_ui.connectors.crm.cancel();}
     let state = &mut s.bot_ui.connectors;
     let Some((p, rx)) = &state.pending else {
-        return false;
+        return crm_changed;
     };
     let result = match rx.try_recv() {
         Ok(r) => r,
         Err(TryRecvError::Empty) => {
             tx.wake_after(Duration::from_millis(150));
-            return false;
+            return crm_changed;
         }
         Err(_) => Err("Provider could not be reached or returned an error."),
     };
@@ -546,13 +550,14 @@ pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn pane(s: &App, k: &Kit) -> El {
+pub(super) fn pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let state = &s.bot_ui.connectors;
     let mut panel = col().w_full().max_w(820.).gap(14.)
         .child(row().w_full().center_y().child(bot_view::heading(t("Settings"), k)).child(spacer()).child(btn(None, t("Back to chat"), Look::Outline, false, k).key("connector-back").on_press(bot_view::show_chat)))
         .child(bot_view::heading(t("Connectors"), k))
         .child(bot_view::hint(t("Connect a service to read its data on request. No external writes are enabled."), k))
         .child(bot_view::hint(t("To read results in chat, type /connector gmail, /connector github, /connector calendar or /connector slack. Results enter chat history; later AI requests may use that history."), k));
+    panel=panel.child(super::bot_crm::pane(s,k,layer));
     for p in PROVIDERS {
         let status = &state.statuses[p.index()];
         let checking = state
