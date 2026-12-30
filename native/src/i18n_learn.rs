@@ -3,6 +3,13 @@
 
 pub(super) fn words(source: &str) -> &str {
     match source {
+        "The frontmatter is not closed with ---" => "Frontmatter tidak ditutup dengan ---",
+        "The skill has no frontmatter with a name" => "Skill tidak punya frontmatter berisi nama",
+        "The skill has no name" => "Skill tidak punya nama",
+        "The name is not plain text" => "Nama skill bukan teks biasa",
+        "The skill is empty" => "Isi skill kosong",
+        "The skill file could not be read" => "File skill tidak bisa dibaca",
+        "It asks for sensitive permissions and is not active" => "Skill meminta izin sensitif dan tidak aktif",
         "You have corrected work like this {0} times: {1}. Shall I always do it that way from now on?" => "Sudah {0} kali kamu mengoreksi pekerjaan seperti ini: {1}. Mau aku selalu kerjakan begitu mulai sekarang?",
         "Okay, I will work this way from now on." => "Oke, mulai sekarang aku kerjakan begitu.",
         "Okay, I will not make it a habit, and I will not ask about this again." => "Oke, tidak aku jadikan kebiasaan, dan aku tidak akan tanya soal ini lagi.",
