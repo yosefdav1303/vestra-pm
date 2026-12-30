@@ -279,13 +279,17 @@ try {
   Db-Check "assert db.execute('SELECT count(*) FROM bot_event_watches WHERE hourly=5 AND budget=1000').fetchone()[0]==2;assert db.execute('SELECT count(*) FROM bot_event_watches WHERE job=?',($qid,)).fetchone()[0]==0"
   function Click-Control([string]$id,[string]$name){
     foreach($attempt in 1..10){
-      $found=$null
+      $found=$null;$fallback=$null
       foreach($node in (Nodes)){
         try{
           $q=$node.Current;$r=$q.BoundingRectangle;$cx=$r.X+$r.Width/2;$cy=$r.Y+$r.Height/2
-          if(($q.AutomationId -eq $id -or ($q.Name -eq $name -and $q.IsKeyboardFocusable))-and $q.IsEnabled -and -not $q.IsOffscreen -and $r.Width -gt 4 -and $cx -gt $script:x -and $cx -lt ($script:x+1000) -and $cy -gt $script:y -and $cy -lt ($script:y+680)){$found=$node;break}
+          if($q.IsEnabled -and -not $q.IsOffscreen -and $r.Width -gt 4 -and $cx -gt $script:x -and $cx -lt ($script:x+1000) -and $cy -gt $script:y -and $cy -lt ($script:y+680)){
+            if($q.AutomationId -eq $id){$found=$node;break}
+            if(-not $fallback -and $q.Name -eq $name -and $q.IsKeyboardFocusable){$fallback=$node}
+          }
         }catch{}
       }
+      if(-not $found){$found=$fallback}
       if($found){"Actual control $name ($id) $($found.Current.BoundingRectangle)";Click-El $found;return}
       [W]::SetCursorPos($script:x+700,$script:y+500)|Out-Null
       [W]::mouse_event(0x800,0,0,[uint32]4294966696,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
@@ -320,6 +324,11 @@ try {
   }while((Get-Date) -lt $end)
   if([int]$pending -ne 1){throw "Actual matched source file did not persist pending batch"}
   # Actual Settings snapshot and restore into new root while R remains in-flight.
+  # Vestra Bot is a separate shell. Close the About drawer, then switch to the
+  # ordinary workspace using the real top-left menu, not a second process.
+  Click-Control "bot-panel-close" "Close"
+  Click-Control "app-switch" "Switch between Vestra and Vestra Bot"
+  Click-Control "switch-vestra" "Vestra"
   Click-Control "Settings" "Settings"
   Click-Control "set-nav-5" "Backup & restore"
   Shot "event-fork-settings"

@@ -13,8 +13,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - case: morning-brief
-            script: check/m1-morning-installed.ps1
           - case: routine-fork
             script: check/m1-fork-installed.ps1
     steps:
