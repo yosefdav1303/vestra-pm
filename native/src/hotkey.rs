@@ -16,19 +16,21 @@ pub fn summoned() -> u64 {
 pub fn start() {
     let work = || unsafe {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-            MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_SPACE,
+            MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_SPACE, VK_ESCAPE,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
         // A hotkey registered against no window reports to this thread's own message queue.
-        if RegisterHotKey(std::ptr::null_mut(), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE as u32) == 0 {
-            // Another app holds the chord — the Notch simply stays manual.
-            return;
-        }
+        let summon=RegisterHotKey(std::ptr::null_mut(), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE as u32)!=0;
+        // Separate emergency chord, even if another app owns the summon chord.
+        // Store builds never register any computer-control hotkey.
+        let stop=crate::bots::control::supported()&&RegisterHotKey(std::ptr::null_mut(),2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_ESCAPE as u32)!=0;
+        if !summon&&!stop{return;}
         let mut message: MSG = std::mem::zeroed();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
             if message.message == WM_HOTKEY {
-                SUMMONED.fetch_add(1, Ordering::Relaxed);
+                if summon&&message.wParam==1{SUMMONED.fetch_add(1, Ordering::Relaxed);}
+                else if stop&&message.wParam==2{crate::bots::control::stop_now();}
                 crate::pages::wake_windows();
             }
         }
