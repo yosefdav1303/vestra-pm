@@ -99,7 +99,7 @@ fn prepare(s:&mut App,room:&Room,id:i64,task:&str)->Result<Prepared,String>{
     let bot=s.bot_ui.fleet.bots.iter().find(|b|b.id==id).ok_or_else(||t("This group Bot is no longer available.").to_owned())?;
     let profile=bot.instructions.clone();
     let project=bot.project;
-    let off=bot.off.clone();
+    let off=crate::bots::Builtin::ALL.iter().filter(|(flag,_)|bot.off.contains(flag)).map(|(_,name)|*name).collect::<Vec<_>>();
     let line=bot_model::line(s,id).map_err(|e|e.words(s,id))?;
     let route=line.group_route().ok_or_else(||t("This group Bot needs a directly connected API model. Account-agent group requests are not supported.").to_owned())?;
     // Same identity contract as the M1 privacy route: no raw credential leaves
