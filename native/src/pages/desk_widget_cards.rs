@@ -4,7 +4,7 @@ use chrono::Local;
 use rune::{Color, El, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, TextArea, TextInput};
 
-use super::desk_widgets::{Tint, Widget, frame, tinted};
+use super::desk_widgets::{Tint, Widget, color_override, styled_frame, tinted};
 use super::parts::face;
 use crate::i18n::t;
 use crate::ui::{self, day_of};
@@ -125,7 +125,7 @@ fn save_task(s: &mut App, tx: &mut Tx) {
 }
 
 /// Note colours, amber first: what a note without a saved colour wears.
-const TINTS: [Tint; 5] = [
+pub(super) const TINTS: [Tint; 5] = [
     ("amber", "#e9c98a", "#f5b041", "#2a2110", "#0d0b07"),
     ("green", "#a7e3bb", "#4ade80", "#10261a", "#070c09"),
     ("blue", "#a9c9f5", "#60a5fa", "#101f33", "#07090d"),
@@ -138,7 +138,7 @@ fn tint_at(name: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
-fn tint_name(at: usize) -> &'static str {
+pub(super) fn tint_name(at: usize) -> &'static str {
     match TINTS[at.min(TINTS.len() - 1)].0 {
         "green" => "Green",
         "blue" => "Blue",
@@ -218,7 +218,7 @@ pub(super) fn notes(s: &App) -> Vec<super::notch::FastNote> {
 }
 
 /// The colour the Fast note card wears: the one being picked, or the shown note's own.
-fn note_tint(s: &App) -> Tint {
+pub(super) fn note_tint(s: &App) -> Tint {
     if s.wv.adding {
         return TINTS[s.wv.color.min(TINTS.len() - 1)];
     }
@@ -549,7 +549,7 @@ pub(super) fn clock(seconds: i64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
-fn focus(s: &App) -> El {
+fn focus(s: &App, preview: bool) -> El {
     let running = s.timer.running.is_some();
     let task = s
         .timer
@@ -576,42 +576,24 @@ fn focus(s: &App) -> El {
             .child(icon(glyph, 13.0).color(ink(0.88)))
     };
     let prefs = s.island.shell.prefs;
+    let mut heading = row().w_full().gap(8.0).center_y()
+        .child(text(clock(s.timer.shown)).font(ui::display(40.0, 700.0).lh(44.0)).color(ink(0.98)))
+        .child(spacer());
+    if !preview { heading = heading
+        .child(super::notch_style::pet(prefs.pet, s.island.frame).size(45.0, 33.0))
+        .child(if running {
+            small(&ui::PAUSE, t("Pause")).key("widget-focus-pause")
+                .on_press_tx(|s: &mut App, tx: &mut Tx| { s.timer.pause(); tx.request_poll(); })
+        } else {
+            small(&ui::PLAY, t("Start")).key("widget-focus-start")
+                .on_press_tx(|s: &mut App, tx: &mut Tx| { s.timer.start(); tx.request_poll(); })
+        })
+        .child(small(&ui::SKIP, t("Skip")).key("widget-focus-skip").on_press_tx(super::focus::skip));
+    }
     col()
         .w_full()
         .grow(1.0)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text(clock(s.timer.shown))
-                        .font(ui::display(40.0, 700.0).lh(44.0))
-                        .color(ink(0.98)),
-                )
-                .child(spacer())
-                .child(super::notch_style::pet(prefs.pet, s.island.frame).size(45.0, 33.0))
-                .child(if running {
-                    small(&ui::PAUSE, t("Pause"))
-                        .key("widget-focus-pause")
-                        .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                            s.timer.pause();
-                            tx.request_poll();
-                        })
-                } else {
-                    small(&ui::PLAY, t("Start"))
-                        .key("widget-focus-start")
-                        .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                            s.timer.start();
-                            tx.request_poll();
-                        })
-                })
-                .child(
-                    small(&ui::SKIP, t("Skip"))
-                        .key("widget-focus-skip")
-                        .on_press_tx(super::focus::skip),
-                ),
-        )
+        .child(heading)
         .child(
             el().pt(2.0).child(
                 text(about)
@@ -698,7 +680,7 @@ fn calendar(s: &App) -> El {
     list
 }
 
-fn sprint(s: &App) -> (Option<String>, El) {
+fn sprint(s: &App, preview: bool) -> (Option<String>, El) {
     let Some(sprint) = s
         .store
         .sprints
@@ -785,7 +767,7 @@ fn sprint(s: &App) -> (Option<String>, El) {
             row()
                 .w_full()
                 .pt(6.0)
-                .gap(22.0)
+                .gap(if preview { 8.0 } else { 22.0 })
                 .child(stat(done, t("Done")))
                 .child(stat(doing, t("In progress")))
                 .child(stat(todo, t("To do"))),
@@ -797,7 +779,7 @@ fn sprint(s: &App) -> (Option<String>, El) {
 
 pub fn view(s: &App, widget: Widget, k: &Kit) -> El {
     let (note_text, body) = match widget {
-        Widget::Note => return tinted(widget, None, note(s, k), Some(note_tint(s))),
+        Widget::Note => return tinted(widget, None, note(s, k), color_override(s, widget).or_else(|| Some(note_tint(s)))),
         Widget::Today => (
             Some(super::date_picker::short_day(ui::today())),
             today(s, k),
@@ -807,14 +789,28 @@ pub fn view(s: &App, widget: Widget, k: &Kit) -> El {
             let round = (s.timer.rounds % 4) + 1;
             (
                 Some(format!("{} {round} {}", t("Session"), t("of 4"))),
-                focus(s),
+                focus(s, false),
             )
         }
         Widget::Calendar => (
             Some(super::date_picker::short_day(ui::today())),
             calendar(s),
         ),
-        Widget::Sprint => sprint(s),
+        Widget::Sprint => sprint(s, false),
     };
-    frame(widget, note_text, body)
+    tinted(widget, note_text, body, color_override(s, widget))
+}
+
+/// A read-only sample of the actual compact cards, using live state and the same frame.
+pub(super) fn preview(s: &App) -> El {
+    let mut strip = row().w_full().gap(10.0).flex_wrap();
+    for (widget, body) in [
+        (Widget::Focus, focus(s, true)),
+        (Widget::Calendar, calendar(s)),
+        (Widget::Sprint, sprint(s, true).1),
+    ] {
+        strip = strip.child(el().w(222.0).h(156.0).shrink()
+            .child(styled_frame(widget, None, body, color_override(s, widget), true)));
+    }
+    strip
 }

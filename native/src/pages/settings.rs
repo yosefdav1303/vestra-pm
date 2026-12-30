@@ -968,7 +968,7 @@ pub fn select_settings(s: &mut App, section: usize) {
 
 /// `room` is the width beside the sidebar. A small window keeps only the icons of the
 /// section list.
-pub fn settings(s: &App, k: &Kit, room: f32) -> El {
+pub fn settings(s: &App, k: &Kit, room: f32, layer: &mut Vec<El>) -> El {
     let narrow = room < 648.0;
     let mut nav = col()
         .w(if narrow { 48.0 } else { 210.0 })
@@ -1021,7 +1021,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
         0 => appearance(s, k),
         1 => notch(s, k),
         2 => shortcuts(k),
-        3 => super::desk_widgets::settings(s, k),
+        3 => super::desk_widgets::settings(s, k, layer),
         4 => super::settings_system::workspace(s, k),
         5 => super::settings_backup::backup(s, k),
         AI => super::settings_ai::provider(s, k),
