@@ -31,6 +31,8 @@ mod bot_prices;
 mod bot_color;
 mod bot_profile;
 #[cfg(test)]
+mod control_gate_tests;
+#[cfg(test)]
 mod bot_color_tests;
 #[cfg(test)]
 mod mascot_picker_tests;
