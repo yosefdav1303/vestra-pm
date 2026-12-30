@@ -1388,4 +1388,53 @@ mod tests {
         bot_do::proposal_decision(&mut app, turn, 0, chat, bot, &kind, true);
         assert_eq!(app.store.tasks.iter().map(|task| task.title.as_str()).collect::<Vec<_>>(), ["X"]);
     }
+
+    #[test]
+    fn proposal_cards_show_readable_fields_and_hide_empty_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        app.store.write(|db| vestra_core::create_project(db, "Finance".into(), String::new(), None)).unwrap();
+        let body = concat!(
+            "~~~vestra\n",
+            r#"{"do":"task","title":"Follow up A","priority":"high","due":"2027-01-06 09:00","project":"Finance"}"#, "\n",
+            r#"{"do":"task","title":"Follow up B"}"#, "\n",
+            "~~~");
+        let turn = mock_order_reply(&mut app, "buat task tindak lanjut", vec![], body);
+        assert_eq!(app.chat.deeds.iter().filter(|d| d.turn == turn && d.state == bot_do::State::Waiting).count(), 2);
+        assert!(app.store.tasks.is_empty());
+        let deeds = app.chat.deeds.clone();
+        app.chat.deeds = vec![deeds[0].clone()];
+
+        let mut rt = rune::Runtime::new(app, |s: &App, _: &mut rune::Cx<App>| {
+            let k = crate::kit_of(s);
+            bot_do::card(s, s.chat.thread.len() - 1, &k).unwrap_or_else(rune::el)
+        }, (1280.0, 1000.0), rune::Env::new(true, 1.0));
+        let shown = |rt: &mut rune::Runtime<App>| -> String {
+            rt.invalidate();
+            for _ in 0..3 { rt.frame(1.0 / 60.0); }
+            rt.elements().iter().filter(|el| !el.exiting).filter_map(|el| el.text.clone()).collect::<Vec<_>>().join("\n")
+        };
+
+        let full = shown(&mut rt);
+        for field in ["Judul: Follow up A", "Prioritas: Tinggi", "Jatuh tempo: 2027-01-06 09:00", "Project: Finance"] {
+            assert!(full.lines().any(|line| line == field), "missing {field}:\n{full}");
+        }
+        assert!(!full.contains("None") && !full.contains("Some("), "{full}");
+
+        rt.state.chat.deeds = vec![deeds[1].clone()];
+        let empty = shown(&mut rt);
+        assert!(empty.lines().any(|line| line == "Judul: Follow up B"), "{empty}");
+        for label in ["Prioritas", "Priority", "Jatuh tempo", "Due date", "Project", "Workspace project", "Deskripsi", "Status"] {
+            assert!(!empty.contains(label), "empty field {label} is shown:\n{empty}");
+        }
+        assert!(!empty.contains("None") && !empty.contains("Some("), "{empty}");
+
+        // Delete cards remain readable too.
+        rt.state.chat.deeds[0].kind = bot_do::Kind::Proposed(
+            Box::new(crate::bots::orders::Order::Delete { what: crate::bots::orders::Item::Note, pick: crate::bots::orders::Pick::Id(7) }),
+            None, None, None);
+        let delete = shown(&mut rt);
+        assert!(delete.contains("Hapus") && delete.contains("#7"), "{delete}");
+        assert!(!delete.contains("None") && !delete.contains("Some(") && !delete.contains("Delete {"), "{delete}");
+    }
 }
