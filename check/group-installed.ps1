@@ -170,7 +170,9 @@ try{
   if($installer.ExitCode -ne 0){throw "legacy installer exit $($installer.ExitCode)"}
   Start-Sleep -Seconds 4;Stop-Vestra
   if(-not(Test-Path $app)){throw "exact legacy app not installed"}
-  Get-FileHash $app -Algorithm SHA256
+  $legacyHash=(Get-FileHash $app -Algorithm SHA256).Hash
+  if($legacyHash -ne "467C1EA1B82CC04DE2FC30165D2FDA4B0301DC194371A1D7ACFDBC58466DF81A"){throw "wrong legacy installed binary"}
+  "Verified actual legacy executable $legacyHash"
   Open-App $source "home";Stop-Vestra;Py "seed" $source
   $script:model=Start-Process python -ArgumentList "check/group-model.py" -PassThru -RedirectStandardOutput group-model.txt -RedirectStandardError group-model-errors.txt -WindowStyle Hidden
   Start-Sleep -Seconds 2;if($script:model.HasExited){throw "synthetic model not available"}
@@ -185,7 +187,9 @@ try{
   if($installer.ExitCode -ne 0){throw "candidate installer exit $($installer.ExitCode)"}
   Start-Sleep -Seconds 4;Stop-Vestra
   if(-not(Test-Path $app)){throw "candidate app missing"}
-  Get-FileHash $app -Algorithm SHA256
+  $candidateHash=(Get-FileHash $app -Algorithm SHA256).Hash
+  if($candidateHash -eq $legacyHash){throw "same-version installer did not upgrade executable"}
+  "Verified candidate installed executable $candidateHash"
   Open-App $source "assistant";Click-Key "bot-group-open" "upgraded-rootpin";Py "rootpin" $source "legacy-upgrade";Count-Calls 1
   Group-Ask "@#21 ROOTPIN_SOURCE" "new-source";Wait-Group "done:2";Count-Calls 2
   Py "rootpin" $source "source-pending";Click-Key "group-workspace-accept" "new-source-accept";Py "rootpin" $source "source-accepted"

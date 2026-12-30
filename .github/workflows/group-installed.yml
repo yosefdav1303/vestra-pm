@@ -1,7 +1,7 @@
-name: Installed exact group workspace Accept C06 UAT (synthetic)
+name: Installed exact group root provenance upgrade and restore UAT
 on:
   push:
-    branches: [diag/m2-group-433-installed]
+    branches: [diag/m2-group-441-installed]
 permissions:
   contents: read
   actions: read
@@ -28,27 +28,42 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
-          $run=gh api repos/${{ github.repository }}/actions/runs/52835799550 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "fd82735ab2253fc77c1d35514272589c3807d747" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
-          $source=gh api repos/${{ github.repository }}/git/commits/fd82735ab2253fc77c1d35514272589c3807d747 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "a27f65f2883beb0dd073d6c1c15f2ecfe4c2d775") {throw "wrong product tree"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/52835799550/artifacts | ConvertFrom-Json
+          $run=gh api repos/${{ github.repository }}/actions/runs/52851588932 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "216611aafdd46ed7b03ae7321a8797fb3858d19f" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
+          $source=gh api repos/${{ github.repository }}/git/commits/216611aafdd46ed7b03ae7321a8797fb3858d19f | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "8f18525fd6659d1af2736a3310f618f039ed9c1b") {throw "wrong product tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52851588932/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18278869326 -or $setup[0].digest -ne "sha256:7a595561ba568d91e36e7801be4885d07c579a2dbc58b0218721432f2ada9d24" -or $setup[0].expired) {throw "wrong exact installer artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18278869326/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18283554677 -or $setup[0].digest -ne "sha256:0fc0c8d58ceef3a9d3a4755ba6ed0d669f1d99b6a735d847397acef9ef392b2f" -or $setup[0].expired) {throw "wrong exact installer artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18283554677/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "7a595561ba568d91e36e7801be4885d07c579a2dbc58b0218721432f2ada9d24") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "0fc0c8d58ceef3a9d3a4755ba6ed0d669f1d99b6a735d847397acef9ef392b2f") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=fd82735ab2253fc77c1d35514272589c3807d747 artifact=18278869326 zip=$hash"
-      - name: Installed real group Task and Note Accept, stale scope and restart UAT
+          "Verified exact head=216611aafdd46ed7b03ae7321a8797fb3858d19f artifact=18283554677 zip=$hash"
+          $old=gh api repos/${{ github.repository }}/actions/runs/52835799550 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $old.head_sha -ne "fd82735ab2253fc77c1d35514272589c3807d747" -or $old.conclusion -ne "success") {throw "wrong legacy candidate"}
+          $oldSource=gh api repos/${{ github.repository }}/git/commits/fd82735ab2253fc77c1d35514272589c3807d747 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $oldSource.tree.sha -ne "a27f65f2883beb0dd073d6c1c15f2ecfe4c2d775") {throw "wrong legacy product tree"}
+          $oldArtifacts=gh api repos/${{ github.repository }}/actions/runs/52835799550/artifacts | ConvertFrom-Json
+          $oldSetup=@($oldArtifacts.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($oldSetup.Count -ne 1 -or $oldSetup[0].id -ne 18278869326 -or $oldSetup[0].digest -ne "sha256:7a595561ba568d91e36e7801be4885d07c579a2dbc58b0218721432f2ada9d24" -or $oldSetup[0].expired) {throw "wrong exact legacy installer artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18278869326/zip" --output legacy.zip
+          if ($LASTEXITCODE -ne 0) {throw "legacy artifact download failed"}
+          $oldHash=(Get-FileHash legacy.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($oldHash -ne "7a595561ba568d91e36e7801be4885d07c579a2dbc58b0218721432f2ada9d24") {throw "legacy artifact zip digest mismatch"}
+          Expand-Archive legacy.zip -DestinationPath legacy
+          "Verified legacy head=fd82735ab2253fc77c1d35514272589c3807d747 artifact=18278869326 zip=$oldHash"
+      - name: Actual legacy installer upgrade, root-bound Accept and restored-root receipt UAT
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
           $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
           if ($setup.Count -ne 1) {throw "wrong installer basename"}
           Get-FileHash $setup[0].FullName -Algorithm SHA256
-          & check/group-installed.ps1 -Setup $setup[0].FullName
+          $legacy=@(Get-ChildItem legacy -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          if ($legacy.Count -ne 1 -or (Get-FileHash $legacy[0].FullName -Algorithm SHA256).Hash -ne "73E54E320E419F4960AE70CBA934EFC792EF388EAEF2FD264F0190E5E0E1758F") {throw "legacy exact setup mismatch"}
+          & check/group-installed.ps1 -Setup $setup[0].FullName -LegacySetup $legacy[0].FullName
       - name: Report isolated synthetic dispatch trace
         if: always()
         shell: pwsh
@@ -59,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-group-c06-synthetic-evidence
+          name: installed-group-rootpin-synthetic-evidence
           path: |
             group-*.png
             group-controls-*.txt
