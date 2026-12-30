@@ -1,0 +1,19 @@
+name: Focused native group hop diagnostic (synthetic)
+on:
+  push:
+    branches: [diag/m2-group-427-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Exact synthetic native hop proposal diagnostic
+        working-directory: native
+        run: cargo test --locked actual_group_hops_use_only_exact_current_task_and_require_consent_at_hard_cap -- --nocapture

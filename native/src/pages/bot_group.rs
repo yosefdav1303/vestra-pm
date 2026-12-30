@@ -404,7 +404,9 @@ mod tests{
         first.reply.send(hand(ids[1],"Summarize a meeting with the vendor")).unwrap();finished(&mut rt,1);
         test_model::nothing(&inbox);
         for (i,target) in [(1,"two"),(2,"three"),(3,"four")]{
-            assert!(rt.find("group-handoff-accept").is_some());
+            eprintln!("HOP {i} group room {:?}; shell={}, review={}, reject={}, accept={}, stop={}, error={:?}",rt.state.bot_ui.group.room,rt.find("bot-group-shell").is_some(),rt.find("group-handoff-review").is_some(),rt.find("group-handoff-reject").is_some(),rt.find("group-handoff-accept").is_some(),rt.find("group-stop").is_some(),rt.state.bot_ui.group.error);
+            assert!(rt.state.bot_ui.group.room.as_ref().unwrap().proposal.is_some(),"durable handoff missing at hop {i}: {:?}",rt.state.bot_ui.group.room);
+            assert!(rt.find("group-handoff-accept").is_some(),"visible accept absent at hop {i}");
             rt.click("group-handoff-accept");frames(&mut rt);
             let call=test_model::next(&inbox);assert_eq!(call.model(),target);
             assert!(!call.all().contains("PRIVATE_PREVIOUS_ANSWER_818181")&&!call.prompt().contains("Current group request only"));
