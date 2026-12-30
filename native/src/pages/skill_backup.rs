@@ -332,8 +332,11 @@ fn hold_copied_routines(db:&rusqlite::Connection)->Result<usize,String>{
         // Keep the exact historical execution ID. An in-flight claim already has its
         // unknown paid reservation in bot_event_costs; never reset calls/tokens or
         // its cost row to zero. Old completed/failed/quiet history stays untouched.
-        let running=db.execute("UPDATE bot_executions SET came='stopped',words=?2,ended=coalesce(ended,?3),next=NULL
-            WHERE job=?1 AND came='running'",params![job,reason,now]).map_err(fail)?;
+        // A running receipt has not settled the in-flight call. The initial 0/0
+        // values are placeholders, not known usage. Preserve previously accounted
+        // positive calls, archive the exact aggregate above, and mark total unknown.
+        let running=db.execute("UPDATE bot_executions SET came='stopped',words=?2,ended=coalesce(ended,?3),next=NULL,
+            calls=CASE WHEN calls=0 THEN NULL ELSE calls END,tokens=NULL WHERE job=?1 AND came='running'",params![job,reason,now]).map_err(fail)?;
         if running==0{
             // A held unclaimed pending/retry gets a visible history receipt, separate
             // from any earlier paid execution. Unknown usage stays NULL rather than
@@ -527,4 +530,29 @@ fn recover(root: &Path) -> Result<Report, String> {
         }
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod fork_usage_tests {
+    #[test]
+    fn stopped_copied_retry_keeps_previous_calls_and_archived_known_tokens() {
+        let mut db=rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE bot_jobs(id INTEGER PRIMARY KEY,bot INTEGER,enabled INTEGER);
+            CREATE TABLE bot_executions(id INTEGER PRIMARY KEY,job INTEGER,bot INTEGER,period TEXT,planned INTEGER,at INTEGER,ended INTEGER,hand INTEGER,came TEXT,words TEXT,run INTEGER,tries INTEGER,calls INTEGER,tokens INTEGER,next INTEGER);
+            CREATE TABLE bot_event_costs(execution INTEGER PRIMARY KEY,job INTEGER,calls INTEGER,tokens INTEGER);
+            INSERT INTO bot_jobs VALUES(1,0,1);
+            INSERT INTO bot_executions VALUES(9,1,0,NULL,NULL,40,NULL,0,'running','',NULL,2,2,20,NULL),(8,1,0,NULL,NULL,30,31,0,'done','prior complete',1,1,1,10,NULL);
+            INSERT INTO bot_event_costs VALUES(9,1,1,NULL),(8,1,1,10);").unwrap();
+        let tx=db.transaction().unwrap();
+        assert_eq!(super::hold_copied_routines(&tx).unwrap(),1);
+        tx.commit().unwrap();
+        let live=db.query_row("SELECT came,calls,tokens FROM bot_executions WHERE id=9",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<i64>>(2)?))).unwrap();
+        assert_eq!(live,("stopped".into(),Some(2),None));
+        let archived:String=db.query_row("SELECT payload FROM bot_routine_fork_holds WHERE source_table='bot_executions'",[],|r|r.get(0)).unwrap();
+        let archived:serde_json::Value=serde_json::from_str(&archived).unwrap();
+        assert_eq!(archived["calls"].as_i64(),Some(2));
+        assert_eq!(archived["tokens"].as_i64(),Some(20));
+        assert_eq!(db.query_row("SELECT tokens FROM bot_executions WHERE id=8",[],|r|r.get::<_,i64>(0)).unwrap(),10);
+        assert_eq!(db.query_row("SELECT tokens FROM bot_event_costs WHERE execution=9",[],|r|r.get::<_,Option<i64>>(0)).unwrap(),None);
+    }
 }
