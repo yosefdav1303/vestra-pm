@@ -31,6 +31,7 @@ mod bot_prices;
 mod bot_color;
 mod bot_profile;
 mod control_ui;
+mod local_fixture_ui;
 #[cfg(test)]
 mod control_gate_tests;
 #[cfg(test)]

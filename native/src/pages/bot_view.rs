@@ -230,7 +230,7 @@ pub fn load(s: &mut App) {
         match loaded {
             Ok(fleet) => {
                 s.bot_ui.fleet=fleet;
-                if let Some(root)=s.store.root.as_deref(){if let Err(error)=crate::bots::control::recover(db,root){s.bot_ui.error=Some(error);}}
+                if let Some(root)=s.store.root.as_deref(){if let Err(error)=crate::bots::control::recover(db,root).and_then(|_|crate::bots::local_fixture::recover(db,root)){s.bot_ui.error=Some(error);}}
             }
             Err(e) => s.bot_ui.error = Some(e),
         }

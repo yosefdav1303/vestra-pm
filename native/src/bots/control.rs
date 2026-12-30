@@ -177,7 +177,7 @@ pub fn stop_now() {
         Some(n.saturating_add(1))
     });
 }
-fn stop_epoch() -> u64 {
+pub(super) fn stop_epoch() -> u64 {
     STOP_EPOCH.load(Ordering::SeqCst)
 }
 
