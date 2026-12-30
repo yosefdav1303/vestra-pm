@@ -281,6 +281,7 @@ pub fn switch_bot(s: &mut App, id: i64) {
     let current = std::mem::take(&mut s.chat);
     s.bot_ui.parked.insert(old, current);
     s.bot_ui.active = id;
+    super::bot_mcp::sync(s);
     s.bot_ui.find = TextEdit::new("");
     match next {
         Some(chat) => s.chat = chat,

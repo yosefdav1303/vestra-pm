@@ -67,3 +67,47 @@ enabled. Existing manual-token mode and exact explicit metadata commands retain
 their original behavior. Google verification, beta registration/cap, actual
 provider consent, live scopes and real-account performance must be separately
 verified; synthetic tests do not prove live provider acceptance.
+
+## Local MCP read fixture beta (dependent foundation, #392 not complete)
+
+This default-OFF development beta is **only** for a synthetic loopback fixture.
+Enable per bot in Settings, enter the local numeric TCP port (1024–65535)
+and ephemeral test key (32–128 ASCII alphanumeric, dash or underscore characters).
+The key is never written to storage, never exposed to a model, and the port and
+key must be re-entered after a bot switch or restart. Only the root-bound per-bot
+enable setting is persisted. No network request occurs merely by enabling.
+Verify explicitly. Then type `/connector mcp search <query>` (max 256 characters
+and 512 bytes) in that bot's chat. The model does not choose any endpoint, tool,
+credential or argument. Disabling, root changes, bot switching and Stop invalidate
+pending work (an already sent request cannot be recalled).
+
+The only host-curated callable tool is `vestra_fixture_search` with a closed,
+exact query-string schema. Verification discovers the server and bounded catalog;
+every explicit call re-discovers and compares the exact catalog digest before
+dispatch. Server descriptions and read-only annotations are not permissions.
+Unknown, changed, write, resource, media and interactive tools are rejected.
+Results are plaintext, Markdown-escaped, protected external connector data;
+they are retained locally and excluded from background remote history folding.
+There are no automatic writes; a future write path must use a fresh physical
+Accept/Reject bound to exact current bot, root, account, tool, arguments and
+effect. No user-configurable shell, stdio executable, command or arbitrary URL.
+
+The actual local transport uses the current [2026-07-28 MCP Streamable HTTP
+revision](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http),
+[discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+and [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+It performs only stateless POST to literal `127.0.0.1:<port>/mcp`, with exact
+protocol/method/name headers and request metadata. It supports bounded
+Content-Length JSON or a finite SSE response containing one correlated terminal
+JSON-RPC result. No redirects, DNS lookup, proxy, alternate path, session or
+legacy fallback; other encodings, chunked/infinite streams, notifications,
+server requests, pagination and multi-round input are unsupported.
+This is not general MCP conformance, provider account OAuth or verified provider
+identity. The local fixture key means only a synthetic fixture secret; do not
+paste a production API token. The self-described server identity is a
+compatibility fingerprint, not a verified OAuth account.
+
+Still pending: general external Streamable HTTP and stdio, OAuth/DCR/PKCE
+registration & live authorization, provider-specific integrations and identities,
+marketplace, ACP/model tool bridge, scheduled access and fresh exact write
+approval UX. This does not accept #392/#372/#365 in full.
