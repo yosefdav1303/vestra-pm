@@ -126,7 +126,8 @@ function Choose-Database([string]$path) {
   if([W]::GetForegroundWindow() -eq [W]::Main() -or $class -notin @("#32770","CabinetWClass")){throw "native file picker did not open (foreground class $class)"}
   Set-Clipboard -Value $path
   [System.Windows.Forms.SendKeys]::SendWait("%n");Start-Sleep -Milliseconds 300
-  [System.Windows.Forms.SendKeys]::SendWait("^a^v");Start-Sleep -Milliseconds 300
+  [System.Windows.Forms.SendKeys]::SendWait("^a");Start-Sleep -Milliseconds 100
+  [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 300
   [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
   Start-Sleep -Seconds 3
 }
