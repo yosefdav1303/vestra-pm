@@ -491,3 +491,66 @@ fn qa7_narrative_accepts_whole_rupiah_rounding_but_not_a_different_rupiah() {
         ("Total rata-rata omzet Rp100,3.", 100.21, false),
     ]);
 }
+
+#[test]
+fn engine_rejects_header_out_of_bounds_reversed_cross_column_and_duplicate_refs(){
+ let t=Table{headers:vec!["A".into(),"B".into()],rows:vec![vec!["1".into(),"10".into()],vec!["2".into(),"20".into()]]};
+ for range in ["A1:A2","A2:A4","A3:A2","A4:A5","A2:B3","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3"]{
+  assert!(column(&t,"A",Some(range)).is_err(),"{range}");
+  assert!(exact_totals(&t,"A",None,Some(range)).is_err(),"{range}");
+ }
+ let duplicate=Table{headers:vec!["A".into(),"A".into()],rows:t.rows.clone()};
+ assert!(column(&duplicate,"A",None).is_err());
+}
+#[test]
+fn engine_missing_cells_are_not_zero_or_silently_removed(){
+ let t=Table{headers:vec!["Value".into()],rows:vec![vec!["3".into()],vec!["".into()],vec!["4".into()]]};
+ assert!(column(&t,"Value",None).is_err());
+ assert!(exact_totals(&t,"Value",None,None).is_err());
+ assert!(run(&t,&Request{op:"sum".into(),column:"Value".into(),..Default::default()}).is_err());
+}
+#[test]
+fn ratio_uses_same_requested_rows_and_valid_excel_formula(){
+ let t=Table{headers:vec!["A".into(),"B".into()],rows:vec![vec!["3".into(),"6".into()],vec!["4".into(),"8".into()],vec!["100".into(),"100".into()]]};
+ let result=run(&t,&Request{op:"ratio".into(),column:"A".into(),other_column:Some("B".into()),range:Some("A2:A3".into()),..Default::default()}).unwrap();
+ assert_eq!(result.values,vec![0.5]);
+ assert_eq!(result.excel_formula.as_deref(),Some("=SUM(A2:A3)/SUM(B2:B3)"));
+}
+#[test]
+fn exact_integer_totals_do_not_round_through_float_or_overflow(){
+ let t=Table{headers:vec!["Amount".into()],rows:vec![vec!["9007199254740993".into()],vec!["2".into()]]};
+ assert_eq!(exact_totals(&t,"Amount",None,None).unwrap().grand,9007199254740995i128);
+ let overflow=Table{headers:t.headers,rows:vec![vec![i128::MAX.to_string()],vec!["1".into()]]};
+ assert!(exact_totals(&overflow,"Amount",None,None).is_err());
+}
+
+#[test]
+fn strict_workbook_calculation_refuses_formula_and_typed_decimal_totals(){
+ let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.xlsx");
+ for formula in [false,true]{
+  let mut book=umya_spreadsheet::new_file();
+  let ws=book.active_sheet_mut();ws.set_name("Data");ws.cell_mut("A1").set_value_string("Revenue");
+  if formula{ws.cell_mut("A2").set_formula("1+1");}else{ws.cell_mut("A2").set_value_number(1.234);}
+  umya_spreadsheet::writer::xlsx::write(&book,&path).unwrap();
+  let table=super::calc_engine::workbook(&path).unwrap();
+  let plan=super::calc_engine::plan("/calc sum | Revenue").unwrap();
+  assert!(table.calculate(&plan).is_err());
+  if !formula{
+   let plan=super::calc_engine::plan("/calc avg | Revenue").unwrap();
+   assert!(table.calculate(&plan).unwrap().result.contains("1.234"),"typed numeric decimal may not be interpreted as 1234");
+  }
+ }
+}
+
+#[test]
+fn natural_planner_cannot_choose_unmentioned_column_partial_range_or_multiple_metrics(){
+ let t=Table{headers:vec!["Revenue".into(),"Cost".into()],rows:vec![vec!["100".into(),"70".into()],vec!["120".into(),"80".into()]]};
+ let plan=super::calc_engine::plan(r#"{"op":"sum","column":"Revenue","range":"A2:A3"}"#).unwrap();
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue dari workbook ini",&t,&plan).is_ok());
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue dan rata-rata Cost",&t,&plan).is_err());
+ assert!(super::calc_engine::natural_scope("Hitung total Cost",&t,&plan).is_err());
+ assert!(super::calc_engine::natural_scope("Hitung data workbook ini",&t,&plan).is_err());
+ let partial=super::calc_engine::plan(r#"{"op":"sum","column":"Revenue","range":"A2:A2"}"#).unwrap();
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue dari workbook ini",&t,&partial).is_err());
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue pada A2:A2",&t,&partial).is_ok());
+}
