@@ -449,7 +449,7 @@ mod tests {
         let mut rt=rune::Runtime::new(app,crate::view,(1000.0,680.0),rune::Env::new(true,1.0));
         fn press(rt:&mut rune::Runtime<App>,key:&str){
             for _ in 0..3{rt.frame(1.0/60.0);}
-            let r=rt.elements().iter().find(|e|e.key.as_deref()==Some(key)).unwrap_or_else(||panic!("missing {key}")).rect;
+            let r=rt.elements().iter().find(|e|e.key.as_deref()==Some(key)).unwrap_or_else(||panic!("missing {key}; selected {:?}, running {}",rt.state.board.workflow.pick,running(&rt.state.board.workflow))).rect;
             let (x,y)=(r[0]+r[2]/2.0,r[1]+r[3]/2.0);
             rt.pointer_move(x,y);rt.frame(1.0/60.0);rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(1.0/60.0);
         }
@@ -462,8 +462,12 @@ mod tests {
         press(&mut rt,"workflow-test");
         assert!(rt.wake_deadline().is_some(),"Test schedules an actual runtime wake");
         let now=Instant::now();
-        let run=rt.state.board.workflow.run.as_mut().expect("Test started");
-        for i in 1..=8{run.tick(now+std::time::Duration::from_millis(i*200));}
+        rt.update(|s,tx|{
+            let run=s.board.workflow.run.as_mut().expect("Test started");
+            for i in 1..=8{run.tick(now+std::time::Duration::from_millis(i*200));}
+            if run.done{tx.cancel_wake(DRY_RUN_WAKE);}
+        });
+        let run=rt.state.board.workflow.run.as_ref().unwrap();
         assert!(run.done&&run.steps.iter().all(|step|step.status==Status::Success));
         assert!(rt.state.store.notes.is_empty());
         assert!(rt.state.store.canvas_items.is_empty());
@@ -480,19 +484,25 @@ mod tests {
         assert!(!rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)),"test must start with limits below physical viewport");
         rt.pointer_move(panel[0]+panel[2]/2.0,panel[1]+panel[3]/2.0);
         for _ in 0..12{
-            rt.wheel(panel[0]+panel[2]/2.0,panel[1]+panel[3]/2.0,400.0);
+            rt.wheel_event(rune::WheelEvent::new(0.0,-120.0).at(panel[0]+panel[2]/2.0,panel[1]+panel[3]/2.0).notch(true));
             for _ in 0..30{rt.frame(1.0/60.0);}
-            if rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)){break;}
+            if rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)) && rt.scroll_at_bottom("workflow-inspector-scroll")==Some(true){break;}
         }
-        assert!(rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)),"physical wheel must expose bottom limits");
+        assert!(rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)) && rt.scroll_at_bottom("workflow-inspector-scroll")==Some(true),"physical wheel must expose bottom limits: panel {panel:?}, field {:?}, bottom {:?}",rect(&rt,"workflow-hops"),rt.scroll_at_bottom("workflow-inspector-scroll"));
         assert!((rect(&rt,"workflow-kind").unwrap()[1]-critical[1]).abs()<1.0,"critical toggle stays pinned");
         press(&mut rt,"workflow-hops");
         assert!(rt.state.board.workflow.hops.focused,"physical wheel exposed a usable field");
+        assert_eq!(rt.state.board.workflow.pick,Some(2));
         press(&mut rt,"workflow-kind");
         assert!(matches!(&rt.state.board.workflow.draft.nodes[1].kind,Kind::BotStep{fail_sample:true,..}));
         press(&mut rt,"workflow-test");
-        let now=Instant::now();let run=rt.state.board.workflow.run.as_mut().unwrap();
-        for i in 1..=6{run.tick(now+std::time::Duration::from_millis(i*200));}
+        let now=Instant::now();
+        rt.update(|s,tx|{
+            let run=s.board.workflow.run.as_mut().unwrap();
+            for i in 1..=6{run.tick(now+std::time::Duration::from_millis(i*200));}
+            if run.done{tx.cancel_wake(DRY_RUN_WAKE);}
+        });
+        let run=rt.state.board.workflow.run.as_ref().unwrap();
         assert_eq!(run.steps.iter().map(|step|step.status.clone()).collect::<Vec<_>>(),vec![Status::Success,Status::Error,Status::Idle]);
         press(&mut rt,"workflow-kind");
         press(&mut rt,"workflow-test");press(&mut rt,"workflow-stop");
