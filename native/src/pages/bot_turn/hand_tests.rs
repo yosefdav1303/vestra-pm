@@ -244,7 +244,7 @@ fn what_the_bots_found_is_kept_when_vestra_cannot_sum_it_up() {
     // The model goes away without an answer.
     drop(next(&inbox));
     settle(&mut app, |app| !app.chat.busy());
-    assert_eq!((last(&app), app.chat.error.is_none()), ("**Penulis**\n\nKopi enak, harga pas.", true));
+    assert!(last(&app).ends_with("**Penulis**\n\nKopi enak, harga pas.") && app.chat.error.is_none());
     assert_eq!(app.chat.helped.len(), 1);
 }
 
@@ -348,7 +348,7 @@ fn the_parts_alone_still_count_as_text_from_pages() {
     next(&inbox).reply.send("Naik 40% [1].".into()).unwrap();
     drop(next(&inbox));
     settle(&mut app, |app| !app.chat.busy());
-    assert!(last(&app).starts_with("**Riset**") && app.chat.helped[0].outside);
+    assert!(last(&app).contains("**Riset**\n\n") && app.chat.helped[0].outside);
     submit(&mut app, "tulis satu kalimat lagi");
     let call = next(&inbox);
     assert!(call.prompt().contains(brief::PUBLIC));
@@ -783,4 +783,172 @@ fn unrecognized_preference_asks_before_sharing_a_clean_request() {
     answer(&mut app, &main, "Sunshine.");
     nothing(&inbox);
     assert_eq!(app.chat.helped.len(), 1);
+}
+/// Two terminal helper cards are not the same as a completed parent answer. A failed
+/// coordinator must not lose their vetted results or silently dispatch the next message.
+#[test]
+fn coordinator_combines_once_then_keeps_parts_and_pauses_queue() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    for final_reply in [Some(""), Some(r#"{"do":"hand","bot":"Riset","task":"Repeat"}"#), None] {
+        let dir = fixture_workspace();
+        let (base, inbox) = receiver();
+        let mut app = open_with(&dir, &base, "one");
+        bot(&mut app, "Riset", "Cari di web.");
+        bot(&mut app, "Penulis", "Tulis teks.");
+        app.store.write(|db| vestra_core::create_note(db, "Laptop kerja".into(), "Inbox".into(), String::new(), "Pemasok laptop Rengganis.".into(), None, None)).unwrap();
+        app.store.reload();
+        let web = Web::serve("<title>Laptop</title><p>Laptop ringan 1,2 kg.</p>");
+        crate::pages::bot_view::enter(&mut app, true);
+        app.page = crate::Page::Assistant;
+        submit(&mut app, "tulis dua kalimat soal laptop kerja yang ringan");
+        next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Cari laptop kerja ringan Rengganis"}
+{"do":"hand","bot":"Penulis","task":"Susun catatan singkat"}"#)).unwrap();
+        approve_batch(&mut app, &inbox);
+        let mut held = Vec::new();
+        let a = of(&inbox, &mut held, "Riset");
+        let b = of(&inbox, &mut held, "Penulis");
+        a.reply.send(block(r#"{"do":"search","words":["laptop kerja ringan Rengganis"]}"#)).unwrap();
+        b.reply.send("Ringkasan penulis.".into()).unwrap();
+        let a = of(&inbox, &mut held, "Riset");
+        a.reply.send("Laptop 1,2 kg [1].".into()).unwrap();
+        let whole = next(&inbox);
+        assert!(whole.system().contains(LAST));
+        assert!(whole.prompt().contains("Ringkasan penulis.") && whole.prompt().contains("Laptop 1,2 kg"));
+        assert_eq!(web.asked(), ["laptop kerja ringan"]);
+        settle(&mut app, |app| app.chat.work.as_ref().is_some_and(|w| w.status_steps().last().is_some_and(|s| s == &t("Combining results"))));
+        assert!(app.chat.busy(), "the coordinator still owns this turn");
+        assert!(app.chat.work.as_ref().is_some_and(|w| w.names().len() == 2));
+        app.chat.prompt = rune::TextEdit::new("A queued follow-up");
+        crate::pages::assistant_view::ask_latest(&mut app, &mut rune::Tx::default(), false);
+        assert!(app.chat.queue.any());
+        nothing(&inbox);
+        if let Some(words) = final_reply {
+            whole.reply.send(words.to_owned()).unwrap();
+        } else {
+            drop(whole);
+        }
+        settle(&mut app, |app| !app.chat.busy());
+        assert!(last(&app).contains("Ringkasan penulis.") && last(&app).contains("Laptop 1,2 kg"));
+        assert!(last(&app).starts_with("Vestra could not write one answer out of these, so here is what each bot found.")
+            || last(&app).starts_with("Vestra belum bisa menggabungkan hasilnya. Berikut hasil dari setiap bot."), "{}", last(&app));
+        assert_eq!(app.chat.helped.len(), 2);
+        assert_eq!(app.chat.helped[0].kept, ["Rengganis"]);
+        assert!(app.chat.helped.iter().all(|help| help.state == State::Done));
+        assert!(app.chat.queue.any());
+        assert!(!crate::pages::assistant_queue::dispatch_ready(&mut app, &mut rune::Tx::default()));
+        nothing(&inbox);
+        // Completed helper evidence and queued input survive restart without automatic replay.
+        assistant::load_chats(&mut app);
+        assert_eq!(app.chat.helped.len(), 2);
+        assert!(app.chat.queue.any());
+        nothing(&inbox);
+    }
+}
+
+#[test]
+fn stopping_during_final_combination_does_not_land_late_answer() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Penulis", "Tulis teks.");
+    let other = bot(&mut app, "Riset", "Riset.");
+    crate::pages::bot_view::enter(&mut app, true);
+    app.page = crate::Page::Assistant;
+    submit(&mut app, "tulis satu caption dengan bantuan Penulis");
+    next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Penulis","task":"Tulis caption"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
+    next(&inbox).reply.send("Caption aman.".into()).unwrap();
+    let whole = next(&inbox);
+    settle(&mut app, |app| app.chat.work.as_ref().is_some_and(|w| w.status_steps().last().is_some_and(|s| s == &t("Combining results"))));
+    app.chat.prompt = rune::TextEdit::new("Follow-up stays queued");
+    crate::pages::assistant_view::ask_latest(&mut app, &mut rune::Tx::default(), false);
+    assistant::switch_bot(&mut app, other);
+    assistant::switch_bot(&mut app, 0);
+    assert!(app.chat.busy() && app.chat.queue.any());
+    assistant::stop(&mut app);
+    let stopped = last(&app).to_owned();
+    whole.reply.send("This late answer must not land.".into()).unwrap();
+    for _ in 0..20 {
+        assistant::poll_chat(&mut app, &mut rune::Tx::default());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!app.chat.busy());
+    assert_eq!(last(&app), stopped);
+    assert!(app.chat.queue.any());
+    assert!(!crate::pages::assistant_queue::dispatch_ready(&mut app, &mut rune::Tx::default()));
+    nothing(&inbox);
+}
+
+#[test]
+fn delegated_brd_with_web_is_a_reviewable_exact_project_note_not_a_saved_claim() {
+    use crate::pages::bot_do::{self, Kind, State as DeedState};
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let researcher = bot(&mut app, "Riset BRD", "Cari fakta publik.");
+    let analyst = bot(&mut app, "Analis BRD", "Susun kebutuhan sistem.");
+    let web = Web::pages(vec![("kopi", COFFEE)]);
+    let project = app.store.projects.iter().find(|p| p.name == "Launch").unwrap().id;
+    let notes = app.store.notes.len();
+    let tasks = app.store.tasks.len();
+    // The preceding user message may establish a review only, never an authorization.
+    app.chat.thread = vec![(true, "Buat BRD kebutuhan kopi untuk project Launch".into()),
+        (false, "Saya bisa mengoordinasikan Analis BRD dan Riset BRD.".into())];
+    assert_eq!(document_review_request(&app, "oke suruh"), Some(true));
+    // A helper may not send private prior-history terms to the web merely because
+    // the user said "oke suruh". Put the exact public query in the current request.
+    submit(&mut app, "Buat BRD untuk project Launch; cari tren kopi gula aren");
+    let first = next(&inbox);
+    assert!(first.system().contains("DOCUMENT REVIEW"));
+    first.reply.send(block(r#"{"do":"hand","bot":"Riset BRD","task":"Cari tren kopi"}
+{"do":"hand","bot":"Analis BRD","task":"Susun kebutuhan kopi"}"#)).unwrap();
+    approve_batch(&mut app, &inbox);
+    let mut held = Vec::new();
+    let research = of(&inbox, &mut held, "Riset BRD");
+    let analysis = of(&inbox, &mut held, "Analis BRD");
+    research.reply.send(block(r#"{"do":"search","words":["tren kopi gula aren"]}"#)).unwrap();
+    analysis.reply.send("Kebutuhan R-01: catat pesanan. R-02: validasi stok.".into()).unwrap();
+    let research = of(&inbox, &mut held, "Riset BRD");
+    assert!(research.prompt().contains("naik 40%"), "{}", research.prompt());
+    research.reply.send("Tren kopi gula aren naik 40% [1].".into()).unwrap();
+    let final_call = next(&inbox);
+    assert!(final_call.prompt().contains("R-01") && final_call.prompt().contains("40%"));
+    let body = "# BRD kopi\n\n## Scope\n- R-01 Catat pesanan\n- R-02 Validasi stok\n\n## Evidence\n[Tren kopi](https://tugu.example/0)\n\n## Gaps\nRegulasi dan kelengkapan perlu review.";
+    let order = serde_json::json!({"do":"note","title":"Synthetic BRD","project":"Launch","body":body});
+    answer(&mut app, &final_call, &format!("Sudah disimpan di proyek Launch dan mencakup 75 kebutuhan.\n{}", block(&order.to_string())));
+    assert_eq!(app.store.notes.len(), notes);
+    assert_eq!(app.store.tasks.len(), tasks);
+    assert!(!last(&app).contains("75") && !last(&app).contains("Sudah disimpan") && (last(&app).contains("Nothing has been saved") || last(&app).contains("Belum ada yang disimpan")));
+    let turn = app.chat.thread.len() - 1;
+    assert!(bot_do::document_waits(&app, turn));
+    assert!(app.chat.helped.iter().any(|h| h.bot == researcher && h.outside) && app.chat.helped.iter().any(|h| h.bot == analyst));
+    assert!(bot_do::reviewed_document(&app, turn).unwrap().is_err());
+    assert!(!crate::pages::bot_documents::deliver(&mut app, turn));
+    // Restart retains the exact pending draft without writing or calling any model.
+    settle(&mut app, |app| app.bot_ui.mail.is_empty());
+    assistant::load_chats(&mut app);
+    assert!(bot_do::document_waits(&app, turn));
+    assert_eq!(app.store.notes.len(), notes);
+    let draft = app.chat.deeds.iter().find_map(|d| match &d.kind { Kind::DocumentDraft(draft) if d.turn==turn => Some(draft.as_ref().clone()), _ => None }).unwrap();
+    let chat=app.chat.current; let bot=app.bot_ui.active;
+    bot_do::document_decide(&mut app, turn, 0, chat, bot, &draft, true);
+    let made = app.store.notes.iter().find(|n|n.title=="Synthetic BRD").unwrap();
+    assert_eq!(made.project_id, Some(project));
+    assert_eq!(made.body, body);
+    assert_eq!(app.store.notes.len(), notes+1);
+    assert!(app.chat.deeds.iter().any(|d| d.turn==turn && d.state==DeedState::Done && matches!(d.kind,Kind::Note(_))));
+    assert!(last(&app).contains("Synthetic BRD") && !last(&app).contains("75"));
+    bot_do::document_decide(&mut app, turn, 0, chat, bot, &draft, true);
+    assert_eq!(app.store.notes.len(), notes+1);
+    assistant::load_chats(&mut app);
+    assert_eq!(app.store.notes.len(), notes+1);
+    assert!(bot_do::reviewed_document(&app, turn).unwrap().unwrap().contains("R-01 Catat pesanan"));
+    assert!(crate::pages::bot_documents::deliver(&mut app, turn));
+    let export = app.store.root.as_ref().unwrap().join("Exports").join(&app.chat.documents[&turn]);
+    let exported = crate::pages::assistant_docs::docx(std::fs::read(export).unwrap()).unwrap();
+    assert!(exported.contains("R-01 Catat pesanan") && exported.contains("R-02 Validasi stok") && !exported.contains("75"));
+    nothing(&inbox);
+    assert_eq!(web.asked(), ["tren kopi gula aren"]);
 }

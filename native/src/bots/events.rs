@@ -809,7 +809,7 @@ pub(super) fn may_read(db: &Connection, job: &Job) -> bool {
             && !bot.off.contains(&super::Builtin::Workspace)))
 }
 
-fn may_compare(db: &Connection, job: &Job) -> bool {
+pub(crate) fn may_compare(db: &Connection, job: &Job) -> bool {
     may_read(db, job) && job.ask().is_some_and(|ask| watches_changes(&ask.what))
 }
 

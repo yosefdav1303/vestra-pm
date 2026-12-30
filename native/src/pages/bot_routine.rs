@@ -31,6 +31,7 @@ struct Reply {
     cost: Cost,
     attempts: Vec<Attempt>,
     deferred: bool,
+    quiet: Option<String>,
 }
 
 struct Trouble {
@@ -248,6 +249,7 @@ fn poll_inner(s: &mut App, tx: &mut Tx, now: DateTime<Local>) -> bool {
                 cost: Cost::call(None),
                 attempts: Vec::new(),
                 deferred: false,
+                quiet:None,
             },
             Err(TryRecvError::Empty) => {
                 tx.wake_after(Duration::from_millis(400));
@@ -323,6 +325,7 @@ fn finish(s: &mut App, mut run: Running, reply: Reply, now: DateTime<Local>) {
         }
     }
     run.claim.attempts=reply.attempts;
+    if let Some(words)=reply.quiet {settle(s,run.claim,Ended::CheckedQuiet{words},now);return;}
     if let Some(hunted) = reply.hunted {
         settle(s, run.claim, Ended::Hunted(hunted), now);
         return;
@@ -414,6 +417,16 @@ fn start(s: &mut App, claim: Claim, now: DateTime<Local>) {
     if claim.job.hunt().is_some() {
         return hunt(s, claim, now);
     }
+    use routine_model::CheckPlan;
+    let check=match routine_model::check_plan(s,&claim){
+        CheckPlan::None=>None,
+        CheckPlan::Ready(check)=>Some(check),
+        CheckPlan::Quiet=>{settle(s,claim,Ended::CheckedQuiet{words:t("There is no local change for a relevance check.").into()},now);return;},
+        CheckPlan::Deferred(words,attempts)=>{
+            let mut claim=claim;claim.attempts=attempts;
+            settle(s,claim,Ended::Deferred{words},now);return;
+        }
+    };
     let routes=match routine_model::resolve(s,&claim.job){
         Ok(routes)=>routes,
         Err(Unavailable::Explicit{attempts})=>return defer(s,claim,attempts),
@@ -487,7 +500,7 @@ fn start(s: &mut App, claim: Claim, now: DateTime<Local>) {
     }
     let maker = line.maker();
     let guard=routine_model::guard(s,&claim.job);
-    let errand = Errand { line, fallback, guard, explicit, attempts, budgeted, reasoning, system, prompt, searches, private, data: !data.is_empty() || changes.is_some() };
+    let errand = Errand { line, fallback, guard, explicit, attempts, budgeted, check, reasoning, system, prompt, searches, private, data: !data.is_empty() || changes.is_some() };
     launch(s, claim, maker, tasks, move |stop| errand.run(stop));
 }
 
@@ -513,7 +526,7 @@ fn hunt(s: &mut App, claim: Claim, now: DateTime<Local>) {
             brought.hunted.words=format!("{} · {words}",brought.hunted.words);
             brought.hunted.body=Some(format!("{words}\n\n{}",brought.hunted.body.unwrap_or_default()));
         }
-        Some(Reply{text:Ok(String::new()),hunted:Some(Box::new(brought.hunted)),tokens:brought.tokens,cost:brought.cost,attempts,deferred})
+        Some(Reply{text:Ok(String::new()),hunted:Some(Box::new(brought.hunted)),tokens:brought.tokens,cost:brought.cost,attempts,deferred,quiet:None})
     });
 }
 
@@ -559,6 +572,7 @@ struct Errand {
     explicit: bool,
     attempts: Vec<Attempt>,
     budgeted: bool,
+    check: Option<routine_model::Checker>,
     reasoning: String,
     system: String,
     prompt: String,
@@ -573,16 +587,42 @@ struct Errand {
 impl Errand {
     /// `None` when the run was stopped before the model was asked.
     fn run(mut self, stopped: &AtomicBool) -> Option<Reply> {
+        use crate::bots::routine_models::{Decision,decision};
+        let mut cost=Cost::NONE;
+        if let Some(check)=self.check.as_ref(){
+            let defer=|words:&str,cost,attempts|Some(Reply{text:Err(Trouble{words:t(words).into(),kind:Kind::Other}),hunted:None,tokens:None,cost,attempts,deferred:true,quiet:None});
+            if stopped.load(Ordering::Relaxed)||!check.guard.allows(){
+                return defer("The relevance checker authorization or source changed. No execution model was called.",cost,self.attempts);
+            }
+            let answer=check.line.routine_ask(routine_model::CHECK_SYSTEM,&check.prompt,"off");
+            let usage=answer.as_ref().map(|(_,usage)|*usage).unwrap_or_default();
+            cost=cost.plus(Cost::call(usage.total));
+            let decision=answer.as_ref().ok().map(|(answer,_)|decision(&answer.text)).unwrap_or(Decision::Unknown);
+            let outcome=match decision{Decision::Run=>"Check: run",Decision::Skip=>"Check: skip",Decision::Unknown=>"Check: unknown"};
+            self.attempts.push(Attempt::new(check.line.to.clone(),usage,outcome,true));
+            if stopped.load(Ordering::Relaxed)||!check.guard.allows(){
+                return defer("The relevance checker authorization or source changed. No execution model was called.",cost,self.attempts);
+            }
+            match decision {
+                Decision::Skip=>return Some(Reply{text:Ok(String::new()),hunted:None,tokens:None,cost,attempts:self.attempts,deferred:false,quiet:Some(t("The relevance condition did not match the local change.").into())}),
+                Decision::Unknown=>return defer("The relevance checker could not decide. No execution model was called.",cost,self.attempts),
+                Decision::Run=>{}
+            }
+            if !check.guard.execution_budget(usage.total){
+                return defer("Relevance check completed, but the remaining routine budget is unknown or insufficient for execution.",cost,self.attempts);
+            }
+        }
         let mut shelf = Shelf::default();
         let missed = match self.searches.is_empty() {
             true => Vec::new(),
             false => shelf.fill(&self.searches, &self.searches.join("\n"), stopped, &channel().0),
         };
         if stopped.load(Ordering::Relaxed) {
-            return None;
+            if self.check.is_none(){return None;}
+            return Some(Reply{text:Err(Trouble{words:t("The relevance checker authorization or source changed. No execution model was called.").into(),kind:Kind::Other}),hunted:None,tokens:None,cost,attempts:self.attempts,deferred:true,quiet:None});
         }
         if let Some(trouble) = self.stuck(&missed) {
-            return Some(Reply { text: Err(trouble), hunted: None, tokens: None, cost: Cost::NONE, attempts:self.attempts, deferred:false });
+            return Some(Reply { text: Err(trouble), hunted: None, tokens: None, cost, attempts:self.attempts, deferred:self.check.is_some(),quiet:None });
         }
         if !shelf.is_empty() {
             self.prompt = format!("{}\n\n{}", self.prompt, shelf.prompt());
@@ -599,13 +639,16 @@ impl Errand {
                 gaps.join("\n")
             );
         }
+        if self.check.as_ref().is_some_and(|check|!check.guard.allows()){
+            return Some(Reply{text:Err(Trouble{words:t("The relevance checker authorization or source changed. No execution model was called.").into(),kind:Kind::Other}),hunted:None,tokens:None,cost,attempts:self.attempts,deferred:true,quiet:None});
+        }
         let mut answer=self.line.routine_ask(&self.system,&self.prompt,&self.reasoning);
         let first_usage=answer.as_ref().map(|(_,usage)|*usage).unwrap_or_default();
-        let mut cost=Cost::call(first_usage.total);
+        cost=cost.plus(Cost::call(first_usage.total));
         self.attempts.push(Attempt::new(self.line.to.clone(),first_usage,if answer.is_ok(){"Answered"}else{"Connection unavailable"},true));
         // An unknown paid attempt exhausts a configured budget until a user resolves it.
         // Otherwise, only the separately approved fallback may receive the same data once.
-        if !self.budgeted && !stopped.load(Ordering::Relaxed) && self.guard.as_ref().is_some_and(|guard|guard.allows())
+        if !self.budgeted && !stopped.load(Ordering::Relaxed) && self.check.as_ref().is_none_or(|check|check.guard.allows()) && self.guard.as_ref().is_some_and(|guard|guard.allows())
             && answer.as_ref().err().is_some_and(|error|matches!(trouble(error).kind,Kind::Account|Kind::Connection))
             && let Some(fallback)=self.fallback.take()
         {
@@ -626,7 +669,7 @@ impl Errand {
                 false => Ok(shelf.finish(&answer.text, &self.prompt)),
             }
         });
-        Some(Reply { text, hunted: None, tokens, cost, attempts:self.attempts, deferred })
+        Some(Reply { text, hunted: None, tokens, cost, attempts:self.attempts, deferred,quiet:None })
     }
 
     /// Why there is nothing to write about. One topic without a result does not stop the rest.
