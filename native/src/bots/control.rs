@@ -657,6 +657,9 @@ pub(crate) enum Execution {
     Stopped,
     Expired,
     Uncertain,
+    /// The fixed fixture acknowledged DONE only after cancellation; retain
+    /// the evidence without claiming an on-time completed action.
+    FixtureDoneAfterCancel,
 }
 pub(crate) struct Cancel {
     stop: u64,
@@ -778,6 +781,9 @@ fn decide_with(
             Execution::Stopped => ("stopped", "actuator_stopped"),
             Execution::Expired => ("expired", "actuator_timeout"),
             Execution::Uncertain => ("uncertain", "actuator_outcome_unknown"),
+            Execution::FixtureDoneAfterCancel => {
+                ("uncertain", "fixture_acknowledged_done_after_cancel")
+            }
         }
     };
     // A claimed action is never put back in LIVE or retried after a failure.

@@ -35,6 +35,7 @@ const WM_TIMER: u32 = 0x113;
 const WM_APP: u32 = 0x8000;
 const CMD: u32 = WM_APP + 0x145;
 const STATUS: u32 = WM_APP + 0x146;
+const CANCEL: u32 = WM_APP + 0x147;
 const BM_CLICK: u32 = 0xf5;
 const STM_SETIMAGE: u32 = 0x172;
 const WS_CHILD: u32 = 0x40000000;
@@ -55,6 +56,9 @@ const ACTIVE: usize = 11;
 const DONE: usize = 12;
 const TAKEN: usize = 13;
 const FAILED: usize = 14;
+const CANCELED_BEFORE_ACTION: usize = 15;
+const DONE_TAKEN: usize = 16;
+const OUTCOME_UNCERTAIN: usize = 17;
 const DELAY_MS: u32 = 1500;
 const OP_LIMIT: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(20);
@@ -662,6 +666,29 @@ pub(crate) fn attest(root: &Path, origin: &Origin, action: &Action) -> Option<Pr
     }
     proof(w, action)
 }
+/// A lost acknowledgement or an already-completed action is never reported
+/// as stopped-before-effect. Kill always fences future fixture work.
+fn cancel_receipt(status: Option<usize>, expired: bool) -> Execution {
+    match status {
+        Some(CANCELED_BEFORE_ACTION | TAKEN) => {
+            if expired {
+                Execution::Expired
+            } else {
+                Execution::Stopped
+            }
+        }
+        Some(DONE | DONE_TAKEN) => Execution::FixtureDoneAfterCancel,
+        _ => Execution::Uncertain,
+    }
+}
+fn cancel_dispatched(slot: &mut Option<Worker>, expired: bool) -> Execution {
+    let receipt = slot.as_mut().and_then(|w| {
+        let hwnd = window(w)?;
+        message(hwnd, CANCEL, token(&w.nonce)?, 0)
+    });
+    kill(slot);
+    cancel_receipt(receipt, expired)
+}
 pub(crate) fn execute(
     root: &Path,
     origin: &Origin,
@@ -742,7 +769,7 @@ pub(crate) fn execute(
             }
             if let Some(w) = slot.as_mut() {
                 if let Some(hwnd) = window(w) {
-                    if status(w, hwnd) == Some(READY) {
+                    if matches!(status(w, hwnd), Some(READY | TAKEN)) {
                         return Execution::Completed;
                     }
                 }
@@ -792,12 +819,10 @@ pub(crate) fn execute(
     let begin = Instant::now();
     loop {
         if cancel.cancelled() || !valid() {
-            kill(&mut slot);
-            return Execution::Stopped;
+            return cancel_dispatched(&mut slot, cancel.expired());
         }
         if begin.elapsed() > OP_LIMIT {
-            kill(&mut slot);
-            return Execution::Expired;
+            return cancel_dispatched(&mut slot, true);
         }
         let Some(w) = slot.as_mut() else {
             return Execution::Failed;
@@ -807,7 +832,7 @@ pub(crate) fn execute(
             return Execution::Uncertain;
         };
         match status(w, hwnd) {
-            Some(DONE) => return Execution::Completed,
+            Some(DONE | DONE_TAKEN) => return Execution::Completed,
             Some(TAKEN) => return Execution::Stopped,
             Some(ACTIVE) | None => {} // read-only status timeout; never repeat the command.
             Some(FAILED) => {
@@ -897,11 +922,22 @@ fn worker_target(hwnd: Hwnd, op: usize) -> Option<WorkerTarget> {
         style: unsafe { GetWindowLongW(target, GWL_STYLE) },
     })
 }
+fn takeover_state(previous: usize) -> usize {
+    match previous {
+        DONE | DONE_TAKEN => DONE_TAKEN,
+        OUTCOME_UNCERTAIN => OUTCOME_UNCERTAIN,
+        CANCELED_BEFORE_ACTION => CANCELED_BEFORE_ACTION,
+        _ => TAKEN,
+    }
+}
 fn takeover(hwnd: Hwnd) {
     if INTERNAL.load(Ordering::SeqCst) {
         return;
     }
-    STATE.store(TAKEN, Ordering::SeqCst);
+    STATE.store(
+        takeover_state(STATE.load(Ordering::SeqCst)),
+        Ordering::SeqCst,
+    );
     ACTIVE_OP.store(0, Ordering::SeqCst);
     if let Ok(mut p) = ACTIVE_TARGET.lock() {
         p.take();
@@ -1184,6 +1220,24 @@ unsafe extern "system" fn wndproc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> i
             0
         }
         STATUS if w == TOKEN.load(Ordering::SeqCst) => STATE.load(Ordering::SeqCst) as isize,
+        CANCEL if w == TOKEN.load(Ordering::SeqCst) => {
+            let prior = STATE.load(Ordering::SeqCst);
+            if prior == ACTIVE {
+                unsafe {
+                    KillTimer(hwnd, TIMER_ID);
+                }
+                ACTIVE_OP.store(0, Ordering::SeqCst);
+                if let Ok(mut p) = ACTIVE_TARGET.lock() {
+                    p.take();
+                }
+                STATE.store(CANCELED_BEFORE_ACTION, Ordering::SeqCst);
+                banner(hwnd, "Stopped before fixture action");
+                CANCELED_BEFORE_ACTION as isize
+            } else {
+                prior as isize
+            }
+        }
+
         CMD if w == TOKEN.load(Ordering::SeqCst) => {
             let Some((op, reviewed_rect)) = unpack_command(l) else {
                 return FAILED as isize;
@@ -1244,7 +1298,7 @@ unsafe extern "system" fn wndproc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> i
                 _ => false,
             };
             INTERNAL.store(false, Ordering::SeqCst);
-            STATE.store(if ok { DONE } else { FAILED }, Ordering::SeqCst);
+            STATE.store(if ok { DONE } else { OUTCOME_UNCERTAIN }, Ordering::SeqCst);
             banner(
                 hwnd,
                 if ok {
@@ -1338,6 +1392,36 @@ pub(crate) fn run_worker(nonce: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_and_late_takeover_never_relabel_an_already_applied_action() {
+        assert_eq!(takeover_state(ACTIVE), TAKEN);
+        assert_eq!(takeover_state(DONE), DONE_TAKEN);
+        assert_eq!(takeover_state(DONE_TAKEN), DONE_TAKEN);
+        assert_eq!(takeover_state(OUTCOME_UNCERTAIN), OUTCOME_UNCERTAIN);
+        assert_eq!(
+            cancel_receipt(Some(CANCELED_BEFORE_ACTION), false),
+            Execution::Stopped
+        );
+        assert_eq!(
+            cancel_receipt(Some(CANCELED_BEFORE_ACTION), true),
+            Execution::Expired
+        );
+        assert_eq!(cancel_receipt(Some(TAKEN), false), Execution::Stopped);
+        for status in [Some(DONE), Some(DONE_TAKEN)] {
+            assert_eq!(
+                cancel_receipt(status, false),
+                Execution::FixtureDoneAfterCancel
+            );
+            assert_eq!(
+                cancel_receipt(status, true),
+                Execution::FixtureDoneAfterCancel
+            );
+        }
+        for status in [None, Some(ACTIVE), Some(OUTCOME_UNCERTAIN), Some(FAILED)] {
+            assert_eq!(cancel_receipt(status, false), Execution::Uncertain);
+            assert_eq!(cancel_receipt(status, true), Execution::Uncertain);
+        }
+    }
     #[test]
     fn command_geometry_roundtrip_is_exact_and_bounded() {
         for op in 1..=3 {
