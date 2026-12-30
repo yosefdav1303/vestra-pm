@@ -33,7 +33,13 @@ pub fn read(db: &Connection, job: i64) -> Result<Policy, String> {
 }
 pub fn save(db: &Connection, job: i64, policy: &Policy) -> Result<(), String> {
     if !policy.valid() { return Err(crate::i18n::t("Choose a connected cloud model for this routine.").to_owned()); }
-    vestra_core::write_setting(db, &key(job), &serde_json::to_string(policy).map_err(err)?)
+    // A stale settings dialog must not recreate a deleted routine's private choice.
+    vestra_core::immediate_write(db,|db|{
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM bot_jobs WHERE id=?)",[job],|row|row.get::<_,bool>(0)).map_err(err)?{
+            return Err(crate::i18n::t("Job not found").into());
+        }
+        vestra_core::write_setting(db, &key(job), &serde_json::to_string(policy).map_err(err)?)
+    })
 }
 
 
@@ -68,6 +74,8 @@ fn check_valid(cfg:&CheckPolicy)->bool{
         && !cfg.criterion.trim().is_empty() && cfg.criterion.chars().count()<=512 && !cfg.binding.is_empty()
 }
 pub fn save_check(db:&Connection,job:&super::Job,to:ModelRef,criterion:String)->Result<(),String>{
+    vestra_core::immediate_write(db,|db|{
+    if !db.query_row("SELECT EXISTS(SELECT 1 FROM bot_jobs WHERE id=?)",[job.id],|row|row.get::<_,bool>(0)).map_err(err)?{return Err(crate::i18n::t("Job not found").into());}
     let invalid=||crate::i18n::t("Choose a connected economy checker, separate execution model and a relevance condition.").to_owned();
     let scope=check_scope(db,job).ok_or_else(invalid)?;
     let execution=read(db,job.id)?;
@@ -76,6 +84,7 @@ pub fn save_check(db:&Connection,job:&super::Job,to:ModelRef,criterion:String)->
     let cfg=CheckPolicy{model:to,criterion:criterion.trim().to_owned(),scope:scope.into(),binding:check_binding(db,job,scope).ok_or_else(invalid)?};
     if !check_valid(&cfg){return Err(invalid());}
     vestra_core::write_setting(db,&check_key(job.id),&serde_json::to_string(&cfg).map_err(err)?)
+    })
 }
 pub fn forget_check(db:&Connection,job:i64)->Result<(),String>{
     db.execute("DELETE FROM settings WHERE key=?",[check_key(job)]).map(|_|()).map_err(err)

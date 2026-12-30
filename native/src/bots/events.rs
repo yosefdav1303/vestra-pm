@@ -145,7 +145,7 @@ pub(super) fn migrate(db: &Connection) -> Result<(), String> {
 
 fn log(db: &Connection, job: i64, at: u64, kind: &str, name: &str) -> Result<(), String> {
     db.execute(
-        "INSERT INTO bot_event_log(job,at,kind,name) VALUES(?1,?2,?3,?4)",
+        "INSERT INTO bot_event_log(job,at,kind,name) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM bot_jobs WHERE id=?1)",
         params![job, at as i64, kind, name],
     )
     .map(|_| ())
@@ -415,6 +415,15 @@ pub fn watches(db: &Connection) -> Vec<Watch> {
         .into_iter()
         .filter(|w| on.contains(&w.job))
         .collect()
+}
+
+/// Only explicit routine deletion forgets its source, comparison and cost metadata.
+/// Some audit/ledger tables intentionally have no FK because history can be trimmed.
+pub(super) fn forget(db:&Connection,job:i64)->Result<(),String>{
+    for table in ["bot_event_watches","bot_event_log","bot_event_pending","bot_event_note_pending","bot_event_costs","bot_task_seen","bot_task_seen_jobs"]{
+        db.execute(&format!("DELETE FROM {table} WHERE job=?"),[job]).map_err(err)?;
+    }
+    Ok(())
 }
 
 pub fn remove_watch(db: &Connection, job: i64) -> Result<(), String> {

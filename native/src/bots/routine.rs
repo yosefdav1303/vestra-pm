@@ -725,6 +725,14 @@ impl Fleet {
         let at = now.timestamp_millis();
         let tx = write(db)?;
         let (id, period) = (claim.job.id, claim.period.as_deref());
+        // An explicitly deleted routine must not be recreated by a worker that completed late.
+        // The write transaction serializes deletion and settlement; aggregate provider usage is separate.
+        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_jobs WHERE id=?)",[id],|row|row.get(0)).map_err(err)?;
+        if !exists{
+            tx.commit().map_err(err)?;
+            self.refresh(db)?;
+            return Ok(Settled::Dropped);
+        }
         let over = |came, words, run, next| {
             history::end(&tx, claim.log, &End { came, words, run, cost: claim.cost, next, now })
         };
