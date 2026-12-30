@@ -1,4 +1,4 @@
-name: Exact #405 Notes and LibreOffice application follow-up UAT
+name: Exact #405 Notes visible Accept and persistence UAT
 on:
   push:
     branches: ["diag/installed-m1-finance-pptx-calc"]
@@ -25,6 +25,16 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$parseErrors) | Out-Null
             if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           }
+      - name: Inspect prior synthetic Notes button screenshots and control bounds
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          gh run download 52708514973 --repo yosefdav1303/vestra-pm --name installed-405-m1-evidence --dir previous
+          foreach($jpg in Get-ChildItem previous -Filter "m1-note-*.jpg"){
+            "SCREENSHOT $($jpg.Name)"
+            & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $jpg.FullName -Pattern "__ALL__"
+          }
+          foreach($log in Get-ChildItem previous -Filter "m1-controls-*.txt"){ "CONTROL BOUNDS $($log.Name)"; Get-Content $log.FullName }
       - name: Download verified exact merged-main candidate installer
         shell: pwsh
         run: |
@@ -54,42 +64,6 @@ jobs:
         run: |
           $exe=@(Get-ChildItem candidate -Filter "*-setup.exe")
           & check/m1-notes-only.ps1 -Setup $exe[0].FullName
-      - name: Retrieve prior exact installed forecast decks
-        if: always()
-        shell: pwsh
-        run: |
-          $repo="yosefdav1303/vestra-pm"
-          $artifacts=gh api "repos/$repo/actions/runs/52706737959/artifacts" | ConvertFrom-Json
-          $match=@($artifacts.artifacts | Where-Object {$_.id.ToString() -eq "18221799666" -and $_.name -eq "installed-405-m1-evidence" -and -not $_.expired})
-          if($LASTEXITCODE -ne 0 -or $match.Count -ne 1){throw "Exact prior UAT evidence artifact mismatch"}
-          gh run download 52706737959 --repo $repo --name installed-405-m1-evidence --dir prior
-          if($LASTEXITCODE -ne 0){throw "Prior installed deck evidence unavailable"}
-          Copy-Item prior/m1-forecast.pptx m1-forecast.pptx
-          Copy-Item prior/m1-forecast-edit-probe.pptx m1-forecast-edit-probe.pptx
-          Get-FileHash m1-forecast.pptx,m1-forecast-edit-probe.pptx
-      - name: LibreOffice actual open resave and UNO chart edit roundtrip
-        if: always()
-        shell: pwsh
-        run: |
-          if(-not(Test-Path "m1-forecast.pptx") -or -not(Test-Path "m1-forecast-edit-probe.pptx")){
-            throw "LibreOffice application roundtrip blocked: prior exact deck evidence unavailable"
-          }
-          & check/m1-lo-roundtrip.ps1
-      - name: Microsoft PowerPoint actual app availability and open
-        if: always()
-        shell: pwsh
-        run: |
-          if(-not(Test-Path "m1-forecast.pptx")){throw "Exact deck missing"}
-          try { $power=New-Object -ComObject PowerPoint.Application } catch {
-            "MICROSOFT_POWERPOINT_NOT_AVAILABLE: actual Microsoft app test not performed; no application pass claimed"
-            exit 0
-          }
-          try {
-            $ppt=$power.Presentations.Open((Resolve-Path "m1-forecast.pptx").Path,-1,0,0)
-            if($ppt.Slides.Count -lt 6){throw "PowerPoint did not open expected deck"}
-            "MICROSOFT_POWERPOINT_OPEN_PASS slides $($ppt.Slides.Count)"
-            $ppt.Close()
-          } finally { $power.Quit() }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -109,7 +109,10 @@ function Press-Control([string]$label){
  $all=Controls "button"
  $matches=@($all|Where-Object{$_.Current.Name -eq $label -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 5 -and $_.Current.BoundingRectangle.Height -gt 5})
  if($matches.Count -ne 1){throw "Expected one accessible $label button, got $($matches.Count)"}
- $box=$matches[0].Current.BoundingRectangle;Press ([int]($box.X+$box.Width/2-$script:x)) ([int]($box.Y+$box.Height/2-$script:y))
+ $box=$matches[0].Current.BoundingRectangle;$cx=[int]($box.X+$box.Width/2-$script:x);$cy=[int]($box.Y+$box.Height/2-$script:y)
+ "Accessible control $label at $cx,$cy rect $box"
+ if($cx -lt 0 -or $cx -gt 999 -or $cy -lt 0 -or $cy -gt 679){throw "Control $label outside visible client; scroll first"}
+ Press $cx $cy
 }
 $script:askCount=0
 
@@ -189,6 +192,35 @@ function Attach([string]$name) {
   if(($all -join " ") -notmatch $visibleName){throw "Attachment chip not verified for $name"}
 }
 
+
+function Scroll-Note([int]$steps){
+ [W]::SetCursorPos($script:x+650,$script:y+440)|Out-Null
+ for($i=0;$i -lt $steps;$i++){[W]::mouse_event(0x0800,0,0,4294967176,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80}
+ Start-Sleep -Seconds 1
+}
+function Click-NoteButton([string]$label,[string]$pattern,[string]$tag){
+ for($i=0;$i -lt 6;$i++){
+  try { Click-Text $pattern $tag; return } catch { "OCR button not visible: $label (attempt $i)" }
+  try { Press-Control $label; Shot ("m1-after-"+$tag); return } catch { "Accessible button not in viewport: $label" }
+  Scroll-Note 4
+ }
+ throw "Could not find visible note button $label"
+}
+function Visible-Text([string]$name){
+ Shot $name
+ $image=(Resolve-Path ($name+".jpg")).Path
+ $ocr=& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $image -Pattern "__ALL__"
+ return ($ocr -join " ")
+}
+function Wait-NoteInserted{
+ for($i=0;$i -lt 10;$i++){
+  [int]$found=python -c "import sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT body FROM notes WHERE title=?',('Calc UAT',)).fetchone(); print(int(bool(r) and 'Total Revenue = 220' in r[0]))" $db
+  if($found -eq 1){return}
+  Start-Sleep -Seconds 1
+ }
+ "Post-Accept visible note OCR: "+(Visible-Text "m1-note-accept-no-save")
+ throw "Actual Note Accept did not persist the result"
+}
 $env:VESTRA_LANG="en"
 Install $Setup
 Start-Process $app;Start-Sleep -Seconds 12;Stop-Vestra
@@ -207,12 +239,16 @@ try {
  $cells=@($all|Where-Object{$_.Current.Name -eq "Table cell" -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 5})
  if($cells.Count -gt 0){$box=$cells[0].Current.BoundingRectangle;Rest ([int]($box.X+$box.Width/2-$script:x)) ([int]($box.Y+$box.Height/2-$script:y))}
  else{Rest 650 280}
- try { Click-Text "(?i)(?:Calculate|Hitung)" "note-calculate" } catch { Press-Control "Calculate"; Shot "m1-note-calculate" }
- try { Press-Control "Preview calculation"; Shot "m1-note-preview" } catch { Click-Text "(?i)(?:Preview\s+calculation|Pratinjau\s+hitungan)" "note-preview" };Check "note_before"
- try { Press-Control "Calculated by Local Engine: method"; Shot "m1-note-method" } catch { Click-Text "(?i)(?:Dihitung\s+Engine\s+Lokal:?\s+metode|Calculated\s+by\s+Local\s+Engine:?\s+method)" "note-method" }
- try { Press-Control "Accept: insert result into note"; Shot "m1-note-accept" } catch { Click-Text "(?i)Accept.*insert\s+result\s+into\s+note" "note-accept" }
+ Click-NoteButton "Calculate" "(?i)(?:Calculate|Hitung)" "note-calculate"
+ Click-NoteButton "Preview calculation" "(?i)(?:Preview\s+calculation|Pratinjau\s+hitungan)" "note-preview";Check "note_before"
+ $preview=Visible-Text "m1-note-preview-visible";"Preview OCR: "+$preview
+ if($preview -notmatch "220"){Scroll-Note 4;$preview=Visible-Text "m1-note-preview-visible-scrolled";"Preview OCR scrolled: "+$preview}
+ if($preview -notmatch "220"){throw "Actual preview result 220 not visible"}
+ Click-NoteButton "Calculated by Local Engine: method" "(?i)(?:Dihitung\s+Engine\s+Lokal:?\s+metode|Calculated\s+by\s+Local\s+Engine:?\s+method)" "note-method"
+ Click-NoteButton "Accept: insert result into note" "(?i)Accept.*insert\s+result\s+into\s+note" "note-accept"
+ Wait-NoteInserted;Check "note_after";Shot "m1-note-accepted-before-restart"
  Stop-Vestra;Open "notes";Check "note_after";Shot "m1-note-persisted"
- try { Press-Control "Calculated by Local Engine: saved snapshot" } catch { Click-Text "(?i)Calculated\s+by\s+Local\s+Engine:?\s+saved\s+snapshot" "note-saved-method" }
+ Click-NoteButton "Calculated by Local Engine: saved snapshot" "(?i)Calculated\s+by\s+Local\s+Engine:?\s+saved\s+snapshot" "note-saved-method"
  Shot "m1-note-saved-method"
  "INSTALLED_NOTES_M1_UAT_PASS"
 } finally {
