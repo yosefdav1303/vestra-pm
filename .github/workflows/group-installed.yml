@@ -1,7 +1,7 @@
-name: Installed exact group consent, Stop and recovery UAT (synthetic)
+name: Installed exact #433 prior group consent, Stop and recovery regression
 on:
   push:
-    branches: [diag/m2-group-427-installed]
+    branches: [diag/m2-group-433-regression]
 permissions:
   contents: read
   actions: read
@@ -28,19 +28,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
-          $run=gh api repos/${{ github.repository }}/actions/runs/52820767055 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "bab9289081d21d8ff30f6714e8e3a0da99b62a07" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
-          $source=gh api repos/${{ github.repository }}/git/commits/bab9289081d21d8ff30f6714e8e3a0da99b62a07 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "eab9e45c250bb9eb8ca6f90a3c9b4041d610e0e9") {throw "wrong product tree"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/52820767055/artifacts | ConvertFrom-Json
+          $run=gh api repos/${{ github.repository }}/actions/runs/52835799550 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "fd82735ab2253fc77c1d35514272589c3807d747" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
+          $source=gh api repos/${{ github.repository }}/git/commits/fd82735ab2253fc77c1d35514272589c3807d747 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "a27f65f2883beb0dd073d6c1c15f2ecfe4c2d775") {throw "wrong product tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52835799550/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18272837148 -or $setup[0].digest -ne "sha256:8495bbd82a48a3fe8d83b208f460bab84807b2efc0202e283b12928474d77aa2" -or $setup[0].expired) {throw "wrong exact installer artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18272837148/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18278869326 -or $setup[0].digest -ne "sha256:7a595561ba568d91e36e7801be4885d07c579a2dbc58b0218721432f2ada9d24" -or $setup[0].expired) {throw "wrong exact installer artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18278869326/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "8495bbd82a48a3fe8d83b208f460bab84807b2efc0202e283b12928474d77aa2") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "7a595561ba568d91e36e7801be4885d07c579a2dbc58b0218721432f2ada9d24") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=bab9289081d21d8ff30f6714e8e3a0da99b62a07 artifact=18272837148 zip=$hash"
+          "Verified exact head=fd82735ab2253fc77c1d35514272589c3807d747 artifact=18278869326 zip=$hash"
       - name: Installed real group interface, consent cap and worker Stop UAT
         shell: pwsh
         run: |
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-group-synthetic-evidence
+          name: installed-group-433-regression-synthetic-evidence
           path: |
             group-*.png
             group-controls-*.txt
