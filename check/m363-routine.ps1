@@ -405,8 +405,19 @@ try {
  Open "assistant";Press-Key "bot-m2-tasks";Shot "m363-routine-tasks"
  Set-Field "Overdue synthetic routine invoice" 0;Set-Field "2025-01-01" 1
  Press-Key "m2-task-create";Check "made_task"
- Press-Key "bot-0";Ask "Setiap hari pukul 23:59 cek tugas"
- Shot "m363-routine-before-approve";Check "before_approve"
+ Press-Key "bot-0";Press-Key "bot-panel-toggle";Press-Key "panel-add"
+ # Actual built-in local-report instruction, through the native form rather than
+ # natural-language model dispatch. No provider is needed for this host routine.
+ Press-Key "routine-what"
+ $env:ACTION_UAT_TEXT="Show my tasks for today"
+ & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
+ [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 400
+ Press-Key "routine-time"
+ $env:ACTION_UAT_TEXT="23:59"
+ & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
+ [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 400
+ Press-Key "routine-web-off";Shot "m363-routine-form"
+ Press-Key "routine-continue";Shot "m363-routine-before-approve";Check "before_approve"
  Press-Key "bot-confirm";Check "job_saved"
  $job=[int](python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_jobs').fetchone()[0])" $db)
  if($job -lt 1){throw "Missing actual job id"}
