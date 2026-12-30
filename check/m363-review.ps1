@@ -115,7 +115,7 @@ function Press-Control([string]$label){
  if($cx -lt 0 -or $cx -gt 999 -or $cy -lt 0 -or $cy -gt 679){throw "Control $label outside visible client; scroll first"}
  Press $cx $cy
 }
-$script:askCount=0
+$script:askCount=0; $script:chatKey="native.chats"
 
 function Ask([string]$words) {
   $script:askCount++
@@ -134,7 +134,7 @@ function Check([string]$phase) {
 function Wait-Turn([string]$needle, [int]$most) {
   $from=Get-Date
   while (((Get-Date)-$from).TotalSeconds -lt $most) {
-    [int]$found=python -c "import json,sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone(); print(int(bool(r) and any(not mine and sys.argv[2] in words for c in json.loads(r[0])['chats'] for mine,words in c['turns'])))" $db $needle
+    [int]$found=python -c "import json,sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',(sys.argv[3],)).fetchone(); print(int(bool(r) and any(not mine and sys.argv[2] in words for c in json.loads(r[0])['chats'] for mine,words in c['turns'])))" $db $needle $script:chatKey
     if ($found -eq 1) { Start-Sleep -Seconds 3; return }
     Start-Sleep -Seconds 2
   }
@@ -143,7 +143,7 @@ function Wait-Turn([string]$needle, [int]$most) {
 function Wait-Draft([string]$title,[int]$most) {
   $from=Get-Date
   while (((Get-Date)-$from).TotalSeconds -lt $most) {
-    [int]$found=python -c "import json,sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone(); print(int(bool(r) and any(d['title']==sys.argv[2] and d['state']=='Waiting' for c in json.loads(r[0])['chats'] for d in c.get('deeds',[]))))" $db $title
+    [int]$found=python -c "import json,sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',(sys.argv[3],)).fetchone(); print(int(bool(r) and any(d['title']==sys.argv[2] and d['state']=='Waiting' for c in json.loads(r[0])['chats'] for d in c.get('deeds',[]))))" $db $title $script:chatKey
     if ($found -eq 1) { Start-Sleep -Seconds 3; return }
     Start-Sleep -Seconds 2
   }
@@ -264,7 +264,7 @@ function Wait-Provider([string]$kind,[int]$most) {
 function Wait-Calc([string]$title,[int]$most) {
  $from=Get-Date
  while(((Get-Date)-$from).TotalSeconds -lt $most){
-  [int]$found=python -c "import json,sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone(); print(int(bool(r) and any(d['title']==sys.argv[2] and d['state']=='Done' and d['kind']=='Calculation' for c in json.loads(r[0])['chats'] for d in c.get('deeds',[]))))" $db $title
+  [int]$found=python -c "import json,sqlite3,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',(sys.argv[3],)).fetchone(); print(int(bool(r) and any(d['title']==sys.argv[2] and d['state']=='Done' and d['kind']=='Calculation' for c in json.loads(r[0])['chats'] for d in c.get('deeds',[]))))" $db $title $script:chatKey
   if($found -eq 1){Start-Sleep -Seconds 2;return}
   Start-Sleep -Seconds 2
  }
@@ -295,12 +295,18 @@ function Press-MainLast([string]$label){
  Press $cx $cy
 }
 
-function Click-Approval-Notch {
+function Shot-Desktop([string]$name){
+ $rect=[System.Windows.Forms.SystemInformation]::VirtualScreen
+ $b=New-Object System.Drawing.Bitmap $rect.Width,$rect.Height
+ $g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($rect.X,$rect.Y,0,0,$b.Size)
+ $b.Save("$PWD\$name.jpg",[System.Drawing.Imaging.ImageFormat]::Jpeg);$g.Dispose();$b.Dispose()
+}
+function Click-Approval-Notch([string]$botName="Vestra",[int]$receipt=1,[string]$filePattern="journal_fixed.xlsx") {
  # Actual OCR exact-approval click, then inspect transient native Notch UIA
  # without the usual 4s wait that would expire a five-second completion.
  for($attempt=0;$attempt -lt 25;$attempt++){
-  Shot "m363-before-notch-approval-$attempt"|Out-Host
-  $path=(Resolve-Path "m363-before-notch-approval-$attempt.jpg").Path
+  Shot "m363-before-notch-approval-$receipt-$attempt"|Out-Host
+  $path=(Resolve-Path "m363-before-notch-approval-$receipt-$attempt.jpg").Path
   $json=& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $path -Pattern "(?i)(?:approve\s+this\s+action|setujui\s+tindakan)"
   if($LASTEXITCODE -eq 0 -and $json){
    $pos=$json|ConvertFrom-Json
@@ -315,12 +321,13 @@ function Click-Approval-Notch {
        if($win.Current.NativeWindowHandle -eq [W]::Main().ToInt32()){continue}
        if($win.Current.ProcessId -notin @(Get-Process Vestra -ErrorAction SilentlyContinue|ForEach-Object Id)){continue}
        $els=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-       $hits=@($els|Where-Object{$_.Current.Name -match "(?i)Vestra.*Make" -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 5 -and $_.Current.BoundingRectangle.Height -gt 5})
+       $hits=@($els|Where-Object{$_.Current.Name -match ("(?i)"+[regex]::Escape($botName)+".*Make") -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 5 -and $_.Current.BoundingRectangle.Height -gt 5})
        if($hits.Count -eq 1){
         $box=$hits[0].Current.BoundingRectangle
         "Actual Notch completion: $($hits[0].Current.Name) $box"
+        Shot-Desktop "m363-notch-before-click-$receipt";Start-Sleep -Milliseconds 250
         [W]::SetCursorPos([int]($box.X+$box.Width/2),[int]($box.Y+$box.Height/2))|Out-Null
-        [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 45;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
         $clicked=$true;break
        }
       }
@@ -329,13 +336,13 @@ function Click-Approval-Notch {
     }
     Start-Sleep -Seconds 3
     if($clicked){
-     Place;Shot "m363-notch-exact-item"
-     $all=Controls "notch-result"
-     $raw=Get-Content "m1-controls-notch-result.txt" -Raw
-     if($raw -match "(?i)Receipt #1" -and $raw -match "(?i)journal_fixed.xlsx"){ "NOTCH_PHYSICAL_EXACT_ITEM_PASS";Set-Content m363-notch.txt "PASS";return $true}
-     "NOTCH_PHYSICAL_CLICKED_BUT_ITEM_UNVERIFIED";Set-Content m363-notch.txt "UNVERIFIED";return $false
+     Place;Shot "m363-notch-exact-item-$receipt";Shot-Desktop "m363-notch-after-click-$receipt"
+     $all=Controls "notch-result-$receipt"
+     $raw=Get-Content "m1-controls-notch-result-$receipt.txt" -Raw
+     if($raw -match ("(?i)Receipt #"+$receipt) -and $raw -match $filePattern){ "NOTCH_PHYSICAL_EXACT_ITEM_PASS $receipt";Set-Content "m363-notch-$receipt.txt" "PASS";return $true}
+     "NOTCH_PHYSICAL_CLICKED_BUT_ITEM_UNVERIFIED $receipt";Set-Content "m363-notch-$receipt.txt" "UNVERIFIED";return $false
     }
-    "NOTCH_PHYSICAL_NOT_VERIFIED";Set-Content m363-notch.txt "UNVERIFIED";return $false
+    "NOTCH_PHYSICAL_NOT_VERIFIED $receipt";Set-Content "m363-notch-$receipt.txt" "UNVERIFIED";return $false
    }
   }
   Scroll-Note 16
@@ -368,7 +375,7 @@ try {
  Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "before"
  Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "cancel-xlsx";Check "cancel"
  Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "before"
- $notchVerified=Click-Approval-Notch
+ Click-Approval-Notch | Out-Host
  Check "xlsx"
  Stop-Vestra;Open "assistant";Check "xlsx"
  Press-Control "Make";Assert-Screen "m363-make" "(?i)journal.*fixed.*xlsx"
@@ -388,11 +395,11 @@ try {
  $env:ACTION_UAT_TEXT=(Join-Path $PWD "m1-fixtures\exported.xlsx")
  & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
  [System.Windows.Forms.SendKeys]::SendWait("%n");Start-Sleep -Milliseconds 400
- [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 300
+ [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 300
  [System.Windows.Forms.SendKeys]::SendWait("{ENTER}");Start-Sleep -Seconds 5
  Check "export"
  Press-Control "Delete output";Check "xlsx";Shot "m363-delete-preview"
- Press-Control "Cancel";Check "xlsx"
+ try {Press-Control "Cancel"} catch {Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "cancel-delete"};Check "xlsx"
  Press-Control "Delete output";Check "xlsx";Press-Control "Confirm removal";Check "deleted";Shot "m363-deleted"
  Stop-Vestra;Open "assistant";Check "deleted"
  Press-Control "Tasks";Shot "m363-tasks"
@@ -401,10 +408,15 @@ try {
  Press-MainLast "Done";Check "task_done";Shot "m363-task-done"
  Stop-Vestra;Open "assistant";Check "task_done";Press-Control "Tasks";Shot "m363-task-persisted"
  Stop-Vestra;Open "assistant"
+ try{Press-Control "Finance QA"}catch{Click-Text "(?i)Finance\s+QA" "finance-bot"}
+ $script:chatKey="native.chats.bot.100"
  Attach "sales.xlsx";Ask "Buatkan presentasi PPTX forecast penjualan dari Excel ini";Wait-Draft "Sales forecast" 120
  Check "chart_waiting";Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "cancel-pptx";Check "chart_cancel"
  Attach "sales.xlsx";Ask "Buatkan presentasi PPTX forecast penjualan dari Excel ini";Wait-Draft "Sales forecast" 120
- Check "chart_waiting";Click-Approval "approve-pptx";Check "pptx"
+ Check "chart_waiting";Click-Approval-Notch "Finance QA" 2 "(?i)\.pptx" | Out-Host;Check "pptx"
+ Stop-Vestra;Open "assistant"
+ try{Press-Control "Finance QA"}catch{Click-Text "(?i)Finance\s+QA" "finance-bot-word"}
+ $script:chatKey="native.chats.bot.100"
  Attach "sales.xlsx";Ask "Buatkan laporan DOCX forecast penjualan dan grafik dari Excel ini";Wait-Draft "Sales forecast" 120
  Check "docx_waiting";Click-Approval "approve-docx";Check "docx"
  Stop-Vestra;Open "assistant";Check "docx"
@@ -413,6 +425,8 @@ try {
  Press-Control "DOCX";Assert-Screen "m363-docx-filter" "(?i)\.docx"
  Press-Control "Preview";Verify-Preview "m363-docx-preview" "(?i)forecast|image from verified output";Check "docx"
  Stop-Vestra;Open "assistant"
+ try{Press-Control "Finance QA"}catch{Click-Text "(?i)Finance\s+QA" "finance-bot-report"}
+ $script:chatKey="native.chats.bot.100"
  Ask "Explain this fictional A to B process in chat only. Do not create a file or change workspace. M363_COMM_ONLY."
  Wait-Turn "M363_SYNTHETIC_REPORT" 90;Check "comm_before";Shot "m363-chat-markdown-flow"
  try { Press-MainLast "Markdown" } catch { Click-Choice "(?i)\bMarkdown\b" "save-markdown" }

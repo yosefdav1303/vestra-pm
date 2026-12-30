@@ -1,5 +1,5 @@
 """Synthetic installed Tasks/Make acceptance. No provider or real data."""
-import pathlib, sys, json, time, sqlite3, hashlib, shutil, datetime, zipfile
+import pathlib, sys, json, time, sqlite3, hashlib, shutil, datetime, zipfile, os, ntpath
 dbpath=pathlib.Path(sys.argv[1]); phase=sys.argv[2]; root=dbpath.parent.parent
 fixtures=pathlib.Path("m1-fixtures").resolve()
 db=sqlite3.connect(dbpath,timeout=20);db.row_factory=sqlite3.Row
@@ -9,6 +9,10 @@ def get(k):
 def put(k,v):
  db.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,v,int(time.time())))
 def hashfile(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def path_key(p):
+ s=str(p)
+ if s.startswith("\\\\?\\"):s=s[4:]
+ return ntpath.normcase(ntpath.normpath(s))
 def ledger():return json.loads(get("native.make.v1") or "[]")
 def write_log(v):
  with open("m363-evidence.jsonl","a",encoding="utf8") as f:f.write(json.dumps(v)+"\n")
@@ -41,11 +45,14 @@ elif phase in ("xlsx","export","source_chat","deleted","task_created","task_done
  r=rows[0];assert r["id"]>0 and r["format"]=="xlsx" and r["name"]=="journal_fixed.xlsx",r
  assert r["source_sha256"]==hashfile(source) and len(r["review_sha256"])==64
  assert r["bot"]==0 and r["created_at"]>0 and "audited changes" in r["changes"]
- assert pathlib.Path(r["location"]["External"]).resolve()==output.resolve()
+ actual=pathlib.Path(r["location"]["External"])
+ write_log({"phase":"path_identity_"+phase,"record_path":str(actual),"expected_path":str(output),"make":r})
+ assert path_key(actual)==path_key(output),(str(actual),str(output),path_key(actual),path_key(output))
+ if output.exists():assert os.path.samefile(actual,output),(str(actual),str(output))
  c=next(c for c in chats["chats"] if c["id"]==r["chat"])
  done=[d for d in c["deeds"] if d["turn"]==r["turn"] and d["state"]=="Done" and isinstance(d["kind"],dict) and "ExcelCopy" in d["kind"]]
  assert len(done)==1,done
- assert pathlib.Path(done[0]["kind"]["ExcelCopy"]).resolve()==output.resolve()
+ assert path_key(done[0]["kind"]["ExcelCopy"])==path_key(output)
  approved=[d for d in c["deeds"] if d["turn"]==r["turn"] and d["state"]=="Kept" and isinstance(d["kind"],dict) and "Proposed" in d["kind"]]
  assert len(approved)==1
  if phase in ("deleted","task_created","task_done"):
@@ -67,7 +74,8 @@ elif phase in ("xlsx","export","source_chat","deleted","task_created","task_done
 elif phase in ("chart_waiting","chart_cancel","pptx","docx_waiting","docx","comm_before","markdown","canvas"):
  assert rows and rows[0]["format"]=="xlsx" and rows[0]["removed_at"] is not None
  assert hashfile(fixtures/"sales.xlsx")==pathlib.Path("sales.sha").read_text()
- charts=[(c,d) for c in chats["chats"] for d in c.get("deeds",[]) if d["title"]=="Sales forecast" and d["state"]=="Waiting"]
+ finance=json.loads(get("native.chats.bot.100") or '{"chats":[]}' )
+ charts=[(c,d) for c in finance["chats"] for d in c.get("deeds",[]) if d["title"]=="Sales forecast" and d["state"]=="Waiting"]
  assert len(charts)==int(phase in ("chart_waiting","docx_waiting")),charts
  formats=[r["format"] for r in rows if r["removed_at"] is None]
  expected={"chart_waiting":[],"chart_cancel":[],"pptx":["pptx"],"docx_waiting":["pptx"],"docx":["pptx","docx"],"comm_before":["pptx","docx"],"markdown":["pptx","docx","markdown"],"canvas":["pptx","docx","markdown","canvas"]}[phase]
@@ -75,22 +83,24 @@ elif phase in ("chart_waiting","chart_cancel","pptx","docx_waiting","docx","comm
  for r in rows[1:]:
   if r["format"] in ("markdown","canvas"):continue
   assert r["source"]=="sales.xlsx" and r["source_sha256"]==hashfile(fixtures/"sales.xlsx")
-  assert r["bot"]==0 and len(r["review_sha256"])==64 and r["created_at"]>0
+  assert r["bot"]==100 and len(r["review_sha256"])==64 and r["created_at"]>0
   target=root/"Exports"/r["location"]["Managed"]
   assert target.is_file() and hashfile(target)==r["output_sha256"]
   with zipfile.ZipFile(target) as z:assert z.testzip() is None
   shutil.copyfile(target,pathlib.Path("m363-output-"+r["format"]+"-"+str(r["id"])+"."+r["format"]))
-  chat=next(c for c in chats["chats"] if c["id"]==r["chat"])
+  chat=next(c for c in finance["chats"] if c["id"]==r["chat"])
   candidates=[d for d in chat["deeds"] if d["turn"]==r["turn"] and d["state"]=="Done" and isinstance(d["kind"],dict)]
   kind="PresentationCopy" if r["format"]=="pptx" else "ChartDocumentCopy"
   assert sum(kind in d["kind"] for d in candidates)==1,candidates
  if phase in ("markdown","canvas"):
   md=next(r for r in rows if r["format"]=="markdown")
+  assert md["bot"]==100
   target=root/"Exports"/md["location"]["Managed"]
   assert hashfile(target)==md["output_sha256"] and "M363_SYNTHETIC_REPORT" in target.read_text(encoding="utf8")
   shutil.copyfile(target,pathlib.Path("m363-output-markdown.md"))
  if phase=="canvas":
   canvas=next(r for r in rows if r["format"]=="canvas")
+  assert canvas["bot"]==100
   cid=canvas["location"]["Canvas"]
   assert db.execute("SELECT count(*) FROM canvases WHERE id=?",(cid,)).fetchone()[0]==1
   assert db.execute("SELECT count(*) FROM canvas_items WHERE canvas_id=?",(cid,)).fetchone()[0]>=2
