@@ -397,53 +397,64 @@ fn evidence(db: &Connection, bot: i64, id: i64) -> Result<Evidence, String> {
         return Err(invalid());
     }
     let ids: Vec<i64> = serde_json::from_str(&ids).map_err(err)?;
-    if ids.is_empty() || ids.len() > 200 || ids.windows(2).any(|w| w[0] >= w[1]) {
-        return Err(invalid());
-    }
-    let mut bound = false;
-    let mut proofs = Vec::new();
-    let mut said = Vec::new();
-    let mut histories = std::collections::HashMap::new();
-    for correction in ids {
-        let row=db.query_row("SELECT c.request,c.words,e.chat,e.turn,e.result_digest,c.at FROM bot_corrections c JOIN bot_skill_review_evidence e ON e.correction=c.id AND e.bot=c.bot AND e.project IS c.project WHERE c.id=?1 AND c.bot=?2 AND c.project IS ?3 AND c.lesson IS NULL AND c.at>unixepoch()-5184000",params![correction,bot,project],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?))).optional().map_err(err)?.ok_or_else(invalid)?;
-        let (request, words, source_chat, source_turn, source_digest, noted_at) = row;
-        if !safe_request(&request) || formatting(&words) != Some(count) || source_turn < 3 {
+    let routine=super::skill_routine::is_source(db,bot,id)?;
+    let mut proofs=Vec::new();
+    let mut said=Vec::new();
+    let mut routine_proof=None;
+    if routine {
+        if chat!=0||turn!=0||!ids.is_empty(){return Err(invalid())}
+        let(task,rule,proof)=super::skill_routine::verify(db,bot,id,project,&result,created,&config.model)?;
+        said.push(learn::Said{request:task,words:rule});
+        routine_proof=Some(proof);
+    }else{
+        if ids.is_empty() || ids.len() > 200 || ids.windows(2).any(|w| w[0] >= w[1]) {
             return Err(invalid());
         }
-        if let std::collections::hash_map::Entry::Vacant(entry) = histories.entry(source_chat) {
-            entry.insert(turns(db, bot, source_chat)?);
+    
+        let mut bound = false;
+        let mut histories = std::collections::HashMap::new();
+        for correction in ids {
+            let row=db.query_row("SELECT c.request,c.words,e.chat,e.turn,e.result_digest,c.at FROM bot_corrections c JOIN bot_skill_review_evidence e ON e.correction=c.id AND e.bot=c.bot AND e.project IS c.project WHERE c.id=?1 AND c.bot=?2 AND c.project IS ?3 AND c.lesson IS NULL AND c.at>unixepoch()-5184000",params![correction,bot,project],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?))).optional().map_err(err)?.ok_or_else(invalid)?;
+            let (request, words, source_chat, source_turn, source_digest, noted_at) = row;
+            if !safe_request(&request) || formatting(&words) != Some(count) || source_turn < 3 {
+                return Err(invalid());
+            }
+            if let std::collections::hash_map::Entry::Vacant(entry) = histories.entry(source_chat) {
+                entry.insert(turns(db, bot, source_chat)?);
+            }
+            let saved = histories.get(&source_chat).ok_or_else(invalid)?;
+            let i = source_turn as usize;
+            let [(true, asked), (false, old), (true, typed), (false, fixed)] =
+                saved.get(i - 3..=i).ok_or_else(invalid)?
+            else {
+                return Err(invalid());
+            };
+            if asked != &request
+                || typed.trim() != words
+                || digest(fixed) != source_digest
+                || old.trim().is_empty()
+                || bullet_count(old) == Some(count)
+                || bullet_count(fixed) != Some(count)
+            {
+                return Err(invalid());
+            }
+            let old_proof = author(db, bot, project, source_chat, i - 2, old, &config.model)?;
+            let fixed_proof = author(db, bot, project, source_chat, i, fixed, &config.model)?;
+            proofs.push((
+                correction,
+                noted_at,
+                old_proof,
+                fixed_proof,
+                digest(asked),
+                digest(typed),
+            ));
+            said.push(learn::Said { request, words });
+            bound |= source_chat == chat && source_turn == turn && source_digest == result;
         }
-        let saved = histories.get(&source_chat).ok_or_else(invalid)?;
-        let i = source_turn as usize;
-        let [(true, asked), (false, old), (true, typed), (false, fixed)] =
-            saved.get(i - 3..=i).ok_or_else(invalid)?
-        else {
-            return Err(invalid());
-        };
-        if asked != &request
-            || typed.trim() != words
-            || digest(fixed) != source_digest
-            || old.trim().is_empty()
-            || bullet_count(old) == Some(count)
-            || bullet_count(fixed) != Some(count)
-        {
+        if !bound {
             return Err(invalid());
         }
-        let old_proof = author(db, bot, project, source_chat, i - 2, old, &config.model)?;
-        let fixed_proof = author(db, bot, project, source_chat, i, fixed, &config.model)?;
-        proofs.push((
-            correction,
-            noted_at,
-            old_proof,
-            fixed_proof,
-            digest(asked),
-            digest(typed),
-        ));
-        said.push(learn::Said { request, words });
-        bound |= source_chat == chat && source_turn == turn && source_digest == result;
-    }
-    if !bound {
-        return Err(invalid());
+    
     }
     let skills = Fleet::default().skills(db, bot)?;
     if let Some(target) = target {
@@ -462,7 +473,7 @@ fn evidence(db: &Connection, bot: i64, id: i64) -> Result<Evidence, String> {
         {
             return Err(invalid());
         }
-    } else if !new_source_threshold(&said)
+    } else if (!routine && !new_source_threshold(&said))
         || learn::plainly(&said).as_ref() != Some(&body)
         || base_version.is_some()
         || base_digest.is_some()
@@ -479,7 +490,12 @@ fn evidence(db: &Connection, bot: i64, id: i64) -> Result<Evidence, String> {
     }) {
         return Err(invalid());
     }
-    let evidence = digest(
+    // Preserve the exact existing chat proof fingerprint; routine sources are an explicit
+    // separate domain with their actual job/run proof digest.
+    let evidence=if let Some(proof)=routine_proof{
+        digest(&serde_json::to_string(&("routine",bot,project,target,base_version,&base_digest,&result,&fingerprint,created,proof)).map_err(err)?)
+    }else{
+        digest(
         &serde_json::to_string(&(
             bot,
             project,
@@ -494,7 +510,8 @@ fn evidence(db: &Connection, bot: i64, id: i64) -> Result<Evidence, String> {
             proofs,
         ))
         .map_err(err)?,
-    );
+    )
+    };
     Ok(Evidence {
         bot,
         id,

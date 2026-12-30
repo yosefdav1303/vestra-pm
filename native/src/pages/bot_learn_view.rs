@@ -35,6 +35,7 @@ pub(super) fn mode(s: &App, k: &Kit) -> El {
     section(t("How it learns"), k)
         .child(row().w_full().child(segments(k).children(choices)))
         .child(hint(t(about), k))
+        .children((now!=Mode::Off).then(||super::skill_review::routine_focus_panel(s,k)).flatten())
         .children((now == Mode::Auto).then(|| {
             let message = match learning::pending(s) {
                 Some(n) => t("Pending skill reviews: {0}").replace("{0}", &n.to_string()),
@@ -141,6 +142,7 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
             let rows=changes.into_iter().map(|(version,base,operation,_)|{
                 let label=t(match operation.as_str(){
                     "reviewed-publish"=>"Reviewed and activated",
+                    "reviewed-publish-routine"=>"Verified routine skill activated",
                     "disk-edit"=>"Edited on disk",
                     "markdown-edit"=>"Edited in Markdown",
                     "switch"=>"Selected version",

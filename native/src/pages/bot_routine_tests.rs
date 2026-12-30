@@ -202,7 +202,7 @@ fn retries_while_a_routine_is_running_are_not_queued_and_the_notice_clears() {
 
 fn formatting_routine(app:&mut App,count:usize,minute:u32,reads:bool)->i64{
     let now=chrono::Local::now();
-    let ask=Ask{what:format!("Summarize a fictional meeting\nAlways use exactly {count} bullets"),reads,..Ask::default()};
+    let ask=Ask{what:format!("Summarize a fictional meeting\nAlways use exactly {count} bullets"),reads,all:true,..Ask::default()};
     let mut job=Job::asking(0,ask,When::Days(0b1111111,minute),now).unwrap();
     job.approve(now);
     change(app,|fleet,db|fleet.save_job(db,&job)).unwrap()
@@ -286,7 +286,43 @@ fn actual_routine_source_independent_reviewer_uses_only_synthetic_example_and_ac
         assert!(Instant::now()<until,"verified routine source failed to activate");
         std::thread::sleep(Duration::from_millis(10));
     }
+    let first=super::super::bot_learn::kept(&app)[0].clone();
+    assert_eq!(first.active,Some(1));
+    assert_eq!(first.versions[0].origin.chat,None,"routine provenance is not an invented chat");
+    let root=app.store.root.clone().unwrap();
+    let initial=crate::bots::skill_files::read_managed(&root,0,first.id).unwrap().unwrap();
+    assert!(initial.contains("exactly 3 bullets"));
+    nothing(&inbox);
+
+    // The exact same safe routine task changes its explicit standing format. The source
+    // is a genuine successful run, but version one stays active until retest verifies.
+    let revision=formatting_routine(&mut app,4,9*60,false);
+    run_now(&mut app,revision);
+    next(&inbox).reply.send("- PRIVATE_ROUTINE_V2 one\n- PRIVATE_ROUTINE_V2 two\n- PRIVATE_ROUTINE_V2 three\n- PRIVATE_ROUTINE_V2 four".into()).unwrap();
+    let run=report(&mut app,revision);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    assert!(!call.all().contains("PRIVATE_ROUTINE_V2"));
+    assert!(call.prompt().contains("exactly 4"));
+    let (candidate,target,base_version)=app.store.read(|db|db.query_row("SELECT c.id,c.target,c.base_version FROM bot_skill_review_candidates c JOIN bot_skill_routine_sources s ON s.candidate=c.id WHERE s.run=? AND c.state='pending'",[run.id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!((target,base_version),(first.id,1));
     assert_eq!(super::super::bot_learn::kept(&app)[0].active,Some(1));
+    assert_eq!(crate::bots::skill_files::read_managed(&root,0,first.id).unwrap().as_deref(),Some(initial.as_str()));
+    let notice=app.store.read(crate::bots::skill_routine::waiting).unwrap();
+    assert!(notice.iter().any(|n|n.candidate==candidate&&n.bot==0),"routine revision produces exact owning Notch notice");
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug\n- Yellow pencil".into()).unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    loop{
+        super::super::skill_review::poll(&mut app,&mut Tx::default());
+        if super::super::bot_learn::kept(&app)[0].active==Some(2){break}
+        assert!(Instant::now()<until,"verified routine revision failed to activate");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let updated=super::super::bot_learn::kept(&app)[0].clone();
+    assert_eq!(updated.id,first.id);
+    assert_eq!(updated.versions.len(),2);
+    assert!(crate::bots::skill_files::read_managed(&root,0,first.id).unwrap().unwrap().contains("exactly 4 bullets"));
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.managed_version_markdown(db,0,first.id,1)).unwrap().as_deref(),Some(initial.as_str()));
     nothing(&inbox);
 }
 

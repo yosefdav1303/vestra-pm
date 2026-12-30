@@ -25,6 +25,7 @@ const BELL: u32 = 0xc98a14;
 pub(super) enum What {
     Reminder(i64),
     Report(i64),
+    SkillRoutine(i64,i64), // exact owner, candidate
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +69,7 @@ impl Card {
 /// What waits for the user now: the latest of the reminders and reports that are still open.
 pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
     let reports = s.store.reader().map(bots::waiting).unwrap_or_default();
+    let skills=s.store.read(bots::skill_routine::waiting).unwrap_or_default();
     let mut found: Vec<Alert> = notch::ringing(s, now)
         .into_iter()
         .map(|(id, words, at)| Alert { what: What::Reminder(id), words, from: None, at, more: 0 })
@@ -77,6 +79,11 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             from: (!report.reminder).then_some(report.bot),
             at: report.at,
             more: 0,
+        }))
+        .chain(skills.into_iter().map(|skill|Alert{
+            what:What::SkillRoutine(skill.bot,skill.candidate),
+            words:t("Verified routine skill suggestion").into(),
+            from:Some(skill.name),at:skill.at,more:0,
         }))
         .collect();
     let more = found.len().saturating_sub(1);
@@ -122,6 +129,7 @@ pub(super) fn close(s: &mut App, what: What) {
     match what {
         What::Reminder(id) => _ = notch::close_reminder(s, id),
         What::Report(id) => _ = s.store.write(|db| bots::close_waiting(db, id)),
+        What::SkillRoutine(bot,id)=>_ = s.store.write(|db|bots::skill_routine::close_notice(db,bot,id)),
     }
 }
 
@@ -142,7 +150,7 @@ fn when(at: i64) -> String {
 
 fn about(alert: &Alert) -> String {
     let mut words = match &alert.from {
-        Some(bot) => format!("{bot} · {} · {}", t("New report"), when(alert.at)),
+        Some(bot) => format!("{bot} · {} · {}", if matches!(alert.what,What::SkillRoutine(..)){t("Skill suggestion")}else{t("New report")}, when(alert.at)),
         None => format!("{} · {}", t("Reminder"), when(alert.at)),
     };
     if alert.more > 0 {
@@ -172,6 +180,10 @@ fn buttons(alert: &Alert) -> El {
                 .key("notch-alert-open")
                 .on_press_tx(move |_: &mut App, tx| crate::open_in_main(NotchJump::Report(id), tx)),
         ),
+        What::SkillRoutine(bot,id)=>line.child(close(false)).child(
+            button(None,t("Review skill"),true).key("notch-skill-review-open")
+                .on_press_tx(move |_:&mut App,tx|crate::open_in_main(NotchJump::SkillReview(bot,id),tx)),
+        ),
     }
 }
 
@@ -186,6 +198,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::Reminder(id) => (&ui::BELL, BELL, id),
         What::Report(id) if alert.from.is_none() => (&ui::BELL, BELL, id),
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
+        What::SkillRoutine(_,id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -210,6 +223,7 @@ fn told(alert: &Alert, lines: usize) -> El {
         .key("notch-alert-words")
         .on_press_tx(move |s: &mut App, tx| match what {
             What::Report(id) => crate::open_in_main(NotchJump::Report(id), tx),
+            What::SkillRoutine(bot,id)=>crate::open_in_main(NotchJump::SkillReview(bot,id),tx),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })
