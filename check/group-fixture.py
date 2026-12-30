@@ -25,7 +25,7 @@ elif phase=="seed":
             selected=json.dumps({"provider":"custom","via":"custom","model":model,"base":"http://127.0.0.1:11434"})
             db.execute("INSERT INTO bots(id,name,instructions,model,color) VALUES(?,?,?,?,?)",(ident,name,role,selected,color))
         db.execute("INSERT INTO notes(title,body,updated_at) VALUES('Synthetic private','PRIVATE_GROUP_NOTE_777',1)")
-        db.execute("INSERT INTO projects(id,name,description,status,color,updated_at) VALUES(101,'Synthetic project one','private scope one','active','#5b9dff',1),(102,'Synthetic project two','private scope two','active','#6bd7aa',1)")
+        db.execute("INSERT INTO projects(id,name,description,status,color,created_at,updated_at) VALUES(101,'Synthetic project one','private scope one','active','#5b9dff',1,1),(102,'Synthetic project two','private scope two','active','#6bd7aa',1,1)")
         db.execute("UPDATE bots SET project=101 WHERE id IN (0,21)")
         db.execute("UPDATE bots SET project=102 WHERE id=22")
         db.execute("UPDATE bots SET builtins_off='workspace' WHERE id=23")
