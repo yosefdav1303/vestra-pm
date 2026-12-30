@@ -290,9 +290,10 @@ try {
   Assert-Clean $aid
   Db-Check "assert db.execute('SELECT count(*) FROM bot_runs WHERE job=?',($aid,)).fetchone()[0]==1;assert db.execute('SELECT count(*) FROM bot_jobs WHERE id=?',($bid,)).fetchone()[0]==1;assert db.execute('SELECT count(*) FROM settings WHERE key IN (?,?)',('routine.model.'+str($bid),'routine.check.'+str($bid))).fetchone()[0]==2;assert db.execute('SELECT count(*) FROM bot_routine_attempts WHERE job=?',($bid,)).fetchone()[0]==1"
   # Create the late-worker routine after A is deleted; keep at most two actual UI cards.
-  New-EventRoutine "UAT Late Worker C" 2
+  New-EventRoutine "UAT Cleanup C" 2
   $cid=[int](python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_jobs WHERE id<>?',($bid,)).fetchone()[0])" $db)
-  Fill-Event "UAT Late Worker C" $latefolder
+  Db-Check "cfg=json.loads(db.execute('SELECT config FROM bot_jobs WHERE id=?',($cid,)).fetchone()[0]);print(cfg['output']);assert isinstance(cfg['output'],dict) and 'Ask' in cfg['output']"
+  Fill-Event "UAT Cleanup C" $latefolder
   Db-Check "assert db.execute('SELECT count(*) FROM bot_event_watches WHERE job=?',($cid,)).fetchone()[0]==1"
   # Real in-flight fake local provider response: delete before it returns.
   Set-Content (Join-Path $latefolder "late-completion.xlsx") "synthetic"
@@ -303,7 +304,7 @@ try {
   }while((Get-Date) -lt $deadline)
   if($started.Count -ne 1){throw "Actual late worker did not begin exactly once"}
   Db-Check "assert db.execute('SELECT count(*) FROM bot_executions WHERE job=? AND came=?',($cid,'running')).fetchone()[0]==1;assert db.execute('SELECT count(*) FROM bot_event_costs WHERE job=?',($cid,)).fetchone()[0]>=1"
-  Delete-Routine "UAT Late Worker C"
+  Delete-Routine "UAT Cleanup C"
   Assert-Clean $cid
   Start-Sleep -Seconds 30
   $done=@(Get-Content event-model.txt|Where-Object{$_ -match '"kind": "late-done"'})
