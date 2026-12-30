@@ -591,9 +591,10 @@ fn active_retest_ui_evaluates_exact_synthetic_result_and_durable_failure_without
     // Reopen the actual local store and fleet, before normal application polling.
     // This specific regression exercises worker proof durability and transactional
     // invalidation. The separate real startup test below exercises consumption.
-    let mut app=crate::workspace(false);
+    let mut app=crate::test_app(dir.path());
     assert!(app.store.error.is_none());
     bot_view::load(&mut app);
+    crate::pages::load_ai(&mut app);
     assert!(app.bot_ui.error.is_none());
     assert!(active_ui::verified_active_failure(&app,bot,skill,1,&digest).is_ok());
     nothing(&inbox);
