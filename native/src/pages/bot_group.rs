@@ -927,4 +927,34 @@ mod tests{
         test_model::nothing(&inbox);
     }
 
+    #[test]
+    fn actual_tasks_tab_group_source_opens_exact_job_without_fabricating_chat(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,ids)=setup(&base,&root);
+        let ordinary=rt.state.chat.thread.clone();
+        for n in 1..=4{
+            ask(&mut rt,&format!("Unrelated synthetic group request {n}"));
+            test_model::next(&inbox).reply.send(format!("Unrelated answer {n}")).unwrap();finished(&mut rt,n);
+        }
+        ask(&mut rt,&format!("@#{} Propose exact linked task",ids[1]));
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","GROUP SOURCE exact task",None)).unwrap();finished(&mut rt,5);
+        rt.click("group-workspace-accept");frames(&mut rt);
+        let id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='GROUP SOURCE exact task'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        let origin=accepted_task_origin(&rt.state,id).unwrap();
+        assert_eq!((origin.job,origin.member),(5,ids[1]));
+        let raw=rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap();
+        rt.set_viewport((1280.,1600.),1.);rt.invalidate();frames(&mut rt);
+        rt.click("bot-m2-tasks");frames(&mut rt);
+        assert!(rt.find(&format!("m2-task-assign-{id}")).is_some(),"actual exact task row must be visible");
+        assert!(rt.find(&format!("m2-task-source-group-{id}")).is_some(),"Tasks exact typed Group source link missing");
+        rt.click(&format!("m2-task-source-group-{id}"));frames(&mut rt);
+        assert!(rt.find("bot-group-shell").is_some());
+        assert!(rt.find("group-source-focus-5").is_some(),"source must focus the exact historical job, not generic room");
+        assert!(rt.find("group-source-focus-1").is_none());
+        assert_eq!(rt.state.chat.thread,ordinary);
+        assert_eq!(rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),raw);
+        test_model::nothing(&inbox);
+    }
+
 }
