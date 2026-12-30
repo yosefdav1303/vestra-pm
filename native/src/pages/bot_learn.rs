@@ -186,6 +186,19 @@ pub(super) fn apply_pending_rollbacks(s:&mut App){
     }
 }
 
+
+/// Existing SQLite approvals get an exact local mirror; this is not a new learned
+/// version and never activates an inactive procedure or overwrites a reserved file.
+pub(super) fn mirror_legacy(s:&mut App)->Option<String>{
+    let (bot,Some(root))=(s.bot_ui.active,s.store.root.clone()) else{return None};
+    match s.store.read(|db|s.bot_ui.fleet.legacy_needs_mirror(db,bot)){
+        Ok(false)=>None,
+        Ok(true)=>if bot_view::change(s,|fleet,db|fleet.mirror_legacy_skills(db,&root,bot)).is_some(){None}
+            else{Some(s.bot_ui.error.clone().unwrap_or_else(||t("A skill file needs review before recovery can continue.").into()))},
+        Err(error)=>Some(t(&error).to_owned()),
+    }
+}
+
 /// Before actual dispatch, record ordinary direct local file edits as new versions; no unknown
 /// permissions or missing path are activated. No new model request is started here.
 pub(super) fn sync_managed(s:&mut App) {
@@ -199,6 +212,7 @@ pub(super) fn sync_managed(s:&mut App) {
             else {Some(s.bot_ui.error.clone().unwrap_or_else(||t("A skill file needs review before recovery can continue.").into()))},
         Err(error)=>Some(t(&error).to_owned())
     };
+    let failure=failure.or_else(||mirror_legacy(s));
     if let Some(error)=failure {
         s.chat.learning.file_warning=Some(error.clone());
         s.chat.said=Some(error);

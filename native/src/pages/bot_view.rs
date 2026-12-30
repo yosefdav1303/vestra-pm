@@ -510,6 +510,7 @@ pub(super) fn profile(s: &mut App) {
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;
     s.bot_ui.mode = Mode::Profile;
+    if let Some(error)=super::bot_learn::mirror_legacy(s){s.bot_ui.error=Some(error);}
 }
 
 /// The workspace is part of bot identity. Never allocate against an unverifiable owner path.
