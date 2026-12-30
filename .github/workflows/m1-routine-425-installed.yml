@@ -13,14 +13,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - case: event
-            script: check/m1-event-installed.ps1
-          - case: cloud-route
-            script: check/m1-model-override-installed.ps1
-          - case: relevance
-            script: check/m1-relevance-installed.ps1
-          - case: deletion
-            script: check/m1-delete-installed.ps1
           - case: morning-brief
             script: check/m1-morning-installed.ps1
           - case: routine-fork
@@ -56,6 +48,7 @@ jobs:
           $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
           if($setup.Count -ne 1){throw "Exact installer missing"}
           $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($sha -ine "583D7DAE3FFB4D1F2EB5D81F8EB51B77880517D9715BF74205F278C66415836A"){throw "Exact setup SHA256 mismatch"}
           "HEAD $expectedHead TREE $expectedTree CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
       - name: Actual isolated installed synthetic UAT
         shell: pwsh

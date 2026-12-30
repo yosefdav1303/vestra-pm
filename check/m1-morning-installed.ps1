@@ -56,15 +56,17 @@ $env:VESTRA_WORKSPACE_ROOT = $root
 $process = $null
 $model=$null
 function Start-Vestra {
-  $script:process = Start-Process $Exe -ArgumentList "--autostart" -PassThru
+  # Installed package uses the actual ordinary home entry to initialize/open the root;
+  # the Notch scheduler still runs while this native main window is open.
+  $script:process = Start-Process $Exe -ArgumentList "home" -PassThru
   Start-Sleep -Seconds 15
-  if ($script:process.HasExited) { throw 'Synthetic Vestra process exited unexpectedly' }
+  $live=@(Get-Process Vestra -ErrorAction SilentlyContinue)
+  if ($live.Count -eq 0) { throw 'Synthetic installed Vestra process exited unexpectedly' }
+  "Actual installed process IDs: $($live.Id -join ',')"
 }
 function Stop-Vestra {
-  if ($script:process -and -not $script:process.HasExited) {
-    Stop-Process -Id $script:process.Id
-    $script:process.WaitForExit()
-  }
+  Get-Process Vestra -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep -Seconds 2
   $script:process = $null
 }
 function Screenshot([string]$name) {

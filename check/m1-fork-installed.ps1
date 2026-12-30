@@ -297,7 +297,7 @@ try {
   if(-not (Find-Name "UAT Fork P")){Click-Name "About Vestra"}
   Click-Name "UAT Fork P";Click-Name "Run now"
   Wait-Reports 1
-  Db-Check "run,body=db.execute('SELECT id,body FROM bot_runs WHERE job=?',($pidRoutine,)).fetchone();assert body=='SYNTHETIC_FORK_HISTORICAL_REPORT';assert db.execute('SELECT count(*) FROM bot_event_costs WHERE job=? AND tokens=20',($pidRoutine,)).fetchone()[0]==1;assert db.execute('SELECT count(*) FROM bot_routine_attempts WHERE job=?',($pidRoutine,)).fetchone()[0]==1"
+  Db-Check "run,body=db.execute('SELECT id,body FROM bot_runs WHERE job=?',($pidRoutine,)).fetchone();cost=db.execute('SELECT execution,calls,tokens FROM bot_event_costs WHERE job=?',($pidRoutine,)).fetchall();a=[json.loads(x[0]) for x in db.execute('SELECT details FROM bot_routine_attempts WHERE job=?',($pidRoutine,))];print(run,body,cost,a);assert body=='SYNTHETIC_FORK_HISTORICAL_REPORT';assert len(cost)==1 and cost[0][1:]==(1,20);assert len(a)==1 and len(a[0])==1 and a[0][0]['usage']=={'input':13,'output':7,'total':20}"
   if(Find-Name "Close"){Click-Name "Close"}
   # Actual source OS watcher dispatches one in-flight worker R, held at localhost.
   Set-Content (Join-Path $rFolder "fork-inflight.xlsx") "synthetic"

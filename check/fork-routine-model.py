@@ -17,7 +17,7 @@ class H(http.server.BaseHTTPRequestHandler):
             end=time.monotonic()+100
             while not release.exists() and time.monotonic()<end:time.sleep(.1)
             print(json.dumps({"kind":"source-done","released":release.exists()}),flush=True)
-        try:self.send({"choices":[{"message":{"content":answer}}],"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20}})
+        try:self.send({"choices":[{"message":{"content":answer}}],"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20},"prompt_eval_count":13,"eval_count":7})
         except (BrokenPipeError,ConnectionResetError):pass
     def log_message(self,*args):pass
 http.server.ThreadingHTTPServer(("127.0.0.1",11434),H).serve_forever()
