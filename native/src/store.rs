@@ -14,8 +14,7 @@ const APP_ID: &str = if cfg!(feature = "dev-install") {
 };
 static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn location_generation()->u64{WORKSPACE_GEN.load(Ordering::Relaxed)}
-/// Counts saves by any window, so the other window knows to read again.
+pub(crate) fn location_generation()->u64{WORKSPACE_GEN.load(Ordering::Relaxed)}/// Counts saves by any window, so the other window knows to read again.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
 pub struct WorkBlock {
@@ -278,6 +277,14 @@ impl Store {
             store.error = Some("No workspace folder found".into());
             return store;
         };
+        match std::fs::symlink_metadata(root.join(".vestra").join("skill-fork.pending")){
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+            _=>{
+                store.root=None; // direct-root Notch import must also stay blocked
+                store.error=Some(format!("{} {}",crate::i18n::t("Workspace copy or restore is incomplete. Bot actions stay paused until recovery finishes."),root.display()));
+                return store
+            }
+        }
         let path = vestra_core::database_path(&root);
         if !path.is_file() {
             // A first run makes the default workspace. A folder named by hand that
