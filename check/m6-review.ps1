@@ -188,7 +188,7 @@ function Attach([string]$name) {
   $image=(Resolve-Path ("m1-attach-"+$name.Replace(".","-")+".jpg")).Path
   $all=& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $image -Pattern "__ALL__"
   "Attachment screenshot OCR: " + ($all -join " | ")
-  $visibleName=[regex]::Escape($name).Replace("\.","[.\-\s]")
+  $visibleName=[regex]::Escape($name).Replace("\.","[.\-\s]").Replace("_","[_\-\s]")
   if(($all -join " ") -notmatch $visibleName){throw "Attachment chip not verified for $name"}
 }
 
@@ -228,7 +228,7 @@ try {
  Open "assistant";Shot "m6-initial"
  Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "small_before"
  Shot "m6-small-preview"
- Click-Choice "(?i)\bcancel\b" "small-cancel";Check "small_cancel"
+ Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "small-cancel";Check "small_cancel"
  Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "small_before"
  Click-Approval "small-approve";Check "small_after"
  Stop-Vestra;Open "assistant";Check "small_after"
