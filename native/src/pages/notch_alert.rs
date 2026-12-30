@@ -28,6 +28,7 @@ pub(super) enum What {
     SkillRoutine(i64,i64), // exact owner, candidate
     SkillPermission(i64,i64,i64,[u8;64]), // owner, candidate, base, exact SHA-256 hex
     Brief,
+    Group,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +99,13 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             })
         }))
         .collect();
+    // Group status is read-only here, never displaces existing consent, reminders,
+    // reports, the ordinary Bot's active card or Focus. Open goes to the group.
+    if found.is_empty()&&super::notch_bot::width(s).is_none()&&s.timer.running.is_none(){
+        if let Some(words)=super::bot_group::notch_words(s){
+            found.push(Alert{what:What::Group,words,from:None,at:0,more:0});
+        }
+    }
     // A convenience brief must never displace an existing reminder/report,
     // active Bot status (including consent), or a running Focus session. It
     // remains accessible from Today and resumes its card when these clear.
@@ -154,6 +162,7 @@ pub(super) fn close(s: &mut App, what: What) {
         What::SkillRoutine(bot,id)=>_ = s.store.write(|db|bots::skill_routine::close_notice(db,bot,id)),
         What::SkillPermission(bot,id,_,hash)=>_ = s.store.write(|db|bots::skill_permission::reject(db,bot,id,String::from_utf8_lossy(&hash).as_ref())),
         What::Brief => super::morning_brief::dismiss(s),
+        What::Group=>{},
     }
 }
 
@@ -175,6 +184,7 @@ fn when(at: i64) -> String {
 fn about(alert: &Alert) -> String {
     let mut words=match (alert.what,&alert.from){
         (What::Brief,_)=>t("Source: Local").to_owned(),
+        (What::Group,_)=>t("Group chat").to_owned(),
         (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
         (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
         (_,Some(bot))=>format!("{bot} · {} · {}",t("New report"),when(alert.at)),
@@ -202,6 +212,8 @@ fn buttons(alert: &Alert) -> El {
                     .on_press_tx(move |s: &mut App, tx| press(s, tx, |s| snooze(s, id))),
             )
             .child(close(true)),
+        What::Group=>line.child(button(None,t("Open group"),true).key("notch-group-open")
+            .on_press_tx(|_:&mut App,tx|crate::open_in_main(NotchJump::Group,tx))),
         What::Brief => line.child(close(false)).child(
             button(None,t("Open"),true).key("notch-brief-open")
                 .on_press_tx(super::morning_brief::open),
@@ -243,7 +255,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
         What::SkillRoutine(_,id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
         What::SkillPermission(_,id,..)=>(&ui::BELL,BELL,id),
-        What::Brief => (&ui::ASSISTANT, notch::ASK_TILE, 0),
+        What::Brief | What::Group => (&ui::ASSISTANT, notch::ASK_TILE, 0),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -271,6 +283,7 @@ fn told(alert: &Alert, lines: usize) -> El {
             What::SkillRoutine(bot,id)=>crate::open_in_main(NotchJump::SkillReview(bot,id),tx),
             What::SkillPermission(bot,id,_,_)=>crate::open_in_main(NotchJump::SkillPermission(bot,id),tx),
             What::Brief => super::morning_brief::open(s,tx),
+            What::Group=>crate::open_in_main(NotchJump::Group,tx),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })

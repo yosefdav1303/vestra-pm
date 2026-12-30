@@ -16,9 +16,11 @@ enum Mode {
     Add,
     Profile,
     Settings,
+    Group,
 }
 
 pub struct BotUi {
+    pub(super) group: super::bot_group::State,
     pub(super) connectors: super::bot_connectors::State,
     pub(super) skill_review: super::skill_review::State,
     pub(super) active_retest: super::skill_active_retest::State,
@@ -92,6 +94,7 @@ pub struct BotUi {
 impl Default for BotUi {
     fn default() -> Self {
         BotUi {
+            group: Default::default(),
             connectors: Default::default(),
             skill_review: Default::default(),
             active_retest: Default::default(),
@@ -232,6 +235,7 @@ pub fn load(s: &mut App) {
             Err(e) => s.bot_ui.error = Some(e),
         }
     }
+    super::bot_group::load(s);
     if s.page == Page::Assistant {
         s.chat.prompt.focused = true;
     }
@@ -239,7 +243,7 @@ pub fn load(s: &mut App) {
 
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
-    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx) | super::skill_active_retest::poll(s,tx) | super::skill_active_retest::poll_recovery(s,tx);
+    let changed = super::bot_group::tick(s, tx) | poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx) | super::skill_active_retest::poll(s,tx) | super::skill_active_retest::poll_recovery(s,tx);
     let changed = super::bot_hunt_view::deliver(s) | changed;
     super::bot_remind::announce(s);
     changed || moved
@@ -297,6 +301,13 @@ pub fn enter(s: &mut App, chat: bool) {
     s.page = Page::Assistant;
 }
 /// Opens the chat of one bot, from wherever the user is.
+pub fn open_group(s:&mut App){
+    enter(s,true);
+    s.bot_ui.mode=Mode::Group;
+    s.bot_ui.menu=false;
+    s.chat.prompt.focused=false;
+}
+
 pub fn open_chat(s: &mut App, bot: i64) {
     enter(s, true);
     super::assistant::switch_bot(s, bot);
@@ -689,7 +700,7 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
                 ),
             )
             .children(super::bot_remind::badge(s, id, k));
-        if s.bot_ui.active == id && s.bot_ui.mode != Mode::Add {
+        if s.bot_ui.active == id && !matches!(s.bot_ui.mode,Mode::Add|Mode::Group) {
             item = item.fill(k.c.layer_02);
         }
         list = list.child(
@@ -747,6 +758,11 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .border_sides([0., 1., 0., 0.], k.c.border_muted)
         .child(head)
         .child(list)
+        .child(el().w_full().px(10.).py(4.).child({
+            let mut group=btn(Some(&ui::ASSISTANT),t("Group chat"),Look::Ghost,false,k).key("bot-group-open");
+            if s.bot_ui.mode==Mode::Group{group=group.fill(k.c.layer_02);}
+            group.on_press(open_group)
+        }))
         // The sidebar that shows this card is not on the bot page.
         .children(super::update_card(s, k).map(|card| el().w_full().px(10.).pt(8.).pb(2.).child(card)))
         .child(el().w_full().px(10.).py(8.).child({
@@ -791,6 +807,9 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
                 .key("bot-menu")
                 .on_press(|s: &mut App| s.bot_ui.menu = true),
         );
+    }
+    if s.bot_ui.mode==Mode::Group{
+        return bar.child(label(t("Group chat"),k)).child(spacer()).child(controls);
     }
     bar = bar
         .child(
@@ -910,7 +929,7 @@ fn conversations(s: &App, wide: f32, k: &Kit) -> El {
 /// Deletes a bot with its chats, memory and routines. Vestra itself always stays.
 pub(super) fn remove(s: &mut App, id: i64) -> bool {
     let chat = if s.bot_ui.active == id { Some(&s.chat) } else { s.bot_ui.parked.get(&id) };
-    if chat.is_some_and(super::assistant::Chat::busy) {
+    if super::bot_group::member_busy(s,id) || chat.is_some_and(super::assistant::Chat::busy) {
         s.bot_ui.error = Some(t("Wait until this bot has answered, then delete it.").into());
         return false;
     }
@@ -1491,6 +1510,7 @@ pub fn assistant(
     let chat = space - if split { documents } else if beside { super::bot_panel::WIDE } else { 0. };
     let inner = match s.bot_ui.mode {
         Mode::Chat | Mode::Profile => super::assistant_view::assistant(s, k, layer, chat),
+        Mode::Group => super::bot_group::pane(s,k),
         mode => col()
             .w_full()
             .grow(1.)
@@ -1558,4 +1578,39 @@ pub fn assistant(
                 .w(RAIL)
                 .child(rail(s, false, lead, k)),
         )
+}
+
+
+#[cfg(test)]
+#[test]
+fn group_room_opens_from_real_bot_rail_and_creates_two_stable_members_without_changing_private_chat() {
+    let dir=tempfile::tempdir().unwrap();
+    let mut app=crate::test_app(dir.path());
+    load(&mut app);
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    let peer=change(&mut app,|fleet,db|fleet.add_scoped_with_floor(db,"Group tester".into(),"Synthetic group role".into(),None,0)).unwrap();
+    enter(&mut app,true);
+    app.chat.thread=vec![(true,"Private ordinary chat marker".into()),(false,"Private ordinary answer".into())];
+    super::assistant::save_chats(&mut app);
+    let before=app.chat.thread.clone();
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.,860.),rune::Env::new(true,1.));
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("bot-group-open").is_some(),"real Bot rail must provide a Group chat entry");
+    rt.click("bot-group-open");
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("bot-group-create").is_some());
+    rt.click("group-member-0");
+    rt.click(&format!("group-member-{peer}"));
+    rt.click("bot-group-create");
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("bot-group-shell").is_some(),"actual two-member group room must open");
+    assert!(rt.find("group-member-live-0").is_some());
+    assert!(rt.find(&format!("group-member-live-{peer}")).is_some());
+    assert!(rt.find("group-input").is_some());
+    assert!(rt.find("group-stop").is_some(),"Stop must stay visible");
+    assert_eq!(rt.state.chat.thread,before,"isolated group entry must not alter private Bot timeline");
+    rt.click("bot-0");
+    for _ in 0..12 {rt.frame(1./60.);}
+    assert!(rt.find("chat-thread-scroll").is_some());
+    assert_eq!(rt.state.chat.thread,before);
 }

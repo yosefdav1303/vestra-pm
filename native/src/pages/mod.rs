@@ -43,6 +43,8 @@ mod bot_hunt_view;
 mod bot_routine_card;
 mod bot_routine_view;
 pub mod bot_view;
+mod bot_group;
+pub(crate) use bot_group::worker_main as group_worker_main;
 mod bot_connectors;
 mod bot_voice;
 pub mod switcher;
