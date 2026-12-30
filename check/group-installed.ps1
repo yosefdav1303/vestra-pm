@@ -1,4 +1,4 @@
-param([string]$Setup)
+param([string]$Setup,[string]$LegacySetup)
 $ErrorActionPreference="Stop"
 if (-not $env:GITHUB_ACTIONS) { throw "This isolated synthetic installed UAT is CI-only" }
 # The artifact access token is not needed by Vestra or the fake provider.
@@ -32,7 +32,7 @@ public static class W {
 "@
 $script:x=0;$script:y=0;$script:w=1000;$script:h=680;$script:root=$null
 $app=Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe"
-$source=Join-Path $env:RUNNER_TEMP ("vestra-group-433-"+[guid]::NewGuid())
+$source=Join-Path $env:RUNNER_TEMP ("vestra-group-441-"+[guid]::NewGuid())
 $env:VESTRA_WORKSPACE_ROOT=$source
 $env:VESTRA_LANG="en"
 $script:model=$null
@@ -110,7 +110,7 @@ function Press-Control([string]$id,[string]$name,[string]$label){
 
 function Wait-Group([string]$condition) {
   foreach($i in 1..45){
-    $ok=python check/group-fixture.py wait $source $condition
+    $ok=python check/group-fixture.py wait $script:root $condition
     if($LASTEXITCODE -ne 0){throw "group DB probe failed"}
     if([int]$ok -eq 1){return}
     Start-Sleep -Milliseconds 650
@@ -166,48 +166,51 @@ function Verify-Notch-Cap {
 }
 try{
   Py "init" $source
-  $installer=Start-Process $Setup -ArgumentList "/S" -Wait -PassThru
-  if($installer.ExitCode -ne 0){throw "installer exit $($installer.ExitCode)"}
+  $installer=Start-Process $LegacySetup -ArgumentList "/S" -Wait -PassThru
+  if($installer.ExitCode -ne 0){throw "legacy installer exit $($installer.ExitCode)"}
   Start-Sleep -Seconds 4;Stop-Vestra
-  if(-not(Test-Path $app)){throw "exact app not installed"}
+  if(-not(Test-Path $app)){throw "exact legacy app not installed"}
   Get-FileHash $app -Algorithm SHA256
   Open-App $source "home";Stop-Vestra;Py "seed" $source
   $script:model=Start-Process python -ArgumentList "check/group-model.py" -PassThru -RedirectStandardOutput group-model.txt -RedirectStandardError group-model-errors.txt -WindowStyle Hidden
   Start-Sleep -Seconds 2;if($script:model.HasExited){throw "synthetic model not available"}
   Open-App $source "assistant";Py "baseline" $source
-  Click-Key "bot-group-open" "group-setup"
+  Click-Key "bot-group-open" "rootpin-setup"
   foreach($id in @(0,21,22,23)){Click-Key "group-member-$id" "select-$id"}
-  Click-Key "bot-group-create" "group-created"
-  Wait-Group "created";Count-Calls 0
-  Group-Ask "@#21 C06_TASK" "c06-task";Wait-Group "done:1";Count-Calls 1
-  Py "c06-assert" $source "before-task"
-  Group-Ask "iya" "c06-typed-yes";Start-Sleep -Seconds 1;Count-Calls 1
-  Py "c06-assert" $source "before-task"
-  Click-Key "group-workspace-accept" "c06-task-accept";Py "c06-assert" $source "task";Count-Calls 1
-  Group-Ask "@#21 C06_NOTE" "c06-note";Wait-Group "done:2";Count-Calls 2
-  Py "c06-assert" $source "before-note"
-  Click-Key "group-workspace-accept" "c06-note-accept";Py "c06-assert" $source "note"
-  Group-Ask "C06_REJECT" "c06-reject";Wait-Group "done:3";Count-Calls 3
-  Click-Key "group-workspace-reject" "c06-rejected";Py "c06-assert" $source "reject"
-  Group-Ask "C06_STOP" "c06-stop";Wait-Group "done:4";Count-Calls 4
-  Click-Key "group-stop" "c06-stopped";Py "c06-assert" $source "stop";Click-Key "group-pause" "c06-resume"
-  Group-Ask "C06_DISJOINT" "c06-disjoint-parent";Wait-Group "done:5";Count-Calls 5
-  Click-Key "group-handoff-accept" "c06-disjoint-child";Wait-Group "done:6";Count-Calls 6
-  Py "c06-assert" $source "disjoint"
-  Group-Ask "@#23 C06_OFF" "c06-off";Wait-Group "done:7";Count-Calls 7
-  Py "c06-assert" $source "off"
-  Group-Ask "C06_BAD" "c06-bad";Wait-Group "done:8";Count-Calls 8
-  Py "c06-assert" $source "bad"
-  Group-Ask "C06_STALE" "c06-stale";Wait-Group "done:9";Count-Calls 9
-  # Actual card is visible before the synthetic other-window project change.
-  $null=By-Key "group-workspace-accept" "c06-stale-visible";Py "archive-live" $source
-  Click-Key "group-workspace-accept" "c06-stale-click";Py "c06-assert" $source "stale"
-  Group-Ask "@#22 C06_PENDING" "c06-pending";Wait-Group "done:10";Count-Calls 10
-  Py "c06-assert" $source "pending";$null=By-Key "group-workspace-accept" "c06-pending-visible"
-  Stop-Vestra;Open-App $source "assistant";Click-Key "bot-group-open" "c06-reopened";Start-Sleep -Seconds 2
-  $remaining=Controls "c06-restarted";if(@($remaining|Where-Object{$_.Current.AutomationId -eq "group-workspace-accept" -and (Visible $_)}).Count){throw "copied pending card retained authority after restart"}
-  Py "c06-assert" $source "interrupted";Count-Calls 10
-  "PASS actual group task/note card Accept, typed yes inert, Reject, Stop, disjoint/off/malformed/stale scope denial and restart interruption; exact two local items only"|Tee-Object group-uat.txt
+  Click-Key "bot-group-create" "rootpin-created";Wait-Group "created";Count-Calls 0
+  Group-Ask "@#21 ROOTPIN_LEGACY" "legacy-create";Wait-Group "done:1";Count-Calls 1
+  Click-Key "group-workspace-accept" "legacy-accept";Py "rootpin" $source "legacy"
+  Stop-Vestra
+  $installer=Start-Process $Setup -ArgumentList "/S" -Wait -PassThru
+  if($installer.ExitCode -ne 0){throw "candidate installer exit $($installer.ExitCode)"}
+  Start-Sleep -Seconds 4;Stop-Vestra
+  if(-not(Test-Path $app)){throw "candidate app missing"}
+  Get-FileHash $app -Algorithm SHA256
+  Open-App $source "assistant";Click-Key "bot-group-open" "upgraded-rootpin";Py "rootpin" $source "legacy-upgrade";Count-Calls 1
+  Group-Ask "@#21 ROOTPIN_SOURCE" "new-source";Wait-Group "done:2";Count-Calls 2
+  Py "rootpin" $source "source-pending";Click-Key "group-workspace-accept" "new-source-accept";Py "rootpin" $source "source-accepted"
+  Group-Ask "@#21 ROOTPIN_PENDING" "pending-source";Wait-Group "done:3";Count-Calls 3
+  $null=By-Key "group-workspace-accept" "pending-source-visible";Py "rootpin" $source "before-restore"
+  # Actual switcher, workspace Settings and native Backup/Restore UI; keep
+  # the original app alive with the unconsumed group card until snapshot.
+  Click-Key "app-switch" "switch-menu";Click-Key "switch-vestra" "switch-workspace"
+  Press-Control "Settings" "Settings" "settings"
+  Press-Control "set-nav-5" "Backup & restore" "backup-settings"
+  Press-Control "set-backup-now" "Back up now" "snapshot"
+  Press-Control "set-backup-advanced" "Advanced restore, import, and recovery" "advanced"
+  $prior=@(Get-ChildItem $source -Directory -Filter "Restored-*"|ForEach-Object{$_.FullName})
+  Press-Control "set-point-restore-0" "Restore" "snapshot-restore"
+  $created=@(Get-ChildItem $source -Directory -Filter "Restored-*"|Where-Object{$prior -notcontains $_.FullName})
+  if($created.Count -ne 1){throw "expected exactly one newly restored root"}
+  $restored=$created[0].FullName
+  Py "rootpin" $source "source-unchanged"
+  Stop-Vestra;Open-App $restored "assistant";Click-Key "bot-group-open" "fork-open"
+  $all=Controls "fork-interrupted";if(@($all|Where-Object{$_.Current.AutomationId -eq "group-workspace-accept" -and (Visible $_)}).Count){throw "restored pending group authority still visible"}
+  Py "rootpin" $restored "fork-interrupted";Count-Calls 3
+  Group-Ask "@#21 ROOTPIN_FORK" "fork-new";Wait-Group "done:4";Count-Calls 4
+  Click-Key "group-workspace-accept" "fork-new-accept";Py "rootpin" $restored "fork-accepted"
+  Py "rootpin" $source "source-unchanged";Count-Calls 4
+  "PASS actual installed legacy #433 upgrade, new root-pinned Task receipt, snapshot restore pending interruption, fresh fork receipt different root same room, source unchanged"|Tee-Object group-uat.txt
 }finally{
   Stop-Vestra
   if($script:model -and !$script:model.HasExited){Stop-Process -Id $script:model.Id -Force}
