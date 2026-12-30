@@ -496,3 +496,117 @@ fn different_pendings_with_the_same_name_keep_both_files() {
     assert_eq!(std::fs::read(&second).unwrap(), other.pptx);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
 }
+
+/// Expected values were calculated independently with Python from the 30 monthly rows
+/// of fixtures/company_sales_30m_forecast.xlsx. They do not come from the calculation engine.
+#[test]
+fn deck_matches_golden_values_computed_from_the_fixture() {
+    let d = deck();
+    fn between(xml: &str, open: &str, close: &str) -> Vec<String> {
+        xml.split(open)
+            .skip(1)
+            .map(|piece| piece.split(close).next().unwrap().to_owned())
+            .collect()
+    }
+    fn svg_texts(svg: &str) -> Vec<String> {
+        svg.split("<text ")
+            .skip(1)
+            .map(|piece| piece.split_once('>').unwrap().1.split("</text>").next().unwrap().to_owned())
+            .collect()
+    }
+
+    assert_eq!(slide_count(&d.pptx), 7);
+    assert!(slide_text(&d.pptx, 1).contains("Periode 2024-07 s.d. 2026-12"));
+
+    // 30 months: total 8,118,700,000; average 270,623,333.33.
+    // December 2026 / December 2025 = 408,000,000 / 314,200,000 = 1.298536.
+    let summary = between(&text(&d.pptx, "ppt/slides/slide2.xml"), "<a:t>", "</a:t>");
+    let summary_joined = summary.join("\n");
+    for expected in [
+        "Total omzet 2024-07 s.d. 2026-12: Rp 8.118.700.000",
+        "Rata-rata omzet per bulan: Rp 270.623.333",
+        "Pertumbuhan YoY bulan terakhir: 29,9%",
+        "Total laba bersih: Rp 1.522.900.000",
+        "Proyeksi omzet 6 bulan ke depan: Rp 2.374.665.855",
+    ] {
+        assert!(summary.iter().any(|s| s.contains(expected)), "ringkasan harus memuat {expected:?}: {summary_joined}");
+    }
+
+    // Annual totals: 2024 has 6 months, 2025 and 2026 have 12 each.
+    // Forecast: independent additive Holt-Winters (alpha 0.5, beta 0.1, gamma 0.3).
+    let table: Vec<Vec<String>> = text(&d.pptx, "ppt/slides/slide6.xml")
+        .split("<a:tr ")
+        .skip(1)
+        .map(|row| between(row.split("</a:tr>").next().unwrap(), "<a:t>", "</a:t>"))
+        .collect();
+    let expected_table = [
+        ["Keterangan", "Nilai"],
+        ["Omzet 2024", "Rp 1.239.300.000"],
+        ["Omzet 2025", "Rp 2.993.200.000"],
+        ["Omzet 2026", "Rp 3.886.200.000"],
+        ["Total omzet", "Rp 8.118.700.000"],
+        ["Rata-rata per bulan", "Rp 270.623.333"],
+        ["Proyeksi 2027-01", "Rp 344.800.523"],
+        ["Proyeksi 2027-02", "Rp 353.242.234"],
+        ["Proyeksi 2027-03", "Rp 437.200.988"],
+        ["Proyeksi 2027-04", "Rp 442.602.441"],
+        ["Proyeksi 2027-05", "Rp 394.304.458"],
+        ["Proyeksi 2027-06", "Rp 402.515.211"],
+        ["Total proyeksi 6 bulan", "Rp 2.374.665.855"],
+    ];
+    let expected_table: Vec<Vec<String>> = expected_table
+        .iter()
+        .map(|row| row.iter().map(|c| c.to_string()).collect())
+        .collect();
+    assert_eq!(table, expected_table, "tabel sesuai hitungan dari data fixture");
+
+    let recommendations = slide_text(&d.pptx, 7);
+    for expected in [
+        "Omzet tumbuh 29,9% YoY di bulan terakhir",
+        "puncak proyeksi 2027-04 (Rp 442.602.441)",
+        "Pakai proyeksi 6 bulan (Rp 2.374.665.855)",
+    ] {
+        assert!(recommendations.contains(expected), "rekomendasi harus memuat {expected:?}: {recommendations}");
+    }
+
+    let chart = |kind: ChartKind| d.charts.iter().find(|c| c.kind == Some(kind)).unwrap();
+    let line = chart(ChartKind::Line);
+    let line_labels = svg_texts(&line.svg);
+    // Axis maximum = peak forecast 442,602,441.30 * 1.1, in five equal steps.
+    for expected in ["Rp 0", "Rp 97,4 jt", "Rp 194,7 jt", "Rp 292,1 jt", "Rp 389,5 jt", "Rp 486,9 jt", "2024-07", "2027-04"] {
+        assert!(line_labels.iter().any(|s| s == expected), "label grafik garis {expected:?} tidak ada: {line_labels:?}");
+    }
+    assert_eq!(line.labels.len(), 36);
+    assert_eq!(line.labels[0], "2024-07");
+    assert_eq!(line.labels[29], "2026-12");
+    assert_eq!(line.labels[35], "2027-06");
+    assert_eq!(line.series[0].values[0], Some(184_000_000.0));
+    assert_eq!(line.series[0].values[17], Some(314_200_000.0));
+    assert_eq!(line.series[0].values[29], Some(408_000_000.0));
+
+    let bar = chart(ChartKind::Bar);
+    assert_eq!(bar.labels, ["2024", "2025", "2026"]);
+    assert_eq!(
+        bar.series[0].values,
+        [Some(1_239_300_000.0), Some(2_993_200_000.0), Some(3_886_200_000.0)]
+    );
+    let bar_labels = svg_texts(&bar.svg);
+    // Axis maximum = 3,886,200,000 * 1.1.
+    for expected in ["Rp 0", "Rp 855 jt", "Rp 1,7 M", "Rp 2,6 M", "Rp 3,4 M", "Rp 4,3 M", "2024", "2025", "2026"] {
+        assert!(bar_labels.iter().any(|s| s == expected), "label grafik batang {expected:?} tidak ada: {bar_labels:?}");
+    }
+
+    // Shares = annual total / 8,118,700,000.
+    let pie_labels: Vec<String> = svg_texts(&chart(ChartKind::Pie).svg)
+        .into_iter()
+        .filter(|s| s.contains(": Rp "))
+        .collect();
+    assert_eq!(
+        pie_labels,
+        [
+            "2024: Rp 1.239.300.000 (15,3%)",
+            "2025: Rp 2.993.200.000 (36,9%)",
+            "2026: Rp 3.886.200.000 (47,9%)",
+        ]
+    );
+}
