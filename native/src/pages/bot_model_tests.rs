@@ -305,7 +305,7 @@ fn a_stopped_excel_edit_writes_no_copy() {
     let mut app = open_with(&dir, &base, "one");
     let plan = r#"{"summary":"Done","operations":[{"type":"set_cell","sheet":"Data","cell":"A2","value":"Box"}]}"#;
     let count = || std::fs::read_dir(work.path()).unwrap().count();
-    for (stopped, files) in [(true, 1), (false, 2)] {
+    for stopped in [true, false] {
         app.chat.attachments = vec![workbook(work.path())];
         submit(&mut app, "tambahkan Box di excelnya");
         let call = next(&inbox);
@@ -316,10 +316,18 @@ fn a_stopped_excel_edit_writes_no_copy() {
         if stopped {
             std::thread::sleep(Duration::from_millis(1500));
             assistant::poll_chat(&mut app, &mut rune::Tx::default());
+            assert_eq!(count(), 1, "stopped edit must write no copy");
         } else {
             settle(&mut app, |app| !app.chat.busy());
+            // M1-6 + #358: no copy is written until the user explicitly approves the proposal card.
+            assert_eq!(count(), 1, "unapproved edit must write no copy, {:?}", app.chat.error);
+            let turn = app.chat.thread.len() - 1;
+            let expected = app.chat.deeds.iter().find(|d| d.turn == turn).expect("proposal deed").kind.clone();
+            let chat = app.chat.current;
+            let bot = app.bot_ui.active;
+            super::super::bot_do::proposal_decision(&mut app, turn, 0, chat, bot, &expected, true);
+            assert_eq!(count(), 2, "approved edit must write one copy");
         }
-        assert_eq!(count(), files, "stopped: {stopped}, {:?}", app.chat.error);
     }
 }
 
