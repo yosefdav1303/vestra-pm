@@ -407,7 +407,11 @@ fn exit_frame_progress_reaches_face_after_thinking() {
         let mut rt = rune::Runtime::new(s, crate::view, (400.0, 120.0), rune::Env::new(true, 1.0));
         rt.poll = Some(|s, _c, tx| super::super::island::tick(s, tx));
         let mut checked = 0_u32;
-        for _ in 0..8 {
+        for step in 0..8 {
+            // A slow machine: real time between frames must not decide which exit frame is drawn.
+            if step == 1 {
+                std::thread::sleep(Duration::from_millis(250));
+            }
             rt.frame(1.0 / 60.0);
             let thinking = &rt.state.island.bots.thinking;
             if !thinking.springs_active() {
