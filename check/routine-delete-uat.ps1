@@ -149,7 +149,7 @@ function Click-Name([string]$name) {
     Start-Sleep -Milliseconds 500
   }
   if(-not $found) {
-    Nodes | ForEach-Object { try { "$($_.Current.Name) $($_.Current.AutomationId) $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" } catch {} } | Out-File "event-uia.txt"
+    Nodes | ForEach-Object { try { "$($_.Current.Name) $($_.Current.AutomationId) $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" } catch {} } | Tee-Object -FilePath "event-uia.txt"
     throw "missing actual control: $name"
   }
   "Click $name : $($found.Current.BoundingRectangle)"
@@ -256,10 +256,9 @@ try {
   Open "assistant"
   New-EventRoutine "UAT Cleanup A" 1
   New-EventRoutine "UAT Cleanup B" 2
-  New-EventRoutine "UAT Late Worker C" 3
   $ids=@(python -c "import sqlite3,sys,json;print(json.dumps([x[0] for x in sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_jobs ORDER BY id')]))" $db | ConvertFrom-Json)
-  if($ids.Count -ne 3){throw "Expected exactly three synthetic routines"}
-  $aid=[int]$ids[0];$bid=[int]$ids[1];$cid=[int]$ids[2]
+  if($ids.Count -ne 2){throw "Expected exactly two initial synthetic routines"}
+  $aid=[int]$ids[0];$bid=[int]$ids[1]
   $common=[System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::CommonDocuments)
   $folder=Join-Path $common "Vestra-DeleteSyntheticAB"
   $latefolder=Join-Path $common "Vestra-DeleteSyntheticC"
@@ -267,7 +266,6 @@ try {
   if(-not (Test-Path -LiteralPath $folder -PathType Container) -or -not (Test-Path -LiteralPath $latefolder -PathType Container)){throw "Shared synthetic fixture missing"}
   Fill-Event "UAT Cleanup A" $folder
   Fill-Event "UAT Cleanup B" $folder
-  Fill-Event "UAT Late Worker C" $latefolder
   Stop-Vestra
   # Seed the equivalent of previously authorized cloud choices that became disconnected for A/B.
   # C remains default local fake model so a real blocked worker can be deleted before it returns.
@@ -291,6 +289,11 @@ try {
   Delete-Routine "UAT Cleanup A"
   Assert-Clean $aid
   Db-Check "assert db.execute('SELECT count(*) FROM bot_runs WHERE job=?',($aid,)).fetchone()[0]==1;assert db.execute('SELECT count(*) FROM bot_jobs WHERE id=?',($bid,)).fetchone()[0]==1;assert db.execute('SELECT count(*) FROM settings WHERE key IN (?,?)',('routine.model.'+str($bid),'routine.check.'+str($bid))).fetchone()[0]==2;assert db.execute('SELECT count(*) FROM bot_routine_attempts WHERE job=?',($bid,)).fetchone()[0]==1"
+  # Create the late-worker routine after A is deleted; keep at most two actual UI cards.
+  New-EventRoutine "UAT Late Worker C" 2
+  $cid=[int](python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_jobs WHERE id<>?',($bid,)).fetchone()[0])" $db)
+  Fill-Event "UAT Late Worker C" $latefolder
+  Db-Check "assert db.execute('SELECT count(*) FROM bot_event_watches WHERE job=?',($cid,)).fetchone()[0]==1"
   # Real in-flight fake local provider response: delete before it returns.
   Set-Content (Join-Path $latefolder "late-completion.xlsx") "synthetic"
   $deadline=(Get-Date).AddSeconds(30)
