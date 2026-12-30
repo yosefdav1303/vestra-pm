@@ -423,3 +423,69 @@ fn explicit_unlink_cleans_local_session_even_when_sidecar_dies_before_ack() {
     assert!(!s.set.whatsapp.online);
     assert!(s.set.whatsapp.gate.members().is_empty());
 }
+
+#[test]
+fn verified_owner_explicit_note_edit_waits_for_desktop_review_before_any_mutation() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let root = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(root.path());
+    let note = s
+        .store
+        .write(|db| {
+            vestra_core::create_note(
+                db,
+                "Synthetic owner approval fixture".into(),
+                String::new(),
+                String::new(),
+                "Original local body".into(),
+                None,
+                None,
+            )
+        })
+        .unwrap();
+    settings::save(&mut s, ENABLED, "true");
+    let log = root.path().join("owner-approval-red.jsonl");
+    let binding = Binding::new(root.path()).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("whatsapp-sidecar/fixture.mjs");
+    let mut command = Command::new("node");
+    command.arg(fixture).arg(&log);
+    let pipe = Pipe::spawn(command).unwrap();
+    assert!(pipe.send(json!({"type":"start"})));
+    let form = &mut s.set.whatsapp;
+    form.pipe = Some(pipe);
+    form.binding = Some(binding);
+    form.generation = crate::store::location_generation();
+    form.clock = Some(Instant::now());
+    form.mode = Some(Mode::Dedicated);
+    form.role = Some(Role::Owner);
+    form.gate.start(Mode::Dedicated);
+    wait(&mut s, |s| s.set.whatsapp.online);
+    verify_number(&mut s, &log, "+62000000004");
+    incoming(
+        &s,
+        D,
+        "owner-note-red",
+        &format!(
+            "/note edit {} | Replaced only after desktop Accept",
+            note.id
+        ),
+    );
+    wait(&mut s, |_| last_reply(&log).is_some());
+    let response = last_reply(&log).unwrap();
+    assert_eq!(response["jid"], D);
+    assert_eq!(
+        s.store
+            .read(|db| vestra_core::get_note(db, note.id))
+            .unwrap()
+            .body,
+        "Original local body",
+        "no implicit sensitive mutation"
+    );
+    assert!(
+        response["text"]
+            .as_str()
+            .unwrap()
+            .contains("Menunggu Accept di desktop Windows"),
+        "verified direct owner request must offer exact desktop approval, not falsely claim mutation or generic refusal: {response}"
+    );
+}
