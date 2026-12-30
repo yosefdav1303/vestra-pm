@@ -275,12 +275,15 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
     if !m.enabled {
         return panel;
     }
+    // The TextInput lens is also accessed on focus/blur; only textual changes revoke permits.
     panel = panel.child(bot_view::hint(t("Enter the local fixture port and temporary fixture key. Verify again after switching bots or restarting."),k))
         .child(TextInput::new(&m.port).width(None).placeholder("127.0.0.1 port")
-            .on_edit(|s:&mut App| {let m=&mut s.bot_ui.connectors.mcp; m.invalidate(); &mut m.port})
+            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.port)
+            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
             .build(k).key("connector-mcp-port"))
         .child(TextInput::new(&m.key).secure().width(None).placeholder(t("Temporary fixture key"))
-            .on_edit(|s:&mut App| {let m=&mut s.bot_ui.connectors.mcp; m.invalidate(); &mut m.key})
+            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.key)
+            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
             .build(k).key("connector-mcp-key"));
     if let Some(e) = m.error {
         panel = panel.child(bot_view::hint(t(e), k));
