@@ -645,6 +645,10 @@ fn strict_forecast_refuses_missing_periods_values_and_formulas(){
  let temp=tempfile::NamedTempFile::new().unwrap();
  umya_spreadsheet::writer::xlsx::write(&book,temp.path()).unwrap();
  assert!(read_sales(&std::fs::read(temp.path()).unwrap()).is_err());
+ let mut book=umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(SALES.to_vec()),true).unwrap();
+ book.active_sheet_mut().cell_mut((col,3)).set_value_number(1.234);
+ umya_spreadsheet::writer::xlsx::write(&book,temp.path()).unwrap();
+ assert!(read_sales(&std::fs::read(temp.path()).unwrap()).is_err(),"typed decimal must not be reinterpreted as a locale thousands string");
 }
 #[test]
 fn presentation_draft_and_sales_review_are_integrity_bound(){
