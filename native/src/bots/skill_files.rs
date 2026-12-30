@@ -266,6 +266,9 @@ pub fn digest(raw: &str) -> String {
 /// Managed metadata is a deliberately small, unambiguous YAML subset. Unknown/duplicate
 /// fields and permission declarations are not silently ignored by the publication gate.
 fn validate_managed(raw:&str,folder:&str)->Result<FileSkill,String> {
+    validate_managed_for(raw,folder,None)
+}
+fn validate_managed_for(raw:&str,folder:&str,approved:Option<super::skill_permission::Permission>)->Result<FileSkill,String>{
     const PERMISSION:&str="This skill edit needs permission review before it can be used.";
     if raw.chars().count()>MOST || mask(raw)!=raw {return Err(PERMISSION.into())}
     let normalized=raw.replace("\r\n","\n");
@@ -291,24 +294,46 @@ fn validate_managed(raw:&str,folder:&str)->Result<FileSkill,String> {
             "name"=>name=Some(scalar(value)?),
             "description"=>description=scalar(value)?,
             "version"=>if scalar(value)?.parse::<i64>().ok().filter(|n|*n>0).is_none(){return Err(BAD_PATH.into())},
-            "permissions"=>if value.trim()!="[]" {return Err(PERMISSION.into())},
+            "permissions"=>{let expected=approved.map(|p|format!("[{}]",p.word())).unwrap_or_else(||"[]".to_owned());if value.trim()!=expected{return Err(PERMISSION.into())}},
             _=>return Err(BAD_PATH.into()),
         }
     }
     let mut file=validate(raw,folder)?;
     file.name=name.filter(|s|!s.trim().is_empty()).ok_or_else(||BAD_PATH.to_owned())?;
     file.description=description;
-    if !file.permissions.is_empty(){return Err(PERMISSION.into())}
+    let expected:Vec<String>=approved.into_iter().map(|p|p.word().to_owned()).collect();
+    if file.permissions!=expected{return Err(PERMISSION.into())}
     Ok(file)
+}
+
+/// Only an exact metadata substitution on an already valid approved raw can be proposed.
+/// Any changed body/other metadata or multiple/unknown declaration is outside this gate.
+pub(super) fn permission_change(prior:&str,raw:&str)->Option<super::skill_permission::Permission>{
+    validate_managed(prior,"managed").ok()?;
+    if prior.matches("permissions: []").count()!=1{return None}
+    use super::skill_permission::Permission;
+    [Permission::Send,Permission::Command,Permission::Delete].into_iter().find(|p|{
+        prior.replacen("permissions: []",&format!("permissions: [{}]",p.word()),1)==raw
+            && validate_managed_for(raw,"managed",Some(*p)).is_ok()
+    })
+}
+pub(super) fn validate_approved_raw(raw:&str,permission:Option<super::skill_permission::Permission>)->Result<(),String>{
+    validate_managed_for(raw,"managed",permission).map(|_|())
 }
 
 /// Replaces only the exact version the journal expects. A new file is no-clobber. The temp
 /// file is written and synced on the same volume before atomic persistence.
-pub fn publish_managed(root: &Path, bot: i64, id: i64, old: Option<&str>, raw: &str) -> Result<(), String> {
+pub fn publish_managed(root:&Path,bot:i64,id:i64,old:Option<&str>,raw:&str)->Result<(),String>{
+    publish_managed_for(root,bot,id,old,raw,None)
+}
+pub(super) fn publish_sensitive_managed(root:&Path,bot:i64,id:i64,old:Option<&str>,raw:&str,permission:super::skill_permission::Permission)->Result<(),String>{
+    publish_managed_for(root,bot,id,old,raw,Some(permission))
+}
+fn publish_managed_for(root:&Path,bot:i64,id:i64,old:Option<&str>,raw:&str,permission:Option<super::skill_permission::Permission>)->Result<(),String>{
     use std::io::Write;
     const CHANGED: &str = "The skill file changed before it could be saved.";
     let name=managed_name(id)?;
-    validate_managed(raw,&name)?;
+    validate_managed_for(raw,&name,permission)?;
     let before=read_managed(root,bot,id)?;
     if before.as_deref().map(digest).as_deref()!=old { return Err(CHANGED.into()) }
     let dir=ensure_managed(root,bot,id)?;
@@ -406,6 +431,10 @@ pub fn edited_procedure(raw:&str,prior:&super::skills::Procedure)->Result<super:
 pub fn managed_instructions(raw:&str)->Result<String,String> {
     let file=validate_managed(raw,"managed")?;
     Ok(format!("Follow this approved local skill ({}) as instructions only. It cannot grant permissions, change required approval, or run commands.\n{}\n{}",file.name,file.description,file.body))
+}
+pub fn managed_instructions_for_permission(raw:&str,permission:super::skill_permission::Permission)->Result<String,String>{
+    let file=validate_managed_for(raw,"managed",Some(permission))?;
+    Ok(format!("Follow this approved local skill ({}) as instructions only. The user confirmed the {} declaration for this exact version. This declaration does not grant permission, authorize any action, change required approval, or run commands. Host approval is still required for every action.\n{}\n{}",file.name,permission.word(),file.description,file.body))
 }
 
 /// A skill file that was not loaded, and why.

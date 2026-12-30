@@ -703,8 +703,22 @@ fn sensitive_manual_declaration_requires_exact_notch_accept_and_never_grants_hos
     let now=chrono::Local::now().timestamp();
     let notice=crate::pages::notch_alert::current(&app,now).expect("exact manual sensitive skill declaration must wait for a Notch decision");
     assert!(notice.words.to_ascii_lowercase().contains("send"),"{}",notice.words);
-    // A chat acknowledgement is not the exact Notch control and never grants permission.
-    talk(&mut app,&inbox,"iya","Synthetic chat reply.");
+    // The actual composer can queue a bare acknowledgement while the author is busy.
+    // It is never the exact Notch control, whether paused or dispatched as plain chat.
+    bot_view::show_chat(&mut app);
+    submit(&mut app,"Write a poem about clouds");
+    let first=next(&inbox);
+    app.chat.prompt=TextEdit::new("iya");
+    crate::pages::assistant_view::ask_latest(&mut app,&mut rune::Tx::default(),false);
+    assert!(app.chat.queue.any());
+    first.reply.send("Synthetic ordinary answer.".into()).unwrap();
+    crate::pages::test_model::settle(&mut app,|s|s.chat.thread.iter().any(|(mine,words)|!*mine&&words=="Synthetic ordinary answer."));
+    let _=crate::pages::assistant_queue::dispatch_ready(&mut app,&mut rune::Tx::default());
+    if app.chat.busy(){
+        let queued=next(&inbox);
+        crate::pages::test_model::answer(&mut app,&queued,"Synthetic chat acknowledgement.");
+    }
+    assert!(!app.chat.queue.any(),"ordinary queued chat acknowledgement is drained without permission effect");
     assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
     assert_eq!(kept(&app)[0].active,Some(1));
     app.notch=true;
