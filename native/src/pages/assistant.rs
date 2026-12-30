@@ -330,6 +330,7 @@ pub fn load_chats(s: &mut App) {
         super::assistant_more::reopen(s, id);
     }
     super::assistant_queue::load(s);
+    if !s.chat.history_locked {bot_learn::sync_managed(s);}
     super::bot_hunt_view::deliver(s);
 }
 
@@ -587,6 +588,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         return;
     }
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
+    bot_learn::sync_managed(s);
     let bare = !design && s.chat.docs.is_empty();
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
     if bare && super::bot_documents::follow_up(s, &prompt) {
