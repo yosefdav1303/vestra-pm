@@ -491,3 +491,35 @@ fn qa7_narrative_accepts_whole_rupiah_rounding_but_not_a_different_rupiah() {
         ("Total rata-rata omzet Rp100,3.", 100.21, false),
     ]);
 }
+
+#[test]
+fn engine_rejects_header_out_of_bounds_reversed_cross_column_and_duplicate_refs(){
+ let t=Table{headers:vec!["A".into(),"B".into()],rows:vec![vec!["1".into(),"10".into()],vec!["2".into(),"20".into()]]};
+ for range in ["A1:A2","A2:A4","A3:A2","A4:A5","A2:B3","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3"]{
+  assert!(column(&t,"A",Some(range)).is_err(),"{range}");
+  assert!(exact_totals(&t,"A",None,Some(range)).is_err(),"{range}");
+ }
+ let duplicate=Table{headers:vec!["A".into(),"A".into()],rows:t.rows.clone()};
+ assert!(column(&duplicate,"A",None).is_err());
+}
+#[test]
+fn engine_missing_cells_are_not_zero_or_silently_removed(){
+ let t=Table{headers:vec!["Value".into()],rows:vec![vec!["3".into()],vec!["".into()],vec!["4".into()]]};
+ assert!(column(&t,"Value",None).is_err());
+ assert!(exact_totals(&t,"Value",None,None).is_err());
+ assert!(run(&t,&Request{op:"sum".into(),column:"Value".into(),..Default::default()}).is_err());
+}
+#[test]
+fn ratio_uses_same_requested_rows_and_valid_excel_formula(){
+ let t=Table{headers:vec!["A".into(),"B".into()],rows:vec![vec!["3".into(),"6".into()],vec!["4".into(),"8".into()],vec!["100".into(),"100".into()]]};
+ let result=run(&t,&Request{op:"ratio".into(),column:"A".into(),other_column:Some("B".into()),range:Some("A2:A3".into()),..Default::default()}).unwrap();
+ assert_eq!(result.values,vec![0.5]);
+ assert_eq!(result.excel_formula.as_deref(),Some("=SUM(A2:A3)/SUM(B2:B3)"));
+}
+#[test]
+fn exact_integer_totals_do_not_round_through_float_or_overflow(){
+ let t=Table{headers:vec!["Amount".into()],rows:vec![vec!["9007199254740993".into()],vec!["2".into()]]};
+ assert_eq!(exact_totals(&t,"Amount",None,None).unwrap().grand,9007199254740995i128);
+ let overflow=Table{headers:t.headers,rows:vec![vec![i128::MAX.to_string()],vec!["1".into()]]};
+ assert!(exact_totals(&overflow,"Amount",None,None).is_err());
+}
