@@ -380,6 +380,16 @@ impl Fleet {
             return Err(t("Bot not found").into());
         }
         let tx = db.transaction().map_err(err)?;
+        // Do not retain private per-routine settings, event data or attempts after explicit bot deletion.
+        let jobs={
+            let mut read=tx.prepare("SELECT id FROM bot_jobs WHERE bot=?").map_err(err)?;
+            let rows=read.query_map([id],|row|row.get::<_,i64>(0)).map_err(err)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+        };
+        for job in jobs{
+            events::forget(&tx,job)?;
+            routine_models::forget(&tx,job)?;
+        }
         for sql in [
             "DELETE FROM bot_web_checks WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?1)",
             "DELETE FROM bot_asks WHERE job IN (SELECT id FROM bot_jobs WHERE bot=?1)",
@@ -525,6 +535,7 @@ impl Fleet {
             .map_err(err)?;
         history::forget(&tx, id)?;
         routine_models::forget(&tx, id)?;
+        events::forget(&tx,id)?;
         hunt::forget(&tx, id)?;
         tx.execute("DELETE FROM bot_jobs WHERE id=?", [id])
             .map_err(err)?;
