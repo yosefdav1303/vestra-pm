@@ -529,7 +529,7 @@ fn check_footer(s:&App,job:&Job,k:&Kit)->El{
             let Some(job)=s.bot_ui.fleet.jobs.iter().find(|job|job.id==id).cloned()else{return;};
             let Some(edit)=s.bot_ui.panel.detail.as_ref().and_then(|state|state.checker.clone())else{return;};
             let Some(to)=edit.model.filter(|to|super::routine_model::connected(s,to))else{s.bot_ui.error=Some(t("Choose a connected economy model.").into());return;};
-            match s.store.with_bots(|db|models::save_check(db,&job,to,edit.criterion.text)){
+            match s.store.with_bots(|db|models::save_check(db,&job,to,edit.criterion.text.clone())){
                 Some(Ok(()))=>{s.bot_ui.error=None;with(s,|state|state.checker=None);super::wake_windows();}
                 Some(Err(error))=>s.bot_ui.error=Some(error),None=>{}
             }
