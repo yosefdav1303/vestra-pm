@@ -156,7 +156,7 @@ function Control([string]$name) {
   for($attempt=0; $attempt -lt 4; $attempt++) {
     $win=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
     $all=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-    $all | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle)" } | Set-Content ("skill-controls-"+$name.Replace(" ","-")+".txt")
+    $all | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle)" } | Set-Content ("skill-controls-"+($name -replace '[^a-zA-Z0-9]','-')+".txt")
     $match=@($all | Where-Object { $_.Current.Name -eq $name -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8 })
     if ($match.Count -gt 0) { return $match[0].Current.BoundingRectangle }
     # Setup's Create button may be below the viewport.
@@ -247,27 +247,56 @@ try {
   Check "canonical_final"; Shot "skill-canonical-restart"
   # Exact sensitive metadata through the actual editor and actual Notch controls.
   Check "permission_before"
+  function Scroll-Skill([bool]$up=$false) {
+    [W]::SetCursorPos($script:x+840,$script:y+500)|Out-Null
+    $delta=if($up){[uint32]360}else{[uint32]4294966936}
+    [W]::mouse_event(0x800,0,0,$delta,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 700
+  }
+  function Press-SkillControl([string]$key,[string]$name) {
+    foreach($i in 1..14){
+      $all=Dump-Controls ("skill-control-"+$key+"-"+$i)
+      $found=@($all|Where-Object{$_.Current.AutomationId -eq $key -or ($_.Current.Name -eq $name -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button")})
+      if($found.Count -gt 0){
+        $box=$found[0].Current.BoundingRectangle
+        $cy=$box.Y+$box.Height/2-$script:y
+        if($box.Width -gt 8 -and $cy -gt 80 -and $cy -lt 560){
+          Click-Rect $box
+          return
+        }
+        Scroll-Skill ($box.Width -gt 8 -and $cy -lt 80)
+      }else{Scroll-Skill}
+    }
+    Shot ("skill-control-missing-"+$key)
+    throw ("actual skill editor control missing: "+$key)
+  }
   function Open-SkillProfile {
     if(-not (Click-Named "^(Bot settings|Pengaturan bot)$")){
       if(-not (Click-Named "^(About Vestra|Tentang Vestra|About this bot|Tentang bot ini|Show bot panel|Hide bot panel)$")){throw "skill profile control missing"}
       if(-not (Click-Named "^(Bot settings|Pengaturan bot)$")){throw "Bot settings unavailable"}
     }
-    $name=python -c "import sqlite3,json,sys; x=sqlite3.connect(sys.argv[1]).execute('SELECT v.body FROM bot_skills s JOIN bot_skill_versions v ON v.skill=s.id AND v.version=s.active WHERE s.bot=0').fetchone(); print(json.loads(x[0])['name'])" $db
-    if ($LASTEXITCODE -ne 0 -or -not $name){throw "could not identify exact synthetic approved skill"}
-    Press-Name ("Skill: "+$name)
+    $id=python -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_skills WHERE bot=0 AND active IS NOT NULL').fetchone()[0])" $db
+    if ($LASTEXITCODE -ne 0 -or -not $id){throw "could not identify exact synthetic approved skill"}
+    Press-SkillControl ("bot-skill-"+$id) ("Skill:"+$id)
+    $detail=Dump-Controls "actual-skill-detail"
+    if(-not @($detail|Where-Object{$_.Current.AutomationId -eq "bot-skill-back"}).Count){throw "actual skill detail did not open"}
   }
   function Stage-Permission([string]$word) {
     $path=python -c "import sqlite3,pathlib,sys; p=pathlib.Path(sys.argv[1]); i=sqlite3.connect(p).execute('SELECT id FROM bot_skills WHERE bot=0 AND active IS NOT NULL').fetchone()[0]; print(p.parent.parent/'bots'/'0'/'skills'/('vestra-managed-'+str(i))/'SKILL.md')" $db
     $raw=[IO.File]::ReadAllText($path)
     if(-not $raw.Contains("permissions: []")){throw "approved raw has unexpected declaration"}
     $draft=$raw.Replace("permissions: []",("permissions: ["+$word+"]"))
-    Press-Name "Edit Markdown"
-    Set-Clipboard -Value $draft
-    [System.Windows.Forms.SendKeys]::SendWait("^a")
+    Press-SkillControl "bot-skill-edit" "Edit Markdown"
+    # Change only the exact permission line in the real focused Markdown editor;
+    # do not normalize the rest through the Windows clipboard.
+    $editor=Dump-Controls "permission-editor-$word"
+    if(-not @($editor|Where-Object{$_.Current.AutomationId -eq "bot-skill-markdown"}).Count){throw "actual Markdown editor missing"}
+    Set-Clipboard -Value ("permissions: ["+$word+"]")
+    [System.Windows.Forms.SendKeys]::SendWait("^{HOME}{DOWN 4}{HOME}+{END}")
     [System.Windows.Forms.SendKeys]::SendWait("^v")
     Start-Sleep -Milliseconds 850
     Shot ("skill-permission-edit-"+$word); Dump-Controls ("permission-edit-"+$word)|Out-Null
-    Press-Name "Save"
+    Press-SkillControl "bot-skill-markdown-save" "Save"
     Start-Sleep -Seconds 4
     Check ("permission_pending_"+$word)
   }
