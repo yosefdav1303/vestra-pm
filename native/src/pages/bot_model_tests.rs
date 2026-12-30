@@ -457,3 +457,83 @@ fn actual_chat_sales_forecast_and_generic_pptx_wait_for_exact_approval(){
  super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,true);
  assert_eq!(count(),2);
 }
+
+#[test]
+fn actual_chat_calculations_use_engine_and_never_send_workbook_values(){
+ let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+ let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+ let (base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+ let path=work.path().join("synthetic.xlsx");
+ let mut book=umya_spreadsheet::new_file();let sheet=book.active_sheet_mut();sheet.set_name("Data");
+ sheet.cell_mut("A1").set_value_string("Revenue");sheet.cell_mut("B1").set_value_string("Cost");
+ sheet.cell_mut("A2").set_value_number(123456789_i32);sheet.cell_mut("A3").set_value_number(77);
+ sheet.cell_mut("B2").set_value_number(5);sheet.cell_mut("B3").set_value_number(2);
+ umya_spreadsheet::writer::xlsx::write(&book,&path).unwrap();
+ let original=std::fs::read(&path).unwrap();
+ for model in [false,true]{
+  app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];
+  submit(&mut app,if model{"Hitung total Revenue dari workbook ini"}else{"/calc sum | Revenue | A2:A3"});
+  if model{
+   let call=next(&inbox);assert!(call.system().contains("single local calculation"));assert!(!call.prompt().contains("123456789"),"raw values leaked to planning call");
+   call.reply.send(r#"{"op":"sum","column":"Revenue","sheet":"Data","range":"A2:A3"}"#.into()).unwrap();
+  }
+  settle(&mut app,|app|!app.chat.busy());
+  if !model{assert!(inbox.try_recv().is_err());}
+  let last=app.chat.thread.last().unwrap();assert!(last.1.contains("123456866"),"{} {:?}",last.1,app.chat.error);
+  let deed=app.chat.deeds.iter().find(|d|d.turn==app.chat.thread.len()-1).unwrap();
+  assert!(matches!(deed.kind,super::super::bot_do::Kind::Calculation));
+  let serialized=serde_json::to_value(deed).unwrap();let details=serialized["note"].as_str().unwrap();
+  assert!(details.contains("=SUM(A2:A3)"));
+  assert!(details.contains("SHA256"));
+  assert_eq!(std::fs::read(&path).unwrap(),original);
+  assert_eq!(std::fs::read_dir(dir.path().join("Exports")).map(|files|files.count()).unwrap_or(0),0,"read-only calculation created an export");
+ }
+ let before=app.chat.deeds.len();
+ app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];
+ submit(&mut app,"Hitung total Revenue dan rata-rata Cost");
+ let call=next(&inbox);
+ call.reply.send(r#"{"op":"sum","column":"Revenue","sheet":"Data","range":"A2:A3"}"#.into()).unwrap();
+ settle(&mut app,|app|!app.chat.busy());
+ assert_eq!(app.chat.deeds.len(),before,"multi-metric request was silently partially calculated");
+ assert!(app.chat.error.as_deref().unwrap_or("").contains("Clarify one exact calculation"));
+ assert_eq!(std::fs::read(&path).unwrap(),original);
+}
+
+#[test]
+fn same_sales_and_journal_fixtures_drive_chat_engine_and_explicit_excel_formula_copy(){
+ let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+ let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+ let(base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+ let sales=work.path().join("sales.xlsx");let sales_bytes=include_bytes!("fixtures/company_sales_30m_forecast.xlsx");std::fs::write(&sales,sales_bytes).unwrap();
+ app.chat.docs=vec![super::super::assistant_attach::read(&sales).unwrap()];
+ submit(&mut app,r#"/calc {"op":"sum","column":"Omzet_IDR","sheet":"Penjualan_Bulanan","range":"B2:B31"}"#);
+ settle(&mut app,|a|!a.chat.busy());
+ assert!(app.chat.thread.last().unwrap().1.contains("8118700000"),"{:?}",app.chat.error);
+ assert!(inbox.try_recv().is_err(),"explicit local result must not call provider");
+ let calc=app.chat.deeds.last().unwrap();let saved=serde_json::to_value(calc).unwrap();
+ assert!(saved["note"].as_str().unwrap().contains("=SUM(B2:B31)"));
+ assert_eq!(std::fs::read(&sales).unwrap(),sales_bytes);
+ app.chat.docs=vec![super::super::assistant_attach::read(&sales).unwrap()];
+ submit(&mut app,"Update file excel ini. Pada sheet Penjualan_Bulanan, set Z2 menjadi =SUM(B2:B31). Tidak perlu memperbaiki sel lain.");
+ let call=next(&inbox);assert!(call.system().contains("HOST AUTHORIZATION"));
+ call.reply.send(r#"{"operations":[{"type":"set_cell","sheet":"Penjualan_Bulanan","cell":"Z2","value":"=SUM(B2:B31)"}]}"#.into()).unwrap();
+ settle(&mut app,|a|!a.chat.busy());
+ let turn=app.chat.thread.len()-1;assert!(super::super::bot_do::proposal_waits(&app,turn),"{:?}",app.chat.error);
+ assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),1);
+ let expected=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+ let chat=app.chat.current;let bot=app.bot_ui.active;
+ super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,true);
+ assert_eq!(std::fs::read(&sales).unwrap(),sales_bytes);
+ let output=work.path().join("sales_fixed.xlsx");
+ let book=umya_spreadsheet::reader::xlsx::read(&output).unwrap();let sheet=book.sheet_by_name("Penjualan_Bulanan").unwrap();
+ assert_eq!(sheet.cell("Z2").unwrap().formula(),"SUM(B2:B31)");
+ let sum:f64=(2u32..=31).map(|r|{let cell=sheet.cell((2u32,r)).unwrap();cell.value_number().or_else(||super::super::calc_engine::parse_number(cell.value().as_ref())).unwrap()}).sum();
+ assert_eq!(sum,8118700000.0);
+ let journal=work.path().join("journal.xlsx");let journal_bytes=include_bytes!("fixtures/finance_jurnal_kas_error.xlsx");std::fs::write(&journal,journal_bytes).unwrap();
+ app.chat.docs=vec![super::super::assistant_attach::read(&journal).unwrap()];
+ submit(&mut app,r#"/calc {"op":"reconcile","column":"Debit","other_column":"Kredit","sheet":"Jurnal_Kas_Q4_2026","range":"E2:E10"}"#);
+ settle(&mut app,|a|!a.chat.busy());
+ let result=&app.chat.thread.last().unwrap().1;
+ assert!(result.contains("258000000")&&result.contains("68000000")&&result.contains("190000000"),"{result} {:?}",app.chat.error);
+ assert_eq!(std::fs::read(&journal).unwrap(),journal_bytes);
+}
