@@ -862,7 +862,7 @@ mod tests {
         let body =
             "- [ ] Check invoice\n- [ ] Review margin\n- [ ] Call supplier\n- [x] Already done";
         let reminders = serde_json::json!([
-            {"id":123,"text":"Active reminder","at":now-60,"once":true},
+            {"id":123,"text":"Active reminder","at":now-60,"once":true,"alerted":true},
             {"id":124,"text":"Completed reminder","at":now-120,"closed":true},
             {"id":125,"text":"Future reminder","at":now+3*86400},
         ])
@@ -994,6 +994,48 @@ mod tests {
         );
         assert_eq!(app.store.setting(STATE).as_deref(), Some(raw.as_str()));
     }
+    #[test]
+    fn brief_waits_behind_existing_notification_without_losing_readiness() {
+        let (_root, mut app, _, _) = synthetic();
+        let now = Local::now();
+        app.store
+            .write(|db| {
+                let mut rows = reminder_rows(db)?;
+                rows[0]["alerted"] = false.into();
+                vestra_core::write_setting(db, REMINDERS, &serde_json::to_string(&rows).unwrap())
+            })
+            .unwrap();
+        assert!(poll(&mut app, now, &mut Tx::default()));
+        assert!(ready(&app));
+        let alert = super::super::notch_alert::current(&app, now.timestamp()).unwrap();
+        assert_eq!(alert.what, super::super::notch_alert::What::Reminder(123));
+        assert_eq!(alert.more, 1, "brief waits behind the existing alert");
+        // Explicitly close the existing fixture notification, then the same
+        // persisted brief becomes the card, not a new generation.
+        let marker = app.store.setting(STATE).unwrap();
+        super::super::notch_alert::close(&mut app, alert.what);
+        assert_eq!(
+            super::super::notch_alert::current(&app, now.timestamp())
+                .unwrap()
+                .what,
+            super::super::notch_alert::What::Brief
+        );
+        assert_eq!(app.store.setting(STATE).as_deref(), Some(marker.as_str()));
+        app.timer.start();
+        assert!(
+            super::super::notch_alert::current(&app, now.timestamp()).is_none(),
+            "a running Focus pill keeps its priority"
+        );
+        assert!(ready(&app));
+        app.timer.running = None;
+        assert_eq!(
+            super::super::notch_alert::current(&app, now.timestamp())
+                .unwrap()
+                .what,
+            super::super::notch_alert::What::Brief
+        );
+    }
+
     #[test]
     fn quiet_hours_and_dismissal_hold_across_reopen() {
         let (root, mut app, _, _) = synthetic();

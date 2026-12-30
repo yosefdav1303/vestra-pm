@@ -12,7 +12,7 @@ reminders. It ranks at most seven records with overdue/active items first,
 excludes completed checklist lines, archived Notes and generated brief Notes,
 and shows “No urgent decisions today” when empty. There is no new Tasks tab,
 connector request, external account, or model call for generation. The compact
-Notch alert and existing Today panel can open the brief. Closing the alert
+Notch alert and existing Today panel can open the brief. Existing reminder/report, visible Bot status, and running Focus keep their normal priority; the brief waits and remains accessible from Today. Closing the alert
 dismisses it for that day; the persisted local marker prevents another claim
 on restart or a second window.
 

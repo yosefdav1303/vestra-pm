@@ -80,12 +80,17 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             more: 0,
         }))
         .collect();
-    if let Some((words,at))=super::morning_brief::alert(s,now){
-        found.push(Alert{what:What::Brief,words,from:None,at,more:0});
+    // A convenience brief must never displace an existing reminder/report,
+    // active Bot status (including consent), or a running Focus session. It
+    // remains accessible from Today and resumes its card when these clear.
+    if super::notch_bot::width(s).is_none() && s.timer.running.is_none() {
+        if let Some((words,at))=super::morning_brief::alert(s,now){
+            found.push(Alert{what:What::Brief,words,from:None,at,more:0});
+        }
     }
     let more = found.len().saturating_sub(1);
-    // Both lists are newest first, and the first of equals wins.
-    found.sort_by_key(|alert| std::cmp::Reverse(alert.at));
+    // Preserve the existing newest-first ordering, then the lower priority brief.
+    found.sort_by_key(|alert| (alert.what == What::Brief,std::cmp::Reverse(alert.at)));
     found.into_iter().next().map(|alert| Alert { more, ..alert })
 }
 
