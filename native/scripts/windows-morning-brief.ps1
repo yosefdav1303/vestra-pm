@@ -31,13 +31,23 @@ function Screenshot([string]$name) {
 }
 try {
   New-Item -ItemType Directory -Force -Path $Out | Out-Null
+  # Custom workspace roots deliberately reject nonexistent databases. Make
+  # an empty, disposable database and layout; the actual executable creates
+  # the schema via its production migration path before we seed fixtures.
+  foreach ($folder in @('Notes', 'Projects', 'Files', 'Exports', '.vestra')) {
+    New-Item -ItemType Directory -Path (Join-Path $root $folder) | Out-Null
+  }
+  $db = Join-Path $root ".vestra\workspace.db"
+  python -c "import sqlite3, sys; sqlite3.connect(sys.argv[1]).close()" $db
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $db)) { throw 'Synthetic empty database creation failed' }
   Start-Vestra
   Stop-Vestra
-  $db = Join-Path $root ".vestra\workspace.db"
-  if (-not (Test-Path $db)) { throw 'Synthetic workspace database not found' }
   $seed = @'
 import sqlite3, sys, json, time
 db = sqlite3.connect(sys.argv[1])
+schema = db.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0]
+assert schema and schema > 0, 'actual executable did not migrate this isolated workspace'
+print('Isolated workspace migrated by actual Vestra executable, schema',schema)
 now = int(time.time())
 cfg = dict(enabled=True, minute=0, weekdays=False, quiet_start=0, quiet_end=0, catchup_end=1439)
 for key, value in [('native.onboarded','1'), ('notch.hidden','false'), ('native.morning-brief.config',json.dumps(cfg))]:
