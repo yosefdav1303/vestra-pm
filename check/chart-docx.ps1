@@ -200,6 +200,18 @@ function Show-Chart([string]$label) {
  "Actual chart preview visible: $($matches[0].Current.Name) $($matches[0].Current.BoundingRectangle)"
 }
 
+
+function Wait-Outcome([int]$count,[bool]$failed) {
+ $expected=if($failed){1}else{0}
+ $from=Get-Date
+ while(((Get-Date)-$from).TotalSeconds -lt 120){
+  [int]$ok=python -c "import json,sqlite3,sys; v=json.loads(sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone()[0]); c=next(x for x in v['chats'] if x['id']==v['current']); ds=c.get('deeds',[]); done=sum(d['state']=='Done' and isinstance(d['kind'],dict) and 'ChartDocumentCopy' in d['kind'] for d in ds); bad=sum(isinstance(d['state'],dict) and 'Failed' in d['state'] for d in ds); print(int(done==int(sys.argv[2]) and bad>=int(sys.argv[3]) and not any(d['state']=='Waiting' and d['title']=='Sales forecast' for d in ds)))" $db $count $expected
+  if($ok -eq 1){return}
+  Start-Sleep -Seconds 2
+ }
+ throw "Exact chart outcome did not settle"
+}
+
 $env:VESTRA_LANG="en"
 Install $Setup
 Start-Process $app;Start-Sleep -Seconds 12;Stop-Vestra
@@ -211,14 +223,14 @@ try {
  Open "assistant";Shot "m1-initial"
  $prompt="Buatkan laporan DOCX forecast penjualan dan grafik dari Excel ini"
  Attach "sales.xlsx";Ask $prompt;Wait-Draft "Sales forecast" 120;Check "cancel_before"
- Show-Chart "cancel";Click-Text "(?i)(?:cancel|batal)" "cancel";Check "cancelled"
+ Show-Chart "cancel";Click-Text "(?i)(?:cancel|batal)" "cancel";Wait-Outcome 0 $false;Check "cancelled"
  Attach "sales.xlsx";Ask $prompt;Wait-Draft "Sales forecast" 120;Check "accept_before"
- Show-Chart "accept";Click-Approval "accept";Check "approved"
+ Show-Chart "accept";Click-Approval "accept";Wait-Outcome 1 $false;Check "approved"
  Stop-Vestra;Open "assistant";Check "approved"
  Attach "sales.xlsx";Ask $prompt;Wait-Draft "Sales forecast" 120;Check "stale_before"
- Show-Chart "stale";Check "mutate_source";Click-Approval "stale";Check "stale_failed"
+ Show-Chart "stale";Check "mutate_source";Click-Approval "stale";Wait-Outcome 1 $true;Check "stale_failed"
  Attach "sales.xlsx";Ask $prompt;Wait-Draft "Sales forecast" 120;Check "second_before"
- Click-Approval "second";Check "second_approved"
+ Click-Approval "second";Wait-Outcome 2 $true;Check "second_approved"
  Stop-Vestra;Open "assistant";Check "second_approved"
  "INSTALLED_WORD_CHART_UAT_PASS preview, exact click, cancel, stale source, no overwrite, source receipts, no provider requests, restart"
 } finally {
