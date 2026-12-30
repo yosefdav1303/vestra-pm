@@ -12,3 +12,6 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 sha2 = "0.10"
 tempfile = "3.27"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
