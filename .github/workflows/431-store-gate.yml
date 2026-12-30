@@ -1,0 +1,34 @@
+name: Exact #431 Store computer-control gate
+on:
+  push:
+    branches: [diag/431-store-gate]
+permissions:
+  contents: read
+jobs:
+  store:
+    timeout-minutes: 60
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 249da6d0280c103dffd145123a088068e47ce165
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Verify exact candidate source and Store gate
+        shell: pwsh
+        working-directory: native
+        run: |
+          $ErrorActionPreference="Stop"
+          if ((git rev-parse HEAD).Trim() -ne "249da6d0280c103dffd145123a088068e47ce165"){throw "wrong candidate"}
+          cargo test --locked --features store --bin vestra-native control_gate_tests -- --nocapture | Tee-Object store-ui.txt
+          if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-ui.txt -Pattern "2 passed; 0 failed" -Quiet)){throw "Store UI gate tests failed or not executed"}
+          cargo test --locked --features store --bin vestra-native store_build_cannot_enable_or_propose_control -- --nocapture | Tee-Object store-core.txt
+          if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-core.txt -Pattern "1 passed; 0 failed" -Quiet)){throw "Store backend gate test failed or not executed"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-431-store-gate
+          path: native/store-*.txt
+          if-no-files-found: warn
