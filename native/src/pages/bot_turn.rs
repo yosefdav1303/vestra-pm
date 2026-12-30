@@ -272,17 +272,16 @@ impl Trip {
             if stopped.load(Ordering::Relaxed) {
                 return Err(t("Stopped").to_owned());
             }
+            // Once all delegated parts have returned, make exactly one final coordinator
+            // request. Do not start another search, delegation, or nudge on its response.
+            // Each provider already has a finite request deadline; this bounds the final
+            // phase to one request instead of several full provider timeouts.
+            if !self.helped.is_empty() {
+                return self.combine(stopped, steps);
+            }
             let last = self.round + 1 >= ROUNDS;
             let ask = self.words();
-            let reply = match self.ask(&ask, last, steps) {
-                Ok(reply) => reply,
-                // What the other bots found is worth more than an error.
-                Err(why) => {
-                    let parts = self.parts_alone().filter(|_| !stopped.load(Ordering::Relaxed)).ok_or(why)?;
-                    let note = t("Vestra could not write one answer out of these, so here is what each bot found.").to_owned();
-                    return Ok(Answer { note: Some(note), ..self.carried(parts) });
-                }
-            };
+            let reply = self.ask(&ask, last, steps)?;
             if stopped.load(Ordering::Relaxed) {
                 return Err(t("Stopped").to_owned());
             }
@@ -345,6 +344,51 @@ impl Trip {
             }
             return Ok(self.finished(text));
         }
+    }
+
+    /// One synthesis attempt after the helpers have reached terminal states.
+    fn combine(mut self, stopped: &AtomicBool, steps: &Sender<Step>) -> Result<Answer, String> {
+        if stopped.load(Ordering::Relaxed) {
+            return Err(t("Stopped").to_owned());
+        }
+        steps.send(Step::Combining).ok();
+        self.system.push_str("\n\nAll delegated parts are back. Give one final answer using the results and clearly say if a part could not be completed. Do not request another search, read, or delegation.");
+        let ask = self.words();
+        let reply = self.ask(&ask, true, steps);
+        if stopped.load(Ordering::Relaxed) {
+            return Err(t("Stopped").to_owned());
+        }
+        self.round += 1;
+        let failure = match reply {
+            Ok(reply) => {
+                let (text, more) = self.sort(&reply);
+                // A genuinely new helper may be requested, but never silently after
+                // prior results. The exact new batch requires fresh consent; no search,
+                // read or action from the intermediate reply is executed.
+                if !self.parts.is_empty() && self.round < ROUNDS {
+                    self.searches.clear();
+                    self.looks.clear();
+                    self.orders.clear();
+                    let scope = self.handing();
+                    self.share_allowed = None;
+                    self.asks = true;
+                    let wait = Wait::Hand(scope);
+                    return Ok(self.halted(wait.words(), wait));
+                }
+                if !more && !text.trim().is_empty() {
+                    return Ok(self.finished(text));
+                }
+                // An empty or tool-only final reply is not a successful synthesis.
+                t("The AI sent an empty answer. Try again.").to_owned()
+            }
+            Err(why) => why,
+        };
+        let parts = self.parts_alone().ok_or(failure)?;
+        // The helper answers are results/data, not a new set of instructions to execute.
+        // Do not execute any retained orders or dispatch the user's waiting follow-up.
+        self.orders.clear();
+        let note = t("Vestra could not write one answer out of these, so here is what each bot found.").to_owned();
+        Ok(Answer { partial: true, ..self.carried(format!("{note}\n\n{parts}")) })
     }
 
     /// Whether an answer about a choice still lacks something. What it lacks stands last in
