@@ -5,13 +5,12 @@
 
 use super::assistant::{bot_key, cleared_prompt, save_chats};
 use super::bot_do::{self, Kind};
-use super::{assistant_side as memory, bot_model, bot_turn, bot_view};
+use super::{assistant_side as memory, bot_turn, bot_view};
 use crate::App;
 use crate::bots::learn::{self, Match, Said};
-use crate::bots::{Correction, Origin, Procedure, Skill};
+use crate::bots::{Correction, Origin, Skill};
 use crate::i18n::{speaking, spoken, t};
 use rune::TextEdit;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 const MODE: &str = "bot.learns";
 /// The bot asks at most once in this many seconds, whatever it noticed.
@@ -21,7 +20,7 @@ const APART: i64 = 20 * 3600;
 pub(super) enum Mode {
     /// Asks before a repeated correction becomes a way of working.
     Ask,
-    /// Keeps it at once, and says so under the answer.
+    /// Requires verified automatic review. Until then it leaves the active skills unchanged.
     Auto,
     Off,
 }
@@ -42,24 +41,17 @@ pub(super) fn set_mode(s: &mut App, mode: Mode) {
     let name = Mode::ALL.iter().find(|(each, _)| *each == mode).map_or("ask", |(_, name)| *name);
     bot_view::change(s, |fleet, db| {
         vestra_core::write_setting(db, &key, name)?;
-        if mode == Mode::Off { fleet.clear_corrections(db, bot) } else { Ok(()) }
+        if mode != Mode::Auto {crate::bots::skill_review::disable(db,bot)?;}
+        if mode == Mode::Off {
+            fleet.discard_skill_reviews(db, bot)?;
+            fleet.clear_corrections(db, bot)
+        } else { Ok(()) }
     });
-}
-
-/// A model is wording a way of working that already runs in the user's own words.
-pub(super) struct Wording {
-    skill: i64,
-    from: Procedure,
-    said: Vec<Said>,
-    chat: Option<i64>,
-    turn: usize,
-    inbox: Receiver<Result<String, String>>,
 }
 
 /// What the open chat holds of this.
 #[derive(Default)]
 pub(super) struct Learning {
-    wording: Option<Wording>,
     /// The way of working that went along with the latest request: its chat, its answer, its
     /// number and its name.
     used: Option<(Option<i64>, usize, i64, String)>,
@@ -70,7 +62,7 @@ pub(super) struct Learning {
 
 impl Learning {
     pub(super) fn busy(&self) -> bool {
-        self.wording.is_some()
+        false // Independent review has its own durable worker and never blocks normal chat.
     }
 }
 
@@ -162,6 +154,8 @@ fn correction(s: &App, typed: &str, turn: usize) -> Option<Said> {
         return None;
     }
     let request = learn::about(request(s, turn - 1)?)?;
+    // Never retain text that the local secret masker would alter.
+    if crate::bots::skill_files::mask(typed) != typed || crate::bots::skill_files::mask(&request) != request { return None; }
     let pasted = |words: &str| s.chat.learning.pasted.iter().any(|held| learn::copied(words, held, PASTED));
     let answers = s.chat.thread[..turn].iter().filter(|(mine, _)| !mine);
     let copied = answers.into_iter().any(|(_, words)| learn::copied(typed, words, ANSWERED));
@@ -183,22 +177,40 @@ pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
     }
     let Some(said) = correction(s, typed, turn) else { return };
     if let Some(way) = way.filter(|_| learn::lasting(typed)) {
+        if mode == Mode::Auto {
+            if let Some(base) = way.in_force() {
+                if let Some(body) = learn::taught(&base.body, &said.words) {
+                    stage(s, turn, Some((way.id, base.number)), &body, &[]);
+                }
+            }
+            return;
+        }
         if revise(s, &way, &[said], turn) {
             save_chats(s);
         }
         return;
     }
     let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
-    let noted = bot_view::change(s, |fleet, db| fleet.note_correction(db, bot, project, &said, now));
+    let source_chat = s.chat.current;
+    let result_digest = response_digest(&s.chat.thread[turn].1);
+    let noted = bot_view::change(s, |fleet, db| {
+        let noted = fleet.note_correction(db, bot, project, &said, now)?;
+        if mode == Mode::Auto && let (Some(chat), Some(newest)) = (source_chat, noted.last()) {
+            fleet.bind_skill_review_evidence(db, bot, project, newest.id, chat, turn, &result_digest)?;
+        }
+        Ok(noted)
+    });
     let noted = noted.unwrap_or_default();
     if !learn::repeated(&noted.iter().map(|held| held.said.clone()).collect::<Vec<_>>()) {
         return;
     }
     if mode == Mode::Auto {
-        let lesson = bot_view::change(s, |fleet, db| fleet.open_lesson(db, bot, &noted, "", now));
-        if let Some(lesson) = lesson {
-            learned(s, lesson, &noted, turn);
-            save_chats(s);
+        let said: Vec<_> = noted.iter().map(|held| held.said.clone()).collect();
+        if let Some(body) = learn::plainly(&said) {
+            let ids: Vec<_> = noted.iter().map(|held| held.id).collect();
+            stage(s, turn, None, &body, &ids);
+        } else {
+            review_unavailable(s);
         }
         return;
     }
@@ -213,6 +225,33 @@ pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
         s.chat.thread[turn].1.push_str(&format!("\n\n{question}"));
         save_chats(s);
     }
+}
+
+fn response_digest(answer: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(answer.as_bytes()))
+}
+
+/// Persist an inactive candidate, then review only under the separate explicit consent.
+fn stage(s: &mut App, turn: usize, target: Option<(i64, i64)>, body: &crate::bots::Procedure, ids: &[i64]) {
+    let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
+    let origin = Origin { chat: s.chat.current, turn: Some(turn), manual: false };
+    let digest = response_digest(&s.chat.thread[turn].1);
+    if let Some(id) = bot_view::change(s, |fleet, db| fleet.stage_skill_review(db, bot, project, target, body, &origin, ids, &digest, now)) {
+        s.chat.said = Some(t("Skill candidate saved locally for review. No skill was changed.").into());
+        super::skill_review::on_staged(s,id);
+    } else {
+        review_unavailable(s);
+    }
+}
+
+pub(super) fn pending(s: &App) -> Option<i64> {
+    s.store.read(|db| s.bot_ui.fleet.pending_skill_reviews(db, s.bot_ui.active)).ok()
+}
+
+/// Ambiguous or unavailable evidence never becomes an active skill.
+fn review_unavailable(s: &mut App) {
+    s.chat.said = Some(t("This correction needs manual review. No skill was changed. Use Ask first.").into());
 }
 
 /// One plain question with the user's own words in it, and no buttons.
@@ -262,7 +301,7 @@ pub(super) fn replied(s: &mut App, prompt: &str) -> bool {
 }
 
 /// These corrections hold from now on: as new steps of the way of working that fits already, or
-/// as a new one in the user's own words, which a model then words better in the background.
+/// as a new one in the user's own words. The approved wording remains unchanged.
 fn learned(s: &mut App, lesson: i64, noted: &[Correction], turn: usize) {
     let said: Vec<Said> = noted.iter().map(|held| held.said.clone()).collect();
     if let Some(way) = said.last().and_then(|newest| fitting(s, &newest.request)) {
@@ -280,7 +319,6 @@ fn learned(s: &mut App, lesson: i64, noted: &[Correction], turn: usize) {
     });
     let Some(id) = id else { return };
     bot_do::record_skill(s, turn, body.name.clone(), Kind::Skill { id, was: None, now: Some(1) }, None);
-    word(s, id, body, said, turn);
 }
 
 /// Adds what the user said to a way of working, as a version that Undo takes back.
@@ -300,47 +338,8 @@ fn revise(s: &mut App, way: &Skill, said: &[Said], turn: usize) -> bool {
     true
 }
 
-/// Asks the bot's model for better words. It is given the user's own words and nothing else.
-fn word(s: &mut App, skill: i64, from: Procedure, said: Vec<Said>, turn: usize) {
-    let Ok(line) = bot_model::line(s, s.bot_ui.active) else { return };
-    let prompt = learn::material(&said);
-    let (reply, inbox) = channel();
-    let work = move || {
-        let answer = line.ask(learn::WORDING, &prompt, &[], "off", None).map(|answer| answer.text);
-        reply.send(answer).ok();
-        super::focus::wake_windows();
-    };
-    if std::thread::Builder::new().name("wording".into()).spawn(work).is_ok() {
-        let chat = s.chat.current;
-        s.chat.learning.wording = Some(Wording { skill, from, said, chat, turn, inbox });
-    }
-}
-
-/// Takes in the better words. Without them the user's own stay.
-pub(super) fn poll(s: &mut App) {
-    let Some(wording) = &s.chat.learning.wording else { return };
-    let reply = match wording.inbox.try_recv() {
-        Ok(reply) => reply.ok(),
-        Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => None,
-    };
-    let Some(Wording { skill, from, said, chat, turn, .. }) = s.chat.learning.wording.take() else { return };
-    let Some(body) = reply.and_then(|reply| learn::worded(&reply, &said)) else { return };
-    if bot_view::change(s, |fleet, db| fleet.reword_skill(db, skill, &from, &body)) != Some(true) {
-        return;
-    }
-    let open = s.chat.current == chat || chat.is_none();
-    let deeds = match s.chat.chats.iter_mut().find(|held| Some(held.id) == chat) {
-        Some(held) if !open => &mut held.deeds,
-        _ if open => &mut s.chat.deeds,
-        _ => return,
-    };
-    let row = |deed: &&mut bot_do::Deed| deed.turn == turn && matches!(deed.kind, Kind::Skill { id, .. } if id == skill);
-    if let Some(deed) = deeds.iter_mut().find(row) {
-        deed.title = body.name;
-    }
-    save_chats(s);
-}
+/// Kept as a seam for independent local review; no background model request is started.
+pub(super) fn poll(_s: &mut App) {}
 
 /// Goes back to how it was before a row under an answer.
 pub(super) fn take_back(s: &mut App, id: i64, was: Option<i64>, now: Option<i64>) -> bool {

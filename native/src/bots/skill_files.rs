@@ -129,8 +129,87 @@ pub fn active(skill: &FileSkill) -> bool {
     !sensitive(skill)
 }
 
-fn skills_dir(root: &Path, bot: i64) -> PathBuf {
-    root.join("bots").join(bot.to_string()).join("skills")
+const LINKED: &str = "Linked skill paths are not allowed";
+const BAD_PATH: &str = "The skill path could not be verified";
+
+fn linked(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() { return true; }
+    // Directory junctions and other reparse points are not reliably called symlinks.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 { return true; }
+    }
+    false
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    { a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()) }
+    #[cfg(not(windows))]
+    { a == b }
+}
+
+/// An immediate, regular canonical child of a previously verified parent.
+/// No file content is opened while checking a path.
+fn child(parent: &Path, name: &std::ffi::OsStr, directory: bool) -> Result<Option<PathBuf>, String> {
+    let path = parent.join(name);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BAD_PATH.into()),
+    };
+    if linked(&meta) { return Err(LINKED.into()); }
+    if (directory && !meta.is_dir()) || (!directory && !meta.is_file()) {
+        return Err(BAD_PATH.into());
+    }
+    let resolved = path.canonicalize().map_err(|_| BAD_PATH.to_owned())?;
+    // The selected name and its parent must both remain exactly where expected, so a
+    // junction cannot alias another bot even when both are under the same workspace.
+    if !same_path(&resolved, &path)
+        || !resolved.parent().is_some_and(|actual| same_path(actual, parent))
+    {
+        return Err(LINKED.into());
+    }
+    Ok(Some(resolved))
+}
+
+fn skills_dir(root: &Path, bot: i64) -> Result<Option<PathBuf>, String> {
+    // The chosen workspace itself may have been selected through a system alias; all
+    // descendants must be real, immediate children of its canonical root.
+    let mut parent = root.canonicalize().map_err(|_| BAD_PATH.to_owned())?;
+    for name in ["bots".to_owned(), bot.to_string(), "skills".to_owned()] {
+        let Some(next) = child(&parent, std::ffi::OsStr::new(&name), true)? else { return Ok(None) };
+        parent = next;
+    }
+    Ok(Some(parent))
+}
+
+fn read_regular(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Do not follow a reparse point swapped in as the final component.
+        options.custom_flags(0x00200000);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| BAD_PATH.to_owned())?;
+    let meta = file.metadata().map_err(|_| BAD_PATH.to_owned())?;
+    if linked(&meta) || !meta.is_file() { return Err(LINKED.into()); }
+    // Bound the local read before decoding, including for companion text.
+    const LIMIT: u64 = 1024 * 1024;
+    if meta.len() > LIMIT { return Err("The skill file is too large".into()); }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|_| "The skill file could not be read".to_owned())?;
+    if bytes.len() as u64 > LIMIT { return Err("The skill file is too large".into()); }
+    String::from_utf8(bytes).map_err(|_| "The skill file could not be read".into())
 }
 
 /// A skill file that was not loaded, and why.
@@ -164,23 +243,42 @@ fn log_rejection(root: &Path, bot: i64, rejected: &Rejected) {
 /// The skills of one bot, read from disk now.
 pub fn load(root: &Path, bot: i64) -> Loaded {
     let mut loaded = Loaded::default();
-    let Ok(entries) = std::fs::read_dir(skills_dir(root, bot)) else {
+    let dir = match skills_dir(root, bot) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return loaded,
+        Err(reason) => {
+            let rejected = Rejected { folder: "skills".into(), reason };
+            log_rejection(root, bot, &rejected);
+            loaded.rejected.push(rejected);
+            return loaded;
+        }
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        let rejected = Rejected { folder: "skills".into(), reason: BAD_PATH.into() };
+        log_rejection(root, bot, &rejected);
+        loaded.rejected.push(rejected);
         return loaded;
     };
     let mut folders: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     folders.sort();
     for folder in folders {
-        if !folder.is_dir() || folder.is_symlink() {
-            continue;
-        }
-        let Some(name) = folder.file_name().map(|name| name.to_string_lossy().into_owned()) else {
-            continue;
-        };
-        let file = folder.join("SKILL.md");
-        let read = match std::fs::read_to_string(&file) {
-            Ok(raw) => validate(&raw, &name),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => Err("The skill file could not be read".to_owned()),
+        let Some(os_name) = folder.file_name().map(|n| n.to_owned()) else { continue };
+        let name = os_name.to_string_lossy().into_owned();
+        // Non-directory regular siblings are not skills. Links are rejected visibly.
+        if std::fs::symlink_metadata(&folder).is_ok_and(|meta| !meta.is_dir() && !linked(&meta)) { continue; }
+        let read = child(&dir, &os_name, true).and_then(|folder| {
+            let Some(folder) = folder else { return Err(BAD_PATH.into()) };
+            let Some(file) = child(&folder, std::ffi::OsStr::new("SKILL.md"), false)? else {
+                return Ok(None);
+            };
+            let mut skill = validate(&read_regular(&file)?, &name)?;
+            skill.folder = folder;
+            Ok(Some(skill))
+        });
+        let read = match read {
+            Ok(None) => continue,
+            Ok(Some(skill)) => Ok(skill),
+            Err(reason) => Err(reason),
         };
         let read = read.and_then(|skill| {
             if active(&skill) {
@@ -190,10 +288,7 @@ pub fn load(root: &Path, bot: i64) -> Loaded {
             }
         });
         match read {
-            Ok(mut skill) => {
-                skill.folder = folder;
-                loaded.skills.push(skill);
-            }
+            Ok(skill) => loaded.skills.push(skill),
             Err(reason) => {
                 let rejected = Rejected { folder: name, reason };
                 log_rejection(root, bot, &rejected);
@@ -279,6 +374,10 @@ pub fn mask(text: &str) -> String {
 
 /// The companion text files of a skill, bounded.
 fn companions(skill: &FileSkill) -> String {
+    if !std::fs::symlink_metadata(&skill.folder).is_ok_and(|meta| meta.is_dir() && !linked(&meta))
+        || !skill.folder.canonicalize().is_ok_and(|actual| same_path(&actual, &skill.folder)) {
+        return String::new();
+    }
     let Ok(entries) = std::fs::read_dir(&skill.folder) else {
         return String::new();
     };
@@ -288,10 +387,12 @@ fn companions(skill: &FileSkill) -> String {
     for file in files {
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let readable = ["md", "txt", "json"].iter().any(|ext| name.to_lowercase().ends_with(&format!(".{ext}")));
-        if !file.is_file() || file.is_symlink() || name.eq_ignore_ascii_case("SKILL.md") || !readable {
+        if name.eq_ignore_ascii_case("SKILL.md") || !readable {
             continue;
         }
-        let Ok(words) = std::fs::read_to_string(&file) else {
+        let Some(os_name) = file.file_name() else { continue };
+        let Ok(Some(verified)) = child(&skill.folder, os_name, false) else { continue };
+        let Ok(words) = read_regular(&verified) else {
             continue;
         };
         let room = COMPANION.saturating_sub(text.chars().count());

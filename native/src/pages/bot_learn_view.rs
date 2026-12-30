@@ -29,12 +29,20 @@ pub(super) fn mode(s: &App, k: &Kit) -> El {
     });
     let about = match now {
         Mode::Ask => "It notes what you correct in chat, and asks once before a repeated way of working becomes a skill.",
-        Mode::Auto => "It saves skills by itself and says so under the answer, with Undo.",
+        Mode::Auto => "Automatic review requires independent evidence and explicit reviewer consent.",
         Mode::Off => "It only keeps what you tell it to remember.",
     };
     section(t("How it learns"), k)
         .child(row().w_full().child(segments(k).children(choices)))
         .child(hint(t(about), k))
+        .children((now == Mode::Auto).then(|| {
+            let message = match learning::pending(s) {
+                Some(n) => t("Pending skill reviews: {0}").replace("{0}", &n.to_string()),
+                None => t("Skill review candidate could not be saved.").to_owned(),
+            };
+            hint(&message, k).key("bot-skill-review-pending")
+        }))
+        .children((now == Mode::Auto).then(|| super::skill_review::reviewer_panel(s,k)))
 }
 
 /// Every way of working, each a press away from its steps.

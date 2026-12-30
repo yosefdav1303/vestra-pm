@@ -22,6 +22,7 @@ mod reports;
 pub mod routine;
 mod routine_words;
 mod skills;
+pub mod skill_review;
 pub mod skill_files;
 mod timing;
 mod web;
@@ -153,6 +154,7 @@ impl Fleet {
         }
         profile::migrate(db)?;
         skills::migrate(db)?;
+        skill_review::migrate(db)?;
         lessons::migrate(db)?;
         let migrated: bool = db
             .query_row(
@@ -386,9 +388,11 @@ impl Fleet {
             "DELETE FROM bot_jobs WHERE bot=?1",
             "DELETE FROM bot_reminders WHERE bot=?1",
             "DELETE FROM bot_reminded WHERE bot=?1",
+            "DELETE FROM bot_skill_review_candidates WHERE bot=?1",
             "DELETE FROM bot_skill_versions WHERE skill IN (SELECT id FROM bot_skills WHERE bot=?1)",
             "DELETE FROM bot_skill_rejections WHERE bot=?1",
             "DELETE FROM bot_skills WHERE bot=?1",
+            "DELETE FROM bot_skill_review_evidence WHERE bot=?1",
             "DELETE FROM bot_corrections WHERE bot=?1",
             "DELETE FROM bot_lessons WHERE bot=?1",
             // The number is given to a later bot, which must not find the old chats.
