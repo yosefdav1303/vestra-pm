@@ -575,6 +575,7 @@ fn broad_cash_journal_composer_fixes_four_classes_locally_after_exact_review(){
  assert_eq!(ws.cell("F6").unwrap().value_number(),Some(28_000_000.0));
  assert_eq!(ws.cell("E7").unwrap().value_number(),Some(0.0));assert_eq!(ws.cell("F7").unwrap().value_number(),Some(3_500_000.0));
  assert_eq!(ws.cell("E10").unwrap().formula(),"SUM(E2:E9)");assert_eq!(ws.cell("F10").unwrap().formula(),"SUM(F2:F9)");assert_eq!(ws.cell("G10").unwrap().formula(),"E10-F10");
+ assert_eq!(ws.cell("G7").unwrap().formula(),"SUM(E2:E7)-SUM(F2:F7)");
  let log=book.sheet_by_name("Change Log").unwrap();let kinds:Vec<_>=(2..=log.highest_row()).map(|r|log.value((5,r))).collect();
  for kind in ["delete_duplicate","normalize_number","swap_debit_credit","replace_hardcoded_total"]{assert!(kinds.iter().any(|k|k==kind),"{kind}");}
 }
@@ -625,4 +626,46 @@ fn broad_large_cash_journal_actual_composer_reviews_every_tail_change_over_old_l
  for n in 2u32..=520{assert_eq!(ws.cell((6,n+1)).unwrap().value_number(),Some((10000+n) as f64));}
  assert_eq!(ws.cell("E522").unwrap().formula(),"SUM(E2:E521)");assert_eq!(ws.cell("F522").unwrap().formula(),"SUM(F2:F521)");
  let log=book.sheet_by_name("Change Log").unwrap();assert_eq!(log.highest_row(),134,"130 normalizations and 3 total formulas plus header");
+}
+
+#[test]
+fn broad_journal_unsupported_ambiguous_and_changed_source_never_guesses_or_calls_provider(){
+ let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+ let(base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+ let plain=workbook(work.path());
+ app.chat.docs=vec![super::super::assistant_attach::read(&plain.path).unwrap()];submit(&mut app,"benerin file excel ini");
+ settle(&mut app,|a|!a.chat.busy());assert!(inbox.try_recv().is_err());
+ assert!(app.chat.error.as_deref().unwrap_or("").contains("Supported local repair"));
+ assert!(app.chat.deeds.is_empty());
+ let path=work.path().join("journal.xlsx");let original=include_bytes!("fixtures/finance_jurnal_kas_error.xlsx");
+ for ambiguous in ["conflicting_invoice","unmarked_direction","missing_value"]{
+  std::fs::write(&path,original).unwrap();let mut book=umya_spreadsheet::reader::xlsx::read(&path).unwrap();let ws=book.active_sheet_mut();
+  match ambiguous{
+   "conflicting_invoice"=>{ws.cell_mut("B5").set_value_string("2026-10-06");}
+   "unmarked_direction"=>{ws.cell_mut("D8").set_value_string("Biaya Listrik & Air");}
+   _=>{ws.cell_mut("F7").set_blank();}
+  }
+  umya_spreadsheet::writer::xlsx::write(&book,&path).unwrap();let bytes=std::fs::read(&path).unwrap();
+  app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];submit(&mut app,"benerin file excel ini");
+  settle(&mut app,|a|!a.chat.busy());assert!(inbox.try_recv().is_err());assert!(app.chat.error.is_some(),"{ambiguous}");
+  assert!(app.chat.deeds.is_empty());assert_eq!(std::fs::read(&path).unwrap(),bytes);
+ }
+ std::fs::write(&path,original).unwrap();
+ app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];
+ let mut book=umya_spreadsheet::reader::xlsx::read(&path).unwrap();
+ book.active_sheet_mut().cell_mut("B2").set_value_string("2026-10-02");umya_spreadsheet::writer::xlsx::write(&book,&path).unwrap();
+ let bytes=std::fs::read(&path).unwrap();
+ submit(&mut app,"benerin file excel ini");settle(&mut app,|a|!a.chat.busy());
+ assert!(app.chat.error.as_deref().unwrap_or("").contains("changed after attachment"));
+ assert!(inbox.try_recv().is_err());assert!(app.chat.deeds.is_empty());assert_eq!(std::fs::read(&path).unwrap(),bytes);
+ std::fs::write(&path,original).unwrap();
+ app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];
+ submit(&mut app,"benerin file excel ini");settle(&mut app,|a|!a.chat.busy());
+ let turn=app.chat.thread.len()-1;assert!(super::super::bot_do::proposal_waits(&app,turn));
+ let kind=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+ let mut book=umya_spreadsheet::reader::xlsx::read(&path).unwrap();book.active_sheet_mut().cell_mut("B2").set_value_string("2026-10-02");umya_spreadsheet::writer::xlsx::write(&book,&path).unwrap();
+ let latest=std::fs::read(&path).unwrap();let chat=app.chat.current;let bot=app.bot_ui.active;
+ super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&kind,true);
+ assert!(!work.path().join("journal_fixed.xlsx").exists());assert_eq!(std::fs::read(&path).unwrap(),latest);
+ assert!(app.chat.deeds.iter().any(|d|d.turn==turn&&matches!(d.state,super::super::bot_do::State::Failed(_))));
 }

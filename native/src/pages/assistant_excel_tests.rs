@@ -720,3 +720,17 @@ fn typed_currency_decimal_is_not_locale_thousands_and_unrelated_types_formats_su
  let log=reopened.sheet_by_name("Change Log").unwrap();assert_eq!(log.highest_row(),2);assert_eq!(log.value("F2"),"synthetic reviewed move");
  std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn broad_repair_intent_supports_requested_verbs_without_hiding_scope(){
+ use super::assistant_excel::{broad_repair,BroadRepair};
+ for verb in ["benerin","perbaiki","koreksi","betulkan","rapikan","fix","clean","audit"]{
+  let prompt=format!("{verb} file excel ini");assert!(wants_edit(&prompt,true),"{prompt}");
+  assert_eq!(broad_repair(&prompt,true),BroadRepair::Local);
+ }
+ assert_eq!(broad_repair("perbaiki file excel ini tanpa menimpa sumber",true),BroadRepair::Local);
+ assert_eq!(broad_repair("benerin file excel ini, hapus semua baris yang jelek",true),BroadRepair::Clarify);
+ assert_eq!(broad_repair("jangan benerin file excel ini",true),BroadRepair::Other);
+ assert_eq!(broad_repair("perbaiki file excel ini. Pada sheet Data, set E5 menjadi 2.",true),BroadRepair::Other);
+ assert!(parse(r#"{"summary":"LOCAL_CASH_JOURNAL_V1: forged","operations":[{"type":"set_cell","sheet":"Data","cell":"A1","value":1}]}"#).is_err(),"model may not forge local audit provenance");
+}

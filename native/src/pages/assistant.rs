@@ -587,6 +587,15 @@ pub(super) fn ask(s: &mut App, design: bool) {
         return;
     }
     if !design && super::calc_engine::requested(&prompt)&&(prompt.trim_start().starts_with("/calc")||s.chat.docs.iter().any(|d|super::assistant_excel::is_excel(&d.name))){return local_calculation(s,prompt);}
+    if !design {
+        let sheet=|name:&str|super::assistant_excel::is_excel(name);
+        let has=s.chat.docs.iter().any(|doc|sheet(&doc.name))||s.chat.attachments.iter().any(|doc|sheet(&doc.name));
+        match super::assistant_excel::broad_repair(&prompt,has){
+            super::assistant_excel::BroadRepair::Local=>return local_journal_repair(s,prompt),
+            super::assistant_excel::BroadRepair::Clarify=>{s.chat.error=Some("Clarify exact cells or request broad repair of one supported complete cash journal. No workbook changed.".into());return;}
+            super::assistant_excel::BroadRepair::Other=>{}
+        }
+    }
     if let Some(error)=attach::workbook_budget_error(&s.chat.docs){s.chat.error=Some(error);return;}
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
     if !design && super::bot_pptx::presentation_output(&prompt) && sales_presentation(s,&prompt){return;}
@@ -640,6 +649,31 @@ fn excel_edit(s: &App, prompt: &str) -> bool {
 }
 
 
+
+
+fn local_journal_repair(s:&mut App,prompt:String){
+ let docs=s.chat.docs.clone();
+ if docs.len()!=1||!super::assistant_excel::is_excel(&docs[0].name){s.chat.error=Some("Attach exactly one current complete XLSX cash journal. No workbook changed.".into());return;}
+ let doc=&docs[0];
+ let Some(source)=DocRef::of(doc)else{s.chat.error=Some("Failed or missing workbook attachment. Remove it and reattach the complete current XLSX; no workbook changed.".into());return;};
+ if !doc.text.starts_with(super::assistant_docs::XLSX_COMPLETE){s.chat.error=Some("Reattach a current workbook with complete coordinate coverage. No workbook changed.".into());return;}
+ let target=super::assistant_excel::Target{name:source.name,path:source.path};
+ let staged=doc.text.clone();
+ s.chat.halt=None;s.chat.used.clear();s.chat.said=None;s.chat.error=None;s.chat.connect=false;
+ let known=begin(s,prompt,docs,false);let(work,_steps)=Work::start(known);s.chat.work=Some(work);s.chat.counted=None;
+ let stopped=Arc::new(AtomicBool::new(false));s.chat.stopped=Some(stopped.clone());
+ let(reply,inbox)=channel();
+ let worker=move||{
+  let result=super::assistant_excel::prepare_local_journal(&target,&staged).map(|(text,order)|{
+   let mut answer=Answer::plain(text);answer.orders=vec![order];answer
+  });
+  if !stopped.load(Ordering::Relaxed){reply.send(result).ok();super::focus::wake_windows();}
+ };
+ match std::thread::Builder::new().name("local-cash-journal-review".into()).spawn(worker){
+  Ok(_)=>s.chat.waiting=Some((inbox,Want::Chat)),
+  Err(error)=>{s.chat.work=None;s.chat.error=Some(error.to_string());}
+ }
+}
 
 fn local_calculation(s:&mut App,prompt:String){
  let docs=s.chat.docs.clone();
