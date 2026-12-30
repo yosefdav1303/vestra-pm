@@ -12,6 +12,9 @@ use super::settings::open_folder;
 use crate::i18n::t;
 use crate::{App, ui};
 
+#[path = "skill_backup.rs"]
+mod skill_backup;
+
 const OK: &str = "#4ade80";
 /// How often the app asks whether a restore point is due. The core makes one at most
 /// every fifteen minutes, and only when something changed.
@@ -85,6 +88,30 @@ fn run(s: &mut App, said: &'static str, work: impl FnOnce(&Path) -> Result<Strin
         Err(error) => s.store.error = Some(t(&error).to_owned()),
     }
     refresh(s);
+}
+
+/// Only the Settings actions that return a freshly created workspace root
+/// can recover canonical skills. A plain SQLite export remains DB-only.
+fn run_workspace(
+    s:&mut App,said:&'static str,kind:skill_backup::Kind,
+    work:impl FnOnce(&Path)->Result<String,String>,
+) {
+    s.set.said=None;
+    run(s,said,|root|{
+        let creation=skill_backup::Creation::before(root,kind)?;
+        let path=work(root)?;
+        let report=creation.recover(Path::new(&path)).map_err(|error|format!("{} {path}: {error}",t("Workspace created, but managed skill recovery is incomplete in")))?;
+        if !report.unresolved.is_empty(){
+            let ids=report.unresolved.iter().map(|(bot,skill)|format!("{bot}/{skill}")).collect::<Vec<_>>().join(", ");
+            return Err(format!("{} {path}. {} {}. {} {ids}. {}",
+                t("Workspace created, but managed skill recovery is incomplete in"),
+                t("Approved skill files recovered:"),report.recovered+report.verified,
+                t("Unresolved bot/skill IDs:"),t("Existing files and review journals were not overwritten.")));
+        }
+        if report.affected(){
+            Ok(format!("{path} · {} {}. {}",t("Approved skill files recovered:"),report.recovered+report.verified,t("Unapproved local edits are not included.")))
+        }else{Ok(path)}
+    });
 }
 
 pub(super) fn pick(
@@ -334,7 +361,7 @@ fn import_tasks(s: &mut App, paths: Vec<PathBuf>) {
 
 fn restore_file(s: &mut App, paths: Vec<PathBuf>) {
     if let Some(source) = paths.into_iter().next() {
-        run(s, "Backup restored to", |root| {
+        run_workspace(s, "Backup restored to", skill_backup::Kind::Restore, |root| {
             vestra_core::restore_workspace_backup_file(root, &source)
         });
     }
@@ -572,7 +599,7 @@ fn points(s: &App, k: &Kit) -> El {
                         .key(format!("set-point-restore-{index}"))
                         .on_press(move |s: &mut App| {
                             let path = restored.clone();
-                            run(s, "Snapshot restored to", |root| {
+                            run_workspace(s, "Snapshot restored to", skill_backup::Kind::Restore, |root| {
                                 vestra_core::restore_workspace_snapshot(root, path)
                             });
                         }),
@@ -660,9 +687,10 @@ fn exports(k: &Kit) -> El {
                 btn(None, t("Workspace copy"), Look::Outline, true, k)
                     .key("set-backup-copy")
                     .on_press(|s: &mut App| {
-                        run(
+                        run_workspace(
                             s,
                             "Workspace copy created:",
+                            skill_backup::Kind::Copy,
                             vestra_core::export_workspace_copy,
                         );
                     }),
@@ -845,9 +873,10 @@ pub(super) fn backup(s: &App, k: &Kit) -> El {
                     btn(None, t("Back up & export"), Look::Primary, true, k)
                         .key("set-backup-export")
                         .on_press(|s: &mut App| {
-                            run(
+                            run_workspace(
                                 s,
                                 "Portable workspace exported:",
+                                skill_backup::Kind::Copy,
                                 vestra_core::export_workspace_copy,
                             );
                         }),
