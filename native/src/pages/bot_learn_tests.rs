@@ -449,3 +449,47 @@ fn manual_approval_keeps_only_user_words_without_background_model_rewrite() {
     nothing(&inbox);
     assert_eq!(kept(&app)[0].versions.len(),1);
 }
+
+#[test]
+fn automatic_review_candidates_are_durable_scoped_and_not_active() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    rounds(&mut app,&inbox,3);
+    assert!(kept(&app).is_empty());
+    assert!(app.chat.deeds.is_empty());
+    let exists=app.store.read(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_skill_review_candidates')", [], |r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap();
+    assert!(exists,"automatic review needs a durable candidate ledger before activation");
+    let rows=|app:&App| app.store.read(|db|db.query_row("SELECT COUNT(*), MIN(bot), MIN(state) FROM bot_skill_review_candidates WHERE target IS NULL",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(rows(&app),(1,app.bot_ui.active,"pending".into()));
+    let owner=app.bot_ui.active;
+    crate::pages::load_chats(&mut app);
+    assert_eq!(rows(&app),(1,owner,"pending".into()));
+    assert!(kept(&app).is_empty());
+    let other=add_bot(&mut app,"Other");
+    switch(&mut app,other);
+    assert!(kept(&app).is_empty());
+    assert_eq!(rows(&app),(1,owner,"pending".into()));
+    nothing(&inbox);
+}
+
+#[test]
+fn automatic_revision_ledger_binds_target_and_base_without_replacing_it() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,ASKED,"Summary.");
+    talk(&mut app,&inbox,"always name who decided it","Names.");
+    assert_eq!(steps(&app),["Decisions first"]);
+    let exists=app.store.read(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_skill_review_candidates')", [], |r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap();
+    assert!(exists,"automatic revision needs a durable review candidate ledger");
+    let row=app.store.read(|db|db.query_row("SELECT bot,target,base_version,state FROM bot_skill_review_candidates",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(row,(app.bot_ui.active,id,1,"pending".into()));
+    assert_eq!(kept(&app)[0].versions.len(),1);
+    nothing(&inbox);
+}
