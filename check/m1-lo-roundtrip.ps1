@@ -21,5 +21,29 @@ foreach($name in "m1-forecast.pptx","m1-forecast-edit-probe.pptx"){
  if(-not(Test-Path (Join-Path $out $name))){throw "LibreOffice did not produce roundtrip $name"}
  if((Get-FileHash $src -Algorithm SHA256).Hash -ne $hash){throw "Original presentation altered"}
 }
+
 python check/m1-lo-verify.py
-if($LASTEXITCODE -ne 0){throw "LibreOffice roundtrip changed native chart data or lost editable workbook"}
+if($LASTEXITCODE -ne 0){throw "LibreOffice open/resave changed chart data"}
+$unoPython=Join-Path $env:ProgramFiles "LibreOffice\program\python.exe"
+if(-not(Test-Path $unoPython)){
+ $found=@(Get-ChildItem (Join-Path $env:ProgramFiles "LibreOffice\program") -Recurse -Filter "python.exe" -ErrorAction SilentlyContinue)
+ if($found.Count -gt 0){$unoPython=$found[0].FullName}
+}
+if(-not(Test-Path $unoPython)){throw "LibreOffice bundled UNO Python unavailable; actual chart edit blocked"}
+$source=(Resolve-Path "m1-forecast.pptx").Path
+$originalHash=(Get-FileHash $source -Algorithm SHA256).Hash
+$target=python -c "from pptx import Presentation; p=Presentation('m1-forecast.pptx'); print(next(s.chart for l in p.slides for s in l.shapes if s.has_chart).series[1].values[-1])"
+if($LASTEXITCODE -ne 0){throw "Could not find target synthetic chart point"}
+$server=Join-Path $env:ProgramFiles "LibreOffice\program\soffice.exe"
+$unoProfile=([System.Uri](Join-Path $PWD "lo-uno-profile")).AbsoluteUri
+$proc=Start-Process $server -ArgumentList @("-env:UserInstallation=$unoProfile","--headless","--nologo","--nodefault","--nofirststartwizard","--accept=socket,host=127.0.0.1,port=20123;urp;StarOffice.ComponentContext") -PassThru
+try{
+ & $unoPython check/m1-lo-edit.py $source $target (Join-Path $PWD "m1-lo-native-edit.pptx")
+ if($LASTEXITCODE -ne 0){throw "LibreOffice actual UNO chart edit failed or blocked"}
+ if((Get-FileHash $source -Algorithm SHA256).Hash -ne $originalHash){throw "Original presentation altered"}
+ python check/m1-lo-verify.py
+ if($LASTEXITCODE -ne 0){throw "LibreOffice actual edit roundtrip changed unexpected chart data"}
+}finally{
+ if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force}
+}
+
