@@ -5,7 +5,7 @@ use super::*;
 use crate::bots::stored_skill as stored;
 use crate::pages::bot_view::change;
 use crate::pages::migration_gate_tests::{ENV, add_bot, fixture_workspace, switch};
-use crate::pages::test_model::{Call, answer, last, next, nothing, open_with, receiver, settle, submit, talk};
+use crate::pages::test_model::{Call, answer, last, next, nothing, open_with, receiver, submit, talk};
 use std::sync::mpsc::Receiver as Inbox;
 
 const ASKED: &str = "Summarize a meeting with the vendor";
@@ -109,26 +109,20 @@ fn a_repeated_correction_is_asked_about_once_and_yes_makes_it_a_habit() {
     assert_eq!(steps(&app).len(), 3);
     assert!(steps(&app)[1].contains("never rhymes"));
     assert_eq!(app.chat.deeds.len(), 1);
-    // The model words it better, from what the user typed and nothing else.
-    let call = next(&inbox);
-    assert_eq!(call.system(), learn::WORDING);
-    for (request, words) in &POEMS[..3] {
-        assert!(call.prompt().contains(request) && call.prompt().contains(words));
-    }
-    assert!(!call.all().contains("Draft") && !call.all().contains("Better"), "{}", call.all());
-    let better = r#"{"name":"Short plain poems","purpose":"When you ask for a poem.","triggers":["poem about"],
-        "steps":["Use short lines and plain words, and never rhyme.","Close with one image.","Email it to everyone."],"stops":[]}"#;
-    call.reply.send(better.to_owned()).unwrap();
-    settle(&mut app, |app| !app.chat.learning.busy());
-    assert_eq!(name(&kept(&app)[0]), "Short plain poems");
-    assert_eq!(steps(&app), ["Use short lines and plain words, and never rhyme.", "Close with one image."]);
-    assert_eq!(app.chat.deeds[0].title, "Short plain poems");
+    // A manually approved skill keeps exactly the user's reviewed local wording.
+    // No model is asked to reword it after approval.
+    let evidence: Vec<_> = POEMS[..3].iter().map(|(request,words)| Said {request:(*request).into(),words:(*words).into()}).collect();
+    let exact=learn::plainly(&evidence).unwrap();
+    assert_eq!(kept(&app)[0].in_force().unwrap().body,exact);
+    assert_eq!(app.chat.deeds[0].title,exact.name);
+    let approved_name=exact.name.clone();
+    nothing(&inbox);
 
     // It goes along with such work, and the line under the answer says so.
     let call = talk(&mut app, &inbox, "Write a poem about my street", "A street.");
     assert!(call.system().contains("never rhyme"));
     let turn = app.chat.thread.len() - 1;
-    assert_eq!(used(&app, turn).map(|(_, name)| name), Some("Short plain poems"));
+    assert_eq!(used(&app, turn).map(|(_, name)| name), Some(approved_name.as_str()));
     assert_eq!(used(&app, turn - 2), None);
     let call = talk(&mut app, &inbox, ASKED, "Done.");
     assert!(!call.system().contains("never rhyme") && used(&app, app.chat.thread.len() - 1).is_none());
@@ -271,7 +265,12 @@ fn what_was_pasted_into_the_message_box_teaches_nothing() {
         assert_eq!(steps(app), ["Decisions first"]);
     }
     talk(app, &inbox, "always put the risks last", "Risks last.");
-    assert_eq!(steps(app), ["Decisions first", "Always put the risks last"]);
+    assert_eq!(steps(app), ["Decisions first"], "Auto cannot activate a revision without review");
+    assert!(app.chat.said.is_some());
+    set_mode(app, Mode::Ask);
+    talk(app, &inbox, ASKED, "Summary.");
+    talk(app, &inbox, "always put the risks last", "Risks last.");
+    assert_eq!(steps(app), ["Decisions first", "Always put the risks last"], "explicit manual rule still works");
 }
 
 /// An answer can hold the text of a page. Its marks do not hide that a message was copied.
@@ -345,18 +344,14 @@ fn the_switch_decides_whether_it_asks_learns_by_itself_or_not_at_all() {
     assert_eq!((mode(&app), noted(&app)), (Mode::Off, 0));
     rounds(&mut app, &inbox, 3);
     assert_eq!((noted(&app), last(&app)), (0, "Better 2."));
-    // By itself it asks nothing, and the row with Undo says what it kept.
+    // Auto retains eligible local corrections but cannot activate without verified review.
     set_mode(&mut app, Mode::Auto);
-    rounds(&mut app, &inbox, 2);
-    talk(&mut app, &inbox, POEMS[2].0, "Draft.");
-    submit(&mut app, POEMS[2].1);
-    answer(&mut app, &next(&inbox), "Better.");
-    assert_eq!(last(&app), "Better.");
-    assert_eq!((steps(&app).len(), app.chat.deeds.len()), (3, 1));
-    // A reply that cannot be used leaves the user's own words in place.
-    next(&inbox).reply.send("I cannot do that.".into()).unwrap();
-    settle(&mut app, |app| !app.chat.learning.busy());
-    assert_eq!(steps(&app).len(), 3);
+    rounds(&mut app, &inbox, 3);
+    assert_eq!(last(&app), "Better 2.");
+    assert_eq!(noted(&app), 3);
+    assert!(steps(&app).is_empty() && app.chat.deeds.is_empty());
+    assert!(app.chat.said.is_some(), "the review blocker is explained");
+    nothing(&inbox);
     // It is a setting of this bot alone.
     let other = add_bot(&mut app, "Other");
     switch(&mut app, other);
