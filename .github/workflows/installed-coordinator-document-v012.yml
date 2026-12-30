@@ -28,8 +28,8 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="52697756550"
-          $expectedHead="5f7716f10d78aac60708e8915c9a3068aa1b8992"
+          $runId="52701988938"
+          $expectedHead="e37c2855fbdfded4b65869713d741b4ed2edb01a"
           for ($i=0; $i -lt 90; $i++) {
             $run=gh api "repos/$repo/actions/runs/$runId" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead) { throw "Exact candidate head mismatch" }
@@ -38,13 +38,13 @@ jobs:
           }
           if ($run.conclusion -ne "success") { throw "Exact candidate run not green" }
           $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts" | ConvertFrom-Json
-          $match=@($artifacts.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" -and -not $_.expired })
+          $match=@($artifacts.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" -and $_.id.ToString() -eq "18223390479" -and -not $_.expired })
           if ($LASTEXITCODE -ne 0 -or $match.Count -ne 1) { throw "Exact installer artifact mismatch" }
           gh run download $runId --repo $repo --name vestra-rune-windows-x64 --dir candidate
           if ($LASTEXITCODE -ne 0) { throw "Could not download candidate installer" }
           $sha=(Get-FileHash candidate/Vestra_0.11.1_x64-setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "Exact candidate $expectedHead artifact $($match[0].id) installer SHA256 $sha"
-      - name: Installed BRD review, approval, export and synthetic crash-state diagnostics
+      - name: Installed two-helper consent, BRD review, exact receipt, export and queue restart
         shell: pwsh
         run: |
           & check/brd-review.ps1 -Setup (Resolve-Path candidate/Vestra_0.11.1_x64-setup.exe).Path
