@@ -1292,3 +1292,45 @@ fn advice_provider_prompt_has_read_only_tools_and_no_workspace_mutation_examples
     assert!(!system.contains(r#""do":"task""#));
     nothing(&inbox);
 }
+
+#[test]
+fn negated_advisory_and_question_requests_naming_workspace_actions_stay_read_only() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, _inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let explicit = super::system(&app, "buat task Beli kopi");
+    assert!(explicit.contains(r#""do":"task""#) && !explicit.contains("HOW YOU WORK — READ ONLY"));
+    let mut failures = Vec::new();
+    for asked in [
+        "Jangan buat task, kasih saran aja",
+        "buat task Beli kopi?",
+        "Jangan buat task Beli kopi",
+        "Buat task Beli kopi, kasih saran aja",
+    ] {
+        let system = super::system(&app, asked);
+        if !system.contains("HOW YOU WORK — READ ONLY") {
+            failures.push(format!("{asked}: missing read-only instructions"));
+        }
+        for forbidden in [
+            "ORDERS\nOrders stand in one block",
+            r#""do":"task""#,
+            r#""do":"note""#,
+            r#""do":"project""#,
+            r#""do":"change""#,
+            r#""do":"delete""#,
+            r#""do":"remind""#,
+            r#""do":"routine""#,
+            r#""do":"remember""#,
+            r#""do":"forget""#,
+            r#""do":"bot""#,
+            "Pay the electricity bill",
+            "Ringkasan Jumat",
+        ] {
+            if system.contains(forbidden) {
+                failures.push(format!("{asked}: contains {forbidden}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
