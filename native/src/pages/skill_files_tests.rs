@@ -867,3 +867,25 @@ fn linked_skill_ancestors_cannot_escape_workspace_or_cross_bots() {
     assert!(alias.skills.is_empty()&&!alias.rejected.is_empty(),"another bot's skills cannot be aliased");
     assert_eq!(crate::bots::skill_files::load(internal.path(),2).skills.len(),1,"owner's valid internal skill remains");
 }
+
+#[cfg(any(unix,windows))]
+#[test]
+fn provider_never_receives_linked_skill_or_companion_content() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let external=tempfile::tempdir().unwrap();
+    let outside=external.path().join("secret-like-fixture.md");
+    std::fs::write(&outside,skill("Outside","QA only","SYNTHETIC_LINKED_CONTENT_MUST_NOT_LEAVE")).unwrap();
+    link_file(&outside,&skill_dir(dir.path(),0,"linked").join("SKILL.md"));
+    put(dir.path(),0,"valid",&skill("Valid","QA only","Internal benign procedure"));
+    let valid=skill_dir(dir.path(),0,"valid");
+    link_file(&outside,&valid.join("AGENTS.md"));
+    std::fs::write(valid.join("reference.txt"),"Internal reference marker").unwrap();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let call=talk(&mut app,&inbox,"/linked review example","No outside information.");
+    assert!(!call.all().contains("SYNTHETIC_LINKED_CONTENT_MUST_NOT_LEAVE"));
+    let call=talk(&mut app,&inbox,"/valid review example","Review.");
+    assert!(call.all().contains("Internal benign procedure") && call.all().contains("Internal reference marker"));
+    assert!(!call.all().contains("SYNTHETIC_LINKED_CONTENT_MUST_NOT_LEAVE"));
+}
