@@ -7,9 +7,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):self.reply({"models":[{"name":"fake"}],"data":[{"id":"fake"}]})
     def do_POST(self):
         data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        words=json.dumps(data.get("messages",[])[-1])
-        if "Write a poem about rain" in words:response="QA STREAM RESTORED ACTIVE RESPONSE"
-        elif "Summarize vendor meeting" in words:response="QA STREAM RESTORED PAUSED RESPONSE"
+        words=data.get("messages",[])[-1]["content"].strip()
+        # The provider user message also contains the synthetic conversation history.
+        # Match only the final current question, never a prior quoted user turn.
+        if words.endswith("Write a poem about rain after backup restore"):response="QA STREAM RESTORED ACTIVE RESPONSE"
+        elif words.endswith("Summarize vendor meeting after backup restore"):response="QA STREAM RESTORED PAUSED RESPONSE"
         else:response="QA UNEXPECTED REQUEST"
         with pathlib.Path("backup-model.jsonl").open("a",encoding="utf-8") as log:log.write(json.dumps({"messages":data.get("messages",[]),"model":data.get("model"),"response":response})+"\n")
         self.reply({"choices":[{"message":{"content":response}}]})
