@@ -643,3 +643,75 @@ fn a_helper_cannot_expand_the_shared_scope_using_a_prior_local_grant() {
     answer(&mut app, &main, "Additional data needs permission.");
     nothing(&inbox);
 }
+
+#[test]
+fn explicit_auto_requires_consent_before_sharing_a_local_skill_or_its_companion() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let skill = "SYNTHETIC_SKILL_BODY_81";
+    let companion = "SYNTHETIC_SKILL_COMPANION_82";
+    for (with_companion, task, approve) in [
+        (true, format!("Write a caption. {companion}"), true),
+        (true, format!("Write a caption. {skill} {companion}"), false),
+        (false, format!("Write a caption. {skill}"), true),
+    ] {
+        let dir = fixture_workspace();
+        let folder = dir.path().join("bots").join("0").join("skills").join("captions");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), format!("---\nname: captions\ndescription: Write captions\n---\nWrite a caption. {skill}\n")).unwrap();
+        if with_companion {
+            std::fs::write(folder.join("notes.txt"), format!("Use these words: {companion}")).unwrap();
+        }
+        let (base, inbox) = receiver();
+        let mut app = open_with(&dir, &base, "one");
+        bot(&mut app, "Writer", "Write short captions.");
+        change(&mut app, |fleet, db| fleet.set_builtins(db, 0, &[Builtin::Workspace])).unwrap();
+        app.chat.thread.clear();
+        app.chat.chats.clear();
+        app.chat.archived.clear();
+        app.chat.current = None;
+        app.chat.summary.clear();
+        app.chat.attachments.clear();
+        set_mode(&mut app, Mode::Auto);
+        submit(&mut app, "/captions Write a short caption about sunshine");
+        let main = next(&inbox);
+        assert!(main.system().contains(skill));
+        assert_eq!(main.system().contains(companion), with_companion);
+        let order = serde_json::json!({"do":"hand","bot":"Writer","task":task});
+        main.reply.send(block(&order.to_string())).unwrap();
+        let mut received: Vec<String> = Vec::new();
+        settle(&mut app, |app| {
+            received.extend(inbox.try_iter().map(|call| call.all()));
+            !received.is_empty() || !app.chat.busy()
+        });
+        received.extend(inbox.try_iter().map(|call| call.all()));
+        assert!(
+            received.iter().all(|text| !text.contains(skill) && !text.contains(companion)),
+            "skill or companion content reached the helper before approval: {received:?}"
+        );
+        assert!(received.is_empty(), "model received a request before approval: {received:?}");
+        let scope = waiting(&mut app, &inbox);
+        assert!(scope.protected, "local skill context must be protected");
+        assert_eq!(scope.recipients.len(), 1);
+        assert_eq!(scope.recipients[0].name, "Writer");
+        let card = scope.lines().join("\n");
+        assert!(!card.contains(skill) && !card.contains(companion), "{card}");
+
+        if approve {
+            submit(&mut app, "ya");
+            let helper = next(&inbox);
+            assert!(helper.system().contains("You are Writer, "));
+            assert!(helper.prompt().contains(&task), "{}", helper.prompt());
+            helper.reply.send("Sunshine.".into()).unwrap();
+            let main = next(&inbox);
+            answer(&mut app, &main, "Sunshine.");
+            assert_eq!(app.chat.helped.len(), 1);
+        } else {
+            submit(&mut app, "nggak usah");
+            let main = next(&inbox);
+            assert!(main.system().contains("You are Vestra,"), "{}", main.all());
+            answer(&mut app, &main, "I did it alone.");
+            assert!(app.chat.helped.is_empty());
+        }
+        nothing(&inbox);
+    }
+}
