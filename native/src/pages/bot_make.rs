@@ -777,7 +777,10 @@ fn verified_bytes(s: &App, r: &Record) -> Result<(PathBuf, Vec<u8>), String> {
     if !r.origin.is_chat(){
         let held=workflow_receipt(s,r)?;
         let file=held.receipt.as_ref().and_then(|r|r.file.as_ref()).ok_or("Workflow file source unavailable.")?;
-        return super::canvas_workflow_export::read_verified(root,&file.spec);
+        // workflow_receipt already verifies canonical current root against
+        // the immutable Run and Make scope. Use that exact root, not a
+        // syntactically different configured drive path or dot component.
+        return super::canvas_workflow_export::read_verified(Path::new(&held.root),&file.spec);
     }
     let path = match &r.location {
         Location::Managed(name) => managed(root, name)?,

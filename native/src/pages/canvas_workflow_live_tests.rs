@@ -236,7 +236,11 @@ fn committed_workflow_file_reopens_in_make_and_tamper_or_restored_root_denies_ac
     let done=decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).unwrap();let receipt=done.receipt.unwrap();
     let spec=receipt.file.unwrap().spec;let path=f.root.path().join("Exports").join(&spec.name);
     let bytes=std::fs::read(&path).unwrap();
-    let mut app=crate::test_app(f.root.path());let fingerprint=super::super::bot_make::root_fingerprint(&app).unwrap();
+    // The configured root may use a noncanonical but identical path (notably
+    // Windows ordinary drive paths vs canonical extended paths).
+    let alias=f.root.path().join("Exports").join("..");
+    assert_eq!(alias.canonicalize().unwrap(),f.root.path().canonicalize().unwrap());
+    let mut app=crate::test_app(&alias);let fingerprint=super::super::bot_make::root_fingerprint(&app).unwrap();
     super::super::bot_make::open_item(&mut app,receipt.id,fingerprint);
     assert!(app.bot_ui.make.preview.as_ref().is_some_and(|(id,words)|*id==receipt.id&&words.contains("Provider output, not a command")),"{:?}",app.bot_ui.make.error);
     std::fs::write(&path,b"tampered workflow output").unwrap();
