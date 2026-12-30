@@ -913,4 +913,28 @@ mod tests {
         assert!(state.token.text.is_empty());
         assert!(state.modal.is_none());
     }
+
+    #[test]
+    fn local_crm_csv_settings_requires_explicit_file_and_mapping_before_read() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1"));
+        bot_view::load(&mut app);
+        app.page = crate::Page::Assistant;
+        let mut rt = rune::Runtime::new(app, crate::view, (1200., 800.), rune::Env::new(true, 1.));
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-crm-local-pick").is_some(),
+            "CRM CSV requires explicit native file selection in Bot Settings");
+        assert!(rt.find("connector-crm-local-confirm").is_none());
+        assert!(rt.find("connector-crm-local-contacts").is_none());
+        assert!(rt.find("connector-crm-local-deals").is_none());
+        rt.click("connector-back");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.state.chat.prompt = TextEdit::new("/connector crm contacts");
+        assistant::ask(&mut rt.state, false);
+        assert!(rt.state.chat.connector_waiting.is_none());
+        assert!(rt.state.chat.thread.last().unwrap().1.contains(t("Choose a local CRM CSV and confirm its mapping in Settings first.")));
+    }
 }
