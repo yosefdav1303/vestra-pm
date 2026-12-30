@@ -34,6 +34,8 @@ pub enum Order {
     /// Write an edited Excel copy to the workspace only after explicit user approval.
     Calculated { title: String, details: String },
     ExportPptx { title: String, source: Option<String>, source_sha256: String, draft: String, review_sha256: String, chart_required: bool },
+    /// Host-only, current workbook chart review; not a model-parsed order.
+    ExportDocxChart { title: String, source: String, source_sha256: String, draft: String, chart_sha256: String, chart_preview: String, review_sha256: String },
     EditExcel { source: String, plan_json: String, summary: String, #[serde(default)] source_sha256: String, #[serde(default)] review_sha256: String },
 }
 
@@ -57,7 +59,7 @@ impl Order {
             Order::Search(words) => words.join(", "),
             Order::Look(look) => format!("{look:?}"),
             Order::Unread(_) => t("Not done").to_owned(),
-            Order::ExportPptx { title, .. } | Order::Calculated { title, .. } => title.clone(),
+            Order::ExportPptx { title, .. } | Order::ExportDocxChart { title, .. } | Order::Calculated { title, .. } => title.clone(),
             Order::EditExcel { source, .. } => std::path::Path::new(source)
                 .file_name()
                 .and_then(|n| n.to_str())

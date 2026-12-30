@@ -591,7 +591,12 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if !design && super::calc_engine::requested(&prompt)&&(prompt.trim_start().starts_with("/calc")||s.chat.docs.iter().any(|d|super::assistant_excel::is_excel(&d.name))){return local_calculation(s,prompt);}
     if let Some(error)=attach::workbook_budget_error(&s.chat.docs){s.chat.error=Some(error);return;}
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
-    if !design && super::bot_pptx::presentation_output(&prompt) && sales_presentation(s,&prompt){return;}
+    if !design && super::bot_pptx::word_chart_requested(&prompt) {
+        if super::bot_pptx::chart_word_output(&prompt) { sales_presentation(s,&prompt,true); }
+        else { s.chat.error=Some(t("Specify one Word chart output and a current workbook. No export saved.").into()); }
+        return;
+    }
+    if !design && super::bot_pptx::presentation_output(&prompt) && sales_presentation(s,&prompt,false){return;}
     if !design && excel_intent(s,&prompt)==super::assistant_excel::EditIntent::Ambiguous {s.chat.error=Some("Excel edit restrictions are unclear. Specify exact cells or sheets in a copy; nothing was changed.".into());return;}
     let bare = !design && s.chat.docs.is_empty() && !excel_edit(s,&prompt) && !super::bot_pptx::presentation_output(&prompt);
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
@@ -683,17 +688,17 @@ fn local_calculation(s:&mut App,prompt:String){
  }
 }
 
-fn sales_presentation(s:&mut App,prompt:&str)->bool{
+fn sales_presentation(s:&mut App,prompt:&str,word:bool)->bool{
     let docs=s.chat.docs.clone();
     let sheets:Vec<_>=docs.iter().filter(|d|super::assistant_excel::is_excel(&d.name)).collect();
     let history=s.chat.attachments.iter().any(|d|super::assistant_excel::is_excel(&d.name));
     if sheets.is_empty(){
-        if history&&super::bot_pptx::forecast_requested(prompt){s.chat.error=Some("Attach the exact current sales workbook for a local calculated forecast. No presentation saved.".into());return true;}
+        if word || history&&super::bot_pptx::forecast_requested(prompt){s.chat.error=Some("Attach the exact current sales workbook for a local calculated forecast. No export saved.".into());return true;}
         return false;
     }
-    if sheets.len()!=1||docs.len()!=1||!super::bot_pptx::forecast_requested(prompt){s.chat.error=Some("Local sales forecast accepts exactly one current Excel attachment and an explicit forecast/chart request. No presentation saved.".into());return true;}
-    let Some(doc)=DocRef::of(sheets[0])else{s.chat.error=Some("Reattach the workbook; no presentation saved.".into());return true;};
-    if !doc.path.is_file(){s.chat.error=Some("Workbook unavailable. No presentation saved.".into());return true;}
+    if sheets.len()!=1||docs.len()!=1||!super::bot_pptx::forecast_requested(prompt){s.chat.error=Some("Local sales forecast accepts exactly one current Excel attachment and an explicit forecast/chart request. No export saved.".into());return true;}
+    let Some(doc)=DocRef::of(sheets[0])else{s.chat.error=Some("Reattach the workbook; no export saved.".into());return true;};
+    if !doc.path.is_file(){s.chat.error=Some("Workbook unavailable. No export saved.".into());return true;}
     let path=doc.path;
     s.chat.halt=None;s.chat.used.clear();
     let known=begin(s,prompt.to_owned(),docs,false);
@@ -701,7 +706,7 @@ fn sales_presentation(s:&mut App,prompt:&str)->bool{
     let stopped=Arc::new(AtomicBool::new(false));s.chat.stopped=Some(stopped.clone());
     let (reply,inbox)=channel();
     let worker=move||{
-        let result=super::bot_pptx::prepare_sales(&path).map(|(text,order)|{let mut answer=Answer::plain(text);answer.orders=vec![order];answer});
+        let result=(if word { super::bot_pptx::prepare_sales_docx(&path) } else { super::bot_pptx::prepare_sales(&path) }).map(|(text,order)|{let mut answer=Answer::plain(text);answer.orders=vec![order];answer});
         if !stopped.load(Ordering::Relaxed){reply.send(result).ok();super::focus::wake_windows();}
     };
     match std::thread::Builder::new().name("local-sales-pptx".into()).spawn(worker){
@@ -1236,7 +1241,8 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
             s.chat.thread.push((false, text));
             s.chat.said = answer.note;
             hand::landed(s, turn, answer.helped);
-            if want == Want::Document && !typed.as_deref().is_some_and(super::bot_pptx::presentation_output) && super::bot_documents::word_output(&asked) {
+            if want == Want::Document && !typed.as_deref().is_some_and(|prompt|super::bot_pptx::presentation_output(prompt) || super::bot_pptx::chart_word_output(prompt))
+                && !orders.iter().any(|o| matches!(o, crate::bots::orders::Order::ExportDocxChart { .. })) && super::bot_documents::word_output(&asked) {
                 super::bot_documents::deliver(s, turn);
             }
             halt = answer.halt;
