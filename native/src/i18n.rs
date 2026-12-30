@@ -2271,6 +2271,8 @@ pub fn t(source: &str) -> &str {
         "Blue" => "Biru",
         "Pink" => "Merah muda",
         "Gray" => "Abu-abu",
+        "Widget color" => "Warna widget",
+        "Note color" => "Warna catatan",
         "Behavior" => "Perilaku",
         "Ended" => "Sudah berakhir",
         "Ends today" => "Berakhir hari ini",

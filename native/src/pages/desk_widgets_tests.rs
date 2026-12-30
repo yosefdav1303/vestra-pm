@@ -89,3 +89,84 @@ fn first_places_stay_on_a_small_scaled_display() {
         assert!(y >= 0 && y + (height * 2.0) as i32 <= 768);
     }
 }
+
+fn settle(rt: &mut rune::Runtime<crate::App>) {
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn widget_colors_from_real_settings_persist_and_reset() {
+    use super::desk_widgets::{color_choice, color_override};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(dir.path());
+    app.store.write(|db| {
+        vestra_core::write_setting(db, "native.onboarded", "1")?;
+        vestra_core::write_setting(db, "widgets.shown", r#"["focus"]"#)?;
+        vestra_core::write_setting(db, "widgets.on_top", "true")?;
+        vestra_core::write_setting(db, "widgets.place.focus", "300,200")
+    }).unwrap();
+    app.page = crate::Page::Settings;
+    let mut rt = rune::Runtime::new(app, crate::view, (1440.0, 900.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.click("set-nav-3");
+    settle(&mut rt);
+    for width in [1440.0, 1024.0, 800.0] {
+        rt.set_viewport((width, 900.0), 1.0);
+        settle(&mut rt);
+        let key = "widget-color-focus";
+        let element = rt.elements().into_iter().find(|el| el.key.as_deref() == Some(key)).expect("color trigger");
+        let [x, _, w, _] = element.rect;
+        assert!(element.focusable && x >= 0.0 && x + w <= width, "{width}");
+        rt.click(key);
+        settle(&mut rt);
+        for index in 0..=5 {
+            assert!(rt.find(&format!("{key}-{index}")).is_some(), "choice {index}");
+        }
+        rt.click("widget-color-focus-3");
+        settle(&mut rt);
+        assert_eq!(color_choice(&rt.state, Widget::Focus), 3);
+        assert_eq!(color_override(&rt.state, Widget::Focus).unwrap().0, "blue");
+        assert!(rt.find("set-widget-focus").is_some());
+        assert_eq!(color_choice(&rt.state, Widget::Today), 0);
+    }
+    let mut restarted = crate::test_app(dir.path());
+    assert_eq!(color_choice(&restarted, Widget::Focus), 3);
+    assert_eq!(super::desk_widgets::shown(&restarted), [Widget::Focus]);
+    assert!(super::desk_widgets::on_top(&restarted));
+    assert_eq!(super::desk_widgets::saved_place(&restarted.store, Widget::Focus), Some((300, 200)));
+    super::desk_widgets::save_color(&mut restarted, Widget::Focus, 0);
+    assert!(color_override(&restarted, Widget::Focus).is_none());
+    assert_eq!(color_choice(&crate::test_app(dir.path()), Widget::Focus), 0);
+}
+
+#[test]
+fn open_widget_frame_updates_without_reopening_and_note_keeps_its_color() {
+    use super::desk_widgets::save_color;
+    use super::desk_widget_cards::{notes, note_tint};
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_app(dir.path());
+    assert!(super::notch::add_note(&mut settings, "QA sticky".into(), None, Some("pink")));
+    let mut app = crate::test_app(dir.path());
+    app.widget = Some(Widget::Note);
+    let mut rt = rune::Runtime::new(app, crate::view, Widget::Note.size(), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let capture = |rt: &mut rune::Runtime<crate::App>| rt.capture_subtree_pixels("widget-frame-note").unwrap().to_rgba().unwrap().2;
+    let before = capture(&mut rt);
+    save_color(&mut settings, Widget::Note, 3);
+    rt.invalidate();
+    settle(&mut rt);
+    assert_ne!(capture(&mut rt), before);
+    assert_eq!(notes(&rt.state)[0].color.as_deref(), Some("pink"));
+    rt.click("widget-note-edit");
+    settle(&mut rt);
+    assert_eq!(rt.state.wv.color, 3);
+    assert_eq!(note_tint(&rt.state).0, "pink");
+    save_color(&mut settings, Widget::Note, 0);
+    rt.invalidate();
+    settle(&mut rt);
+    assert_eq!(note_tint(&rt.state).0, "pink");
+    assert_eq!(notes(&rt.state)[0].color.as_deref(), Some("pink"));
+    assert!(rt.find("widget-note-color-pink").is_some());
+}

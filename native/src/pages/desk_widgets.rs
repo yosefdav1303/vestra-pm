@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use rune::{El, Tx, col, el, icon, row, spacer, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, Placement, Popover};
 
 use super::parts::face;
 use super::settings::{board, head, line, toggle};
@@ -389,8 +389,97 @@ pub fn tick_note_alerts(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
+/// Frame preferences are workspace settings; default keeps the existing widget appearance.
+fn color_key(widget: Widget) -> String {
+    format!("widgets.color.{}", widget.id())
+}
+pub(super) fn color_choice(s: &App, widget: Widget) -> usize {
+    let raw = s.store.setting(&color_key(widget));
+    super::desk_widget_cards::TINTS.iter()
+        .position(|tint| Some(tint.0) == raw.as_deref())
+        .map_or(0, |at| at + 1)
+}
+pub(super) fn color_override(s: &App, widget: Widget) -> Option<Tint> {
+    let index = color_choice(s, widget).checked_sub(1)?;
+    super::desk_widget_cards::TINTS.get(index).copied()
+}
+pub(super) fn save_color(s: &mut App, widget: Widget, choice: usize) {
+    let value = match choice {
+        0 => "default",
+        n => match super::desk_widget_cards::TINTS.get(n - 1) {
+            Some(tint) => tint.0,
+            None => return,
+        },
+    };
+    s.store.write(|db| vestra_core::write_setting(db, &color_key(widget), value));
+    super::wake_windows();
+}
+
+fn choice_name(widget: Widget, choice: usize) -> &'static str {
+    if choice == 0 {
+        t(if widget == Widget::Note { "Note color" } else { "Default" })
+    } else {
+        t(super::desk_widget_cards::tint_name(choice - 1))
+    }
+}
+
+fn swatch(s: &App, widget: Widget, choice: usize, k: &Kit) -> El {
+    let shade = choice.checked_sub(1)
+        .and_then(|n| super::desk_widget_cards::TINTS.get(n))
+        .map(|tint| tint.2)
+        .unwrap_or(if widget == Widget::Note { super::desk_widget_cards::note_tint(s).2 } else { "#09090b" });
+    el().size(14.0, 14.0).radius(7.0).fill(ui::rgb(shade))
+        .border(1.0, k.c.border_muted)
+}
+
+fn color_control(s: &App, widget: Widget, k: &Kit, layer: &mut Vec<El>) -> El {
+    let key = match widget {
+        Widget::Note => "widget-color-note",
+        Widget::Today => "widget-color-today",
+        Widget::Capture => "widget-color-capture",
+        Widget::Focus => "widget-color-focus",
+        Widget::Calendar => "widget-color-calendar",
+        Widget::Sprint => "widget-color-sprint",
+    };
+    let current = color_choice(s, widget);
+    let trigger = row().w(116.0).h(30.0).px(8.0).gap(7.0).center_y()
+        .radius(8.0).border(1.0, k.c.border_muted).hover_fill(k.c.hover)
+        .key(key).role("button").label(format!("{}: {}: {}", t(widget.name()), t("Widget color"), choice_name(widget, current)))
+        .focusable(true).press_on_return()
+        .child(swatch(s, widget, current, k))
+        .child(text(choice_name(widget, current)).font(face(12.0, 500.0))
+            .color(k.c.text_base).grow(1.0).min_w(0.0).truncate())
+        .child(icon(&ui::CHEVRON_DOWN, 12.0).color(k.c.text_muted))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            if s.open.as_deref() == Some(key) { s.open = None; }
+            else {
+                s.open = Some(key.to_owned());
+                tx.focus(format!("{key}-{current}"), false);
+            }
+        });
+    let mut list = col().w_full().role("menu").label(t("Widget color")).focus_group();
+    for choice in 0..=super::desk_widget_cards::TINTS.len() {
+        let mut item = row().w_full().h(29.0).px(8.0).gap(8.0).center_y()
+            .radius(7.0).hover_fill(k.c.hover).focusable(true).press_on_return()
+            .key(format!("{key}-{choice}")).role("menuitemradio").label(choice_name(widget, choice))
+            .child(swatch(s, widget, choice, k))
+            .child(text(choice_name(widget, choice)).font(face(12.0, 500.0))
+                .color(k.c.text_base).grow(1.0).min_w(0.0))
+            .on_press(move |s: &mut App| {
+                save_color(s, widget, choice);
+                s.open = None;
+            });
+        if choice == current { item = item.child(icon(&ui::CHECK, 13.0).color(k.c.text_muted)); }
+        list = list.child(item);
+    }
+    Popover::new(key).trigger(trigger).open(s.open.as_deref() == Some(key))
+        .padding(4.0).placement(Placement::BottomStart)
+        .on_close(|s: &mut App| s.open = None)
+        .label(t("Widget color")).width(152.0).child(list).build(k, layer)
+}
+
 /// The Settings section: which widgets sit on the desktop.
-pub fn settings(s: &App, k: &Kit) -> El {
+pub fn settings(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let list = shown(s);
     let page = col().w_full().child(head(
         t("Widgets"),
@@ -408,6 +497,7 @@ pub fn settings(s: &App, k: &Kit) -> El {
         let control = row()
             .gap(10.0)
             .center_y()
+            .child(color_control(s, widget, k, layer))
             .child(
                 text(size.to_owned())
                     .font(face(11.5, 500.0))
@@ -436,14 +526,12 @@ pub fn settings(s: &App, k: &Kit) -> El {
             )),
             k,
         ))
+        .child(el().pt(20.0).pb(8.0).child(ui::eyebrow(t("Preview"), k)))
+        .child(super::desk_widget_cards::preview(s))
         .child(spacer())
 }
 
 /// The frame every widget shares: the card, its header and the close button.
-pub(super) fn frame(widget: Widget, note: Option<String>, body: El) -> El {
-    tinted(widget, note, body, None)
-}
-
 /// A card colour: its name, the header ink, the border, and the gradient from top to bottom.
 pub(super) type Tint = (
     &'static str,
@@ -454,6 +542,10 @@ pub(super) type Tint = (
 );
 
 pub(super) fn tinted(widget: Widget, note: Option<String>, body: El, tint: Option<Tint>) -> El {
+    styled_frame(widget, note, body, tint, false)
+}
+
+pub(super) fn styled_frame(widget: Widget, note: Option<String>, body: El, tint: Option<Tint>, preview: bool) -> El {
     let ink = |alpha: f32| rune::Color {
         r: 1.0,
         g: 1.0,
@@ -475,7 +567,7 @@ pub(super) fn tinted(widget: Widget, note: Option<String>, body: El, tint: Optio
     if let Some(note) = note {
         head = head.child(text(note).font(face(12.0, 400.0)).color(ink(0.42)));
     }
-    head = head.child(
+    if !preview { head = head.child(
         el().size(20.0, 20.0)
             .center()
             .radius(6.0)
@@ -487,8 +579,9 @@ pub(super) fn tinted(widget: Widget, note: Option<String>, body: El, tint: Optio
             .child(icon(&ui::CLOSE, 11.0).color(ink(0.42)))
             .key("widget-hide")
             .on_press_tx(hide),
-    );
+    ); }
     let card = col()
+        .key(format!("{}-frame-{}", if preview { "preview" } else { "widget" }, widget.id()))
         .w_full()
         .h_full()
         .px(18.0)
@@ -500,9 +593,9 @@ pub(super) fn tinted(widget: Widget, note: Option<String>, body: El, tint: Optio
             1.0,
             tint.map_or(ink(0.09), |tint| ui::rgb(tint.2).alpha(0.22)),
         )
-        .window_drag()
         .child(head)
         .child(body);
+    let card = if preview { card } else { card.window_drag() };
     let card = match tint {
         Some(tint) => card.linear_gradient(
             std::f32::consts::PI * 0.9,
@@ -512,7 +605,7 @@ pub(super) fn tinted(widget: Widget, note: Option<String>, body: El, tint: Optio
     };
     // Behind the rounded corners: clear where the window has alpha, the keyed colour on Windows.
     let back = el().w_full().h_full().child(card);
-    if crate::corners::keyed_notch() {
+    if !preview && crate::corners::keyed_notch() {
         back.fill(crate::corners::key_color())
     } else {
         back
