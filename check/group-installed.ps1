@@ -134,7 +134,10 @@ function Group-Ask([string]$words,[string]$label){
   $edit=@($all|Where-Object{(Visible $_)-and($_.Current.AutomationId -eq "group-input" -or $_.Current.Name -like "Write a group message*")})
   if($edit.Count -eq 0){$edit=@($all|Where-Object{(Visible $_)-and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Edit" -and $_.Current.BoundingRectangle.Width -gt 80}|Sort-Object{$_.Current.BoundingRectangle.Y} -Descending)}
   if($edit.Count -eq 0){throw "actual group composer not visible"}
-  Pointer $edit[0].Current.BoundingRectangle;Set-Clipboard -Value $words
+  Pointer $edit[0].Current.BoundingRectangle
+  # Replace any retained rejected input explicitly in the focused actual composer.
+  [System.Windows.Forms.SendKeys]::SendWait("^a");Start-Sleep -Milliseconds 150
+  Set-Clipboard -Value $words
   [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 500
   Shot "$label-typed";Click-Key "group-send" "$label-sent"
 }
