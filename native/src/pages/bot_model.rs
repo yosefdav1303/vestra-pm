@@ -142,6 +142,23 @@ impl Line {
             .map_err(|error| if errors::full(&error) { t(errors::FULL).to_owned() } else { error })
     }
 
+    /// A workflow must not authorize a different key/account at the same model route.
+    /// The nonce never leaves the process; no reusable secret or key fingerprint is logged.
+    pub(super) fn workflow_route_digest(&self)->Result<String,String>{
+        static NONCE:std::sync::OnceLock<Option<String>>=std::sync::OnceLock::new();
+        let nonce=NONCE.get_or_init(||rusqlite::Connection::open_in_memory().and_then(|db|db.query_row("SELECT lower(hex(randomblob(32)))",[],|r|r.get(0))).ok()).as_ref().ok_or("Workflow route binding unavailable")?;
+        let Way::Route(route)=&self.way else{return Err("Workflow direct route required".into());};
+        let exact=serde_json::to_string(&(nonce,&self.to,&route.kind,&route.base,&route.key)).map_err(|_|"Workflow route binding unavailable")?;
+        Ok(crate::bots::skill_files::digest(&exact))
+    }
+
+    pub(super) fn workflow_ask(&self,system:&str,prompt:&str,timeout:std::time::Duration)->Result<(String,crate::bots::routine_models::TokenUsage),String>{
+        match &self.way{
+            Way::Route(route)=>ai::send_workflow(route,system,prompt,timeout),
+            Way::Account{..}=>Err("Workflow subscription routes are not supported".into()),
+        }
+    }
+
     fn send(
         &self,
         system: &str,

@@ -511,6 +511,40 @@ pub fn send_detail(
         .ok_or_else(|| EMPTY.to_owned())
 }
 
+/// Workflow input and output are explicitly reviewed. No redirects, images, tools,
+/// history, external retrieval or retry; a failed request has unknown usage.
+pub(super) fn send_workflow(route:&Route, system:&str, prompt:&str, timeout:std::time::Duration)
+    ->Result<(String,crate::bots::routine_models::TokenUsage),String>{
+    use std::io::Read;
+    if timeout.is_zero(){return Err("Workflow deadline elapsed".into());}
+    let (url,mut body)=request(route,system,prompt);
+    // Ask the exact provider for a bounded completion; also enforce the response
+    // byte/character limits independently, since a provider may ignore a cap.
+    match route.kind.as_str(){
+        "google"=>body["generationConfig"]=serde_json::json!({"maxOutputTokens":2048}),
+        "openai"=>body["max_completion_tokens"]=serde_json::json!(2048),
+        _=>body["max_tokens"]=serde_json::json!(2048),
+    }
+    let client=ureq::AgentBuilder::new().redirects(0).timeout(timeout).build();
+    let mut call=client.post(&url).timeout(timeout);
+    if let Some(key)=&route.key{
+        call=match route.kind.as_str(){
+            "anthropic"=>call.set("x-api-key",key).set("anthropic-version","2023-06-01"),
+            "google"=>call.set("x-goog-api-key",key),
+            _=>call.set("authorization",&format!("Bearer {key}")),
+        };
+    }
+    let response=call.send_json(body).map_err(|_|"Selected workflow model failed; usage unknown")?;
+    if !(200..300).contains(&response.status()){return Err("Selected workflow model returned no successful response".into());}
+    let mut bytes=Vec::new();
+    response.into_reader().take(262145).read_to_end(&mut bytes).map_err(|_|"Workflow response unavailable")?;
+    if bytes.len()>262144{return Err("Workflow response exceeds limit".into());}
+    let data:serde_json::Value=serde_json::from_slice(&bytes).map_err(|_|"Invalid workflow response")?;
+    let answer=answer_text(&route.kind,&data);
+    if answer.trim().is_empty()||answer.len()>super::canvas_workflow::MAX_INPUT{return Err("Workflow response is empty or exceeds review limit".into());}
+    Ok((answer,reported_usage(&route.kind,&data)))
+}
+
 /// The error when a provider answers without a word, which some do when they only thought.
 pub(super) const EMPTY: &str = "Provider returned no text.";
 

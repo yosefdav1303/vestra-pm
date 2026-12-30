@@ -56,6 +56,7 @@ pub enum Detail {
     CaptureTime,
     Tray,
     MorningBrief,
+    Workflow,
 }
 
 /// What one Notch window shows, apart from the workspace it shares with the main window.
@@ -68,6 +69,7 @@ pub struct Island {
     pub shell: Shell,
     /// The reminder or report that waits to be closed.
     pub(super) card: super::notch_alert::Card,
+    pub(super) workflow_review: Option<super::canvas_workflow_run::Review>,
     pub(super) brief_pending: Option<super::morning_brief::Pending>,
     pub(super) tray: super::notch_tray::Tray,
     /// The bots that think, are done or need the user.
@@ -135,6 +137,7 @@ impl Default for Island {
             shell: Shell::default(),
             card: Default::default(),
             brief_pending: None,
+            workflow_review: None,
             tray: Default::default(),
             bots: Default::default(),
             tab: 0,
@@ -2674,6 +2677,7 @@ fn back(s: &mut App) {
     }
     s.island.detail = None;
     s.island.brief_pending = None;
+    s.island.workflow_review = None;
     s.island.city_edit = false;
     s.open = None;
 }
@@ -2795,6 +2799,7 @@ fn panel(s: &App, k: &Kit) -> El {
     let body = match s.island.detail {
         Some(Detail::Tray) => super::notch_tray::view(s, k),
         Some(Detail::MorningBrief) => super::morning_brief::panel(s),
+        Some(Detail::Workflow) => super::canvas_workflow_run::panel(s),
         Some(Detail::Search) => search(s, k),
         Some(Detail::Weather) => notch_desk::weather(s, k),
         Some(Detail::Tasks) => row()
