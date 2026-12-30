@@ -1504,6 +1504,8 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
                         .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, &approve, true)))
                     .child(btn(None, t("Cancel"), Look::Ghost, false, k).key(format!("bot-proposal-no-{turn}-{at}"))
                         .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, &cancel, false))));
+            }
+        }
         if let Kind::DocumentDraft(draft) = &deed.kind {
             let destination = draft.project_name.clone().unwrap_or_else(|| t("Notes / Inbox").to_owned());
             words = words.child(faint(format!("{}: {destination}", t("Save to"))).wrap().w_full())
