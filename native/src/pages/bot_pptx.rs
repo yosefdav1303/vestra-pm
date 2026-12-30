@@ -1117,3 +1117,92 @@ pub(super) fn accept_order(root:&Path,order:&Order)->Result<PathBuf,String>{
  };
  accept(&root.join("Exports"),&mut pending,false)
 }
+
+/// Explicit, single-format Word sales chart request. This never upgrades a generic
+/// Word answer or history-only request into a calculated result.
+pub(super) fn word_chart_requested(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let verb = words.iter().copied().find(|w| !matches!(*w, "tolong"|"please"|"bro"|"vestra"|"mohon"));
+    matches!(verb, Some("buat"|"buatkan"|"buatlah"|"siapkan"|"bikin"|"bikinkan"|"create"|"make"|"prepare"|"generate"|"export"|"ekspor"|"jadikan"|"susun"))
+        && words.iter().any(|w| matches!(*w, "word"|"docx"))
+        && forecast_requested(prompt)
+}
+pub(super) fn chart_word_output(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    word_chart_requested(prompt) && !prompt.contains('?') &&
+        !lower.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "jangan"|"tanpa"|"tidak"|"nggak"|"ngga"|"gak"|"not"|"never"|"without"|"explain"|"jelaskan"|"advice"|"saran"|"hanya"|"only"|"ppt"|"pptx"|"powerpoint"|"presentasi"|"presentation"))
+}
+
+fn word_reviewed(title: &str, source: &str, source_sha256: &str, review: &str, chart_sha256: &str) -> String {
+    digest(serde_json::to_string(&("docx-chart-v1", title, source, source_sha256, review, chart_sha256)).unwrap_or_default().as_bytes())
+}
+
+fn sales_word(source: &str, bytes: &[u8], title: &str) -> Result<(Vec<u8>, String, Vec<u8>), String> {
+    // Same validated source, local engine and chart renderer as the PPTX deck.
+    let (deck, review) = sales_deck(source, bytes, title)?;
+    let marker = format!("Output: {title}.pptx (editable native chart data; a new local file only after approval).");
+    if !review.contains(&marker) { return Err("Could not build an exact Word preview.".into()); }
+    let review = review.replace(&marker, &format!("Output: {title}.docx (embedded historical and forecast line chart; a new local file only after approval)."))
+        .replace("Editable chart values (raw, not rounded display labels):", "Chart values (raw, not rounded display labels):");
+    let chart = deck.charts.iter().find(|c| c.kind == Some(ChartKind::Line)).ok_or("Expected the historical and forecast chart.")?;
+    if chart.png.len() > 1024 * 1024 { return Err("Chart preview is too large to review safely.".into()); }
+    let docx = docx_with_chart(title, &review, chart)?;
+    Ok((docx, review, chart.png.clone()))
+}
+
+pub(super) fn prepare_sales_docx(source: &Path) -> Result<(String, Order), String> {
+    let path = source.to_str().ok_or("Workbook path unavailable")?.to_owned();
+    if std::fs::metadata(source).map_err(|e| e.to_string())?.len() > 12 * 1024 * 1024 { return Err("Workbook is too large.".into()); }
+    let bytes = std::fs::read(source).map_err(|e| e.to_string())?;
+    let title = "Sales forecast".to_owned();
+    let (_, draft, png) = sales_word(&path, &bytes, &title)?;
+    let chart_sha256 = digest(&png);
+    use base64::Engine;
+    let chart_preview = base64::engine::general_purpose::STANDARD.encode(&png);
+    let source_sha256 = digest(&bytes);
+    let review_sha256 = word_reviewed(&title, &path, &source_sha256, &draft, &chart_sha256);
+    Ok((draft.clone(), Order::ExportDocxChart { title, source: path, source_sha256, draft, chart_sha256, chart_preview, review_sha256 }))
+}
+
+/// Reproduces the exact source/chart review after the durable, one-shot card claim.
+/// Output digest and source/review identity are retained in the source chat receipt.
+pub(super) fn accept_docx_order(root: &Path, order: &Order) -> Result<(PathBuf, String), String> {
+    let Order::ExportDocxChart { title, source, source_sha256, draft, chart_sha256, chart_preview, review_sha256 } = order else {
+        return Err("Not a chart document proposal.".into());
+    };
+    if verified_preview(chart_preview, chart_sha256).is_none() || review_sha256.is_empty() || *review_sha256 != word_reviewed(title, source, source_sha256, draft, chart_sha256) {
+        return Err("The reviewed Word chart changed. Request a new preview.".into());
+    }
+    if std::fs::metadata(source).map_err(|e| e.to_string())?.len() > 12 * 1024 * 1024 { return Err("Workbook is too large.".into()); }
+    let bytes = std::fs::read(source).map_err(|e| e.to_string())?;
+    if digest(&bytes) != *source_sha256 { return Err("Workbook changed since review. Request a new preview.".into()); }
+    let (docx, current, chart_now) = sales_word(source, &bytes, title)?;
+    if current != *draft || digest(&chart_now) != *chart_sha256 { return Err("Calculation review changed. Request a new preview.".into()); }
+    let output_sha256 = digest(&docx);
+    let folder = root.join("Exports");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(|e| e.to_string())?;
+    file.write_all(&docx).map_err(|e| e.to_string())?;
+    let stem = vestra_core::file_name(title);
+    for n in 1.. {
+        let name = if n == 1 { format!("{stem}.docx") } else { format!("{stem} ({n}).docx") };
+        let path = folder.join(name);
+        match file.persist_noclobber(&path) {
+            Ok(_) => return Ok((path, output_sha256)),
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => file = e.file,
+            Err(e) => return Err(e.error.to_string()),
+        }
+    }
+    unreachable!()
+}
+
+/// Decode only the bounded, exact host-produced chart. This is a local memory-only
+/// preview; no file is written or content uploaded before Accept.
+pub(super) fn verified_preview(encoded: &str, expected_sha256: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    if encoded.len() > 1_398_104 { return None; }
+    let png = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+    if png.len() > 1024 * 1024 || png_size(&png).is_none() || digest(&png) != expected_sha256 { return None; }
+    Some(png)
+}
