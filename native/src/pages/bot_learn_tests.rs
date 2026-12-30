@@ -627,8 +627,14 @@ fn managed_profile_markdown_editor_and_diff_preserve_prior_file_on_reject() {
     assert_eq!(kept(&rt.state)[0].active,Some(2));
     assert!(line_diff(&prior,&changed).contains("- - Use plain words, never rhymes"));
     assert!(line_diff(&prior,&changed).contains("+ - Use plain words, use blank verse only"));
-    rt.state.bot_ui.learn.compare=Some(1);
-    for _ in 0..4 {drop(rt.frame(1.0/60.0));}
-    assert!(has(&rt,"bot-skill-compare-1"));
+    // The preceding direct state/backend calls do not invalidate Rune's cached view.
+    // Exercise the actual Compare control after a real layout refresh, not a state assignment.
+    rt.set_viewport((1281.0,1600.0),1.0);
+    for _ in 0..24 {drop(rt.frame(1.0/60.0));}
+    assert!(has(&rt,"bot-skill-compare-1"),"older approved version exposes Compare");
+    rt.click("bot-skill-compare-1");
+    for _ in 0..24 {drop(rt.frame(1.0/60.0));}
+    assert_eq!(rt.state.bot_ui.learn.compare,Some(1));
+    assert!(has(&rt,"bot-skill-diff"),"actual comparison shows the line-diff section");
     nothing(&inbox);
 }

@@ -131,7 +131,7 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
         let now=managed.clone().unwrap_or_else(||held.body.steps.join("\n"));
         let diff=learning::line_diff(&old,&now);
         let shown=if diff.is_empty(){t("No line changes.")}else{diff.as_str()};
-        parts.push(section(t("Version changes"),k).child(hint(shown,k)));
+        parts.push(section(t("Version changes"),k).key("bot-skill-diff").child(hint(shown,k)));
     }
     parts.push(buttons(s, skill, &held.body.steps, k));
     Some(col().key("bot-skill-open").w_full().gap(22.0).children(parts))
