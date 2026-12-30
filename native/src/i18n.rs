@@ -70,6 +70,17 @@ pub fn t(source: &str) -> &str {
         return source;
     }
     match source {
+        "The new workspace path could not be verified. Skill recovery was not performed." => "Jalur workspace baru tidak dapat diverifikasi. Pemulihan skill tidak dilakukan.",
+        "Managed skill backup metadata could not be verified." => "Metadata cadangan skill terkelola tidak dapat diverifikasi.",
+        "Workspace created, but managed skill recovery is incomplete in" => "Workspace dibuat, tetapi pemulihan skill terkelola belum lengkap di",
+        "Approved skill files recovered:" => "File skill yang disetujui dipulihkan:",
+        "Unresolved bot/skill IDs:" => "ID bot/skill belum terselesaikan:",
+        "Existing files and review journals were not overwritten." => "File yang sudah ada dan jurnal tinjauan tidak ditimpa.",
+        "Unapproved local edits are not included." => "Perubahan lokal yang belum disetujui tidak disertakan.",
+        "Backup contains an unverified, linked, or unexpected file path." => "Cadangan memuat jalur file yang tidak terverifikasi, tertaut, atau tidak diharapkan.",
+        "Backup is missing a recorded attachment; no complete restore was made." => "Cadangan tidak memuat lampiran tercatat; pemulihan lengkap tidak dibuat.",
+        "Backup attachment changed or its checksum does not match." => "Lampiran cadangan berubah atau checksum tidak cocok.",
+
         "Sprint" => "Sprint",
         "Topics" => "Topik",
         "Yes" => "Ya",
