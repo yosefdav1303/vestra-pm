@@ -118,6 +118,7 @@ mod canvas_link;
 mod canvas_link_tests;
 mod canvas_tools;
 mod canvas_workflow;
+mod canvas_workflow_live;
 pub(crate) mod canvas_workflow_view;
 #[cfg(test)]
 mod canvas_tools_tests;
