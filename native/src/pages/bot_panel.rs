@@ -89,6 +89,7 @@ pub(super) fn outcome(s: &App, one: &Execution, k: &Kit) -> (String, &'static Ic
         Came::First => ("First check saved", &ui::LIST_CHECKS, muted),
         Came::Partly => ("Check not complete", &ui::INFO, warn),
         Came::Failed => ("Did not work", &ui::INFO, warn),
+        Came::Deferred => ("Deferred", &ui::CLOCK, warn),
         Came::Missed => ("Missed", &ui::CLOCK, muted),
         Came::Stopped => ("Stopped", &ui::PAUSE, muted),
     };
@@ -115,10 +116,11 @@ fn section(name: &str, side: Option<El>, k: &Kit) -> El {
 fn routine(s: &App, job: &Job, k: &Kit) -> El {
     let now = chrono::Local::now();
     let (id, on, done) = (job.id, job.enabled, job.completed_once());
+    let plan=if s.store.reader().is_some_and(|db|crate::bots::events::has_trigger(db,id)){t("On matching event").to_owned()}else{job.plan(now)};
     let under = match (done, on) {
-        (true, _) => format!("{} · {}", t("Completed"), job.plan(now)),
-        (_, true) => job.plan(now),
-        _ => format!("{} · {}", t("Paused"), job.plan(now)),
+        (true, _) => format!("{} · {}", t("Completed"), plan),
+        (_, true) => plan.clone(),
+        _ => format!("{} · {}", t("Paused"), plan),
     };
     // Vestra lists the routines of every bot, so there each says whose it is.
     let whose = s.bot_ui.fleet.bots.iter().find(|bot| bot.id == job.bot && bot.id != s.bot_ui.active);

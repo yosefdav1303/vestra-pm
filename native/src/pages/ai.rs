@@ -435,12 +435,45 @@ fn unreachable(error: &ureq::Transport) -> String {
     }
 }
 
+pub fn reported_usage(kind: &str, data: &serde_json::Value) -> crate::bots::routine_models::TokenUsage {
+    use crate::bots::routine_models::TokenUsage;
+    let (input, output) = match kind {
+        "anthropic" => {
+            let usage = &data["usage"];
+            let input = usage["input_tokens"].as_u64().and_then(|n| n.checked_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0))?.checked_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0)));
+            (input,usage["output_tokens"].as_u64())
+        }
+        "google" => {
+            let usage = &data["usageMetadata"];
+            let input = usage["promptTokenCount"].as_u64();
+            let candidates = usage["candidatesTokenCount"].as_u64();
+            let output = match usage["thoughtsTokenCount"].as_u64() {
+                Some(thoughts) => candidates.and_then(|n| n.checked_add(thoughts)),
+                None => candidates.filter(|n| input.and_then(|i| i.checked_add(*n)) == usage["totalTokenCount"].as_u64()),
+            };
+            (input,output)
+        }
+        "ollama" => (data["prompt_eval_count"].as_u64(),data["eval_count"].as_u64()),
+        _ => (data["usage"]["prompt_tokens"].as_u64(),data["usage"]["completion_tokens"].as_u64()),
+    };
+    TokenUsage { input, output, total: tokens_used(kind,data) }
+}
+
 pub fn send(
     route: &Route,
     system: &str,
     prompt: &str,
     images: &[crate::acp::AiImageInput],
 ) -> Result<(String, Option<u64>), String> {
+    send_detail(route,system,prompt,images).map(|(text,usage)| (text,usage.total))
+}
+
+pub fn send_detail(
+    route: &Route,
+    system: &str,
+    prompt: &str,
+    images: &[crate::acp::AiImageInput],
+) -> Result<(String, crate::bots::routine_models::TokenUsage), String> {
     let (url, mut body) = request(route, system, prompt);
     picture(&route.kind, &mut body, images);
     let mut call = ureq::post(&url).timeout(std::time::Duration::from_secs(120));
@@ -460,8 +493,7 @@ pub fn send(
             let message = data["error"]["message"].as_str().or(data["error"].as_str());
             // The code tells a full model from a wrong key when the message does not.
             return Err(match message {
-                Some(message) if matches!(code, 429 | 503 | 529) => format!("{message} (HTTP {code})"),
-                Some(message) => message.to_owned(),
+                Some(message) => format!("{message} (HTTP {code})"),
                 None => format!("Provider returned HTTP {code}"),
             });
         }
@@ -471,7 +503,7 @@ pub fn send(
     if let Some(message) = data["error"]["message"].as_str().filter(|_| answer_text(&route.kind, &data).is_empty()) {
         return Err(message.to_owned());
     }
-    let tokens = tokens_used(&route.kind, &data);
+    let tokens = reported_usage(&route.kind, &data);
     Some(answer_text(&route.kind, &data))
         .filter(|text| !text.is_empty())
         .map(|text| (text, tokens))

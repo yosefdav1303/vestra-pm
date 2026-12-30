@@ -25,19 +25,21 @@ pub enum Came {
     /// Some of it could not be checked.
     Partly,
     Failed,
+    Deferred,
     /// Vestra was not running at that time.
     Missed,
     /// The user paused or changed the job meanwhile.
     Stopped,
 }
 
-const NAMES: [(Came, &str); 8] = [
+const NAMES: [(Came, &str); 9] = [
     (Came::Running, "running"),
     (Came::Sent, "sent"),
     (Came::Quiet, "quiet"),
     (Came::First, "first"),
     (Came::Partly, "partly"),
     (Came::Failed, "failed"),
+    (Came::Deferred, "deferred"),
     (Came::Missed, "missed"),
     (Came::Stopped, "stopped"),
 ];

@@ -21,6 +21,7 @@ mod profile;
 mod reports;
 pub mod events;
 pub mod routine;
+pub mod routine_models;
 mod routine_words;
 mod skills;
 pub mod skill_files;
@@ -210,6 +211,7 @@ impl Fleet {
         history::migrate(db)?;
         hunt::migrate(db)?;
         events::migrate(db)?;
+        routine_models::migrate(db)?;
         let mut fleet = Self::default();
         fleet.interacted();
         fleet.refresh(db)?;
@@ -522,6 +524,7 @@ impl Fleet {
         tx.execute("DELETE FROM bot_asks WHERE job=?", [id])
             .map_err(err)?;
         history::forget(&tx, id)?;
+        routine_models::forget(&tx, id)?;
         hunt::forget(&tx, id)?;
         tx.execute("DELETE FROM bot_jobs WHERE id=?", [id])
             .map_err(err)?;
