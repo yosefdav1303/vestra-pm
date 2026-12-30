@@ -1,0 +1,33 @@
+name: Read exact synthetic MCP diagnostic evidence
+on:
+  push:
+    branches: [diag/m3-mcp-434-evidence]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Inspect previous exact synthetic evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $run=gh api repos/${{ github.repository }}/actions/runs/52843505521 | ConvertFrom-Json
+          if ($run.head_sha -ne 'a7cf39e73e84ad39c2516c069a503d61d6084b85') {throw 'Unexpected diagnostic head'}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52843505521/artifacts | ConvertFrom-Json
+          $artifact=@($a.artifacts | Where-Object {$_.id -eq 18279596637 -and $_.name -eq 'installed-mcp-synthetic-evidence'})
+          if ($artifact.Count -ne 1 -or $artifact[0].digest -ne 'sha256:e898e30a3831dbd463477c30c07103c5333f9e9c52bd88ef5e10d596be6f1c58' -or $artifact[0].expired) {throw 'Unexpected evidence'}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18279596637/zip" --output evidence.zip
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash evidence.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e898e30a3831dbd463477c30c07103c5333f9e9c52bd88ef5e10d596be6f1c58') {throw 'Evidence digest mismatch'}
+          Expand-Archive evidence.zip -DestinationPath evidence
+          Get-ChildItem evidence -Recurse -File | Select-Object Name,Length
+          foreach($name in @('mcp-ui-enable.txt','mcp-ui-verify-requested.txt','mcp-ui-verify-failed.txt')){
+            $items=@(Get-ChildItem evidence -Recurse -Filter $name)
+            foreach($item in $items) {
+              "Synthetic UIA $name"
+              Get-Content $item.FullName | Where-Object {$_ -match 'MCP|fixture|Verifying|Verified|Edit|127\.0\.0\.1|Settings|Back to chat'}
+            }
+          }
