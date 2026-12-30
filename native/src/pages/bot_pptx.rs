@@ -180,7 +180,13 @@ fn read_sales_source(bytes:&[u8])->Result<(Table,String),String>{
     if matching.next().is_some(){return Err("Multiple sales worksheets match. Specify a single sales sheet or supply a smaller workbook.".into());}
     let (cols,rows)=(ws.highest_column(),ws.highest_row());
     if cols>100||rows>121||rows<25{return Err("Sales forecast needs 24 to 120 complete monthly rows and at most 100 columns.".into());}
-    let cell=|c:u32,r:u32|ws.cell((c,r)).map(|cell|if cell.is_formula(){"[FORMULA RESULT NOT VERIFIED]".to_owned()}else{cell.value().to_string()}).unwrap_or_default();
+    let cell=|c:u32,r:u32|ws.cell((c,r)).map(|cell|{
+      if cell.is_formula(){return "[FORMULA RESULT NOT VERIFIED]".to_owned();}
+      if let Some(value)=cell.value_number(){
+          if !value.is_finite()||value.fract()!=0.0||value.abs()>9_007_199_254_740_991.0{return "[INVALID NONINTEGER NUMERIC CELL]".to_owned();}
+      }
+      cell.value().to_string()
+    }).unwrap_or_default();
     let table=Table{headers:(1..=cols).map(|c|cell(c,1)).collect(),rows:(2..=rows).map(|r|(1..=cols).map(|c|cell(c,r)).collect()).collect()};
     validate_sales(&table)?;
     Ok((table,ws.name().to_owned()))
@@ -977,24 +983,6 @@ pub fn docx_with_chart(title: &str, body: &str, chart: &Chart) -> Result<Vec<u8>
 // ---------- request detection ----------
 
 /// A request to make a presentation. Questions about how to do it are not requests.
-pub fn presentation_output(prompt: &str) -> bool {
-    let first = prompt.lines().next().unwrap_or("").to_lowercase();
-    let words: Vec<&str> = first
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    if ["apa", "bagaimana", "gimana", "how", "cara"].iter().any(|q| words.first() == Some(q)) {
-        return false;
-    }
-    let verbs = ["buat", "buatkan", "bikin", "bikinkan", "susun", "buatlah", "create", "make", "generate", "export", "ekspor", "jadikan", "kirim", "siapkan", "prepare"];
-    let nouns = ["ppt", "pptx", "powerpoint", "presentasi", "presentation", "slide", "slides"];
-    let verb_at = words.iter().position(|w| verbs.contains(w));
-    let noun_at = words.iter().position(|w| nouns.contains(w));
-    match (verb_at, noun_at) {
-        (Some(v), Some(n)) => v < n,
-        _ => false,
-    }
-}
 
 pub fn progress(slides: usize) -> String {
     format!("Menyusun presentasi {slides} slide...")
@@ -1057,12 +1045,12 @@ pub fn reject(pending: &mut Pending) {
     pending.bytes.clear();
 }
 
-pub(super) fn presentation_output(prompt:&str)->bool{
+pub fn presentation_output(prompt:&str)->bool{
  let lower=prompt.to_lowercase();
  let words:Vec<_>=lower.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).collect();
  if prompt.contains('?')||words.iter().any(|w|matches!(*w,"jangan"|"tanpa"|"tidak"|"not"|"never"|"without"|"explain"|"jelaskan"|"advice"|"saran"|"hanya"|"only")){return false;}
  let mut w=words.iter().copied().skip_while(|w|matches!(*w,"tolong"|"please"|"bro"|"vestra"|"mohon"));
- matches!(w.next(),Some("buat"|"buatkan"|"bikin"|"bikinkan"|"create"|"make"|"prepare"|"generate"|"export"|"ekspor"|"jadikan"|"susun"))&&w.any(|w|matches!(w,"ppt"|"pptx"|"powerpoint"|"presentasi"|"presentation"|"deck"))
+ matches!(w.next(),Some("buat"|"buatkan"|"buatlah"|"siapkan"|"bikin"|"bikinkan"|"create"|"make"|"prepare"|"generate"|"export"|"ekspor"|"jadikan"|"susun"))&&w.any(|w|matches!(w,"ppt"|"pptx"|"powerpoint"|"presentasi"|"presentation"|"deck"|"slide"|"slides"))
 }
 pub(super) fn forecast_requested(prompt:&str)->bool{
  let lower=prompt.to_lowercase(); lower.split(|c:char|!c.is_alphanumeric()).any(|w|matches!(w,"forecast"|"forecasting"|"proyeksi"|"ramalan"|"chart"|"grafik"|"charts"|"diagram"))
