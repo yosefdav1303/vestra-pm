@@ -896,7 +896,10 @@ fn delegated_brd_with_web_is_a_reviewable_exact_project_note_not_a_saved_claim()
     // The preceding user message may establish a review only, never an authorization.
     app.chat.thread = vec![(true, "Buat BRD kebutuhan kopi untuk project Launch".into()),
         (false, "Saya bisa mengoordinasikan Analis BRD dan Riset BRD.".into())];
-    submit(&mut app, "oke suruh");
+    assert_eq!(document_review_request(&app, "oke suruh"), Some(true));
+    // A helper may not send private prior-history terms to the web merely because
+    // the user said "oke suruh". Put the exact public query in the current request.
+    submit(&mut app, "Buat BRD untuk project Launch; cari tren kopi gula aren");
     let first = next(&inbox);
     assert!(first.system().contains("DOCUMENT REVIEW"));
     first.reply.send(block(r#"{"do":"hand","bot":"Riset BRD","task":"Cari tren kopi"}
@@ -908,6 +911,7 @@ fn delegated_brd_with_web_is_a_reviewable_exact_project_note_not_a_saved_claim()
     research.reply.send(block(r#"{"do":"search","words":["tren kopi gula aren"]}"#)).unwrap();
     analysis.reply.send("Kebutuhan R-01: catat pesanan. R-02: validasi stok.".into()).unwrap();
     let research = of(&inbox, &mut held, "Riset BRD");
+    assert!(research.prompt().contains("naik 40%"), "{}", research.prompt());
     research.reply.send("Tren kopi gula aren naik 40% [1].".into()).unwrap();
     let final_call = next(&inbox);
     assert!(final_call.prompt().contains("R-01") && final_call.prompt().contains("40%"));
