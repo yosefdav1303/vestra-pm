@@ -50,6 +50,7 @@ pub struct Board {
     /// A press on an item deletes it.
     pub erasing: bool,
     pub tools: Tools,
+    pub(super) workflow: super::canvas_workflow_view::WorkflowView,
 }
 
 impl Default for Board {
@@ -72,11 +73,14 @@ impl Default for Board {
             menu: false,
             erasing: false,
             tools: Tools::default(),
+            workflow: super::canvas_workflow_view::WorkflowView::default(),
         }
     }
 }
 
 impl Board {
+    pub fn workflow_active(&self) -> bool { self.workflow.active }
+    pub(super) fn workflow_width(&self) -> f32 { self.viewport.0 }
     pub(super) fn room(&self) -> (f32, f32) {
         // Keep the tool rail, canvas switcher and minimap clear.
         (
@@ -87,6 +91,8 @@ impl Board {
 }
 
 pub fn show_canvas(s: &mut App, id: i64) {
+    if s.store.canvas == id && s.board.workflow.active { s.board.menu = false; return; }
+    if !super::canvas_workflow_view::can_switch(s, id) { return; }
     // Words still being typed belong to the canvas that is open now.
     if !commit_editing(s) {
         return;
@@ -467,6 +473,7 @@ pub(super) fn add(s: &mut App, kind: &str, w: f64, h: f64, words: &str) {
 }
 
 fn add_canvas(s: &mut App, _: &mut Tx) {
+    if !super::canvas_workflow_view::can_switch(s, -1) { return; }
     let name = s.board.name.text.trim().to_owned();
     if name.is_empty() {
         return;
@@ -1638,7 +1645,20 @@ fn zoom_bar(s: &App, k: &Kit) -> El {
 /// Room for the board on any window; the page clips it.
 pub(super) const BOARD: (f32, f32) = (4000.0, 2400.0);
 
+fn workflow_toggle(s: &App, k: &Kit) -> El {
+    row().absolute(0.0, 12.0).w_full().pr(14.0)
+        .child(el().grow(1.0))
+        .child(btn(None, if s.board.workflow.active {"Diagram"} else {"Workflow"}, Look::Outline, true, k)
+            .key("workflow-mode").on_press(super::canvas_workflow_view::toggle))
+}
 pub fn canvas(s: &App, k: &Kit) -> El {
+    if s.board.workflow.active {
+        return el().key("canvas-workflow").w_full().h_full().clip_rounded(0.0)
+            .on_layout(|s: &mut App, rect| s.board.viewport = (rect[2], rect[3]))
+            .child(super::canvas_workflow_view::view(s,k))
+            .child(workflow_toggle(s,k))
+            .child(el().absolute(14.0,12.0).child(switcher(s,k)));
+    }
     let mut right = col().items_end().gap(10.0);
     if let Some(map) = minimap(s, k) {
         right = right.child(map);
@@ -1682,6 +1702,7 @@ pub fn canvas(s: &App, k: &Kit) -> El {
                 .child(el().grow(1.0))
                 .child(floor),
         )
+        .child(workflow_toggle(s,k))
         // Last, so its open menu lies over the tools.
         .child(el().absolute(14.0, 12.0).child(switcher(s, k)))
 }

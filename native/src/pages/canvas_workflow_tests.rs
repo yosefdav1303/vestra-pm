@@ -116,3 +116,29 @@ fn definition_roundtrips_and_cas_preserves_other_canvases_and_notes() {
     assert!(load(&db,a).is_err());
     assert_eq!(load(&db,b).unwrap(),Saved::default());
 }
+
+#[test]
+fn removing_all_nodes_clears_saved_workflow_without_deleting_canvas() {
+    let dir=tempfile::tempdir().unwrap();vestra_core::ensure_layout(dir.path()).unwrap();
+    let mut db=vestra_core::open_database(&vestra_core::database_path(dir.path())).unwrap();
+    let id=vestra_core::create_canvas(&db,"Workflow").unwrap().id;
+    let rev=save(&mut db,id,0,&sample()).unwrap();
+    let clear_rev=save(&mut db,id,rev,&Definition::default()).unwrap();
+    assert!(clear_rev>rev);
+    assert_eq!(load(&db,id).unwrap(),Saved{revision:clear_rev,definition:Definition::default()});
+    assert!(vestra_core::list_canvases(&db).unwrap().iter().any(|c|c.id==id));
+    assert!(DryRun::start(&Definition::default(),"",Instant::now()).is_err());
+}
+
+#[test]
+fn corrupt_or_unrecognized_definition_is_not_executed_or_silently_replaced() {
+    let dir=tempfile::tempdir().unwrap();vestra_core::ensure_layout(dir.path()).unwrap();
+    let mut db=vestra_core::open_database(&vestra_core::database_path(dir.path())).unwrap();
+    let id=vestra_core::create_canvas(&db,"Workflow").unwrap().id;
+    let rev=save(&mut db,id,0,&sample()).unwrap();
+    let raw=serde_json::to_string(&sample()).unwrap().replace("\"type\":\"Action\"","\"type\":\"Shell\"");
+    db.execute("UPDATE canvas_workflows SET definition=? WHERE canvas_id=?",rusqlite::params![raw,id]).unwrap();
+    assert!(load(&db,id).is_err());assert!(save(&mut db,id,rev,&sample()).is_err());
+    let persisted:String=db.query_row("SELECT definition FROM canvas_workflows WHERE canvas_id=?",[id],|r|r.get(0)).unwrap();
+    assert_eq!(persisted,raw);
+}
