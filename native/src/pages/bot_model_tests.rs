@@ -537,3 +537,92 @@ fn same_sales_and_journal_fixtures_drive_chat_engine_and_explicit_excel_formula_
  assert!(result.contains("258000000")&&result.contains("68000000")&&result.contains("190000000"),"{result} {:?}",app.chat.error);
  assert_eq!(std::fs::read(&journal).unwrap(),journal_bytes);
 }
+
+#[test]
+fn broad_cash_journal_composer_fixes_four_classes_locally_after_exact_review(){
+ let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+ let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+ let (base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+ let path=work.path().join("finance_jurnal_kas_error.xlsx");
+ let original=include_bytes!("fixtures/finance_jurnal_kas_error.xlsx");std::fs::write(&path,original).unwrap();
+ for approved in [false,true]{
+  app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];
+  submit(&mut app,"benerin file excel ini");
+  let until=std::time::Instant::now()+Duration::from_secs(20);
+  while app.chat.busy(){
+   assert!(inbox.try_recv().is_err(),"broad cash-journal repair must use local deterministic audit, not model guessing");
+   assert!(std::time::Instant::now()<until,"no local review: {:?}",app.chat.error);
+   assistant::poll_chat(&mut app,&mut rune::Tx::default());std::thread::sleep(Duration::from_millis(10));
+  }
+  assert!(inbox.try_recv().is_err());
+  let turn=app.chat.thread.len()-1;
+  assert!(super::super::bot_do::proposal_waits(&app,turn),"no actual composer review: {:?}",app.chat.error);
+  let review=&app.chat.thread[turn].1;
+  assert!(review.contains("Row 5")&&review.contains("Row 4"),"must disclose exact deleted and retained source row");
+  assert!(review.contains("INV-2026-102")&&review.contains("254500000")&&review.contains("59000000")&&review.contains("195500000"));
+  assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),1);
+  assert_eq!(std::fs::read(&path).unwrap(),original);
+  let kind=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();let chat=app.chat.current;let bot=app.bot_ui.active;
+  super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&kind,approved);
+  assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),if approved{2}else{1});
+  super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&kind,true);
+  assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),if approved{2}else{1},"no repeated approval");
+  assert_eq!(std::fs::read(&path).unwrap(),original);
+ }
+ let out=work.path().join("finance_jurnal_kas_error_fixed.xlsx");
+ let book=umya_spreadsheet::reader::xlsx::read(out).unwrap();let ws=book.sheet_by_name("Jurnal_Kas_Q4_2026").unwrap();
+ assert_eq!((2..=ws.highest_row()).filter(|r|ws.value((4,*r)).contains("INV-2026-102")).count(),1);
+ assert_eq!(ws.cell("F6").unwrap().value_number(),Some(28_000_000.0));
+ assert_eq!(ws.cell("E7").unwrap().value_number(),Some(0.0));assert_eq!(ws.cell("F7").unwrap().value_number(),Some(3_500_000.0));
+ assert_eq!(ws.cell("E10").unwrap().formula(),"SUM(E2:E9)");assert_eq!(ws.cell("F10").unwrap().formula(),"SUM(F2:F9)");assert_eq!(ws.cell("G10").unwrap().formula(),"E10-F10");
+ let log=book.sheet_by_name("Change Log").unwrap();let kinds:Vec<_>=(2..=log.highest_row()).map(|r|log.value((5,r))).collect();
+ for kind in ["delete_duplicate","normalize_number","swap_debit_credit","replace_hardcoded_total"]{assert!(kinds.iter().any(|k|k==kind),"{kind}");}
+}
+
+fn large_cash_journal(path:&std::path::Path){
+ let mut book=umya_spreadsheet::new_file();let ws=book.active_sheet_mut();ws.set_name("Jurnal_Kas_UAT_Large");
+ for(i,h)in ["No","Tanggal","Kode_Akun","Keterangan","Debit","Kredit","Saldo_Baris"].iter().enumerate(){ws.cell_mut((i as u32+1,1)).set_value_string(*h);}
+ let mut balance=0i64;
+ for n in 1u32..=520{
+  let r=n+1;let debit=if n==1{1_000_000_000i64}else{0};let credit=if n==1{0}else{10000+n as i64};balance+=debit-credit;
+  ws.cell_mut((1,r)).set_value_number(n);
+  ws.cell_mut((2,r)).set_value_string("2026-10-01");
+  ws.cell_mut((3,r)).set_value_string(if n==1{"1101"}else{"5101"});
+  ws.cell_mut((4,r)).set_value_string(if n==1{"Saldo Awal Kas".to_owned()}else{format!("Pembelian bahan operasional harian bukti unik INV-LARGE-{n:04} untuk audit lengkap; deskripsi sintetis panjang")});
+  ws.cell_mut((5,r)).set_value_number(debit as f64);
+  if n%4==0{ws.cell_mut((6,r)).set_value_string(format!("Rp {credit}"));}else{ws.cell_mut((6,r)).set_value_number(credit as f64);}
+  ws.cell_mut((7,r)).set_value_number(balance as f64);
+ }
+ ws.cell_mut("C522").set_value_string("TOTAL");ws.cell_mut("D522").set_value_string("Total hardcoded salah");
+ for c in ["E522","F522","G522"]{ws.cell_mut(c).set_value_number(1);}
+ umya_spreadsheet::writer::xlsx::write(&book,path).unwrap();
+}
+#[test]
+fn broad_large_cash_journal_actual_composer_reviews_every_tail_change_over_old_limits(){
+ let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+ let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+ let(base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+ let path=work.path().join("large_journal.xlsx");large_cash_journal(&path);
+ let original=std::fs::read(&path).unwrap();
+ let doc=super::super::assistant_attach::read(&path).unwrap();
+ assert!(doc.text.chars().count()>24_000 && doc.text.contains("INV-LARGE-0520"));
+ app.chat.docs=vec![doc];submit(&mut app,"rapikan file excel ini");
+ let until=std::time::Instant::now()+Duration::from_secs(30);
+ while app.chat.busy(){
+  assert!(inbox.try_recv().is_err(),"large local audit must not clip/send workbook to provider");
+  assert!(std::time::Instant::now()<until,"no local review");assistant::poll_chat(&mut app,&mut rune::Tx::default());std::thread::sleep(Duration::from_millis(10));
+ }
+ let turn=app.chat.thread.len()-1;assert!(super::super::bot_do::proposal_waits(&app,turn),"large composer refused: {:?}",app.chat.error);
+ let review=&app.chat.thread[turn].1;
+ for n in (4u32..=520).step_by(4){assert!(review.contains(&format!("F{}:",n+1)),"missing full diff row {}",n+1);}
+ assert!(review.contains("520")&&review.contains("130")&&review.contains("F521"),"tail not covered");
+ assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),1);assert_eq!(std::fs::read(&path).unwrap(),original);
+ let kind=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();let chat=app.chat.current;let bot=app.bot_ui.active;
+ super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&kind,true);
+ assert_eq!(std::fs::read(&path).unwrap(),original);
+ let out=work.path().join("large_journal_fixed.xlsx");let book=umya_spreadsheet::reader::xlsx::read(out).unwrap();let ws=book.sheet_by_name("Jurnal_Kas_UAT_Large").unwrap();
+ assert_eq!(ws.highest_row(),522);assert!(ws.value("D521").contains("INV-LARGE-0520"));
+ for n in 2u32..=520{assert_eq!(ws.cell((6,n+1)).unwrap().value_number(),Some((10000+n) as f64));}
+ assert_eq!(ws.cell("E522").unwrap().formula(),"SUM(E2:E521)");assert_eq!(ws.cell("F522").unwrap().formula(),"SUM(F2:F521)");
+ let log=book.sheet_by_name("Change Log").unwrap();assert_eq!(log.highest_row(),134,"130 normalizations and 3 total formulas plus header");
+}
