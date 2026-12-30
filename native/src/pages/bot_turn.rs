@@ -196,7 +196,9 @@ impl Trip {
             || !s.chat.attachments.is_empty() || !s.chat.documents.is_empty()
             || !s.chat.used.is_empty() || !super::assistant_side::context(s, asked).is_empty()
             || super::bot_learn::words(s, asked).is_some() || !posted.is_empty();
-        let review_clean = !super::bot_fold::private_history(s) && !reported && s.chat.helped.is_empty() && !from_pages(s) && s.chat.attachments.is_empty() && s.chat.documents.is_empty() && posted.is_empty();
+        // Evidence belongs to the sanitized current dispatch, not an inherited lifetime privacy flag.
+        // Current local sources, remembered facts and quoted/external data cannot become review evidence.
+        let review_clean = !reported && s.chat.helped.is_empty() && !from_pages(s) && s.chat.attachments.is_empty() && s.chat.documents.is_empty() && posted.is_empty() && s.chat.used.is_empty() && super::bot_fold::memory_for_model(s, asked).is_empty();
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),

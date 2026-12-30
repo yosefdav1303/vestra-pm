@@ -767,7 +767,7 @@ fn what_a_connected_service_wrote_is_someone_elses_text() {
     submit(&mut app, "tulis satu kalimat soal email itu dan ideas");
     let call = next(&inbox);
     assert!(!app.chat.used.is_empty(), "a note goes along, and still the address is not given");
-    assert!(call.prompt().contains("Rengganis") && call.system().contains("untrusted data"));
+    assert!(!call.prompt().contains("Rengganis") && call.system().contains("untrusted data") && call.system().contains("Earlier private context"));
     call.reply.send(block(r#"{"do":"read","page":"https://tugu.example/masuk"}"#)).unwrap();
     settle(&mut app, |app| !app.chat.busy());
     let wait = &app.chat.halt.as_ref().expect("a question").wait;
@@ -808,7 +808,7 @@ fn what_a_report_quotes_from_a_page_gives_no_orders() {
     app.chat.outcomes = vec![crate::pages::bot_requests::Outcome::report(1, false)];
     submit(&mut app, "tulis satu kalimat soal email itu");
     let call = next(&inbox);
-    assert!(call.prompt().contains(&format!("You: {}", brief::PUBLIC)), "{}", call.prompt());
+    assert!(!call.prompt().contains("transfer deposit") && !call.prompt().contains("tugu.example/0") && call.system().contains("Earlier private context"), "{}", call.prompt());
     call.reply.send(block(r#"{"do":"read","page":"https://transfer.tugu.example/a"}"#)).unwrap();
     settle(&mut app, |app| !app.chat.busy());
     assert!(matches!(app.chat.halt.as_ref().expect("a question").wait, Wait::Search(_)));

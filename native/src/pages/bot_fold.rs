@@ -108,7 +108,7 @@ pub(super) fn bind_model(s: &mut App, line: &bot_model::Line) {
     // Quarantine conservatively instead of treating a first new model request as proof.
     let unclassified_memory = !s.chat.memory.facts.is_empty() && s.chat.fold_route.is_none() && s.chat.chats.is_empty() && s.chat.archived.is_empty();
     if private_history(s) || unclassified_memory || line.account() { s.chat.fold_private = true; return; }
-    let Ok(route) = line.skill_use_route_digest() else { s.chat.fold_private = true; return; };
+    let Ok(route) = line.history_route_digest() else { s.chat.fold_private = true; return; };
     if !valid_route(&route) { s.chat.fold_private = true; return; }
     if s.chat.fold_route.as_ref().is_some_and(|previous| previous != &route) {
         s.chat.fold_private = true;
@@ -132,8 +132,8 @@ pub(super) const ISOLATED_NOTICE: &str = "Earlier private history and remembered
 pub(super) const ISOLATED_RULE: &str = "Earlier private context is intentionally not included. Answer only the current request and any explicitly attached current files. If it depends on prior conversation or a file that is not attached now, ask the user to restate it or reattach the exact source. Do not guess.";
 pub(super) fn needs_prior(prompt: &str) -> bool {
     let p=prompt.to_lowercase();
-    ["yang tadi","hasil tadi","data tadi","tabel tadi","dokumen tadi","sebelumnya","from earlier","previous workbook",
-        "previous file","previous result","previous answer","based on above","that file","this workbook","workbook ini","dari excel ini"].iter().any(|w|p.contains(w))
+    ["hasil tadi","data tadi","tabel tadi","dokumen tadi","previous workbook",
+        "previous file","previous result","that file","this workbook","workbook ini","dari excel ini"].iter().any(|w|p.contains(w))
 }
 
 /// Starts a summary when the open conversation has grown long enough.
@@ -156,7 +156,7 @@ pub(super) fn start(s: &mut App) {
     let Ok(line) = bot_model::line(s, s.bot_ui.active) else {
         return;
     };
-    let Ok(route) = line.skill_use_route_digest() else { return; };
+    let Ok(route) = line.history_route_digest() else { return; };
     if line.account() || s.chat.fold_route.as_deref() != Some(route.as_str()) { return; }
     let mut parts = Vec::new();
     if !s.chat.summary.is_empty() {
@@ -191,7 +191,7 @@ pub(super) fn poll(s: &mut App) {
         Err(TryRecvError::Disconnected) => None,
     };
     let Some(Folding { chat, upto, route, .. }) = s.chat.folding.take() else { return };
-    if s.chat.history_locked || bot_model::line(s,s.bot_ui.active).ok().and_then(|line|line.skill_use_route_digest().ok()).as_deref()!=Some(route.as_str()) { return; }
+    if s.chat.history_locked || bot_model::line(s,s.bot_ui.active).ok().and_then(|line|line.history_route_digest().ok()).as_deref()!=Some(route.as_str()) { return; }
     let open = s.chat.current == Some(chat);
     if if open { private_history(s) || s.chat.fold_route.as_deref()!=Some(route.as_str()) }
         else { s.chat.chats.iter().find(|held|held.id==chat).is_none_or(|held|saved_private(held)||held.fold_route.as_deref()!=Some(route.as_str())) } { return; }

@@ -321,7 +321,7 @@ fn text_of_someone_else_stays_marked_in_the_chat_of_the_bot() {
     assert!(app.chat.helped[0].outside && app.chat.helped[0].given);
     submit(&mut app, "tulis satu kalimat soal itu");
     let call = next(&inbox);
-    assert!(call.prompt().contains(brief::PUBLIC), "{}", call.prompt());
+    assert!(!call.prompt().contains("Rengganis") && !call.prompt().contains("tugu.example/masuk") && call.system().contains("Earlier private context"), "{}", call.prompt());
     call.reply.send(block(r#"{"do":"read","page":"https://tugu.example/masuk"}"#)).unwrap();
     settle(&mut app, |app| !app.chat.busy());
     assert_eq!(app.chat.halt.as_ref().expect("a question").wait, Wait::Search(vec!["https://tugu.example/masuk".into()]));
@@ -351,7 +351,7 @@ fn the_parts_alone_still_count_as_text_from_pages() {
     assert!(last(&app).contains("**Riset**\n\n") && app.chat.helped[0].outside);
     submit(&mut app, "tulis satu kalimat lagi");
     let call = next(&inbox);
-    assert!(call.prompt().contains(brief::PUBLIC));
+    assert!(!call.prompt().contains("Naik 40%") && call.system().contains("Earlier private context"));
     answer(&mut app, &call, &format!("Oke.\n\n{}", block(r#"{"do":"remember","fact":"Kopi naik"}"#)));
     assert!(app.chat.memory.facts.is_empty());
 }

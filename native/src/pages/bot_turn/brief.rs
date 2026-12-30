@@ -207,17 +207,20 @@ pub(super) fn message(asked: &str) -> String {
 pub(in crate::pages) fn prompt(s: &mut App, asked: &str, docs: &[Doc], now: DateTime<Local>) -> String {
     let private = super::super::bot_fold::private_history(s);
     let small = assistant_ctx::small(asked);
-    s.chat.used = if small || private { Vec::new() } else { assistant_ctx::find(s, asked) };
+    // Re-evaluate sources for the current explicit question; never replay a previous used snippet.
+    s.chat.used = if small { Vec::new() } else { assistant_ctx::find(s, asked) };
     let mut parts = vec![assistant_ctx::clock(now)];
     let mut add = |text: String| {
         if !text.is_empty() {
             parts.push(text);
         }
     };
-    if !small && !private {
-        add(assistant_ctx::overview(s, now));
+    if !small {
+        // The current query's fresh relevant note result is independent of historical replay.
+        // A broad workspace overview remains excluded from quarantined history.
+        if !private { add(assistant_ctx::overview(s, now)); }
         add(assistant_ctx::context(&s.chat.used));
-        add(assistant_ctx::recall(s, asked));
+        if !private { add(assistant_ctx::recall_for_model(s, asked)); }
     }
     add(super::super::bot_fold::memory_for_model(s, asked));
     if !private && !s.chat.summary.is_empty() {

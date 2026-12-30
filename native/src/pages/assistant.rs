@@ -1003,6 +1003,10 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         s.chat.used = super::assistant_ctx::find(s, &task);
         around.push(super::assistant_ctx::context(&s.chat.used));
         around.push(known);
+    } else if want != Want::Design && excel_target.is_none() && docs.is_empty() {
+        // An explicit current scoped note query is independent of an isolated past.
+        s.chat.used = super::assistant_ctx::find(s, &task);
+        around.push(super::assistant_ctx::context(&s.chat.used));
     }
     let words = attach::outgoing(&earlier, &docs, &task);
     around.retain(|part| !part.is_empty());
@@ -1346,10 +1350,6 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         }
         Err(error) => s.chat.error = Some(error),
     }
-    if isolated_history && s.chat.error.is_none() {
-        let notice=t(bot_fold::ISOLATED_NOTICE);
-        s.chat.said=Some(s.chat.said.take().filter(|w|!w.is_empty()).map_or_else(||notice.to_owned(),|w|format!("{w}\n\n{notice}")));
-    }
     match s.chat.thread.len().checked_sub(1) {
         Some(turn) if s.chat.error.is_none() => {
             if let Some(work) = &mut s.chat.work {
@@ -1390,6 +1390,11 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         }
         bot_learn::landed(s, turn, typed.map(|sent| sent.prompt).as_deref());
         bot_fold::start(s);
+    }
+    // Presentation-only isolation notice must not prevent a local lesson/approval prompt.
+    if isolated_history && s.chat.error.is_none() {
+        let notice=t(bot_fold::ISOLATED_NOTICE);
+        s.chat.said=Some(s.chat.said.take().filter(|w|!w.is_empty()).map_or_else(||notice.to_owned(),|w|format!("{w}\n\n{notice}")));
     }
     // Only now are the answer's permission cards and learning prompts installed.
     super::assistant_queue::finished(s, success);

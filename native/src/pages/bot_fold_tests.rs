@@ -378,3 +378,40 @@ fn restored_legacy_derived_summary_and_fact_stay_local_without_losing_history() 
     assert!(app.chat.memory.facts.iter().any(|f|f.words==derived_fact));
     nothing(&inbox);
 }
+
+#[test]
+fn protected_history_does_not_disable_fresh_scoped_note_lookup_or_replay_old_sources() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let (base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");seed_private_legacy(&mut app);
+    app.store.write(|db|vestra_core::create_note(db,"Current zebra saldo".into(),"Inbox".into(),String::new(),"CURRENT_SYNTHETIC_NOTE_ONLY".into(),None,None)).unwrap();
+    app.store.reload();
+    let call=talk(&mut app,&inbox,"Jelaskan saldo zebra yang ada di catatan","Current note answer.");
+    assert!(call.prompt().contains("CURRENT_SYNTHETIC_NOTE_ONLY"),"fresh current scoped source missing");
+    assert_private_not_in(&call);
+    // The original private chat remains locally searchable and readable.
+    assert!(app.chat.thread.iter().any(|(_,w)|w.contains(LEGACY_PRIVATE)));
+    assert_eq!(app.chat.summary,LEGACY_SUMMARY);
+    nothing(&inbox);
+}
+
+#[test]
+fn changed_actual_provider_route_discards_in_flight_fold_and_preserves_local_chat() {
+    use crate::pages::test_model::give;
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let (base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");long(&mut app);
+    talk(&mut app,&inbox,"lanjut","Oke.");
+    let fold=next(&inbox);
+    assert_eq!(fold.system(),RULES);
+    let before=app.chat.thread.clone();
+    let (other,other_inbox)=receiver();let bot=app.bot_ui.active;
+    give(&mut app,bot,&other,"one");
+    folded(&mut app,&fold,"OLD_ROUTE_SUMMARY_MUST_NOT_LAND.");
+    assert!(app.chat.summary.is_empty()&&app.chat.folded==0);
+    assert_eq!(app.chat.thread,before);
+    let call=talk(&mut app,&other_inbox,"Tell me about birds","Birds have feathers.");
+    assert!(!call.all().contains("Anggaran dapurnya 40 juta")&&!call.all().contains("OLD_ROUTE_SUMMARY_MUST_NOT_LAND"));
+    assert_eq!(&app.chat.thread[..before.len()],&before);
+    nothing(&other_inbox);
+}
