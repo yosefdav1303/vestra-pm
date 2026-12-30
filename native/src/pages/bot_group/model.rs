@@ -2,6 +2,7 @@
 //! All mutations are saved before a worker may start. A restored pending/running
 //! task is held, never replayed. Stable Bot IDs, not labels, are the authority.
 use serde::{Deserialize,Serialize};
+use super::workspace::{Action,State as ActionState};
 
 pub(super) const MAX_HOPS:usize=3;
 pub(super) const MAX_TASK:usize=12_000;
@@ -29,6 +30,8 @@ pub(super) struct Job{
     pub chain:Vec<i64>,pub stamp:String,pub model:String,pub status:Status,
     pub answer:Option<String>,pub answer_raw:Option<String>,pub error:Option<String>,pub tokens:Option<u64>,
     pub proposed:Option<Proposal>,pub decision:Option<Decision>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub action:Option<Action>,
 }
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,7 +62,8 @@ impl Room{
         let ids=self.members.iter().map(|m|m.id).collect::<BTreeSet<_>>();
         if self.schema!=1||!(2..=4).contains(&self.members.len())||ids.len()!=self.members.len()||
             !ids.contains(&self.leader)||!self.members.iter().all(valid_member)||self.next==0||self.jobs.len()>MAX_ROWS{return false}
-        let mut last=0;let mut running=0;
+        let mut last=0;let mut running=0;let mut pending_actions=0;
+        let mut receipts=BTreeSet::new();
         for j in &self.jobs{
             if j.id<=last||j.id>=self.next||!ids.contains(&j.to.id)||!valid_member(&j.to)||!valid_task(&j.task)
                 ||!valid_stamp(&j.stamp)||j.model.trim().is_empty()||j.model.chars().count()>512||
@@ -85,9 +89,17 @@ impl Room{
                 if p.capped!=(j.chain.len()>MAX_HOPS)||!p.capped&&j.chain.contains(&p.to.id){return false}
                 if j.decision==Some(Decision::Pending)&&self.proposal.as_ref()!=Some(p){return false}
             }
+            if let Some(action)=&j.action{
+                if j.status!=Status::Done||j.proposed.is_some()||!action.valid_for(j){return false}
+                match action.state{
+                    ActionState::Pending=>pending_actions+=1,
+                    ActionState::Accepted{id,..}=>if !receipts.insert((action.request.kind(),id)){return false},
+                    _=>{}
+                }
+            }
             last=j.id;
         }
-        if running>1{return false}
+        if running>1||pending_actions>1||pending_actions>0&&(self.proposal.is_some()||running>0){return false}
         for j in &self.jobs{
             let children=self.jobs.iter().filter(|child|child.parent==Some(j.id)).count();
             if children!=(if j.decision==Some(Decision::Accepted){1}else{0}){return false}
@@ -142,17 +154,21 @@ impl Room{
             chain.iter().collect::<std::collections::BTreeSet<_>>().len()!=chain.len(){return None}
         let id=self.next;
         self.next=self.next.checked_add(1)?;
-        self.jobs.push(Job{id,to,from,parent,task,chain,stamp,model,status:Status::Queued,answer:None,answer_raw:None,error:None,tokens:None,proposed:None,decision:None});
+        self.jobs.push(Job{id,to,from,parent,task,chain,stamp,model,status:Status::Queued,answer:None,answer_raw:None,error:None,tokens:None,proposed:None,decision:None,action:None});
         Some(id)
     }
+    pub fn pending_action(&self)->Option<&Action>{self.jobs.iter().filter_map(|job|job.action.as_ref()).find(|a|a.state==ActionState::Pending)}
     pub fn next_queued(&self)->Option<u64>{
-        if self.paused||self.proposal.is_some()||self.jobs.iter().any(|j|j.status==Status::Running){return None}
+        if self.paused||self.proposal.is_some()||self.pending_action().is_some()||self.jobs.iter().any(|j|j.status==Status::Running){return None}
         self.jobs.iter().find(|j|j.status==Status::Queued).map(|j|j.id)
     }
     pub fn job_mut(&mut self,id:u64)->Option<&mut Job>{self.jobs.iter_mut().find(|j|j.id==id)}
     pub fn recovery(&mut self)->bool{
         let mut changed=false;
         for j in &mut self.jobs{
+            if let Some(action)=j.action.as_mut(){
+                if action.state==ActionState::Pending{action.state=ActionState::Interrupted;changed=true;}
+            }
             if j.status.pending(){
                 j.status=Status::Held;
                 j.error=Some("Interrupted. Not replayed; send a new request to authorize it again.".into());
@@ -163,6 +179,7 @@ impl Room{
     }
     pub fn stop(&mut self){
         for j in &mut self.jobs{
+            if let Some(action)=j.action.as_mut(){if action.state==ActionState::Pending{action.state=ActionState::Stopped;}}
             if j.status.pending(){j.status=Status::Stopped;j.error=Some("Stopped by the user.".into());}
         }
         if let Some(p)=self.proposal.take(){if let Some(j)=self.job_mut(p.job){j.decision=Some(Decision::Stopped);}}
@@ -236,7 +253,10 @@ mod tests{
         r.push(m(2,"Ann Marie"),None,None,"queued".into(),vec![2],stamp,"model".into()).unwrap();
         r.jobs[0].status=Status::Running;
         let raw=serde_json::to_string(&r).unwrap();
+        // Legacy read-only group rooms have no action field. Preserve their exact wire format.
+        assert!(!raw.contains("\"action\""));
         let mut restored:Room=serde_json::from_str(&raw).unwrap();
+        assert_eq!(serde_json::to_string(&restored).unwrap(),raw);
         assert!(restored.valid()&&restored.recovery());
         assert_eq!(restored.jobs[0].task,"old task");assert!(restored.jobs.iter().all(|j|j.status==Status::Held));
         assert!(restored.next_queued().is_none());assert!(restored.valid());
