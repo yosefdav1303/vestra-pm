@@ -409,3 +409,7 @@ mod tests {
         assert!(safe("https://a.example/x") && !safe("file:///C:/x") && !safe("https://u:p@a.example/") && !safe("javascript:alert(1)"));
     }
 }
+
+#[cfg(test)]
+#[path = "assistant_code_copy_tests.rs"]
+mod code_copy_tests;
