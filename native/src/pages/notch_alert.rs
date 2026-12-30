@@ -25,6 +25,7 @@ const BELL: u32 = 0xc98a14;
 pub(super) enum What {
     Reminder(i64),
     Report(i64),
+    Brief,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +80,9 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             more: 0,
         }))
         .collect();
+    if let Some((words,at))=super::morning_brief::alert(s,now){
+        found.push(Alert{what:What::Brief,words,from:None,at,more:0});
+    }
     let more = found.len().saturating_sub(1);
     // Both lists are newest first, and the first of equals wins.
     found.sort_by_key(|alert| std::cmp::Reverse(alert.at));
@@ -87,6 +91,8 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
 
 /// Looks once a second for a reminder whose time has come; true when the card changed.
 pub(super) fn tick(s: &mut App, tx: &mut Tx) -> bool {
+    let brief_changed=super::morning_brief::poll(s,Local::now(),tx);
+    if brief_changed { s.island.card.looked=None; }
     if let Some(wait) = s.island.card.looked.and_then(|at| LOOK.checked_sub(at.elapsed())) {
         if s.island.card.alert.is_some() {
             tx.wake_after(wait);
@@ -122,6 +128,7 @@ pub(super) fn close(s: &mut App, what: What) {
     match what {
         What::Reminder(id) => _ = notch::close_reminder(s, id),
         What::Report(id) => _ = s.store.write(|db| bots::close_waiting(db, id)),
+        What::Brief => super::morning_brief::dismiss(s),
     }
 }
 
@@ -141,10 +148,10 @@ fn when(at: i64) -> String {
 }
 
 fn about(alert: &Alert) -> String {
-    let mut words = match &alert.from {
+    let mut words = if alert.what==What::Brief { t("Source: Local").to_owned() } else { match &alert.from {
         Some(bot) => format!("{bot} · {} · {}", t("New report"), when(alert.at)),
         None => format!("{} · {}", t("Reminder"), when(alert.at)),
-    };
+    }};
     if alert.more > 0 {
         words.push_str(&format!(" · +{}", alert.more));
     }
@@ -167,6 +174,10 @@ fn buttons(alert: &Alert) -> El {
                     .on_press_tx(move |s: &mut App, tx| press(s, tx, |s| snooze(s, id))),
             )
             .child(close(true)),
+        What::Brief => line.child(close(false)).child(
+            button(None,t("Open"),true).key("notch-brief-open")
+                .on_press_tx(super::morning_brief::open),
+        ),
         What::Report(id) => line.child(close(false)).child(
             button(None, t("Open"), true)
                 .key("notch-alert-open")
@@ -186,6 +197,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::Reminder(id) => (&ui::BELL, BELL, id),
         What::Report(id) if alert.from.is_none() => (&ui::BELL, BELL, id),
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
+        What::Brief => (&ui::ASSISTANT, notch::ASK_TILE, 0),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -210,6 +222,7 @@ fn told(alert: &Alert, lines: usize) -> El {
         .key("notch-alert-words")
         .on_press_tx(move |s: &mut App, tx| match what {
             What::Report(id) => crate::open_in_main(NotchJump::Report(id), tx),
+            What::Brief => super::morning_brief::open(s,tx),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })
