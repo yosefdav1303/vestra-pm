@@ -158,8 +158,19 @@ fn write_requests(typed: &str) -> Vec<String> {
         "jelaskan" | "explain" | "contoh" | "example" | "fictional" | "fiktif" | "simulasi" | "simulation" | "hanya" | "only")) {
         return Vec::new();
     }
+    // A leading /skill name only calls a skill. Its words never ask for a workspace change.
+    // The placeholder keeps the words right after it from starting a leading action.
+    let trimmed = typed.trim_start();
+    let without_skill;
+    let clauses = if trimmed.starts_with('/') {
+        let end = trimmed.find(|c: char| c.is_whitespace() || c == ',' || c == ';').unwrap_or(trimmed.len());
+        without_skill = format!("skill{}", &trimmed[end..]);
+        without_skill.as_str()
+    } else {
+        typed
+    };
     // Only explicit, leading action clauses count; a noun buried in an explanation does not.
-    typed.split([',', ';', '\n']).flat_map(|clause| {
+    clauses.split([',', ';', '\n']).flat_map(|clause| {
         let words: Vec<String> = clause.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
         words.split(|w| matches!(w.as_str(), "dan" | "sama" | "terus" | "lalu" | "kemudian" | "and" | "then")).filter_map(write_clause).collect::<Vec<_>>()
     }).collect()
