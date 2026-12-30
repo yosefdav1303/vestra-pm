@@ -1458,6 +1458,7 @@ pub fn t(source: &str) -> &str {
         "Answer copied" => "Jawaban disalin",
         "Archived chats" => "Chat diarsipkan",
         "Chat title" => "Judul chat",
+        "Automatic skill review is not available yet. No skill was changed. Use Ask first to review manually." => "Tinjauan skill otomatis belum tersedia. Tidak ada skill yang diubah. Gunakan Tanya dulu untuk meninjau secara manual.",
         "Copy answer" => "Salin jawaban",
         "Copy message" => "Salin pesan",
         "Message copied" => "Pesan disalin",
