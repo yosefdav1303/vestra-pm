@@ -20,7 +20,7 @@ pub(super) fn word_output(prompt: &str) -> bool {
     !other
 }
 
-fn source(s: &App, turn: usize) -> Option<String> {
+pub(super) fn source(s: &App, turn: usize) -> Option<String> {
     if let Some(review) = super::bot_do::reviewed_document(s, turn) { return review.ok(); }
     let (mine, words) = s.chat.thread.get(turn)?;
     (!mine && !words.trim().is_empty()).then(|| words.trim().to_owned())
