@@ -2830,6 +2830,12 @@ pub fn t(source: &str) -> &str {
         "Recipient workspace scope: allowed projects, notes and tasks." => "Cakupan workspace bot penerima: project, catatan, dan tugas yang diizinkan.",
         "No data will be sent to this model." => "Tidak ada data yang akan dikirim ke model ini.",
         "The listed attachments' contents (text or images) will be sent to each listed model if you approve." => "Isi lampiran yang tercantum (teks atau gambar) akan dikirim ke setiap model penerima jika kamu mengizinkan.",
+        "Specify one Word chart output and a current workbook. No export saved." => "Tentukan satu keluaran grafik Word dan workbook saat ini. Tidak ada ekspor yang disimpan.",
+        "Forecast chart preview" => "Pratinjau grafik proyeksi",
+        "Chart preview could not be verified. Request a new preview." => "Pratinjau grafik tidak dapat diverifikasi. Minta pratinjau baru.",
+        "Word document with chart" => "Dokumen Word dengan grafik",
+        "The exact reviewed source and chart data appear above. No file saved before approval." => "Sumber dan data grafik yang ditinjau secara persis tampil di atas. File belum disimpan sebelum disetujui.",
+        "Use the reviewed Word chart card; no plain Word copy made." => "Gunakan kartu grafik Word yang ditinjau; salinan Word biasa tidak dibuat.",
         other => crate::i18n_excel::words(other),
     }
 }

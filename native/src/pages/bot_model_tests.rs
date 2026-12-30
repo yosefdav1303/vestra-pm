@@ -564,3 +564,93 @@ fn actual_chat_sales_docx_chart_requires_review_before_any_file(){
  let zip=zip::ZipArchive::new(std::fs::File::open(out).unwrap()).unwrap();
  assert!(zip.file_names().any(|n|n.starts_with("word/media/")&&n.ends_with(".png")),"the actual Chat approval must embed the chart");
 }
+
+#[test]
+fn reviewed_sales_docx_cancel_stale_copy_and_source_receipt_survive_restart() {
+    use super::super::{bot_do, bot_pptx, assistant_attach};
+    use crate::bots::orders::Order;
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace(); let work=tempfile::tempdir().unwrap();
+    let (base,inbox)=receiver(); let mut app=open_with(&dir,&base,"one");
+    let source=work.path().join("sales.xlsx");
+    let original=include_bytes!("fixtures/company_sales_30m_forecast.xlsx");
+    std::fs::write(&source,original).unwrap();
+    let exports=dir.path().join("Exports");
+    let count=||std::fs::read_dir(&exports).map(|r|r.count()).unwrap_or(0);
+    let source_hash=format!("{:x}", Sha256::digest(original));
+    let table=bot_pptx::read_sales(original).unwrap();
+    let deck=bot_pptx::build_deck(&table,"Sales forecast",&bot_pptx::Brand::vestra()).unwrap();
+    let line=deck.charts.iter().find(|c| c.kind==Some(bot_pptx::ChartKind::Line)).unwrap();
+    let mut saved=Vec::new();
+    for action in ["cancel", "stale", "accept", "accept"] {
+        app.chat.docs=vec![assistant_attach::read(&source).unwrap()];
+        submit(&mut app,"Buatkan laporan DOCX forecast penjualan dan grafik dari Excel ini");
+        settle(&mut app,|a|!a.chat.busy());
+        nothing(&inbox);
+        let turn=app.chat.thread.len()-1;
+        let (_, preview)=&app.chat.thread[turn];
+        assert!(preview.contains("30 complete monthly records") && preview.contains("2.374.665.855") && preview.contains(".docx") && preview.contains("only after approval"), "{preview}");
+        assert!(bot_do::proposal_waits(&app,turn),"{:?}",app.chat.error);
+        assert_eq!(count(),saved.len());
+        // Generic Word conversion must not sneak around a chart review.
+        assert!(!super::super::bot_documents::deliver(&mut app,turn));
+        assert_eq!(count(),saved.len());
+        let expected=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+        let bot_do::Kind::Proposed(order, ..)=&expected else {panic!("not reviewed");};
+        let Order::ExportDocxChart {source_sha256,chart_sha256,chart_preview,review_sha256,..}=order.as_ref() else {panic!("not a chart review");};
+        assert_eq!(source_sha256,&source_hash);
+        assert_eq!(chart_sha256,&format!("{:x}",Sha256::digest(&line.png)));
+        assert_eq!(bot_pptx::verified_preview(chart_preview,chart_sha256).unwrap(),line.png);
+        if action=="stale" {std::fs::write(&source,b"changed after preview").unwrap();}
+        let chat=app.chat.current;let bot=app.bot_ui.active;
+        bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,action!="cancel");
+        if action=="stale" {
+            assert!(app.chat.deeds.iter().any(|d|d.turn==turn&&matches!(d.state,bot_do::State::Failed(_))));
+            std::fs::write(&source,original).unwrap();
+        } else if action=="accept" {
+            let (path,digest)=app.chat.deeds.iter().find_map(|d|match &d.kind {
+                bot_do::Kind::ChartDocumentCopy{path,source_sha256:held,chart_sha256:chart,review_sha256:review,output_sha256,..} if d.turn==turn=>{
+                    assert_eq!(held,source_sha256);assert_eq!(chart,chart_sha256);assert_eq!(review,review_sha256);
+                    Some((std::path::PathBuf::from(path),output_sha256.clone()))
+                },_=>None,
+            }).unwrap();
+            let bytes=std::fs::read(&path).unwrap();
+            assert_eq!(digest,format!("{:x}",Sha256::digest(&bytes)));
+            let mut zip=zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+            let mut png=Vec::new();zip.by_name("word/media/chart1.png").unwrap().read_to_end(&mut png).unwrap();
+            assert_eq!(png,line.png);
+            let mut xml=String::new();zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+            assert!(xml.contains("2.374.665.855")&&xml.contains("<wp:extent"));
+            drop(zip);
+            saved.push((path,bytes));
+            // A second click and restart never create another file.
+            bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,true);
+            assistant::load_chats(&mut app);
+            assert!(app.chat.deeds.iter().any(|d|d.turn==turn&&matches!(&d.kind,bot_do::Kind::ChartDocumentCopy{output_sha256,..} if output_sha256==&digest)));
+        }
+        assert_eq!(count(),saved.len());
+        assert_eq!(std::fs::read(&source).unwrap(),original);
+        for (path,bytes) in &saved {assert_eq!(&std::fs::read(path).unwrap(),bytes);}
+    }
+    assert_eq!(saved.len(),2);assert_ne!(saved[0].0,saved[1].0);
+}
+
+#[test]
+fn chart_word_request_without_current_source_or_mixed_format_fails_closed() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+    let (base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+    let source=work.path().join("sales.xlsx");
+    std::fs::write(&source,include_bytes!("fixtures/company_sales_30m_forecast.xlsx")).unwrap();
+    submit(&mut app,"Buatkan Word forecast penjualan dari Excel ini");
+    assert!(app.chat.error.is_some());nothing(&inbox);
+    for prompt in ["Buatkan Word dan PPTX forecast penjualan","Buatkan Word forecast penjualan jangan ubah sumber"] {
+        app.chat.docs=vec![super::super::assistant_attach::read(&source).unwrap()];
+        submit(&mut app,prompt);
+        assert!(app.chat.error.is_some());nothing(&inbox);
+        assert!(app.chat.deeds.is_empty());
+    }
+    assert!(std::fs::read_dir(dir.path().join("Exports")).map(|r|r.count()).unwrap_or(0)==0);
+}

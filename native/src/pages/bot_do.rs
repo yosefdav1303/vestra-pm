@@ -54,6 +54,7 @@ pub enum Kind {
     Proposed(Box<Order>, Option<i64>, Option<i64>, Option<i64>),
     ExcelCopy(String),
     PresentationCopy(String),
+    ChartDocumentCopy { path: String, source: String, source_sha256: String, chart_sha256: String, review_sha256: String, output_sha256: String },
     Calculation,
     None,
 }
@@ -182,6 +183,7 @@ fn write_requests(typed: &str) -> Vec<String> {
         intents.push("excel".to_owned());
     }
     if super::bot_pptx::presentation_output(typed){intents.push("pptx".to_owned());}
+    if super::bot_pptx::chart_word_output(typed){intents.push("docx-chart".to_owned());}
     intents
 }
 
@@ -238,6 +240,7 @@ fn order_kind(order: &Order) -> Option<&'static str> {
         Order::Forget(_) => "forget",
         Order::EditExcel { .. } => "excel",
         Order::ExportPptx { .. } => "pptx",
+        Order::ExportDocxChart { .. } => "docx-chart",
         _ => return None,
     })
 }
@@ -315,7 +318,7 @@ fn order_ability(order: &Order) -> Option<Builtin> {
     match order {
         Order::Task(_) | Order::Note { .. } | Order::Project { .. } | Order::Change { .. }
         | Order::Delete { what: Item::Task | Item::Note | Item::Project, .. }
-        | Order::EditExcel { .. } | Order::ExportPptx { .. } => Some(Builtin::Workspace),
+        | Order::EditExcel { .. } | Order::ExportPptx { .. } | Order::ExportDocxChart { .. } => Some(Builtin::Workspace),
         Order::Routine(_) | Order::Remind { .. } | Order::Delete { what: Item::Routine, .. } => Some(Builtin::Schedules),
         _ => None,
     }
@@ -475,6 +478,17 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
                 else if let Some(root)=s.store.root.as_deref(){
                     super::bot_pptx::accept_order(root,&order).map(|output|(title.clone(),Kind::PresentationCopy(output.display().to_string()),Some(output.display().to_string())))
                 }else{Err("Workspace unavailable; no presentation saved.".into())}
+            }
+            order @ Order::ExportDocxChart { .. } => {
+                if !allows(s, Builtin::Workspace) { Err(asks::off_words(Builtin::Workspace)) }
+                else if shut { Err(t("The project of this bot is archived. Restore it in Archive & Trash first.").to_owned()) }
+                else if let Some(root) = s.store.root.as_deref() {
+                    let Order::ExportDocxChart { source, source_sha256, chart_sha256, review_sha256, .. } = &order else { unreachable!() };
+                    super::bot_pptx::accept_docx_order(root, &order).map(|(output, output_sha256)| {
+                        let path = output.display().to_string();
+                        (title.clone(), Kind::ChartDocumentCopy { path: path.clone(), source: source.clone(), source_sha256: source_sha256.clone(), chart_sha256: chart_sha256.clone(), review_sha256: review_sha256.clone(), output_sha256 }, Some(path))
+                    })
+                } else { Err("Workspace unavailable; no Word chart saved.".into()) }
             }
             Order::EditExcel { source, plan_json, source_sha256, review_sha256, .. } => {
                 if !allows(s, Builtin::Workspace) {
@@ -879,7 +893,7 @@ fn decide(s: &mut App, turn: usize, go: bool) {
 fn reversible(deed: &Deed) -> bool {
     deed.state == State::Done
         && match &deed.kind {
-            Kind::None | Kind::Calculation | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::Proposed(..) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
+            Kind::None | Kind::Calculation | Kind::PresentationCopy(_) | Kind::ChartDocumentCopy { .. } | Kind::ExcelCopy(_) | Kind::Proposed(..) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
             _ => true,
         }
 }
@@ -943,7 +957,7 @@ pub(super) fn undo(s: &mut App, turn: usize) {
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
             Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
-            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::Calculation | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::None => false,
+            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::Calculation | Kind::PresentationCopy(_) | Kind::ChartDocumentCopy { .. } | Kind::ExcelCopy(_) | Kind::None => false,
         };
         if done {
             s.chat.deeds[at].state = State::Undone;
@@ -978,6 +992,7 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Proposed(..) => "workspace proposal".to_owned(),
                 Kind::ExcelCopy(_) => "Excel copy saved".to_owned(),
                 Kind::PresentationCopy(_) => "presentation saved".to_owned(),
+                Kind::ChartDocumentCopy { .. } => "Word chart document saved".to_owned(),
                 Kind::Calculation => "local calculation (read-only)".to_owned(),
                 Kind::None => "request".to_owned(),
             };
@@ -1013,6 +1028,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Proposed(..) => ("Workspace proposal (not executed)", &ui::TASKS),
         Kind::ExcelCopy(_) => ("Excel copy", &ui::NOTES),
         Kind::PresentationCopy(_) => ("PowerPoint presentation", &ui::NOTES),
+        Kind::ChartDocumentCopy { .. } => ("Word document with chart", &ui::NOTES),
         Kind::Calculation => ("Calculated by Local Engine", &ui::CHECK),
         Kind::None => ("Not done", &ui::CLOSE),
     }
@@ -1128,7 +1144,7 @@ fn open(s: &mut App, kind: &Kind) {
         Kind::Canvas(id, ..) => super::flow_canvas::open(s, *id),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
         Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
-        Kind::ExcelCopy(path) | Kind::PresentationCopy(path) => {if let Err(error)=vestra_core::open_in_os(std::path::Path::new(path)){s.chat.error=Some(error);}},
+        Kind::ExcelCopy(path) | Kind::PresentationCopy(path) | Kind::ChartDocumentCopy { path, .. } => {if let Err(error)=vestra_core::open_in_os(std::path::Path::new(path)){s.chat.error=Some(error);}},
         Kind::Delete(_) | Kind::Reminder(_) | Kind::Proposed(..) | Kind::Calculation | Kind::None => {}
     }
 }
@@ -1281,6 +1297,13 @@ fn proposal_details(s: &App, order: &Order, destination: Option<i64>) -> String 
             add(l,"Destination","Local Exports folder, new file only");
             add(l,"Contents","The full reviewed slides and chart data appear above. No file saved before approval.");
         }
+        Order::ExportDocxChart { title, source, .. } => {
+            add(l, "Type", t("Word document with chart"));
+            add(l, "Name", title);
+            add(l, "File", std::path::Path::new(source).file_name().and_then(|w|w.to_str()).unwrap_or(source));
+            add(l, "Destination", "Local Exports folder, new file only");
+            add(l, "Contents", t("The exact reviewed source and chart data appear above. No file saved before approval."));
+        }
         Order::EditExcel { source, summary, .. } => {
             add(l, "Type", "Edit Excel");
             add(l, "File", std::path::Path::new(source).file_name().and_then(|n| n.to_str()).unwrap_or(source));
@@ -1372,6 +1395,15 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
             let details = proposal_details(s, order, *destination);
             words = words.child(faint(details).wrap().w_full());
             if deed.state == State::Waiting {
+                if let Order::ExportDocxChart { chart_preview, chart_sha256, .. } = order.as_ref() {
+                    if let Some(png) = super::bot_pptx::verified_preview(chart_preview, chart_sha256) {
+                        let image = super::notes_images::cache().load(png);
+                        words = words.child(rune::el().key(format!("docx-chart-preview-{turn}-{at}")).role("image").w_full().max_w(640.)
+                            .label(t("Forecast chart preview").to_owned()).pixels(image.pixels()));
+                    } else {
+                        words = words.child(faint(t("Chart preview could not be verified. Request a new preview.").to_owned()).wrap().w_full());
+                    }
+                }
                 let (chat, bot) = (s.chat.current, s.bot_ui.active);
                 let (approve, cancel) = (deed.kind.clone(), deed.kind.clone());
                 words = words.child(row().gap(6.)
@@ -1479,3 +1511,9 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
 mod tests;
 
 pub(super) fn presentation_turn(s:&App,turn:usize)->bool{s.chat.deeds.iter().any(|d|d.turn==turn&&(matches!(d.kind,Kind::PresentationCopy(_))||matches!(&d.kind,Kind::Proposed(order,..) if matches!(order.as_ref(),Order::ExportPptx{..}))))}
+
+/// A chart export is never a plain-text Word conversion, pending or saved.
+pub(super) fn chart_document_turn(s: &App, turn: usize) -> bool {
+    s.chat.deeds.iter().any(|d| d.turn == turn && (matches!(d.kind, Kind::ChartDocumentCopy { .. })
+        || matches!(&d.kind, Kind::Proposed(order, ..) if matches!(order.as_ref(), Order::ExportDocxChart { .. }))))
+}
