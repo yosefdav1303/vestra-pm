@@ -400,7 +400,7 @@ fn exit_frame_progress_reaches_face_after_thinking() {
         let mut s = crate::test_app(dir.path());
         s.notch = true;
         s.island.shell.prefs.bot = true;
-        let now = 10_000;
+        let now = 100_000; // The system clock starts at 10 seconds.
         let time = Arc::new(AtomicU64::new(now));
         s.island.bots.clock = Clock::Manual(time.clone());
         let mut m = mark(0, Stage::Thinks, 0);
