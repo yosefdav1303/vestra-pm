@@ -79,7 +79,8 @@ fn xlsx_preserves_sparse_coordinates_and_marks_formula_results_unverified() {
 fn xlsx_rejects_external_or_escaping_relationships() {
     let external = packed(&[
         ("xl/workbook.xml", r#"<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>"#),
-        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="https://evil.example/s.xml" TargetMode="External"/></Relationships>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml" TargetMode="External"/></Relationships>"#),
+        ("xl/worksheets/sheet1.xml", r#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#),
     ]);
     assert!(xlsx(external).unwrap_err().contains(XLSX_INCOMPLETE));
 
