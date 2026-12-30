@@ -37,7 +37,7 @@ pub enum Trigger { File, Schedule }
 pub enum Transform { Trim, Uppercase, Lowercase, FilterContains }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Action { Note, Pptx, Word, Excel, Notch }
+pub enum Action { Note, Pptx, Word, Excel, Notch, Markdown }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]

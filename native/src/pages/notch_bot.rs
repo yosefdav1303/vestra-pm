@@ -61,16 +61,24 @@ static MARKS: Mutex<Vec<Mark>> = Mutex::new(Vec::new());
 static MAKE_DONE:Mutex<Vec<(i64,i64,[u8;32],u64)>>=Mutex::new(Vec::new());
 /// A committed output can be ready after the model is already idle (for example
 /// an actual approval click). Queue only its durable id, never any file contents.
-pub(super) fn made(s:&App,id:i64){
+pub(super) fn made(s:&App,id:i64){made_for(s,s.bot_ui.active,id)}
+/// Exact non-chat producers use the originating bound bot, never the active
+/// unrelated conversation; called only after the committed Make receipt.
+pub(super) fn made_for(s:&App,origin_bot:i64,id:i64){
     let Some(root)=super::bot_make::root_fingerprint(s)else{return;};
     let now=mascot::clock();
     if let Ok(mut held)=MAKE_DONE.lock(){
-        held.retain(|(bot,_,scope,at)|*scope==root&&now.saturating_sub(*at)<DONE&&*bot!=s.bot_ui.active);
-        held.push((s.bot_ui.active,id,root,now));
+        held.retain(|(bot,_,scope,at)|*scope==root&&now.saturating_sub(*at)<DONE&&*bot!=origin_bot);
+        held.push((origin_bot,id,root,now));
     }
     super::focus::wake_windows();
 }
 
+#[cfg(test)]
+pub(super) fn committed_make_origin_for_test(s:&App,id:i64)->Option<i64>{
+    let root=super::bot_make::root_fingerprint(s)?;
+    MAKE_DONE.lock().ok()?.iter().find(|(_,item,scope,_)|*item==id&&*scope==root).map(|(bot,_,_,_)|*bot)
+}
 /// What a bot's chat says about itself now.
 #[derive(Clone, Copy, Default)]
 struct Told {

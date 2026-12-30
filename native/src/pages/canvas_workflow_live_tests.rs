@@ -132,3 +132,190 @@ fn reviewed_word_workflow_commits_actual_file_and_exact_non_chat_make_once(){
     assert_eq!(std::fs::read_dir(&exports).unwrap().count(),1);
     assert_eq!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap(),raw);
 }
+
+fn export_paths(f:&Fixture)->Vec<std::path::PathBuf>{
+    std::fs::read_dir(f.root.path().join("Exports")).unwrap().map(|e|e.unwrap().path()).collect()
+}
+fn no_make(f:&Fixture){assert!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().is_none());}
+#[test]
+fn markdown_exact_text_and_both_formats_reject_stop_stale_and_restart_before_publication(){
+    for output in [Action::Word,Action::Markdown]{
+        for reason in ["reject","stop","root","route","revision","skill","deadline","restart","tampered_body","tampered_name"]{
+            let mut f=fixture(output);let r=proposal(&f);let p=r.pending.clone().unwrap();
+            assert!(p.file.is_some());assert!(export_paths(&f).is_empty());no_make(&f);
+            let mut ctx=f.ctx.clone();let mut route=f.bind.route_digest.clone();
+            match reason{
+                "reject"=>{let done=decide(&f.db,&ctx,r.id,&p.digest,&route,false).unwrap();assert_eq!(done.phase,Phase::Rejected);}
+                "stop"=>{let done=stop(&f.db,&ctx,r.id,"Stop before approval").unwrap();assert_eq!(done.phase,Phase::Stopped);}
+                "root"=>{ctx.root.push_str("-restored");}
+                "route"=>{route=digest("different provider route");}
+                "revision"=>{f.def.nodes[2].label="Changed workflow".into();graph::save(&mut f.db,f.canvas,f.revision,&f.def).unwrap();}
+                "skill"=>{let folder=crate::bots::skill_files::managed_folder(f.root.path(),f.bind.bot,f.bind.skill).unwrap().unwrap();std::fs::write(folder.join("SKILL.md"),"Changed unapproved skill").unwrap();}
+                "deadline"=>{ctx.now=r.deadline;assert_eq!(recover(&f.db,&ctx).unwrap(),1);}
+                "restart"=>{ctx.session="other session".into();assert_eq!(recover(&f.db,&ctx).unwrap(),1);}
+                "tampered_body"=>{let mut changed=r.clone();changed.pending.as_mut().unwrap().body="Unreviewed body".into();save(&f.db,&changed).unwrap();}
+                "tampered_name"=>{let mut changed=r.clone();changed.pending.as_mut().unwrap().file.as_mut().unwrap().name="unexpected.docx".into();save(&f.db,&changed).unwrap();}
+                _=>unreachable!(),
+            }
+            assert!(decide(&f.db,&ctx,r.id,&p.digest,&route,true).is_err(),"{output:?} {reason}");
+            assert!(export_paths(&f).is_empty(),"{reason}");no_make(&f);
+            assert!(get(&f.db,r.id).unwrap().unwrap().receipt.is_none(),"{reason}");
+        }
+    }
+    let f=fixture(Action::Markdown);let r=proposal(&f);let p=r.pending.clone().unwrap();
+    let spec=p.file.clone().unwrap();assert!(spec.name.ends_with(".md"));
+    let done=decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).unwrap();
+    let file=done.receipt.as_ref().unwrap().file.as_ref().unwrap();
+    let data=std::fs::read(f.root.path().join("Exports").join(&spec.name)).unwrap();
+    assert_eq!(data,b"# Synthetic workflow result\n\nProvider output, not a command");
+    assert_eq!(file.spec, spec);assert_eq!(file.output_sha256,export::sha(&data));
+    assert_eq!(file.input_sha256,r.input_digest);
+    assert_eq!(file.request_sha256,r.attempt.unwrap().request_digest.unwrap());
+    assert_eq!(export_paths(&f).len(),1);
+    for unsupported in [Action::Pptx,Action::Excel]{let f=fixture(unsupported);assert!(supported(&f.def).is_err());no_make(&f);}
+}
+#[test]
+fn exact_occupied_output_refused_and_durable_claim_is_not_replayed_after_stop_or_restart(){
+    let f=fixture(Action::Word);let r=proposal(&f);let p=r.pending.clone().unwrap();
+    let path=f.root.path().join("Exports").join(&p.file.as_ref().unwrap().name);
+    std::fs::write(&path,b"User's pre-existing synthetic file").unwrap();
+    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(),b"User's pre-existing synthetic file");no_make(&f);
+    let failed=get(&f.db,r.id).unwrap().unwrap();
+    assert_eq!(failed.phase,Phase::Error);assert!(failed.receipt.is_none()&&failed.publication.is_some()&&failed.pending.is_none());
+    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+    for stop_claim in [true,false]{
+        let f=fixture(Action::Markdown);let r=proposal(&f);let p=r.pending.clone().unwrap();
+        let claimed=claim_export(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest).unwrap();
+        assert_eq!(claimed.phase,Phase::Publishing);assert!(claimed.publication.is_some());
+        assert!(export_paths(&f).is_empty());no_make(&f);
+        if stop_claim{assert_eq!(stop(&f.db,&f.ctx,r.id,"Stop before next transaction").unwrap().phase,Phase::Interrupted);}
+        else{let mut ctx=f.ctx.clone();ctx.session="restarted".into();assert_eq!(recover(&f.db,&ctx).unwrap(),1);}
+        assert!(complete_export(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,Instant::now()).is_err());
+        assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+        assert!(export_paths(&f).is_empty());no_make(&f);
+        let held=get(&f.db,r.id).unwrap().unwrap();assert_eq!(held.phase,Phase::Interrupted);assert!(held.receipt.is_none()&&held.publication.is_some()&&held.pending.is_none());
+    }
+}
+#[test]
+fn actual_published_orphan_is_held_and_make_and_workflow_receipt_rollback_together(){
+    for failure in ["ledger","run"]{
+        let f=fixture(Action::Markdown);let r=proposal(&f);let p=r.pending.clone().unwrap();
+        let spec=p.file.clone().unwrap();let path=f.root.path().join("Exports").join(&spec.name);
+        let sql=if failure=="ledger"{"CREATE TRIGGER qa_abort_export BEFORE INSERT ON settings WHEN NEW.key='native.make.v1' BEGIN SELECT RAISE(ABORT,'synthetic ledger failure'); END;"}
+            else{"CREATE TRIGGER qa_abort_export BEFORE UPDATE ON canvas_workflow_live_runs WHEN NEW.phase='done' BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;"};
+        f.db.execute_batch(sql).unwrap();
+        let err=decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).unwrap_err();assert!(err.contains("unconfirmed"),"{err}");
+        assert!(path.is_file(),"actual file published before injected DB completion fault");
+        assert_eq!(export::sha(&std::fs::read(&path).unwrap()),spec.expected_sha256);
+        no_make(&f);
+        let held=get(&f.db,r.id).unwrap().unwrap();
+        assert_eq!(held.phase,Phase::Interrupted);assert!(held.receipt.is_none()&&held.publication.is_some()&&held.pending.is_none());
+        f.db.execute_batch("DROP TRIGGER qa_abort_export").unwrap();
+        assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+        let ctx=Context{session:"reopened".into(),..f.ctx.clone()};recover(&f.db,&ctx).unwrap();
+        assert_eq!(export_paths(&f).len(),1);no_make(&f);
+    }
+}
+#[cfg(unix)]
+#[test]
+fn linked_exports_is_refused_after_review_without_writing_outside_workspace(){
+    let f=fixture(Action::Markdown);let r=proposal(&f);let p=r.pending.clone().unwrap();
+    let exports=f.root.path().join("Exports");let original=f.root.path().join("original-exports");
+    std::fs::rename(&exports,&original).unwrap();let outside=tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("sentinel.txt"),b"external synthetic sentinel").unwrap();
+    std::os::unix::fs::symlink(outside.path(),&exports).unwrap();
+    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(),1);
+    assert_eq!(std::fs::read(outside.path().join("sentinel.txt")).unwrap(),b"external synthetic sentinel");
+    no_make(&f);assert!(get(&f.db,r.id).unwrap().unwrap().receipt.is_none());
+}
+#[test]
+fn committed_workflow_file_reopens_in_make_and_tamper_or_restored_root_denies_access(){
+    let f=fixture(Action::Markdown);let r=proposal(&f);let p=r.pending.clone().unwrap();
+    let done=decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).unwrap();let receipt=done.receipt.unwrap();
+    let spec=receipt.file.unwrap().spec;let path=f.root.path().join("Exports").join(&spec.name);
+    let bytes=std::fs::read(&path).unwrap();
+    let mut app=crate::test_app(f.root.path());let fingerprint=super::super::bot_make::root_fingerprint(&app).unwrap();
+    super::super::bot_make::open_item(&mut app,receipt.id,fingerprint);
+    assert!(app.bot_ui.make.preview.as_ref().is_some_and(|(id,words)|*id==receipt.id&&words.contains("Provider output, not a command")),"{:?}",app.bot_ui.make.error);
+    std::fs::write(&path,b"tampered workflow output").unwrap();
+    super::super::bot_make::open_item(&mut app,receipt.id,fingerprint);
+    assert!(app.bot_ui.make.preview.is_none()&&app.bot_ui.make.error.is_some());
+    std::fs::write(&path,&bytes).unwrap();drop(app);
+    f.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    let copy=tempfile::tempdir().unwrap();vestra_core::ensure_layout(copy.path()).unwrap();
+    std::fs::copy(vestra_core::database_path(f.root.path()),vestra_core::database_path(copy.path())).unwrap();
+    std::fs::copy(&path,copy.path().join("Exports").join(&spec.name)).unwrap();
+    let mut restored=crate::test_app(copy.path());let new_root=super::super::bot_make::root_fingerprint(&restored).unwrap();
+    assert_ne!(fingerprint,new_root);
+    super::super::bot_make::open_item(&mut restored,receipt.id,fingerprint);
+    assert!(restored.bot_ui.make.selected.is_none(),"old Notch root cannot open new workspace");
+    super::super::bot_make::open_item(&mut restored,receipt.id,new_root);
+    assert!(restored.bot_ui.make.preview.is_none()&&restored.bot_ui.make.error.as_ref().is_some_and(|e|e.contains("different workspace")));
+    assert_eq!(std::fs::read(&path).unwrap(),bytes);
+}
+
+#[test]
+fn exact_workflow_make_older_source_and_confirmed_removal_preserve_other_output_and_receipt(){
+    let f=fixture(Action::Markdown);
+    let first=proposal(&f);let p=first.pending.clone().unwrap();
+    let done=decide(&f.db,&f.ctx,first.id,&p.digest,&f.bind.route_digest,true).unwrap();
+    let receipt=done.receipt.unwrap();let id=receipt.id;
+    let first_path=f.root.path().join("Exports").join(&receipt.file.as_ref().unwrap().spec.name);
+    let later=proposal(&f);let p2=later.pending.clone().unwrap();
+    let done2=decide(&f.db,&f.ctx,later.id,&p2.digest,&f.bind.route_digest,true).unwrap();
+    let other=done2.receipt.unwrap();let other_path=f.root.path().join("Exports").join(&other.file.as_ref().unwrap().spec.name);
+    assert_ne!(id,other.id);assert_ne!(first_path,other_path);assert!(first_path.is_file()&&other_path.is_file());
+    vestra_core::write_setting(&f.db,"native.onboarded","1").unwrap();
+    vestra_core::write_setting(&f.db,"native.bot_intro","1").unwrap();
+    let mut app=crate::test_app(f.root.path());let root=super::super::bot_make::root_fingerprint(&app).unwrap();
+    super::super::bot_make::open_item(&mut app,id,root);
+    let mut rt=rune::Runtime::new(app,crate::view,(1440.,1000.),rune::Env::new(true,1.));
+    fn click(rt:&mut rune::Runtime<crate::App>,key:&str){
+        for _ in 0..12{rt.frame(1./60.);}
+        let r=rt.elements().into_iter().find(|e|!e.exiting&&e.key.as_deref()==Some(key)).unwrap_or_else(||panic!("missing {key}")).rect;
+        let(x,y)=(r[0]+r[2]/2.,r[1]+r[3]/2.);
+        assert!(x>=0.&&x<1440.&&y>=0.&&y<1000.,"{key} outside viewport {r:?}");
+        rt.pointer_move(x,y);rt.pointer_down(x,y);rt.pointer_up(x,y);for _ in 0..12{rt.frame(1./60.);}
+    }
+    click(&mut rt,&format!("make-source-{id}"));
+    let source=rt.accessibility_json().to_string();
+    assert!(source.contains(&format!("Exact historical workflow receipt • Canvas #{} / run #{} / node #3",f.canvas,first.id)), "{source}");
+    assert!(!source.contains(&format!("Exact historical workflow receipt • Canvas #{} / run #{} / node #3",f.canvas,later.id)));
+    click(&mut rt,&format!("make-delete-{id}"));
+    assert!(first_path.is_file()&&other_path.is_file(),"confirmation alone cannot delete output");
+    click(&mut rt,&format!("make-confirm-{id}"));
+    assert!(!first_path.exists(),"physical exact removal deletes first output");
+    assert!(other_path.is_file(),"different workflow output preserved");
+    let rows:serde_json::Value=serde_json::from_str(&vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap()).unwrap();
+    let rows=rows.as_array().unwrap();
+    assert!(rows.iter().find(|r|r["id"].as_i64()==Some(id)).unwrap()["removed_at"].as_i64().is_some());
+    assert!(rows.iter().find(|r|r["id"].as_i64()==Some(other.id)).unwrap()["removed_at"].is_null());
+    assert_eq!(get(&f.db,first.id).unwrap().unwrap().receipt,Some(receipt));
+    assert!(decide(&f.db,&f.ctx,first.id,&p.digest,&f.bind.route_digest,true).is_err());
+    assert!(!first_path.exists());
+}
+
+#[test]
+fn actual_claim_token_indexes_same_origin_once_and_rollback_retains_no_fake_receipt(){
+    let f=fixture(Action::Word);let run=proposal(&f);let p=run.pending.clone().unwrap();
+    claim_export(&f.db,&f.ctx,run.id,&p.digest,&f.bind.route_digest).unwrap();
+    let result:Result<(),String>=vestra_core::immediate_write(&f.db,|db|{
+        let (held,_)=current(db,&f.ctx,run.id,&f.bind.route_digest,Phase::Publishing)?;
+        let p=held.pending.clone().ok_or(STALE)?;let claim=claimed(&held,&p,&p.digest)?;
+        let published=export::publish(Path::new(&held.root),held.id,p.node,&p.title,&p.body,p.output,&claim.spec).map_err(|e|e.message)?;
+        let token=VerifiedClaimedExport{run:&held,preview:&p,claim:&claim,published:&published};
+        let a=super::super::bot_make::index_workflow(db,&token)?;
+        let b=super::super::bot_make::index_workflow(db,&token)?;assert_eq!(a,b);
+        let ledger=vestra_core::read_setting(db,"native.make.v1")?.unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&ledger).unwrap().as_array().unwrap().len(),1);
+        Err("synthetic completion rollback".into())
+    });
+    assert_eq!(result.unwrap_err(),"synthetic completion rollback");
+    no_make(&f);assert_eq!(export_paths(&f).len(),1);
+    let new=Context{session:"restarted".into(),..f.ctx.clone()};assert_eq!(recover(&f.db,&new).unwrap(),1);
+    assert_eq!(get(&f.db,run.id).unwrap().unwrap().phase,Phase::Interrupted);
+    assert!(decide(&f.db,&f.ctx,run.id,&p.digest,&f.bind.route_digest,true).is_err());
+    no_make(&f);assert_eq!(export_paths(&f).len(),1);
+}

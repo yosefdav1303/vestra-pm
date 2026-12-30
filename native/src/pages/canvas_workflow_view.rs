@@ -239,7 +239,7 @@ fn change_kind(s:&mut App){
     match &mut n.kind{
         Kind::Trigger{source,..}=>*source=match source{Trigger::File=>Trigger::Schedule,Trigger::Schedule=>Trigger::File},
         Kind::Transform{operation,..}=>*operation=match operation{Transform::Trim=>Transform::Uppercase,Transform::Uppercase=>Transform::Lowercase,Transform::Lowercase=>Transform::FilterContains,Transform::FilterContains=>Transform::Trim},
-        Kind::Action{output,..}=>*output=match output{Action::Note=>Action::Pptx,Action::Pptx=>Action::Word,Action::Word=>Action::Excel,Action::Excel=>Action::Notch,Action::Notch=>Action::Note},
+        Kind::Action{output,..}=>*output=match output{Action::Note=>Action::Pptx,Action::Pptx=>Action::Word,Action::Word=>Action::Excel,Action::Excel=>Action::Notch,Action::Notch=>Action::Markdown,Action::Markdown=>Action::Note},
         Kind::BotStep{fail_sample,..}=>*fail_sample=!*fail_sample,
         Kind::Condition{..}=>return,
     }

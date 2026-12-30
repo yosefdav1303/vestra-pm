@@ -58,14 +58,29 @@ pub(super) enum Location {
     External(String),
     Canvas(i64),
 }
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum Origin {
+    #[default]
+    Chat,
+    Workflow {
+        canvas:i64,run:i64,revision:i64,node:u32,
+        graph_sha256:String,input_sha256:String,request_sha256:String,body_sha256:String,
+        output:super::canvas_workflow::Action,
+    },
+}
+impl Origin{
+    fn is_chat(&self)->bool{matches!(self,Self::Chat)}
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Record {
     pub id: i64,
     key: String,
     pub bot: i64,
     bot_name: String,
-    pub chat: i64,
-    pub turn: usize,
+    pub chat: Option<i64>,
+    pub turn: Option<usize>,
+    #[serde(default,skip_serializing_if="Origin::is_chat")]
+    origin: Origin,
     format: Format,
     name: String,
     source: String,
@@ -86,6 +101,7 @@ pub(super) struct State {
     pub selected: Option<i64>,
     pub confirm: Option<(i64, String, [u8; 32])>,
     pub preview: Option<(i64, String)>,
+    source_receipt: Option<(i64,String)>,
     preview_png: Option<(i64, Vec<u8>)>,
     pub error: Option<String>,
 }
@@ -223,7 +239,13 @@ fn records(db: &Connection) -> Result<Vec<Record>, String> {
     if rows.len() > MAX_ITEMS
         || rows
             .iter()
-            .any(|r| r.id <= 0 || !ids.insert(r.id) || !keys.insert(&r.key))
+            .any(|r| r.id <= 0 || !ids.insert(r.id) || !keys.insert(&r.key)
+                || match &r.origin {
+                    Origin::Chat=>r.chat.is_none()||r.turn.is_none(),
+                    Origin::Workflow{canvas,run,revision,node,graph_sha256,input_sha256,request_sha256,body_sha256,..}=>
+                        r.chat.is_some()||r.turn.is_some()||*canvas<=0||*run<=0||*revision<=0||*node==0||
+                        ![graph_sha256,input_sha256,request_sha256,body_sha256,&r.review_sha256,&r.output_sha256].iter().all(|x|digest(x)),
+                })
     {
         return Err("Make ledger is inconsistent; original records were preserved.".into());
     }
@@ -528,8 +550,9 @@ fn append(
         key,
         bot,
         bot_name: bot_name.into(),
-        chat,
-        turn: new.turn,
+        chat: Some(chat),
+        turn: Some(new.turn),
+        origin:Origin::Chat,
         format: new.format,
         name: new.name,
         source: new.source,
@@ -545,6 +568,37 @@ fn append(
         removed_at: None,
     });
     Ok(Some(id))
+}
+fn workflow_key(root:&str,canvas:i64,run:i64,node:u32)->Result<String,String>{
+    Ok(sha(&serde_json::to_vec(&("workflow-v1",root,canvas,run,node)).map_err(err)?))
+}
+/// Called only inside the actual workflow completion transaction after a
+/// durable preclaim and pinned publication verification. No nested transaction,
+/// no ordinary chat ID, never trust model text or a preexisting file alone.
+pub(super) fn index_workflow(db:&Connection,token:&super::canvas_workflow_live::VerifiedClaimedExport<'_>)->Result<i64,String>{
+    use super::canvas_workflow::Action;
+    token.verify(db)?;
+    let run=token.run();let p=token.preview();let claim=token.claim();
+    let format=match p.output{Action::Word=>Format::Docx,Action::Markdown=>Format::Markdown,_=>return Err("Unsupported workflow Make output.".into())};
+    let request_sha256=run.attempt.as_ref().and_then(|a|a.request_digest.clone()).ok_or("Workflow source request unavailable.")?;
+    let origin=Origin::Workflow{canvas:run.canvas,run:run.id,revision:run.revision,node:p.node,graph_sha256:run.graph_digest.clone(),
+        input_sha256:run.input_digest.clone(),request_sha256,body_sha256:claim.spec.source_sha256.clone(),output:p.output};
+    let key=workflow_key(&run.root,run.canvas,run.id,p.node)?;
+    let mut rows=records(db)?;
+    let mut made=Record{id:0,key:key.clone(),bot:run.binding.bot,bot_name:run.binding.name.clone(),chat:None,turn:None,origin,
+        format,name:claim.spec.name.clone(),source:format!("Canvas workflow #{} / run #{} / node #{}",run.canvas,run.id,p.node),
+        source_sha256:claim.spec.source_sha256.clone(),review_sha256:p.digest.clone(),output_sha256:token.output_sha256().into(),
+        changes:"Approved local workflow text export".into(),created_at:vestra_core::now_unix(),root:run.root.clone(),scope:run.binding.project,
+        destination:None,location:Location::Managed(claim.spec.name.clone()),removed_at:None};
+    if let Some(existing)=rows.iter().find(|x|x.key==key){
+        if existing.removed_at.is_some(){return Err("Workflow output was removed; original receipt retained.".into());}
+        made.id=existing.id;made.created_at=existing.created_at;
+        if existing==&made{return Ok(existing.id);}
+        return Err("Workflow Make receipt conflicts with the exact existing origin.".into());
+    }
+    if rows.len()>=MAX_ITEMS{return Err("Make ledger is full; original records preserved.".into());}
+    made.id=rows.iter().map(|x|x.id).max().unwrap_or(0).checked_add(1).ok_or("Make id exhausted.")?;
+    let id=made.id;rows.push(made);save_records(db,&rows)?;Ok(id)
 }
 /// The history and new Make rows commit in the same SQLite transaction. Compare
 /// only previously committed vs newly completed typed receipts in the current
@@ -671,8 +725,60 @@ fn record(s: &App, id: i64) -> Result<Record, String> {
         .find(|r| r.id == id && r.removed_at.is_none())
         .ok_or("Make item is unavailable.".into())
 }
+/// Re-resolve only the exact immutable historical workflow receipt. A live
+/// canvas with the same title/current/latest run cannot substitute for it.
+fn workflow_receipt(s:&App,r:&Record)->Result<super::canvas_workflow_live::Run,String>{
+    use super::canvas_workflow_live::{self as live,Phase};
+    use super::canvas_workflow::Action;
+    let Origin::Workflow{canvas,run,revision,node,graph_sha256,input_sha256,request_sha256,body_sha256,output}=&r.origin else{return Err("Not a workflow receipt.".into());};
+    let root=s.store.root.as_deref().ok_or("Workspace unavailable.")?;
+    if root_name(root)?!=r.root||r.chat.is_some()||r.turn.is_some(){return Err("Workflow output belongs to a different workspace or has invalid provenance.".into());}
+    let held=s.store.read(|db|live::get(db,*run))?.ok_or("Exact workflow source unavailable.")?;
+    let receipt=held.receipt.as_ref().ok_or("Exact workflow receipt unavailable.")?;
+    let file=receipt.file.as_ref().ok_or("Exact workflow file receipt unavailable.")?;
+    let publication=held.publication.as_ref().ok_or("Exact workflow publication claim unavailable.")?;
+    let request=held.attempt.as_ref().and_then(|a|a.request_digest.as_ref());
+    let format=match output{Action::Word=>Format::Docx,Action::Markdown=>Format::Markdown,_=>return Err("Unsupported workflow receipt.".into())};
+    if held.phase!=Phase::Done||held.root!=r.root||held.canvas!=*canvas||held.id!=*run||held.revision!=*revision||held.current!=*node||
+       &held.graph_digest!=graph_sha256||&held.input_digest!=input_sha256||request!=Some(request_sha256)||
+       held.binding.bot!=r.bot||held.binding.name!=r.bot_name||held.binding.project!=r.scope||r.destination.is_some()||
+       receipt.id!=r.id||receipt.node!=*node||receipt.output!=*output||receipt.digest!=r.review_sha256||
+       publication.node!=*node||publication.output!=*output||publication.review_digest!=r.review_sha256||publication.spec!=file.spec||
+       file.claimed_at!=publication.claimed_at||file.committed_at<file.claimed_at||file.spec.output!=*output||
+       file.spec.name!=r.name||r.location!=Location::Managed(file.spec.name.clone())||file.spec.source_sha256!=*body_sha256||
+       file.spec.source_sha256!=r.source_sha256||file.input_sha256!=*input_sha256||file.request_sha256!=*request_sha256||
+       file.spec.expected_sha256!=r.output_sha256||file.output_sha256!=r.output_sha256||r.format!=format||
+       r.key!=workflow_key(&r.root,*canvas,*run,*node)?||held.pending.is_some(){return Err("Workflow receipt no longer matches the exact Make source.".into());}
+    Ok(held)
+}
+fn show_workflow_source(s:&mut App,id:i64){
+    let result=(||->Result<String,String>{
+        let r=record(s,id)?;let held=workflow_receipt(s,&r)?;
+        let receipt=held.receipt.as_ref().ok_or("Workflow source unavailable.")?;
+        let file=receipt.file.as_ref().ok_or("Workflow source file unavailable.")?;
+        let output_status=if verified_bytes(s,&r).is_ok(){"Verified current output bytes"}else{"Output unavailable or changed; original receipt retained"};
+        Ok(format!("Exact historical workflow receipt • Canvas #{} / run #{} / node #{}
+Bot {} (#{}), graph revision {}
+Title: {}
+Input SHA256: {}
+Reviewed model request SHA256: {}
+Exact output body SHA256: {}
+Graph SHA256: {}
+Review SHA256: {}
+Output file: Exports/{}
+Output SHA256: {}
+{}",held.canvas,held.id,receipt.node,held.binding.name,held.binding.bot,held.revision,file.title,file.input_sha256,file.request_sha256,file.spec.source_sha256,held.graph_digest,receipt.digest,file.spec.name,file.output_sha256,output_status))
+    })();
+    match result{Ok(words)=>{s.bot_ui.make.selected=Some(id);s.bot_ui.make.source_receipt=Some((id,words));s.bot_ui.make.error=None;s.bot_ui.make.confirm=None;},
+        Err(e)=>{s.bot_ui.make.source_receipt=None;show_error(s,e);}}
+}
 fn verified_bytes(s: &App, r: &Record) -> Result<(PathBuf, Vec<u8>), String> {
     let root = s.store.root.as_deref().ok_or("Workspace unavailable.")?;
+    if !r.origin.is_chat(){
+        let held=workflow_receipt(s,r)?;
+        let file=held.receipt.as_ref().and_then(|r|r.file.as_ref()).ok_or("Workflow file source unavailable.")?;
+        return super::canvas_workflow_export::read_verified(root,&file.spec);
+    }
     let path = match &r.location {
         Location::Managed(name) => managed(root, name)?,
         Location::External(path) => {
@@ -872,6 +978,7 @@ fn preview_image(s: &App, r: &Record) -> Option<Vec<u8>> {
 }
 fn choose(s: &mut App, id: i64) {
     s.bot_ui.make.selected = Some(id);
+    s.bot_ui.make.source_receipt = None;
     s.bot_ui.make.confirm = None;
     s.bot_ui.make.error = None;
     s.bot_ui.make.preview_png = record(s, id)
@@ -954,6 +1061,7 @@ fn remove(s: &mut App, id: i64) {
         s.bot_ui.make.selected = None;
         s.bot_ui.make.preview = None;
         s.bot_ui.make.preview_png = None;
+        s.bot_ui.make.source_receipt = None;
     }
 }
 fn export(s: &mut App, id: i64, tx: &mut Tx) {
@@ -1039,8 +1147,9 @@ pub(super) fn markdown(s: &mut App, turn: usize) {
         let digest = sha(source.as_bytes());
         if let Some(held) = list(s)?.into_iter().find(|r| {
             r.bot == bot
-                && r.chat == chat
-                && r.turn == turn
+                && r.chat == Some(chat)
+                && r.turn == Some(turn)
+                && r.origin.is_chat()
                 && r.format == Format::Markdown
                 && r.source_sha256 == digest
         }) {
@@ -1172,6 +1281,7 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
                 s.bot_ui.make.selected = None;
                 s.bot_ui.make.preview = None;
                 s.bot_ui.make.preview_png = None;
+                s.bot_ui.make.source_receipt = None;
                 s.bot_ui.make.confirm = None;
             }),
         );
@@ -1252,20 +1362,16 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
                 .color(k.c.text_muted)
                 .wrap(),
             );
-        let (bot, chat, turn) = (r.bot, r.chat, r.turn);
-        let mut actions = row()
-            .gap(6.)
-            .flex_wrap()
-            .child(
-                btn(None, "Source chat", Look::Ghost, false, k)
-                    .key(format!("make-source-{id}"))
-                    .on_press(move |s: &mut App| {
-                        if root_fingerprint(s) == workspace {
-                            open_chat(s, bot, chat, turn)
-                        }
-                    }),
-            )
-            .child(
+        let (bot,chat,turn)=(r.bot,r.chat,r.turn);
+        let workflow=!r.origin.is_chat();
+        let mut actions=row().gap(6.).flex_wrap();
+        actions=actions.child(btn(None,if workflow{"Source workflow"}else{"Source chat"},Look::Ghost,false,k)
+            .key(format!("make-source-{id}")).on_press(move|s:&mut App|{
+                if root_fingerprint(s)==workspace{
+                    if workflow{show_workflow_source(s,id);}
+                    else if let (Some(chat),Some(turn))=(chat,turn){open_chat(s,bot,chat,turn);}
+                }
+            })).child(
                 btn(
                     None,
                     if r.format == Format::Pptx {
@@ -1332,7 +1438,7 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
                 *held == id && key == &r.key && Some(*root) == workspace
             })
         {
-            card=card.child(text(if matches!(&r.location,Location::Canvas(_)){"Remove this gallery item? The actual Canvas stays."}else{"Delete this exact verified output file? The input source and chat receipt stay."}).color(k.c.danger.fg).wrap()).child(row().gap(6.).child(btn(None,"Confirm removal",Look::Danger,false,k).key(format!("make-confirm-{id}")).on_press(move|s:&mut App|remove(s,id))).child(btn(None,t("Cancel"),Look::Ghost,false,k).on_press(|s:&mut App|s.bot_ui.make.confirm=None)));
+            card=card.child(text(if matches!(&r.location,Location::Canvas(_)){"Remove this gallery item? The actual Canvas stays."}else{if r.origin.is_chat(){"Delete this exact verified output file? The input source and chat receipt stay."}else{"Delete this exact verified output file? The workflow receipt stays."}}).color(k.c.danger.fg).wrap()).child(row().gap(6.).child(btn(None,"Confirm removal",Look::Danger,false,k).key(format!("make-confirm-{id}")).on_press(move|s:&mut App|remove(s,id))).child(btn(None,t("Cancel"),Look::Ghost,false,k).on_press(|s:&mut App|s.bot_ui.make.confirm=None)));
         }
         if selected {
             if let Some((held, png)) = &s.bot_ui.make.preview_png {
@@ -1364,7 +1470,12 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
                 .or(r.destination)
                 .and_then(|id| s.store.project_name(Some(id)))
                 .unwrap_or_else(|| "Workspace".into());
-            card=card.child(text(format!("Scope: {scope} • Source: bot #{} / chat #{} / turn {}\nSource SHA256: {}\nReview SHA256: {}",r.bot,r.chat,r.turn,if r.source_sha256.is_empty(){"n/a"}else{&r.source_sha256},if r.review_sha256.is_empty(){"direct local export"}else{&r.review_sha256})).font(face(11.,400.)).color(k.c.text_muted).wrap());
+            let source=match &r.origin{Origin::Chat=>format!("bot #{} / chat #{} / turn {}",r.bot,r.chat.unwrap_or_default(),r.turn.unwrap_or_default()),
+                Origin::Workflow{canvas,run,node,..}=>format!("bot #{} / Canvas #{} / workflow run #{} / node #{}",r.bot,canvas,run,node)};
+            card=card.child(text(format!("Scope: {scope} • Source: {source}\nSource SHA256: {}\nReview SHA256: {}",if r.source_sha256.is_empty(){"n/a"}else{&r.source_sha256},if r.review_sha256.is_empty(){"direct local export"}else{&r.review_sha256})).font(face(11.,400.)).color(k.c.text_muted).wrap());
+            if let Some((held,words))=&s.bot_ui.make.source_receipt{if *held==id{
+                card=card.child(text(words.clone()).key(format!("make-workflow-source-detail-{id}")).font(face(12.,500.)).color(k.c.text_base).wrap());
+            }}
             card = card.child(
                 text(format!(
                     "Receipt #{} • {} • SHA256 {}",
@@ -1441,8 +1552,8 @@ mod tests {
             if approve {
                 let r = rows.last().unwrap();
                 assert_eq!(r.source_sha256, sha(original));
-                assert_eq!(r.turn, turn);
-                assert_eq!(r.chat, chat.unwrap());
+                assert_eq!(r.turn, Some(turn));
+                assert_eq!(r.chat, chat);
                 assert_eq!(r.bot, bot);
                 assert!(checked(&s, r).unwrap().is_file());
                 assert!(digest(&r.output_sha256));
