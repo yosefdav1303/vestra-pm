@@ -1088,6 +1088,171 @@ fn open(s: &mut App, kind: &Kind) {
 /// Rows shown before the list folds.
 const SHOWN: usize = 8;
 
+/// The exact fields of a proposed action, in the user's language. Empty fields are left out.
+fn proposal_details(s: &App, order: &Order, destination: Option<i64>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    fn add(lines: &mut Vec<String>, label: &str, value: impl AsRef<str>) {
+        let value = value.as_ref();
+        if !value.trim().is_empty() {
+            lines.push(format!("{}: {value}", t(label)));
+        }
+    }
+    fn date(at: i64) -> String {
+        Local.timestamp_opt(at, 0).single()
+            .map(|at| at.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| at.to_string())
+    }
+    fn priority(value: &str) -> &str {
+        if ui::PRIORITIES.contains(&value) { ui::priority_label(value) } else { value }
+    }
+    fn status(value: &str) -> &str {
+        if ui::STATUSES.contains(&value) || value == "cancelled" { ui::status_label(value) } else { value }
+    }
+    fn pick(pick: &Pick) -> String {
+        match pick {
+            Pick::Id(id) => format!("#{id}"),
+            Pick::Named(name) => name.clone(),
+        }
+    }
+    fn yes(on: bool) -> &'static str {
+        if on { t("Yes") } else { t("No") }
+    }
+
+    let l = &mut lines;
+    match order {
+        Order::Bot { name, job } => {
+            add(l, "Type", t("Create bot"));
+            add(l, "Name", name);
+            add(l, "Instructions", job);
+        }
+        Order::Project { name, about } => {
+            add(l, "Type", t("New project"));
+            add(l, "Name", name);
+            add(l, "Description", about);
+        }
+        Order::Task(task) => {
+            add(l, "Type", t("Create task"));
+            add(l, "Title", &task.title);
+            if let Some(v) = &task.priority { add(l, "Priority", priority(v)); }
+            if let Some(v) = task.due { add(l, "Due date", date(v)); }
+            if let Some(v) = odd_date(task.odd.as_ref()) { l.push(v); }
+            if let Some(v) = &task.status { add(l, "Status", status(v)); }
+            if let Some(v) = &task.sprint { add(l, "Sprint", v); }
+            if let Some(v) = &task.repeat {
+                let repeat = match v.as_str() {
+                    "daily" => t("Daily"),
+                    "weekdays" => t("Weekdays"),
+                    "weekly" => t("Weekly"),
+                    "monthly" => t("Monthly"),
+                    other => other,
+                };
+                add(l, "Repeat", repeat);
+            }
+            add(l, "Description", &task.about);
+            add(l, "Subtasks", task.parts.iter().filter(|p| !p.trim().is_empty()).cloned().collect::<Vec<_>>().join(", "));
+        }
+        Order::Note { title, body, .. } => {
+            add(l, "Type", t("Create note"));
+            add(l, "Title", title);
+            add(l, "Contents", body);
+        }
+        Order::Change { task, to } => {
+            add(l, "Type", t("Change task"));
+            add(l, "Task", pick(task));
+            if let Some(v) = &to.title { add(l, "Title", v); }
+            if let Some(v) = &to.about {
+                if v.trim().is_empty() { add(l, "Description", t("Remove")); } else { add(l, "Description", v); }
+            }
+            if let Some(v) = &to.status { add(l, "Status", status(v)); }
+            if let Some(v) = &to.priority { add(l, "Priority", priority(v)); }
+            match to.due {
+                Some(Some(v)) => add(l, "Due date", date(v)),
+                Some(None) => add(l, "Due date", t("No due date")),
+                None => {}
+            }
+            if let Some(v) = odd_date(to.odd.as_ref()) { l.push(v); }
+        }
+        Order::Delete { what, pick: target } => {
+            add(l, "Type", t("Delete"));
+            let label = match what {
+                Item::Task => "Task",
+                Item::Note => "Note",
+                Item::Project => "Project",
+                Item::Routine => "Routine",
+            };
+            add(l, label, pick(target));
+        }
+        Order::Remind { title, at, .. } => {
+            add(l, "Type", t("Reminder"));
+            add(l, "Title", title);
+            if let Some(v) = at { add(l, "Date", date(*v)); }
+        }
+        Order::Routine(ask) => {
+            if let Some(id) = ask.id {
+                add(l, "Type", t("Edit routine"));
+                add(l, "Routine", format!("#{id}"));
+            } else {
+                add(l, "Type", t("New routine"));
+            }
+            add(l, "Title", &ask.title);
+            add(l, "Topics", ask.topics.iter().filter(|p| !p.trim().is_empty()).cloned().collect::<Vec<_>>().join(", "));
+            if let Some(when) = ask.when {
+                let schedule = match when {
+                    When::Days(days, minute) => format!("{} · {}", crate::bots::day_names(days), crate::bots::clock_text(minute)),
+                    When::Every(minutes) => t("Every {0} minutes").replace("{0}", &minutes.to_string()),
+                    When::Once(day, minute) => format!("{} · {}", day.format("%Y-%m-%d"), crate::bots::clock_text(minute)),
+                };
+                add(l, "Runs", schedule);
+            }
+            add(l, "Web search", ask.search.iter().filter(|p| !p.trim().is_empty()).cloned().collect::<Vec<_>>().join(", "));
+            if let Some(reads) = ask.reads { add(l, "Reads tasks and notes", yes(reads)); }
+            if let Some(on) = ask.on { add(l, "Status", t(if on { "On" } else { "Off" })); }
+            if ask.run { add(l, "Run now", yes(true)); }
+        }
+        Order::Remember(words) => {
+            add(l, "Type", t("Save memory"));
+            add(l, "Contents", words);
+        }
+        Order::Forget(words) => {
+            add(l, "Type", t("Remove memory"));
+            add(l, "Contents", words);
+        }
+        // These orders are not proposed as workspace changes.
+        Order::Hand { bot, task } => {
+            add(l, "Bot", bot);
+            add(l, "Contents", task);
+        }
+        Order::Search(words) => add(l, "Search", words.join(", ")),
+        Order::Look(_) => {}
+        Order::Unread(words) | Order::Barred(words) => add(l, "Contents", words),
+    }
+
+    let named = match order {
+        Order::Task(task) => task.project.as_deref(),
+        Order::Note { project, .. } | Order::Remind { project, .. } => project.as_deref(),
+        Order::Change { to, .. } => to.project.as_deref(),
+        Order::Routine(ask) => ask.project.as_deref(),
+        _ => None,
+    };
+    let placed = match order {
+        Order::Change { to, .. } => to.project.is_some(),
+        Order::Task(_) | Order::Note { .. } | Order::Remind { .. } | Order::Routine(_) => true,
+        _ => destination.is_some() && matches!(order, Order::Bot { .. } | Order::Project { .. }),
+    };
+    if placed {
+        let project = destination
+            .map(|id| s.store.project_name(Some(id)).map(str::to_owned).unwrap_or_else(|| format!("#{id}")))
+            .or_else(|| named.map(str::to_owned));
+        if let Some(project) = project {
+            add(l, "Project", &project);
+            if let Some(named) = named.filter(|n| !n.trim().is_empty() && !n.trim().eq_ignore_ascii_case(project.trim())) {
+                add(l, "Requested project", named);
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 /// The list under an answer: what was made, changed or not done, in the user's language.
 pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
     let deeds: Vec<&Deed> = s.chat.deeds.iter().filter(|deed| deed.turn == turn).collect();
@@ -1143,8 +1308,7 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
         }
         if let Kind::Proposed(order, _, _, destination) = &deed.kind {
             // Full structured data, not a provider-written summary, is shown before approval.
-            let project = s.store.project_name(*destination).map(str::to_owned).unwrap_or_else(|| t("None").to_owned());
-            let details = format!("{order:#?}\n{}: {project} {:?}", t("Workspace project"), destination);
+            let details = proposal_details(s, order, *destination);
             words = words.child(faint(details).wrap().w_full());
             if deed.state == State::Waiting {
                 let (chat, bot) = (s.chat.current, s.bot_ui.active);

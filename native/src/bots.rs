@@ -27,6 +27,7 @@ mod timing;
 mod web;
 pub use edits::Impact;
 pub use jobs::{Job, day_words};
+pub(crate) use jobs::{clock_text, day_names};
 pub use language::parse_at;
 #[cfg(test)]
 pub use language::parse;
