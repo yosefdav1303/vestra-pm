@@ -2333,6 +2333,8 @@ pub fn t(source: &str) -> &str {
         "Motion" => "Gerakan",
         "Instructions" => "Instruksi",
         "Version {0}" => "Versi {0}",
+        "Combining results" => "Menggabungkan hasil",
+        "Vestra could not write one answer out of these, so here is what each bot found." => "Vestra belum bisa menggabungkan hasilnya. Berikut hasil dari setiap bot.",
         "Writing the answer" => "Menulis jawaban",
         "Stopped" => "Dihentikan",
         "Showing the latest {0} changes." => "Menampilkan {0} perubahan terbaru.",
