@@ -185,7 +185,8 @@ function Attach([string]$name) {
   $image=(Resolve-Path ("m1-attach-"+$name.Replace(".","-")+".jpg")).Path
   $all=& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $image -Pattern "__ALL__"
   "Attachment screenshot OCR: " + ($all -join " | ")
-  if(($all -join " ") -notmatch [regex]::Escape($name)){throw "Attachment chip not verified for $name"}
+  $visibleName=[regex]::Escape($name).Replace("\.","[.\-\s]")
+  if(($all -join " ") -notmatch $visibleName){throw "Attachment chip not verified for $name"}
 }
 $env:VESTRA_LANG="en"
 Install $Setup
