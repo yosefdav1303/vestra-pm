@@ -1462,6 +1462,15 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
     changed || before != (s.island.shell.mode, s.island.shell.prefs)
 }
 
+// Runtime::new does not run the desktop window's poll callback. Native UI
+// tests still exercise the same wall-clock expansion and sizing used by tick,
+// without starting desktop media/weather workers or sampling the host pointer.
+#[cfg(test)]
+pub(super) fn advance_test_animation(s: &mut App, tx: &mut Tx) {
+    s.island.shell.animate(tx);
+    fit(s, tx);
+}
+
 fn agenda_pet_visible(s: &App) -> bool {
     s.island.tab == 0 && s.island.detail.is_none() && s.island.shell.prefs.idle == Idle::Animal
 }

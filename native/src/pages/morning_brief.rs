@@ -1053,9 +1053,19 @@ mod tests {
         }
         assert!(rt.find("notch-brief-open").is_some());
         rt.click("notch-brief-open");
-        for _ in 0..40 {
+        // The production Notch animation is wall-clock driven by the desktop
+        // poll callback, which Runtime::new does not install. Advance that
+        // real sizing/clip transition, then click only a genuinely visible hit.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while rt.state.island.shell.expansion() < 1.0 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            island::advance_test_animation(&mut rt.state, &mut Tx::default());
             rt.frame(1. / 60.);
         }
+        assert!(
+            rt.state.island.shell.open() && rt.state.island.shell.expansion() == 1.0,
+            "native Notch animation settles before the user can click"
+        );
         assert!(rt.find("brief-item-0").is_some());
         // Reminder 0 is first; selecting Done does not mutate it.
         let (x, y) = rt
@@ -1066,6 +1076,10 @@ mod tests {
             .into_iter()
             .filter_map(|e| e.key().map(str::to_owned))
             .collect::<Vec<_>>();
+        assert!(
+            hit.iter().any(|k| k == "brief-done-0"),
+            "actual visible hit target: {hit:?}"
+        );
         rt.click("brief-done-0");
         assert!(
             rt.state.island.brief_pending.is_some() && rt.find("brief-reject").is_some(),
