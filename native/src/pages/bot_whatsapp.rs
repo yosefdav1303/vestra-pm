@@ -175,6 +175,8 @@ struct Binding {
     root: PathBuf,
     identity: String,
     path: PathBuf,
+    #[cfg(test)]
+    synthetic_credential_fixture: bool,
 }
 impl Binding {
     fn new(root: &Path) -> Result<Self, String> {
@@ -210,6 +212,8 @@ impl Binding {
             root,
             identity,
             path,
+            #[cfg(test)]
+            synthetic_credential_fixture: false,
         })
     }
     fn entry(&self) -> Result<keyring::Entry, String> {
@@ -217,7 +221,8 @@ impl Binding {
             .map_err(|_| "Credential store unavailable".into())
     }
     fn key(&self) -> Result<String, String> {
-        if cfg!(test) {
+        #[cfg(test)]
+        if !self.synthetic_credential_fixture {
             return Err("Credential store unavailable".into());
         }
         self.key_in_store()
@@ -227,7 +232,10 @@ impl Binding {
         match entry.get_password() {
             Ok(key) if STANDARD.decode(&key).is_ok_and(|b| b.len() == 32) => Ok(key),
             Ok(_) => Err("Credential store unavailable".into()),
-            Err(keyring::Error::NoEntry) if !self.path.exists() => {
+            Err(keyring::Error::NoEntry)
+                if std::fs::symlink_metadata(&self.path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
                 let mut random = [0_u8; 32];
                 getrandom::fill(&mut random)
                     .map_err(|_| "Credential store unavailable".to_owned())?;
@@ -242,7 +250,8 @@ impl Binding {
         }
     }
     fn forget(&self) -> bool {
-        if cfg!(test) {
+        #[cfg(test)]
+        if !self.synthetic_credential_fixture {
             return false;
         }
         self.forget_in_store()
@@ -259,7 +268,11 @@ impl Binding {
             return false;
         }
         // Remove only two exact known files, never a directory or an arbitrary link target.
-        let remove = |p: &Path| matches!(std::fs::remove_file(p), Ok(())) || !p.exists();
+        let remove = |p: &Path| match std::fs::remove_file(p) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            _ => false,
+        };
         removed
             && remove(&self.path)
             && remove(&self.root.join(".vestra/whatsapp-beta-auth.enc.new"))
@@ -344,6 +357,19 @@ impl Form {
         self.status = Some(words);
         self.code = TextEdit::new("");
     }
+    fn finish_unlink(&mut self, remote: bool) {
+        // Kill the writer before deleting its exact auth files and Credential Manager key.
+        // A lost response can only establish local cleanup; never claim remote logout.
+        self.pipe = None;
+        let removed = self.binding.as_ref().is_some_and(Binding::forget);
+        self.stop(if !removed {
+            "Could not remove local WhatsApp keys"
+        } else if remote {
+            "WhatsApp unlinked"
+        } else {
+            "Local keys removed; unlink on your phone too"
+        });
+    }
     fn scope(&self, s: &App) -> bool {
         self.binding.as_ref().is_some_and(|b| {
             s.store
@@ -354,6 +380,14 @@ impl Form {
                 == Some(&b.root)
         }) && self.generation == crate::store::location_generation()
             && enabled(s)
+    }
+}
+impl Drop for Form {
+    fn drop(&mut self) {
+        if self.ending.is_some() {
+            self.pipe = None;
+            let _ = self.binding.as_ref().map(Binding::forget);
+        }
     }
 }
 fn enabled(s: &App) -> bool {
@@ -398,6 +432,9 @@ fn start(s: &mut App) {
     super::focus::wake_windows();
 }
 fn end(s: &mut App, unlink: bool) {
+    if s.set.whatsapp.ending.is_some() {
+        return;
+    }
     clear_notice(s);
     if s.set.whatsapp.pipe.is_some() && !s.set.whatsapp.scope(s) {
         s.set
@@ -420,16 +457,10 @@ fn end(s: &mut App, unlink: bool) {
                 return;
             }
         }
-        let root = form
-            .binding
-            .take()
-            .or_else(|| s.store.root.as_ref().and_then(|r| Binding::new(r).ok()));
-        let removed = root.is_some_and(|b| b.forget());
-        form.stop(if removed {
-            "Local keys removed; unlink on your phone too"
-        } else {
-            "Could not remove local WhatsApp keys"
-        });
+        if form.binding.is_none() {
+            form.binding = s.store.root.as_ref().and_then(|r| Binding::new(r).ok());
+        }
+        form.finish_unlink(false);
     } else {
         form.stop("WhatsApp stopped");
     }
@@ -568,7 +599,14 @@ fn receive(s: &mut App, msg: Incoming) {
     let Some(principal) = form.gate.principal(&permit) else {
         return;
     };
-    match policy::request(&msg.text){
+    let request = policy::request(&msg.text);
+    // A verified sender can forward data, but the forwarded author's command is not the
+    // recipient's fresh authorization to read/change even their own workspace tasks.
+    if msg.forwarded && !matches!(&request, Request::Chat(_)) {
+        reply(s,permit,"Forwarded content cannot authorize a workspace action. Send your own command directly.".into());
+        return;
+    }
+    match request {
         Request::AddTask(title)=>{let result=s.store.write(|db|policy::create_task(db,&principal,permit.message(),title)).unwrap_or_else(||"Task was not created.".into());reply(s,permit,result);}
         Request::OwnTasks=>{let result=s.store.read(|db|policy::own_tasks(db,&principal)).unwrap_or_else(|_|"Tasks unavailable.".into());reply(s,permit,result);}
         Request::DesktopOnly=>reply(s,permit,"This action is not available in the WhatsApp beta. Use the desktop app; no workspace action was taken.".into()),
@@ -592,9 +630,13 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     if !s.set.whatsapp.scope(s) {
-        s.set
-            .whatsapp
-            .stop("WhatsApp stopped when workspace changed");
+        if s.set.whatsapp.ending.is_some() {
+            s.set.whatsapp.finish_unlink(false);
+        } else {
+            s.set
+                .whatsapp
+                .stop("WhatsApp stopped when workspace changed");
+        }
         return true;
     }
     tx.wake_after(Duration::from_millis(150));
@@ -666,6 +708,12 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             }
             Ok(Event::Terminal { logged_out }) => {
                 let form = &mut s.set.whatsapp;
+                if form.ending.is_some() {
+                    form.finish_unlink(false);
+                    return true;
+                }
+                // Terminal logout from the phone invalidates the local session too.
+                form.pipe = None;
                 let words = if logged_out {
                     if form.binding.as_ref().is_some_and(Binding::forget) {
                         "WhatsApp logged out"
@@ -681,19 +729,20 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             }
             Ok(Event::LoggedOut { remote }) => {
                 let form = &mut s.set.whatsapp;
-                let removed = form.binding.as_ref().is_some_and(Binding::forget);
-                form.stop(if !removed {
-                    "Could not remove local WhatsApp keys"
-                } else if remote {
-                    "WhatsApp unlinked"
+                if form.ending.is_some() {
+                    form.finish_unlink(remote);
                 } else {
-                    "Local keys removed; unlink on your phone too"
-                });
+                    form.stop("WhatsApp sidecar disconnected");
+                }
                 return true;
             }
             Ok(Event::Stopped { remote: _ })
             | Ok(Event::Fatal)
             | Err(TryRecvError::Disconnected) => {
+                if s.set.whatsapp.ending.is_some() {
+                    s.set.whatsapp.finish_unlink(false);
+                    return true;
+                }
                 s.set.whatsapp.stop("WhatsApp sidecar disconnected");
                 announce(s, "WhatsApp sidecar disconnected");
                 return true;
@@ -709,13 +758,7 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         .ending
         .is_some_and(|at| at.elapsed() > Duration::from_secs(8))
     {
-        form.pipe = None;
-        let removed = form.binding.as_ref().is_some_and(Binding::forget);
-        form.stop(if removed {
-            "Local keys removed; unlink on your phone too"
-        } else {
-            "Could not remove local WhatsApp keys"
-        });
+        form.finish_unlink(false);
         return true;
     }
     if form
@@ -766,7 +809,7 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
     let form = &s.set.whatsapp;
     let on = enabled(s);
     let mut content=col().w_full().gap(12.0).child(settings::head(t("WhatsApp Beta"),t("Unofficial linked-device beta. A separate number is recommended because WhatsApp may restrict or ban unofficial clients."),k));
-    content=content.child(settings::board(col().child(settings::line(t("WhatsApp Beta"),t("Off by default. Chat text is sent only to your configured API model; no desktop history or files are included."),Some(settings::toggle(on,t("WhatsApp Beta"),k).key("whatsapp-beta-enable").on_press(move|s:&mut App|{if on{end(s,false);}settings::save(s,ENABLED,if on{"false"}else{"true"});})),k)),k));
+    content=content.child(settings::board(col().child(settings::line(t("WhatsApp Beta"),t("Off by default. Chat text is sent only to your configured API model; no desktop history or files are included."),Some(settings::toggle(on,t("WhatsApp Beta"),k).key("whatsapp-beta-enable").on_press(move|s:&mut App|{if s.set.whatsapp.ending.is_some(){return;}if on{end(s,false);}settings::save(s,ENABLED,if on{"false"}else{"true"});})),k)),k));
     if !on {
         return content;
     }

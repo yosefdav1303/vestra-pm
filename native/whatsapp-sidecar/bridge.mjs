@@ -13,10 +13,11 @@ export const reconnect = ({statusCode,attempt,initiatedBy}) => {
   return Math.min(30_000,1000*2**Math.max(0,attempt-1));
 };
 export class Wire {
-  mode; account; connected=false; allowed=new Set(); sent=new Set(); seen=new Set(); startAt=0; sendTimes=[];
+  mode; account; connected=false; allowed=new Map(); sent=new Set(); seen=new Set(); startAt=0; sendTimes=[]; grantSerial=0; connectionSerial=0;
   constructor(mode){if(!['self_chat','dedicated'].includes(mode))throw new Error('mode');this.mode=mode;}
-  bind(account, now=Date.now()) {if(!isJid(account) || this.account&&account!==this.account)throw new Error('identity changed');this.account=account;this.connected=true;this.startAt=Math.floor(now/1000);}
+  bind(account, now=Date.now()) {if(!isJid(account) || this.account&&account!==this.account)throw new Error('identity changed');this.account=account;this.connected=true;this.connectionSerial++;this.startAt=Math.floor(now/1000);}
   authorizes(jid){return this.connected && isJid(jid) && (this.mode==='self_chat'?jid===this.account:this.allowed.has(jid));}
+  ticket(msg){if(!this.output(msg.jid,msg.kind,msg.text))return null;return `${this.connectionSerial}:${msg.kind==='challenge'?'challenge':this.mode==='self_chat'?0:this.allowed.get(msg.jid)}`;}
   async incoming(key, body, stamp, kind, map=async()=>null){
     if(!this.connected || kind!=='notify' || !key || !isJid(jidNormalizedUser(key.remoteJid)) || key.participant || typeof key.id!=='string' || key.id.length>128 || this.sent.has(key.id) || !Number.isFinite(stamp) || stamp<this.startAt || stamp>Math.floor(Date.now()/1000)+30)return null;
     let remote=jidNormalizedUser(key.remoteJid);
@@ -29,9 +30,11 @@ export class Wire {
     const text=body?.conversation ?? body?.extendedTextMessage?.text;
     if(typeof text!=='string' || !text.trim() || Buffer.byteLength(text)>8192 || this.seen.size>=20_000)return null;
     const seen=`${remote}\0${key.id}`;if(this.seen.has(seen))return null;this.seen.add(seen);
-    return {type:'message',message:{sender:remote,chat:remote,id:key.id,from_me:!!key.fromMe,live:true,echo:false,text}};
+    const context=body?.extendedTextMessage?.contextInfo;
+    const forwarded=context?.isForwarded===true || Number(context?.forwardingScore??0)>0;
+    return {type:'message',message:{sender:remote,chat:remote,id:key.id,from_me:!!key.fromMe,live:true,echo:false,forwarded,text}};
   }
-  grant(jid){if(this.mode!=='dedicated'||!phone(jid)||jid===this.account||this.allowed.size>=32)throw new Error('grant');this.allowed.add(jid);}
+  grant(jid){if(this.mode!=='dedicated'||!phone(jid)||jid===this.account||this.allowed.size>=32)throw new Error('grant');this.allowed.set(jid,++this.grantSerial);}
   revoke(jid){this.allowed.delete(jid);}
   reserve(now=performance.now()) {
     this.sendTimes=this.sendTimes.filter(at=>now-at<60_000);
@@ -46,19 +49,20 @@ export class Wire {
 }
 let sock,auth,wire,closed=false,started=false,qrSerial=0;
 const emit = obj => process.stdout.write(`${JSON.stringify(obj)}\n`);
-const fatal = () => {if(closed)return;closed=true;wire && (wire.connected=false);auth?.close();emit({type:'fatal'});process.exitCode=1;setTimeout(()=>process.exit(1),20).unref();};
+const exitFrame=(event,code=0)=>{process.exitCode=code;process.stdout.write(`${JSON.stringify(event)}\n`,()=>process.exit(code));setTimeout(()=>process.exit(code),1000).unref();};
+const fatal = () => {if(closed)return;closed=true;wire && (wire.connected=false);auth?.close();exitFrame({type:'fatal'},1);};
 async function stop(logout=false){
   if(closed)return;closed=true;if(wire)wire.connected=false;
   let remote=false;
   try{if(logout && sock){await Promise.race([sock.logout(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('timeout')),5000))]);remote=true;}else await sock?.end(undefined);}catch{}
   try{if(logout)auth?.erase();else auth?.close();}catch{remote=false;}
-  emit({type:logout?'logged_out':'stopped',remote});process.exit(0);
+  exitFrame({type:logout?'logged_out':'stopped',remote});
 }
 function terminal(loggedOut=false){
   if(closed)return;
   wire && (wire.connected=false);
   try {if(loggedOut)auth?.erase();else auth?.close();}catch{fatal();return;}
-  closed=true;emit({type:'terminal',logged_out:loggedOut});process.exit(0);
+  closed=true;exitFrame({type:'terminal',logged_out:loggedOut});
 }
 async function start(msg){
   if(started || typeof msg.path!=='string' || typeof msg.key!=='string' || typeof msg.binding!=='string')throw new Error('start');
@@ -88,7 +92,19 @@ async function start(msg){
   });
   await sock.connect();
 }
-async function command(msg){
+// Only sends may wait behind transport I/O. Local grants/revokes/logout take effect as soon
+// as their pipe frame arrives. A queued send carries a connection + grant ticket, not just JID.
+export function dispatcher(handle,capture,fail){
+  let pending=Promise.resolve();
+  return msg=>{
+    if(msg.type==='send'){
+      const ticket=capture(msg);
+      pending=pending.then(()=>handle(msg,ticket)).catch(fail);return pending;
+    }
+    return Promise.resolve(handle(msg,null)).catch(fail);
+  };
+}
+async function command(msg,ticket){
   if(closed)return;
   switch(msg.type){
     case 'start': start(msg).catch(fatal);return;
@@ -97,7 +113,8 @@ async function command(msg){
     case 'grant': wire.grant(msg.jid);return;
     case 'revoke': wire.revoke(msg.jid);return;
     case 'send': {
-      if(!wire?.output(msg.jid,msg.kind,msg.text)||wire.sent.size>=20_000||!wire.reserve())throw new Error('output');
+      if(!ticket||wire?.ticket(msg)!==ticket)return; // revoked/regranted/disconnected while queued
+      if(wire.sent.size>=20_000||!wire.reserve())throw new Error('output');
       const id=generateMessageIDV2(sock.user?.id);wire.sent.add(id);
       await sock.sendMessage(msg.jid,{text:msg.text},{messageId:id});return;
     }
@@ -106,8 +123,8 @@ async function command(msg){
 }
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const input=createInterface({input:process.stdin,crlfDelay:Infinity,terminal:false});
-  let pending=Promise.resolve();
-  input.on('line',line=>{if(line.length>32_768){fatal();return;}pending=pending.then(()=>command(JSON.parse(line))).catch(fatal);});
+  const dispatch=dispatcher(command,msg=>wire?.ticket(msg)??null,fatal);
+  input.on('line',line=>{if(line.length>32_768){fatal();return;}try{dispatch(JSON.parse(line));}catch{fatal();}});
   input.on('close',()=>{closed=true;auth?.close();process.exit(0);});
   process.on('uncaughtException',fatal);process.on('unhandledRejection',fatal);
 }

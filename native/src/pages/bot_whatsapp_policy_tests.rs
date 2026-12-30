@@ -10,6 +10,7 @@ fn msg(sender: &str, id: &str, from_me: bool) -> Incoming {
         from_me,
         live: true,
         echo: false,
+        forwarded: false,
         text: "hello".into(),
     }
 }

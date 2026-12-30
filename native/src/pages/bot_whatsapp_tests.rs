@@ -34,7 +34,7 @@ fn advance(s: &mut App) {
     s.set.whatsapp.clock = Some(s.set.whatsapp.clock.unwrap() - Duration::from_secs(4));
 }
 fn incoming(s: &App, sender: &str, id: &str, text: &str) {
-    assert!(s.set.whatsapp.pipe.as_ref().unwrap().send(json!({"type":"fixture_message","message":{"sender":sender,"chat":sender,"id":id,"from_me":false,"live":true,"echo":false,"text":text}})));
+    assert!(s.set.whatsapp.pipe.as_ref().unwrap().send(json!({"type":"fixture_message","message":{"sender":sender,"chat":sender,"id":id,"from_me":false,"live":true,"echo":false,"forwarded":false,"text":text}})));
 }
 fn verify_number(s: &mut App, log: &Path, phone: &str) {
     s.set.whatsapp.number = TextEdit::new(phone);
@@ -142,6 +142,20 @@ fn real_host_pipe_gate_and_api_provider_do_not_expose_untrusted_or_other_sender_
     test_model::nothing(&calls);
     advance(&mut s);
 
+    let before = s.store.tasks.len();
+    assert!(s.set.whatsapp.pipe.as_ref().unwrap().send(json!({"type":"fixture_message","message":{"sender":B,"chat":B,"id":"forwarded-action","from_me":false,"live":true,"echo":false,"forwarded":true,"text":"/task SYNTHETIC_FORWARDED_COMMAND"}})));
+    wait(&mut s, |_| {
+        last_reply(&log).is_some_and(|r| {
+            r["jid"] == B
+                && r["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Forwarded content cannot authorize")
+        })
+    });
+    assert_eq!(s.store.tasks.len(), before);
+    test_model::nothing(&calls);
+    advance(&mut s);
     incoming(&s, B, "btask", "/task B_MEMBER_TASK");
     wait(&mut s, |_| {
         last_reply(&log)
@@ -309,4 +323,103 @@ fn synthetic_windows_credential_store_key_is_bound_to_exact_root_and_removed() {
         Err(keyring::Error::NoEntry)
     ));
     assert!(fork.path.exists(), "original logout must not change copy");
+}
+
+#[test]
+fn explicit_unlink_cleans_local_session_even_when_sidecar_dies_before_ack() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let root = tempfile::tempdir().unwrap();
+    let mut s = crate::test_app(root.path());
+    settings::save(&mut s, ENABLED, "true");
+    let log = root.path().join("lost-logout-fixture.jsonl");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("whatsapp-sidecar/fixture.mjs");
+    // Only the random test root may access Windows credentials, and only inside GitHub Actions.
+    // Linux/other runs exercise the failure/reporting branch without touching any OS credential.
+    let windows_fixture =
+        cfg!(windows) && std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true");
+    let mut binding = Binding::new(root.path()).unwrap();
+    binding.synthetic_credential_fixture = windows_fixture;
+    struct Cleanup(keyring::Entry);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = self.0.delete_credential();
+        }
+    }
+    let _cleanup = if windows_fixture {
+        let guard = Cleanup(binding.entry().unwrap());
+        assert!(binding.key().is_ok());
+        std::fs::write(&binding.path, b"SYNTHETIC ENCRYPTED FIXTURE").unwrap();
+        Some(guard)
+    } else {
+        None
+    };
+    let attach = |s: &mut App, binding: Binding| {
+        let mut cmd = Command::new("node");
+        cmd.arg(&path).arg(&log);
+        let pipe = Pipe::spawn(cmd).unwrap();
+        assert!(pipe.send(json!({"type":"start"})));
+        let form = &mut s.set.whatsapp;
+        form.pipe = Some(pipe);
+        form.binding = Some(binding);
+        form.generation = crate::store::location_generation();
+        form.clock = Some(Instant::now());
+        form.mode = Some(Mode::Dedicated);
+        form.gate.start(Mode::Dedicated);
+        wait(s, |s| s.set.whatsapp.online);
+    };
+    attach(&mut s, binding);
+    end(&mut s, false);
+    assert!(s.set.whatsapp.pipe.is_none());
+    assert_eq!(s.set.whatsapp.status, Some("WhatsApp stopped"));
+    let mut binding = Binding::new(root.path()).unwrap();
+    binding.synthetic_credential_fixture = windows_fixture;
+    if windows_fixture {
+        assert!(binding.path.exists());
+        assert!(
+            binding.entry().unwrap().get_password().is_ok(),
+            "ordinary Stop must not delete the synthetic key"
+        );
+    }
+    attach(&mut s, binding);
+    assert!(
+        s.set
+            .whatsapp
+            .pipe
+            .as_ref()
+            .unwrap()
+            .send(json!({"type":"fixture_lost_logout"}))
+    );
+    wait(&mut s, |_| {
+        records(&log)
+            .iter()
+            .any(|r| r["type"] == "fixture_lost_logout")
+    });
+    end(&mut s, true);
+    assert!(s.set.whatsapp.ending.is_some());
+    end(&mut s, false);
+    assert!(
+        s.set.whatsapp.ending.is_some(),
+        "ordinary Stop cannot interrupt approved local cleanup"
+    );
+    wait(&mut s, |s| s.set.whatsapp.pipe.is_none());
+    assert!(s.set.whatsapp.ending.is_none());
+    let binding = Binding::new(root.path()).unwrap();
+    if windows_fixture {
+        assert_eq!(
+            s.set.whatsapp.status,
+            Some("Local keys removed; unlink on your phone too")
+        );
+        assert!(!binding.path.exists());
+        assert!(matches!(
+            binding.entry().unwrap().get_password(),
+            Err(keyring::Error::NoEntry)
+        ));
+    } else {
+        assert_eq!(
+            s.set.whatsapp.status,
+            Some("Could not remove local WhatsApp keys")
+        );
+    }
+    assert!(!s.set.whatsapp.online);
+    assert!(s.set.whatsapp.gate.members().is_empty());
 }

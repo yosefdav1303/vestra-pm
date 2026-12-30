@@ -49,6 +49,7 @@ pub(super) struct Incoming {
     pub from_me: bool,
     pub live: bool,
     pub echo: bool,
+    pub forwarded: bool,
     pub text: String,
 }
 
