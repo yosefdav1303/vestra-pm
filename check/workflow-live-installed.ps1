@@ -276,6 +276,7 @@ function Wait-Check([string]$phase,[int]$seconds=12) {
 function Notch-Click([string]$key) {
   $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $end=(Get-Date).AddSeconds(12)
+  $settled=$false
   do{
     $w=[W]::Notch()
     if($w -ne [IntPtr]::Zero){
@@ -291,6 +292,15 @@ function Notch-Click([string]$key) {
         $hits=@($visible|Where-Object{try{$_.Current.Name -eq $fallback -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button" -and $_.Current.IsEnabled -and $_.Current.BoundingRectangle.Width -gt 8}catch{$false}})
       }
       if($hits.Count -eq 1 -and $targetContext) {
+        # Notch deliberately ignores a pointer press during its first 700ms on a new
+        # alert. Observe the exact actual card, let it settle, then re-read the
+        # current accessibility control and geometry before ONE physical click.
+        if($key -in @("notch-workflow-review","notch-workflow-open") -and -not $settled){
+          "Observed exact $key card; settle 1000ms, then reread actual control (no click yet)" | Tee-Object -Append proof.txt
+          $settled=$true
+          Start-Sleep -Milliseconds 1000
+          continue
+        }
         if($key -in @("workflow-review-accept","workflow-review-reject")){
           $expected=if($Output -eq "Note"){"*Local Notes*Inbox*"}else{"*Local Notch notification*"}
           if($words -notlike $expected){throw "Actual exact destination not visible in Notch review: $words"}
@@ -307,7 +317,12 @@ function Notch-Click([string]$key) {
     [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+1))|Out-Null
     Start-Sleep -Milliseconds 350
   }while((Get-Date) -lt $end)
-  [W]::All();throw "Actual Notch control missing: $key"
+  [W]::All()
+  if(Test-Path "event-uia-$key.txt"){Get-Content "event-uia-$key.txt"}
+  $b=New-Object System.Drawing.Bitmap 780,450
+  $g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen([int]($screen.X+$screen.Width/2)-390,$screen.Y,0,0,$b.Size)
+  $b.Save("$PWD\event-failure-$key.jpg",[System.Drawing.Imaging.ImageFormat]::Jpeg);$g.Dispose();$b.Dispose()
+  throw "Actual Notch control missing: $key"
 }
 function Set-Input {
   $el=Find-Name "Current typed input / test example"
