@@ -62,6 +62,7 @@ struct Sent {
     design: bool,
     author: Option<crate::bots::ModelRef>,
     skill_use: Option<crate::bots::UseTicket>,
+    isolated_history: bool,
 }
 
 pub struct Chat {
@@ -82,6 +83,10 @@ pub struct Chat {
     /// The older part of this conversation in short, and how many turns it stands for.
     pub(super) summary: String,
     pub(super) folded: usize,
+    /// Once protected, a conversation is never remotely folded or replayed implicitly.
+    pub(super) fold_private: bool,
+    /// Non-secret identity of the model route used for clean, intentional requests.
+    pub(super) fold_route: Option<String>,
     pub(super) folding: Option<bot_fold::Folding>,
     pub(super) learning: bot_learn::Learning,
     /// What happened during the latest model request.
@@ -156,6 +161,8 @@ impl Default for Chat {
             halt: None,
             summary: String::new(),
             folded: 0,
+            fold_private: false,
+            fold_route: None,
             folding: None,
             learning: Default::default(),
             work: None,
@@ -202,6 +209,8 @@ pub struct SavedChat {
     pub(super) helped: Vec<Help>,
     pub(super) summary: String,
     pub(super) folded: usize,
+    pub(super) fold_private: bool,
+    pub(super) fold_route: Option<String>,
     pub id: i64,
     pub title: String,
     pub folder: String,
@@ -354,6 +363,8 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
                     helped: serde_json::from_value(chat["helped"].clone()).unwrap_or_default(),
                     summary: chat["summary"].as_str().unwrap_or_default().to_owned(),
                     folded: chat["folded"].as_u64().unwrap_or_default() as usize,
+                    fold_private: bot_fold::legacy_private(chat),
+                    fold_route: chat["fold_route"].as_str().filter(|v|bot_fold::valid_route(v)).map(str::to_owned),
                     id: chat["id"].as_i64().unwrap_or_default(),
                     title: chat["title"].as_str().unwrap_or_default().to_owned(),
                     folder: chat["folder"].as_str().unwrap_or_default().to_owned(),
@@ -415,6 +426,7 @@ fn keep_stored(s: &mut App, key: &str) -> bool {
 /// Writes the open conversation back into the saved list and stores the list.
 pub(super) fn save_chats(s: &mut App) {
     if s.chat.history_locked { return; }
+    bot_fold::mark_sensitive(s);
     let key = bot_key(CHATS, s.bot_ui.active);
     let safe = keep_stored(s, &key);
     if !s.chat.thread.is_empty() {
@@ -440,6 +452,8 @@ pub(super) fn save_chats(s: &mut App) {
                 chat.documents = s.chat.documents.clone();
                 chat.summary = s.chat.summary.clone();
                 chat.folded = s.chat.folded;
+                chat.fold_private |= s.chat.fold_private;
+                chat.fold_route = s.chat.fold_route.clone();
                 (
                     chat.turns,
                     chat.acts,
@@ -474,6 +488,8 @@ pub(super) fn save_chats(s: &mut App) {
                         documents: s.chat.documents.clone(),
                         summary: s.chat.summary.clone(),
                         folded: s.chat.folded,
+                        fold_private: s.chat.fold_private,
+                        fold_route: s.chat.fold_route.clone(),
                         id,
                         title,
                         folder: String::new(),
@@ -515,6 +531,8 @@ impl Chat {
         self.attachments.clear();
         self.summary.clear();
         self.folded = 0;
+        self.fold_private = false;
+        self.fold_route = None;
         (self.context_used, self.context_size) = (None, None);
     }
 
@@ -826,6 +844,7 @@ fn without_model(s: &mut App, prompt: &str) {
 
 /// Joins the message to the conversation and remembers how to send it again.
 fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step> {
+    if !docs.is_empty() || !s.chat.used.is_empty() { s.chat.fold_private = true; }
     s.chat.docs.clear();
     attach::remember(s, &docs);
     s.chat.thread.push((true, attach::shown(&prompt, &docs)));
@@ -838,7 +857,7 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
         known.push(Step::Sources(s.chat.used.iter().map(|used| used.title.clone()).collect()));
     }
     let (chat, turns) = (s.chat.current, s.chat.thread.len());
-    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None, skill_use: None });
+    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None, skill_use: None, isolated_history: false });
     known
 }
 
@@ -858,6 +877,7 @@ fn finance_caution(s: &App, system: &mut String) {
 }
 
 fn converse(s: &mut App, line: Line, prompt: String) {
+    bot_fold::bind_model(s,&line);
     let docs = s.chat.docs.clone();
     let (mut system,mut skill_use)=bot_turn::system_bound(s,&prompt);
     bot_learn::pin_use_model(&mut skill_use,line.skill_use_route_digest());
@@ -878,6 +898,7 @@ fn converse(s: &mut App, line: Line, prompt: String) {
 
 /// One request whose answer has a fixed format.
 fn shape(s: &mut App, line: Line, asked: String, design: bool) {
+    bot_fold::bind_model(s,&line);
     let docs = s.chat.docs.clone();
     let earlier: Vec<_> = s
         .chat
@@ -1168,7 +1189,7 @@ impl SavedChat {
             "turns": self.turns, "acts": self.acts, "attachments": self.attachments,
             "context_used": self.context_used, "context_size": self.context_size,
             "slots": self.slots, "outcomes": self.outcomes, "drafts": self.drafts, "deeds": self.deeds, "helped": self.helped, "documents": self.documents,
-            "summary": self.summary, "folded": self.folded })
+            "summary": self.summary, "folded": self.folded, "fold_private": self.fold_private, "fold_route": self.fold_route })
     }
 }
 
@@ -1410,6 +1431,7 @@ mod tests {
             design: false,
             author: None,
             skill_use: None,
+            isolated_history: false,
         });
         assert!(chat.can_retry());
         chat.current = Some(4);
