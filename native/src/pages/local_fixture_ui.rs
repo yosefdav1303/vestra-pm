@@ -143,7 +143,7 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
                 a.kind,
                 a.state,
                 a.reason,
-                a.exit.map(|x| x.to_string()).unwrap_or_else(|| "—".into()),
+                a.exit.map(|x| x.to_string()).unwrap_or_else(|| "n/a".into()),
                 a.stdout,
                 a.stderr
             ),
