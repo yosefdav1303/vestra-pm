@@ -19,6 +19,7 @@ pub mod orders;
 pub(crate) mod color;
 mod profile;
 mod reports;
+pub mod events;
 pub mod routine;
 mod routine_words;
 mod skills;
