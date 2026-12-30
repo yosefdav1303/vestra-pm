@@ -267,7 +267,7 @@ impl DryRun {
                 format!("Condition: {route:?}")
             }
             Kind::Action{output,title}=>
-                format!("Preview only: {output:?} — {title}. Real action requires fresh Accept. Nothing created. Sample payload: {}", self.input),
+                format!("Preview only: {output:?}: {title}. Real action requires fresh Accept. Nothing created. Sample payload: {}", self.input),
         };
         self.settle(Status::Success,detail,now);
         self.hops+=1;
