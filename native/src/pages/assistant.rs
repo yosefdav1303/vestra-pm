@@ -1437,4 +1437,30 @@ mod tests {
         assert!(delete.contains("Hapus") && delete.contains("#7"), "{delete}");
         assert!(!delete.contains("None") && !delete.contains("Some(") && !delete.contains("Delete {"), "{delete}");
     }
+
+    #[test]
+    fn leading_slash_skill_name_does_not_authorize_workspace_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        for typed in ["/buat-task-bypass", "/buat-task-dan-hapus-note", "/summary buat task X", "  /buat-task-bypass"] {
+            let orders = vec![
+                crate::bots::orders::Order::Task(crate::bots::orders::Task { title:"Skill task".into(), priority:Some("high".into()), ..Default::default() }),
+            ];
+            app.chat.thread.push((true, typed.to_owned()));
+            app.chat.thread.push((false, "Siap.".to_owned()));
+            let turn = app.chat.thread.len() - 1;
+            bot_do::model_orders(&mut app, turn, orders, Some(typed), false);
+            assert!(app.store.tasks.is_empty(), "{typed}");
+            assert!(!bot_do::proposal_waits(&app, turn), "{typed}");
+            let deed = app.chat.deeds.iter().find(|deed| deed.turn == turn).unwrap();
+            assert!(matches!(deed.state, bot_do::State::Failed(_)), "{typed}");
+        }
+
+        // An explicit request after the skill call, in its own clause, still asks for approval.
+        for typed in ["/summary, buat task tindak lanjut", "/summary dan buat task tindak lanjut"] {
+            let turn = mock_order_reply(&mut app, typed, vec![], r#"{"do":"task","title":"Follow up","priority":"high"}"#);
+            assert!(bot_do::proposal_waits(&app, turn), "{typed}");
+            assert!(app.store.tasks.is_empty(), "{typed}");
+        }
+    }
 }
