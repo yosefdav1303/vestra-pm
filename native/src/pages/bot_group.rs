@@ -480,12 +480,19 @@ mod tests{
         rt.click("group-handoff-accept");frames(&mut rt);
         assert!(rt.state.bot_ui.group.error.is_some());test_model::nothing(&inbox);
         rt.click("group-handoff-reject");frames(&mut rt);
+        // Same exact model, changed Builtin scope must invalidate the old consent too.
+        ask(&mut rt,"Ask for a second helper proposal");
+        let fresh=test_model::next(&inbox);fresh.reply.send(hand(ids[1],"old scoped target")).unwrap();finished(&mut rt,2);
+        bot_view::change(&mut rt.state,|fleet,db|fleet.set_builtins(db,ids[1],&[crate::bots::Builtin::Workspace])).unwrap();
+        frames(&mut rt);rt.click("group-handoff-accept");frames(&mut rt);
+        assert!(rt.state.bot_ui.group.error.is_some());test_model::nothing(&inbox);
+        rt.click("group-handoff-reject");frames(&mut rt);
         ask(&mut rt,&format!("@#{} fresh current route",ids[1]));
         let second=test_model::next(&inbox);assert_eq!(second.model(),"changed-two");
-        second.reply.send(hand(0,"exact next")).unwrap();finished(&mut rt,2);
+        second.reply.send(hand(0,"exact next")).unwrap();finished(&mut rt,3);
         rt.click("group-handoff-accept");frames(&mut rt);
         let third=test_model::next(&inbox);assert_eq!(third.model(),"leader");
-        third.reply.send(hand(ids[1],"loop must not dispatch")).unwrap();finished(&mut rt,3);
+        third.reply.send(hand(ids[1],"loop must not dispatch")).unwrap();finished(&mut rt,4);
         let room=rt.state.bot_ui.group.room.as_ref().unwrap();
         assert!(room.proposal.is_none());
         assert!(room.jobs.last().unwrap().error.as_ref().unwrap().contains("already in the chain"));
