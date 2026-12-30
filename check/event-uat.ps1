@@ -222,8 +222,19 @@ function Fill-Event([string]$title,[string]$folder) {
     Start-Sleep -Milliseconds 800
   }
   Shot "event-config-filled-$title"
+  foreach($node in (Nodes)){
+    try{
+      $q=$node.Current
+      if($q.ControlType -eq [System.Windows.Automation.ControlType]::Edit){
+        $value=$null
+        if($node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value)){ "Before save Edit $($q.Name): '$($value.Current.Value)'" } else { "Before save Edit $($q.Name): ValuePattern unavailable" }
+      }
+    }catch{}
+  }
   Click-Name "Save event trigger"
   Shot "event-config-saved-$title"
+  Nodes|ForEach-Object{try{"After save $($_.Current.Name) $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)"}catch{}}|Tee-Object -FilePath "event-uia.txt"
+  Db-Check "print(db.execute('SELECT job,folder,filter,hourly,budget,note_tag FROM bot_event_watches').fetchall());assert db.execute('SELECT count(*) FROM bot_event_watches').fetchone()[0]>=1"
   Click-Name "Close"
 }
 function Wait-Reports([int]$n) {
