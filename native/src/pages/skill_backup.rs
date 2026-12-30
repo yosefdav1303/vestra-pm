@@ -160,9 +160,10 @@ impl Creation {
         };
         check()?;
         let database=child(&vestra,std::ffi::OsStr::new("workspace.db"),false)?;
-        let held=hold_copied_authority(&database)?;
+        let (held,held_routines)=hold_copied_authority(&database)?;
         let mut report=recover(&root)?;
         report.held=held;
+        report.held_routines=held_routines;
         check()?;
         fs::remove_file(marker).map_err(|_|t(UNSAFE).to_owned())?;
         #[cfg(unix)]
@@ -176,11 +177,12 @@ pub(super) struct Report {
     pub recovered: usize,
     pub verified: usize,
     pub held: usize,
+    pub held_routines: usize,
     pub unresolved: BTreeSet<(i64, i64)>,
 }
 impl Report {
     pub(super) fn affected(&self) -> bool {
-        self.recovered > 0 || self.verified > 0 || self.held > 0 || !self.unresolved.is_empty()
+        self.recovered > 0 || self.verified > 0 || self.held > 0 || self.held_routines > 0 || !self.unresolved.is_empty()
     }
 }
 
@@ -222,9 +224,10 @@ fn archive_rows(db:&Connection,name:&str,predicate:&str)->Result<usize,String>{
 
 /// Only called after Creation has verified the fresh destination and durable marker.
 /// Committed approvals, versions, receipts, budget and chat history remain intact.
-fn hold_copied_authority(database:&Path)->Result<usize,String>{
+fn hold_copied_authority(database:&Path)->Result<(usize,usize),String>{
     let mut db=Connection::open_with_flags(database,OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_|t(INVALID).to_owned())?;
     let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_|t(INVALID).to_owned())?;
+    let held_routines=hold_copied_routines(&tx)?;
     let mut held=0usize;
     let tables=[
         ("bot_skill_file_journal","1","DELETE FROM bot_skill_file_journal"),
@@ -239,7 +242,10 @@ fn hold_copied_authority(database:&Path)->Result<usize,String>{
     let mut any=false;
     for (name,_,_) in tables{any|=table(&tx,name)?;}
     any|=table(&tx,"bot_skill_review_candidates")?;
-    if !any{return Ok(0)}
+    if !any{
+        tx.commit().map_err(|_|t(INVALID).to_owned())?;
+        return Ok((0,held_routines));
+    }
     tx.execute_batch("CREATE TABLE IF NOT EXISTS bot_skill_fork_holds(id INTEGER PRIMARY KEY AUTOINCREMENT,source_table TEXT NOT NULL,payload TEXT NOT NULL,reason TEXT NOT NULL,at INTEGER NOT NULL)").map_err(|_|t(INVALID).to_owned())?;
     if table(&tx,"bot_skill_reviewer_config")?{
         let bad:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_reviewer_config WHERE typeof(epoch)<>'integer' OR epoch<0 OR epoch>=9223372036854775807)",[],|r|r.get(0)).map_err(|_|t(INVALID).to_owned())?;
@@ -261,7 +267,96 @@ fn hold_copied_authority(database:&Path)->Result<usize,String>{
         tx.execute(&format!("UPDATE bot_skill_review_candidates SET state='stale' WHERE {predicate}"),[]).map_err(|_|t(INVALID).to_owned())?;
     }
     tx.commit().map_err(|_|t(INVALID).to_owned())?;
-    Ok(held)
+    Ok((held,held_routines))
+}
+
+fn hold_copied_routines(db:&rusqlite::Connection)->Result<usize,String>{
+    use std::collections::BTreeSet;
+    use rusqlite::params;
+    if !table(db,"bot_jobs")? {return Ok(0);}
+    let fail=|_:rusqlite::Error|t(INVALID).to_owned();
+    let mut affected=BTreeSet::<i64>::new();
+    // Detect only work that actually carried unfinished authority into this new root.
+    // A normal completed bot_asks.started timestamp alone never counts.
+    let sources=[
+        ("bot_event_pending","1"),
+        ("bot_event_note_pending","1"),
+        ("bot_asks","a.lease<>0 OR a.next<>0 OR a.period IS NOT NULL OR a.tries<>0"),
+        ("bot_executions","a.came='running'"),
+    ];
+    for (name,predicate) in sources{
+        if !table(db,name)?{continue;}
+        let sql=format!("SELECT DISTINCT j.id FROM bot_jobs j JOIN {name} a ON a.job=j.id WHERE ({predicate})");
+        // names/predicates are static literals; no copied input forms SQL.
+        let mut stmt=db.prepare(&sql).map_err(fail)?;
+        let ids=stmt.query_map([],|row|row.get::<_,i64>(0)).map_err(fail)?;
+        for id in ids{affected.insert(id.map_err(fail)?);}
+    }
+    if affected.is_empty(){return Ok(0);}
+    if !table(db,"bot_executions")?{
+        // No safe place for user-visible held history: keep root marker and refuse.
+        return Err(t(INVALID).into());
+    }
+    db.execute_batch("CREATE TABLE IF NOT EXISTS bot_routine_fork_holds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job INTEGER NOT NULL REFERENCES bot_jobs(id) ON DELETE CASCADE,
+        source_table TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        at INTEGER NOT NULL
+    )").map_err(fail)?;
+    // FK means the later explicit user Delete routine/bot operation remains compatible
+    // with #417 privacy cleanup; no new orphan private metadata. Normal Store::at has
+    // PRAGMA foreign_keys=ON. Do not remove this archive on fresh enable.
+    let now=chrono::Local::now().timestamp_millis();
+    let reason=t("Copied unfinished routine was held in this new workspace. Review its settings and enable it to run new changes.");
+    for &job in &affected{
+        // Archive exact source payload BEFORE changing its active authority. JSON text
+        // values preserve original serialized watch/files/config text, nulls stay null.
+        for (name,archive) in [
+            ("bot_event_pending","INSERT INTO bot_routine_fork_holds(job,source_table,payload,reason,at)
+                SELECT job,'bot_event_pending',json_object('job',job,'watch',watch,'first',first,'last',last,'files',files),'fresh-root-routine-authority-held',?2
+                FROM bot_event_pending WHERE job=?1"),
+            ("bot_event_note_pending","INSERT INTO bot_routine_fork_holds(job,source_table,payload,reason,at)
+                SELECT job,'bot_event_note_pending',json_object('job',job,'note',note),'fresh-root-routine-authority-held',?2
+                FROM bot_event_note_pending WHERE job=?1"),
+            ("bot_asks","INSERT INTO bot_routine_fork_holds(job,source_table,payload,reason,at)
+                SELECT job,'bot_asks',json_object('job',job,'period',period,'tries',tries,'lease',lease,'started',started,'next',next,'trouble',trouble),'fresh-root-routine-authority-held',?2
+                FROM bot_asks WHERE job=?1 AND (lease<>0 OR next<>0 OR period IS NOT NULL OR tries<>0)"),
+            ("bot_executions","INSERT INTO bot_routine_fork_holds(job,source_table,payload,reason,at)
+                SELECT job,'bot_executions',json_object('id',id,'job',job,'bot',bot,'period',period,'planned',planned,'at',at,'ended',ended,'hand',hand,'came',came,'words',words,'run',run,'tries',tries,'calls',calls,'tokens',tokens,'next',next),'fresh-root-routine-authority-held',?2
+                FROM bot_executions WHERE job=?1 AND came='running'"),
+        ]{
+            if table(db,name)?{db.execute(archive,params![job,now]).map_err(fail)?;}
+        }
+        // Keep the exact historical execution ID. An in-flight claim already has its
+        // unknown paid reservation in bot_event_costs; never reset calls/tokens or
+        // its cost row to zero. Old completed/failed/quiet history stays untouched.
+        let running=db.execute("UPDATE bot_executions SET came='stopped',words=?2,ended=coalesce(ended,?3),next=NULL
+            WHERE job=?1 AND came='running'",params![job,reason,now]).map_err(fail)?;
+        if running==0{
+            // A held unclaimed pending/retry gets a visible history receipt, separate
+            // from any earlier paid execution. Unknown usage stays NULL rather than
+            // pretending an old retry was free. Archive above contains exact filenames/
+            // note id and the old event_log remains intact.
+            db.execute("INSERT INTO bot_executions(job,bot,period,planned,at,ended,hand,came,words,run,tries,calls,tokens,next)
+                SELECT id,bot,NULL,NULL,?2,?2,0,'stopped',?3,NULL,1,NULL,NULL,NULL FROM bot_jobs WHERE id=?1",params![job,now,reason]).map_err(fail)?;
+        }
+        for (name,action) in [
+            ("bot_event_pending","DELETE FROM bot_event_pending WHERE job=?"),
+            ("bot_event_note_pending","DELETE FROM bot_event_note_pending WHERE job=?"),
+            ("bot_asks","UPDATE bot_asks SET period=NULL,tries=0,lease=0,started=0,next=0,trouble=NULL WHERE job=?"),
+        ]{
+            if table(db,name)?{db.execute(action,[job]).map_err(fail)?;}
+        }
+        // Job::read derives enabled from this column, not config JSON. Preserve the
+        // complete copied config/model/watch; the next intentional Enable uses
+        // Fleet::enable_job to approve and restart it against the current workspace.
+        if db.execute("UPDATE bot_jobs SET enabled=0 WHERE id=?",[job]).map_err(fail)?!=1{
+            return Err(t(INVALID).into());
+        }
+    }
+    Ok(affected.len())
 }
 
 fn generation(db: &Connection) -> Result<i64, String> {

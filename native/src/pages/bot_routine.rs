@@ -328,6 +328,12 @@ fn finish(s: &mut App, mut run: Running, reply: Reply, now: DateTime<Local>) {
             }
         }
     }
+    // Resolution may choose an explicitly approved fallback, but a second actual
+    // attempt or relevance check is not the same pinned author/route. A genuine
+    // source receipt needs exactly one paid/called execution and its plain result.
+    let source=run.skill_source.filter(|source|reply.text.is_ok()&&reply.cost.calls==1
+        &&reply.attempts.iter().filter(|a|a.called).count()==1
+        &&reply.attempts.iter().any(|a|a.called&&source.matches_author(&a.to)));
     run.claim.attempts=reply.attempts;
     if let Some(words)=reply.quiet {settle(s,run.claim,Ended::CheckedQuiet{words},now);return;}
     if let Some(hunted) = reply.hunted {
@@ -350,7 +356,7 @@ fn finish(s: &mut App, mut run: Running, reply: Reply, now: DateTime<Local>) {
         },
     };
     let bot=run.claim.job.bot;
-    if let Some(Settled::Told(id))=settle_with_skill(s,run.claim,ended,now,run.skill_source.as_ref()){
+    if let Some(Settled::Told(id))=settle_with_skill(s,run.claim,ended,now,source.as_ref()){
         if let Some(candidate)=s.store.read(|db|crate::bots::skill_routine::candidate_for_run(db,bot,id)).ok().flatten(){
             super::skill_review::on_staged_for(s,bot,candidate);
         }

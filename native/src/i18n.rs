@@ -75,6 +75,8 @@ pub fn t(source: &str) -> &str {
         "Workspace created, but managed skill recovery is incomplete in" => "Workspace dibuat, tetapi pemulihan skill terkelola belum lengkap di",
         "Approved skill files recovered:" => "File skill yang disetujui dipulihkan:",
         "Copied authorization records held for fresh review:" => "Catatan otorisasi salinan ditahan untuk peninjauan baru:",
+        "Copied unfinished routines held for fresh review:" => "Rutinitas salinan yang belum selesai ditahan untuk peninjauan baru:",
+        "Copied unfinished routine was held in this new workspace. Review its settings and enable it to run new changes." => "Rutinitas salinan yang belum selesai ditahan di workspace baru ini. Tinjau pengaturannya dan aktifkan untuk menjalankan perubahan baru.",
         "Existing files were not overwritten." => "File yang sudah ada tidak ditimpa.",
         "Workspace copy or restore is incomplete. Bot actions stay paused until recovery finishes." => "Salinan atau pemulihan workspace belum lengkap. Tindakan bot tetap dijeda hingga pemulihan selesai.",
         "Unresolved bot/skill IDs:" => "ID bot/skill belum terselesaikan:",

@@ -866,6 +866,7 @@ fn converse(s: &mut App, line: Line, prompt: String) {
     if let Some(skill) = file_skill {
         system = format!("{system}\n\n{skill}");
     }
+    finance_caution(s,&mut system);
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
     let author = (!line.account()).then(||line.to.clone());
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs).with_skill_context(has_file_skill);
@@ -958,6 +959,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     {
         system = format!("{system}\n\n{skill}");
     }
+    if excel_target.is_none(){finance_caution(s,&mut system);}
     let known = super::assistant_side::context(s, &asked);
     let mut around = Vec::new();
     s.chat.used = Vec::new();

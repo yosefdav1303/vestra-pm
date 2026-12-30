@@ -13,6 +13,11 @@ pub struct Source {
     route_digest:String,
 }
 
+impl Source {
+    /// The response must be from the exact dispatch-pinned author, not a later fallback.
+    pub fn matches_author(&self,author:&ModelRef)->bool{&self.author==author}
+}
+
 fn valid_text(job:&Job)->Option<(String,String)>{
     let ask=job.ask()?;
     // The UI sets `all` even for non-reading routines; it is inert when reads=false.
