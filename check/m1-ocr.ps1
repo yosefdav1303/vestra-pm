@@ -25,6 +25,7 @@ $engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalizat
 if (-not $engine) { $engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
 if (-not $engine) { throw "No local Windows OCR language available" }
 $r=Await ($engine.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult])
+if ($Pattern -eq "__ALL__") { foreach($line in $r.Lines){ $box=$line.Words[0].BoundingRect; Write-Output ("[{0},{1}] {2}" -f [int]$box.X,[int]$box.Y,$line.Text) }; return }
 $matchesList=@()
 foreach ($line in $r.Lines) {
   $words=@($line.Words)

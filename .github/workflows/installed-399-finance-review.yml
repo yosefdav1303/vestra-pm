@@ -25,6 +25,16 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$parseErrors) | Out-Null
             if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           }
+      - name: Inspect prior synthetic UI diagnostic screenshots
+        shell: pwsh
+        run: |
+          gh run download 52701141791 --repo yosefdav1303/vestra-pm --name installed-399-finance-review-evidence --dir previous
+          if ($LASTEXITCODE -ne 0) { throw "Prior diagnostic artifact missing" }
+          foreach($jpg in Get-ChildItem previous -Filter "*.jpg"){
+            "SCREENSHOT $($jpg.Name)"
+            & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $jpg.FullName -Pattern "__ALL__"
+          }
+          foreach($log in Get-ChildItem previous -Filter "*model*.txt"){ "MODEL LOG $($log.Name)"; Get-Content $log.FullName }
       - name: Download exact verified intermediate candidate installer
         shell: pwsh
         run: |

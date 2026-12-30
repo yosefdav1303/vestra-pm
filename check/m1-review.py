@@ -42,6 +42,8 @@ if phase=="seed":
  pathlib.Path("m1-base.json").write_text(json.dumps(snapshot()),encoding="utf8")
  pathlib.Path("m1-stock-sha.txt").write_text(hashfile(fixtures/"stock.xlsx"));pathlib.Path("m1-sales-sha.txt").write_text(hashfile(fixtures/"sales.xlsx"))
  assert not stockcopies() and not saved()
+elif phase=="inspect":
+ print("Chats",raw("native.chats"));print("Provider",provider());
 elif phase=="stalechange":
  assert any(d["state"]=="Waiting" for d in deed("stock.xlsx"));assert not stockcopies()
  unchanged_source();wb=openpyxl.load_workbook(fixtures/"stock.xlsx");wb["Data"]["B2"]=999;wb.save(fixtures/"stock.xlsx")
