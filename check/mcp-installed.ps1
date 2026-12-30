@@ -82,6 +82,7 @@ function Press([string]$id,[string]$name,[string]$label){
  $x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
  [McpPointer]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 300
  if([McpPointer]::PidAt($x,$y) -ne [uint32]$script:proc.Id){throw "Target obscured: $name $r"}
+ "Actual button target: $($node.Current.Name) $($node.Current.AutomationId) at $x/$y"
  [McpPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90
  [McpPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Seconds 1
  Take-Shot $label
@@ -110,31 +111,56 @@ function Reveal-Mcp([string]$name){
  }
  throw "MCP UI not visible: $name"
 }
-function Mouse-Edit($node,[string]$value){
+function Mouse-Edit($node,[string]$value,[bool]$fixtureField=$false){
  $r=$node.Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
  if([McpPointer]::PidAt($x,$y) -ne [uint32]$script:proc.Id){throw 'Edit target obscured'}
  [McpPointer]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 200
  [McpPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 100;[McpPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+ Start-Sleep -Milliseconds 350
+ if($fixtureField){
+   $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+   if($focused.Current.ProcessId -ne [int]$script:proc.Id -or $focused.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit){throw 'Actual fixture Edit did not receive focus'}
+   "Actual fixture edit focused at $x/$y, secure=$($focused.Current.IsPassword)"
+ }
  [System.Windows.Forms.SendKeys]::SendWait('^a')
- Set-Clipboard -Value $value;[System.Windows.Forms.SendKeys]::SendWait('^v')
+ if($fixtureField){[System.Windows.Forms.SendKeys]::SendWait($value)}
+ else {Set-Clipboard -Value $value;[System.Windows.Forms.SendKeys]::SendWait('^v')}
+ Start-Sleep -Milliseconds 700
  Set-Clipboard -Value 'Synthetic test'
- Start-Sleep -Milliseconds 300
+}
+function Find-FixtureEdit([string]$name,[int]$position){
+ $nodes=@(Nodes|Where-Object{(Visible $_) -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit}|Sort-Object{$_.Current.BoundingRectangle.Y})
+ $found=@($nodes|Where-Object{$_.Current.Name -eq $name})
+ if($found.Count -eq 1){return $found[0]}
+ if($nodes.Count -ne 2){throw 'Cannot identify two fixture fields'}
+ return $nodes[$position]
 }
 function Fill-Fixture([string]$port,[string]$key){
  Reveal-Mcp 'Verify local fixture'
- $nodes=@(Nodes|Where-Object{(Visible $_) -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit}|Sort-Object{$_.Current.BoundingRectangle.Y})
- $portNode=@($nodes|Where-Object{$_.Current.AutomationId -eq 'connector-mcp-port' -or $_.Current.Name -eq '127.0.0.1 port'})
- $keyNode=@($nodes|Where-Object{$_.Current.AutomationId -eq 'connector-mcp-key' -or $_.Current.Name -eq 'Temporary fixture key'})
- if(-not $portNode.Count -or -not $keyNode.Count){
-   if($nodes.Count -ne 2){throw 'Cannot identify two fixture fields'}
-   $portNode=@($nodes[0]);$keyNode=@($nodes[1])
+ # Scroll to the actual bottom of the connector list, leaving both fields and button in view.
+ $w=[System.Windows.Automation.AutomationElement]::FromHandle((Window));$r=$w.Current.BoundingRectangle
+ $x=[int]($r.X+$r.Width*0.8);$y=[int]($r.Y+$r.Height*0.75)
+ if([McpPointer]::PidAt($x,$y) -ne [uint32]$script:proc.Id){throw 'Connector scroll target obscured'}
+ [McpPointer]::SetCursorPos($x,$y)|Out-Null
+ for($i=0;$i -lt 4;$i++){[McpPointer]::mouse_event(0x800,0,0,([uint32]4294967056),[UIntPtr]::Zero);Start-Sleep -Milliseconds 250}
+ $portNode=Find-FixtureEdit '127.0.0.1 port' 0
+ Mouse-Edit $portNode $port $true
+ $portAfter=Find-FixtureEdit '127.0.0.1 port' 0
+ $vp=$null
+ if($portAfter.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$vp)){
+   if($vp.Current.Value -ne $port){throw 'Actual port input did not retain the exact synthetic port'}
+   'Actual fixture port value verified through UIA'
  }
- Mouse-Edit $portNode[0] $port
- Mouse-Edit $keyNode[0] $key
+ $keyNode=Find-FixtureEdit 'Temporary fixture key' 1
+ Mouse-Edit $keyNode $key $true
  Press 'connector-mcp-verify' 'Verify local fixture' 'verify-requested'
- Start-Sleep -Seconds 2
- if(-not @(Find-Visible 'connector-mcp-verified' 'Verified local read fixture. /connector mcp search <query>').Count){Take-Shot 'verify-failed';throw 'Real local fixture verification failed'}
- Take-Shot 'verified'
+ $until=(Get-Date).AddSeconds(15)
+ do {
+   if(@(Find-Visible 'connector-mcp-verified' 'Verified local read fixture. /connector mcp search <query>').Count){Take-Shot 'verified';return}
+   Start-Sleep -Milliseconds 400
+ }while((Get-Date) -lt $until)
+ "Synthetic fixture RPC count after real Verify: $(Count-Wire)"
+ Take-Shot 'verify-failed';throw 'Real local fixture verification failed'
 }
 function Ask([string]$words,[string]$label){
  $all=@(Nodes|Where-Object{Visible $_})
@@ -183,7 +209,7 @@ try {
  if($LASTEXITCODE -ne 0){throw 'Synthetic DB creation failed'}
  $key='fixture-'+[guid]::NewGuid().ToString('N')
  Set-Content -Path (Join-Path $base 'key.txt') -Value $key
- $fixture=Start-Process python -ArgumentList @((Join-Path $PSScriptRoot 'fixture.py'),$base) -PassThru -WindowStyle Hidden
+ $fixture=Start-Process python -ArgumentList @((Join-Path $PSScriptRoot 'fixture.py'),$base) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $base 'fixture-out.txt') -RedirectStandardError (Join-Path $base 'fixture-error.txt')
  for($i=0;$i -lt 40 -and -not(Test-Path (Join-Path $base 'port.txt'));$i++){Start-Sleep -Milliseconds 250}
  $port=Get-Content (Join-Path $base 'port.txt')
  $env:VESTRA_WORKSPACE_ROOT=$src
@@ -234,6 +260,14 @@ c.commit()
 }finally{
  Stop-App
  if($fixture -and -not $fixture.HasExited){Stop-Process -Id $fixture.Id;$fixture.WaitForExit()}
+ if(Test-Path (Join-Path $base 'wire.txt')){
+  Get-Content (Join-Path $base 'wire.txt') | Tee-Object mcp-wire.txt
+ }else{'No synthetic fixture RPC observed'|Tee-Object mcp-wire.txt}
+ if(Test-Path (Join-Path $base 'fixture-error.txt')){
+  $fixtureError=[string](Get-Content (Join-Path $base 'fixture-error.txt') -Raw)
+  if($key){$fixtureError=$fixtureError.Replace($key,'[synthetic key removed]')}
+  $fixtureError|Tee-Object mcp-fixture-error.txt
+ }
  if(Test-Path (Join-Path $base 'key.txt')){Remove-Item (Join-Path $base 'key.txt') -Force}
  $env:VESTRA_WORKSPACE_ROOT=$oldRoot;$env:VESTRA_LANG=$oldLang
 }
