@@ -537,3 +537,30 @@ fn same_sales_and_journal_fixtures_drive_chat_engine_and_explicit_excel_formula_
  assert!(result.contains("258000000")&&result.contains("68000000")&&result.contains("190000000"),"{result} {:?}",app.chat.error);
  assert_eq!(std::fs::read(&journal).unwrap(),journal_bytes);
 }
+
+
+#[test]
+fn actual_chat_sales_docx_chart_requires_review_before_any_file(){
+ let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+ let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+ let (base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+ let source=work.path().join("sales.xlsx");let original=include_bytes!("fixtures/company_sales_30m_forecast.xlsx");std::fs::write(&source,original).unwrap();
+ let exports=dir.path().join("Exports");
+ let count=||std::fs::read_dir(&exports).map(|r|r.count()).unwrap_or(0);
+ app.chat.docs=vec![super::super::assistant_attach::read(&source).unwrap()];
+ submit(&mut app,"Buatkan laporan DOCX forecast penjualan dan grafik dari Excel ini");
+ let called=inbox.recv_timeout(std::time::Duration::from_secs(3)).ok();
+ if let Some(call)=called {call.reply.send("# Laporan\n\nModel text, not calculated.".into()).unwrap();panic!("deterministic DOCX forecast incorrectly sent workbook to provider");}
+ settle(&mut app,|a|!a.chat.busy());
+ let turn=app.chat.thread.len()-1;
+ assert!(super::super::bot_do::proposal_waits(&app,turn),"{:?}",app.chat.error);
+ assert_eq!(count(),0,"before approval neither plain text nor chart DOCX may be written");
+ let expected=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+ let chat=app.chat.current;let bot=app.bot_ui.active;
+ super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,true);
+ assert_eq!(count(),1);assert_eq!(std::fs::read(&source).unwrap(),original);
+ let out=std::fs::read_dir(&exports).unwrap().next().unwrap().unwrap().path();
+ assert_eq!(out.extension().and_then(|p|p.to_str()),Some("docx"));
+ let zip=zip::ZipArchive::new(std::fs::File::open(out).unwrap()).unwrap();
+ assert!(zip.file_names().any(|n|n.starts_with("word/media/")&&n.ends_with(".png")),"the actual Chat approval must embed the chart");
+}
