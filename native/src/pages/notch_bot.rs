@@ -143,12 +143,32 @@ pub fn left() {
     }
 }
 
+/// The clock of one Notch's bot pill. By default it is the clock shared by every window.
+#[derive(Default)]
+enum Clock {
+    #[default]
+    System,
+    #[cfg(test)]
+    Manual(std::sync::Arc<std::sync::atomic::AtomicU64>),
+}
+
+impl Clock {
+    fn now(&self) -> u64 {
+        match self {
+            Self::System => mascot::clock(),
+            #[cfg(test)]
+            Self::Manual(time) => time.load(std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+}
+
 /// What one Notch window shows of the bots.
 #[derive(Default)]
 pub struct Bots {
     /// The marks to draw, the ones that wait for the user first.
     shown: Vec<Mark>,
     thinking: ThinkingMotion,
+    clock: Clock,
     /// Another app fills the screen, as last asked.
     covered: bool,
     asked: Option<u64>,
@@ -184,7 +204,7 @@ fn visible(marks: &[Mark], now: u64) -> (Vec<Mark>, Option<u64>) {
 
 /// The Notch's turn; true when the pill changed.
 pub(super) fn tick(s: &mut App, tx: &mut Tx) -> bool {
-    let now = mascot::clock();
+    let now = s.island.bots.clock.now();
     let on = s.island.shell.prefs.bot;
     let still = s.island.reduced_motion.get();
     let bots = &mut s.island.bots;
@@ -276,13 +296,14 @@ fn word(s: &App) -> Option<&'static str> {
 /// The bot whose chat a press on the pill opens.
 pub(super) fn waiting(s: &App) -> Option<i64> {
     let mark = s.island.bots.shown.first().filter(|mark| mark.stage != Stage::Thinks)?;
-    (mascot::clock().saturating_sub(mark.since) >= SETTLE).then_some(mark.bot)
+    (s.island.bots.clock.now().saturating_sub(mark.since) >= SETTLE).then_some(mark.bot)
 }
 
 /// Whether a mark came just now, so the pill holds still for a press on it. Later the pill
 /// steps aside or opens as it always does.
 pub(super) fn fresh(s: &App) -> bool {
-    let came = |mark: &Mark| mark.stage != Stage::Thinks && mascot::clock().saturating_sub(mark.since) < DONE;
+    let now = s.island.bots.clock.now();
+    let came = |mark: &Mark| mark.stage != Stage::Thinks && now.saturating_sub(mark.since) < DONE;
     s.island.bots.shown.first().is_some_and(came)
 }
 
