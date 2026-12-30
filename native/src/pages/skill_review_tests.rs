@@ -476,3 +476,33 @@ fn saved_independent_proof_rechecks_current_route_before_any_publication() {
     assert!(bot_learn::kept(&app).is_empty());
     nothing(&inbox);
 }
+
+#[test]
+fn activated_managed_skill_requires_an_explicit_independent_retest_control() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let (base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    write(&mut app,"native.onboarded","1");
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    candidate(&mut app,&inbox,3);
+    let (candidate,_)=candidate_id(&app);
+    skill_review::enable(&mut app,fixture_model(&base,"reviewer"));
+    skill_review::start(&mut app,candidate);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug".into()).unwrap();
+    settle_review(&mut app,candidate,"verified");
+    let skill=bot_learn::kept(&app)[0].id;
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    nothing(&inbox);
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    app.bot_ui.learn.open=Some(skill);
+    let mut rt=Runtime::new(app,crate::view,(1280.0,1600.0),Env::new(true,1.0));
+    for _ in 0..24 {rt.frame(1.0/60.0);}
+    assert!(rt.find("bot-skill-open").is_some());
+    assert!(rt.find(&format!("bot-active-retest-{skill}")).is_some(),
+        "an already activated managed skill needs an explicit independent retest entry point");
+    nothing(&inbox);
+}
