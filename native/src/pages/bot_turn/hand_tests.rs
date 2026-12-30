@@ -976,8 +976,9 @@ fn helper_memory_with_unknown_changed_or_parked_private_origin_is_never_implicit
             assistant::save_chats(&mut app);
             assistant::switch_bot(&mut app,0);
         }
-        let (other_base,other_inbox)=receiver();
-        if scenario==1 {crate::pages::test_model::give(&mut app,id,&other_base,"changed-helper");}
+        // The one configured custom endpoint can route different model IDs; the model
+        // switch changes exact route provenance without inventing an inaccessible base.
+        if scenario==1 {crate::pages::test_model::give(&mut app,id,&base,"changed-helper");}
         if scenario==2 {
             // The parked helper has protected local data not committed to disk yet.
             app.bot_ui.parked.get_mut(&id).unwrap().fold_private=true;
@@ -985,15 +986,14 @@ fn helper_memory_with_unknown_changed_or_parked_private_origin_is_never_implicit
         submit(&mut app,"tulis dua kalimat soal pemasok kopi");
         next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Sebut pemasok kopi"}"#)).unwrap();
         waiting(&mut app,&inbox);
-        nothing(&other_inbox);
         submit(&mut app,"ya");
-        let helper=if scenario==1 {next(&other_inbox)}else{next(&inbox)};
+        let helper=next(&inbox);
+        if scenario==1 {assert_eq!(helper.model(),"changed-helper");}
         assert!(!helper.all().contains(SECRET),"scenario {scenario}: helper memory was implicitly dispatched");
         assert!(helper.system().contains("Earlier private context"));
         helper.reply.send("Pemasok tidak diketahui.".into()).unwrap();
         answer(&mut app,&next(&inbox),"Pemasok tidak diketahui.");
         nothing(&inbox);
-        nothing(&other_inbox);
     }
 }
 
@@ -1010,19 +1010,18 @@ fn current_attachment_approval_keeps_only_current_file_after_helper_route_change
     assistant_side::keep(&mut app,&fact).unwrap();
     assistant::save_chats(&mut app);
     assistant::switch_bot(&mut app,0);
-    let (other,inbox2)=receiver();
-    crate::pages::test_model::give(&mut app,id,&other,"changed-helper");
+    crate::pages::test_model::give(&mut app,id,&base,"changed-helper");
     app.chat.docs=vec![Doc{name:"current-approved.txt".into(),text:"CURRENT_APPROVED_SYNTHETIC_SOURCE_42".into(),image:None,source:None}];
     submit(&mut app,"Riset susun satu kalimat tentang lampiran kopi saat ini");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Ringkas lampiran yang disetujui"}"#)).unwrap();
     let scope=waiting(&mut app,&inbox);
     assert!(scope.files.iter().any(|name|name=="current-approved.txt"));
-    nothing(&inbox2);
     submit(&mut app,"ya");
-    let call=next(&inbox2);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"changed-helper");
     assert!(call.all().contains("CURRENT_APPROVED_SYNTHETIC_SOURCE_42"));
     assert!(!call.all().contains(PRIVATE));
     call.reply.send("Lampiran sintetis.".into()).unwrap();
     answer(&mut app,&next(&inbox),"Lampiran sintetis.");
-    nothing(&inbox);nothing(&inbox2);
+    nothing(&inbox);
 }

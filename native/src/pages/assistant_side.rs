@@ -392,6 +392,11 @@ fn picked<'a>(facts: &'a [Fact], project: Option<i64>, asked: &str) -> Vec<&'a F
         .collect()
 }
 
+/// Actual fact selection only. A displayed approved skill name is not a remembered fact.
+pub(super) fn has_picked_facts(s:&App,asked:&str)->bool {
+    !picked(&s.chat.memory.facts,project(s),asked).is_empty()
+}
+
 /// What the bot remembers, for the model. A bot that may see everything also gets the facts of
 /// single projects, each with the name of its project.
 pub(super) fn context(s: &App, asked: &str) -> String {

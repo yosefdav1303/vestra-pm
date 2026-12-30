@@ -419,6 +419,8 @@ fn changed_actual_provider_route_discards_in_flight_fold_and_preserves_local_cha
     assert_eq!(fold.system(),RULES);
     let before=app.chat.thread.clone();
     let (other,other_inbox)=receiver();let bot=app.bot_ui.active;
+    // Vestra resolves a custom provider only at the currently configured base.
+    crate::pages::test_model::write(&mut app,"provider.url",&other);
     give(&mut app,bot,&other,"one");
     folded(&mut app,&fold,"OLD_ROUTE_SUMMARY_MUST_NOT_LAND.");
     assert!(app.chat.summary.is_empty()&&app.chat.folded==0);
