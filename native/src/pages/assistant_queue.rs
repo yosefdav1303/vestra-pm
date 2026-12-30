@@ -1003,7 +1003,7 @@ mod tests {
         let first = model::next(&inbox);
         put(&mut s, "iya");
         first.reply.send(concat!("Sudah disimpan.\n~~~vestra\n",
-            r#"{"do":"note","title":"Draft to cancel","project":"Launch","body":"# Draft\n\n- R-01 Test requirement"}"#,"\n~~~").into()).unwrap();
+            r##"{"do":"note","title":"Draft to cancel","project":"Launch","body":"# Draft\n\n- R-01 Test requirement"}"##,"\n~~~").into()).unwrap();
         model::settle(&mut s, |s| !s.chat.busy());
         let turn = s.chat.thread.len()-1;
         assert!(bot_do::document_waits(&s, turn));
