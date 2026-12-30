@@ -1165,7 +1165,7 @@ fn pill(s: &App, k: &Kit) -> El {
         })
         .child(line)
         .on_press_tx(|s: &mut App, tx| match super::notch_bot::waiting(s) {
-            Some(bot) if !s.island.shell.open() => super::notch_bot::open(bot, tx),
+            Some(bot) if !s.island.shell.open() => super::notch_bot::open(s,bot,tx),
             _ => island::toggle_panel(s, tx),
         })
 }

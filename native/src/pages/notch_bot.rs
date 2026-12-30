@@ -52,10 +52,24 @@ struct Mark {
     seen: bool,
     /// Real steps reported while thinking (T02); empty outside thinking.
     steps: Vec<String>,
+    // An exact committed Make output, with the originating workspace fingerprint.
+    make: Option<(i64,[u8;32])>,
 }
 
 /// The chats belong to the main window, so it writes this list and every Notch reads it.
 static MARKS: Mutex<Vec<Mark>> = Mutex::new(Vec::new());
+static MAKE_DONE:Mutex<Vec<(i64,i64,[u8;32],u64)>>=Mutex::new(Vec::new());
+/// A committed output can be ready after the model is already idle (for example
+/// an actual approval click). Queue only its durable id, never any file contents.
+pub(super) fn made(s:&App,id:i64){
+    let Some(root)=super::bot_make::root_fingerprint(s)else{return;};
+    let now=mascot::clock();
+    if let Ok(mut held)=MAKE_DONE.lock(){
+        held.retain(|(bot,_,scope,at)|*scope==root&&now.saturating_sub(*at)<DONE&&*bot!=s.bot_ui.active);
+        held.push((s.bot_ui.active,id,root,now));
+    }
+    super::focus::wake_windows();
+}
 
 /// What a bot's chat says about itself now.
 #[derive(Clone, Copy, Default)]
@@ -123,10 +137,23 @@ pub fn share(s: &App) {
             since,
             seen: told.seen,
             steps,
+            make: None,
         })
     };
     let parked = s.bot_ui.parked.iter().map(|(id, chat)| (*id, chat));
     let mut told: Vec<_> = std::iter::once((open, &s.chat)).chain(parked).filter_map(mark).collect();
+    if let (Some(root),Ok(mut ready))=(super::bot_make::root_fingerprint(s),MAKE_DONE.lock()){
+        ready.retain(|(_,_,scope,at)|*scope==root&&now.saturating_sub(*at)<DONE);
+        for (bot,id,scope,at) in ready.iter().copied(){
+            if let Some(existing)=told.iter_mut().find(|m|m.bot==bot){
+                // Never displace a live question, failure or current model.
+                if existing.stage==Stage::Done{existing.make=Some((id,scope));existing.since=at;existing.seen=false;}
+            }else{
+                let Some(known)=s.bot_ui.fleet.bots.iter().find(|b|b.id==bot)else{continue;};
+                told.push(Mark{bot,name:known.name.clone(),animal:known.animal,color:known.color,stage:Stage::Done,since:at,seen:false,steps:Vec::new(),make:Some((id,scope))});
+            }
+        }
+    }
     told.sort_by_key(|mark| (mark.since, mark.bot));
     if *marks == told {
         return;
@@ -308,8 +335,10 @@ pub(super) fn fresh(s: &App) -> bool {
 }
 
 /// Opens that chat in the main window.
-pub(super) fn open(bot: i64, tx: &mut Tx) {
-    crate::open_in_main(NotchJump::Chat(bot), tx);
+pub(super) fn open(s:&App,bot:i64,tx:&mut Tx){
+    let jump=s.island.bots.shown.iter().find(|m|m.bot==bot&&m.stage==Stage::Done).and_then(|m|m.make)
+        .map_or(NotchJump::Chat(bot),|(id,root)|NotchJump::Make(id,root));
+    crate::open_in_main(jump,tx);
 }
 
 /// What the pill says, for a screen reader.
@@ -321,7 +350,9 @@ pub(super) fn label(s: &App) -> String {
             Stage::Failed => t("{0} could not answer"),
             Stage::Asks => t("{0} needs your answer"),
         };
-        words.replace("{0}", &mark.name)
+        let mut label=words.replace("{0}",&mark.name);
+        if mark.make.is_some(){label.push_str(" · Make");}
+        label
     };
     s.island.bots.shown.iter().map(said).collect::<Vec<_>>().join(", ")
 }
@@ -454,6 +485,7 @@ pub(crate) fn seed_demo(words: &[String]) {
         since: if stage == Stage::Done { mascot::clock() } else { 0 },
         seen: false,
         steps: if stage == Stage::Thinks { vec![t("Thinking").to_owned()] } else { Vec::new() },
+        make:None,
     };
     let one = |stage| vec![mark(0, "Vestra", Animal::Fox, stage)];
     let thinks = |bot, animal| mark(bot, "Research", animal, Stage::Thinks);
@@ -491,6 +523,7 @@ pub(crate) fn show_for_test(s: &mut App, bot: i64) {
         since: mascot::clock(),
         seen: false,
         steps: Vec::new(),
+        make:None,
     };
     s.island.bots.shown = vec![mark.clone()];
     if let Ok(mut marks) = MARKS.lock() {

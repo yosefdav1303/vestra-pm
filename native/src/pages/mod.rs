@@ -61,6 +61,8 @@ mod assistant_ctx;
 mod assistant_ctx_tests;
 mod assistant_docs;
 mod bot_documents;
+pub mod bot_make;
+mod bot_tasks;
 #[cfg(test)]
 mod m2_make_acceptance_tests;
 mod bot_pptx;
