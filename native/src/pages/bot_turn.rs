@@ -66,6 +66,8 @@ pub(super) struct Trip {
     note_review: Option<bool>,
     blocked_note: bool,
     typed: String,
+    /// Titles of tasks explicitly selected for the current request. Never history replay.
+    scoped_titles: Vec<(String,String)>,
     /// Bare words of the names in the workspace that would give something away in a search.
     names: Vec<String>,
     /// Bare words of the user's own work that go along with the message: notes, tasks, memory and
@@ -211,6 +213,7 @@ impl Trip {
             note_review: document_review_request(s, asked),
             blocked_note: false,
             typed: typed(s, asked),
+            scoped_titles: s.chat.used.iter().filter(|source|source.kind=="task").map(|source|(source.id.to_string(),source.title.clone())).collect(),
             names: super::bot_requests::workspace_names(s).iter().map(|name| web::spelled(name)).collect(),
             web,
             reach: reach(s, bot),
@@ -934,10 +937,12 @@ impl Trip {
         let at = self.prompt.match_indices(&mark).map(|(at, _)| at).find(|at| {
             let before = &self.prompt[..*at];
             before.is_empty() || ["\n", "; ", ": ", ". "].iter().any(|end| before.ends_with(end))
-        })?;
-        let line = self.prompt[at + mark.len()..].split(['\n', ';']).next()?;
-        let title = line.split(" | ").next()?.split(" (").next()?.trim();
-        (!title.is_empty()).then_some(title)
+        });
+        let listed=at.and_then(|at|self.prompt[at + mark.len()..].split(['\n', ';']).next())
+            .and_then(|line|line.split(" | ").next()?.split(" (").next()).map(str::trim).filter(|title|!title.is_empty());
+        // Isolated chat prompts omit the broad overview. The explicitly selected
+        // current task already carries an ID/title locally; use it for display only.
+        listed.or_else(||self.scoped_titles.iter().find(|(id,_)|id==number).map(|(_,title)|title.as_str()))
     }
 
     /// The user said no. The model answers without it.
