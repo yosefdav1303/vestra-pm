@@ -1,0 +1,80 @@
+name: M2 exact manual Canvas workflow synthetic installed UAT
+on:
+  push:
+    branches: ["diag/m2-canvas-live-364-installed"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: note
+            output: Note
+          - case: notch
+            output: Notch
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact successful integrated artifact and verify installer hash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="52838300960"
+          $expectedHead="d2562a7fb238130da1fa7ad4a724663e5e40ba1e"
+          $expectedTree="e38e74da9b5da2af1fe601e3c3991a47c8705245"
+          $expectedCheckout="298f5594c123c671d1d5914c1a9c179ef199c863"
+          $expectedArtifact="18279727063"
+          $expectedDigest="sha256:c18fbc471adc2ea7d618a0f2fa484e77b7300c619ce3e2c7baea8e83a864886e"
+          if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
+          $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
+          $commit=gh api "repos/$repo/git/commits/$expectedHead"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $commit.tree.sha -ne $expectedTree){throw "Integrated tree mismatch"}
+          $checkout=gh api "repos/$repo/git/commits/$expectedCheckout"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne $expectedTree){throw "Actual Windows checkout merge tree differs"}
+          if($expectedCheckout -ne $expectedHead -and $expectedHead -notin @($checkout.parents.sha)){throw "Actual checkout is not the pinned candidate merge"}
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts"|ConvertFrom-Json
+          $match=@($artifacts.artifacts|Where-Object{$_.name -eq "vestra-rune-windows-x64" -and -not $_.expired})
+          if($match.Count -ne 1 -or "$($match[0].id)" -ne $expectedArtifact -or $match[0].digest -ne $expectedDigest){throw "Exact artifact identity/digest mismatch"}
+          # Download the immutable artifact ZIP by exact ID and independently hash bytes before extraction.
+          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/$expectedArtifact/zip" -o candidate.zip
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $zipDigest="sha256:"+((Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant())
+          if($zipDigest -ne $expectedDigest){throw "Exact downloaded ZIP checksum mismatch"}
+          Expand-Archive -LiteralPath candidate.zip -DestinationPath candidate
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if($setup.Count -ne 1){throw "Exact installer missing"}
+          $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
+      - name: Actual isolated installed synthetic UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          & "check/workflow-live-installed.ps1" -NewSetup $setup[0].FullName -Output "${{ matrix.output }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m2-364-installed-${{ matrix.case }}-synthetic-evidence
+          path: |
+            proof.txt
+            event-*.jpg
+            upgrade-*.jpg
+            event-model.txt
+            event-modelerr.txt
+            event-uia*.txt
+            workflow-model.jsonl
+            shots/**
+          if-no-files-found: warn
