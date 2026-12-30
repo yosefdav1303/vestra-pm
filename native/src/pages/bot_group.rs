@@ -3,6 +3,8 @@
 mod model;
 mod worker;
 mod workspace;
+mod rootpin;
+pub(crate) use workspace::TaskOrigin;
 use model::{Member,Room,Proposal,Status,Decision,MentionError,MAX_HOPS};
 use super::{bot_model,bot_view,bot_learn};
 use super::parts::{btn,Look,face};
@@ -21,6 +23,7 @@ pub(super) struct State{
     room:Option<Room>,
     raw:Option<String>,
     root:Option<PathBuf>,
+    provenance_root:Option<String>,
     generation:u64,
     locked:bool,
     picked:Vec<i64>,
@@ -29,7 +32,7 @@ pub(super) struct State{
     error:Option<String>,
 }
 impl Default for State{
-    fn default()->Self{Self{room:None,raw:None,root:None,generation:0,locked:false,picked:vec![],input:TextEdit::new(""),worker:None,error:None}}
+    fn default()->Self{Self{room:None,raw:None,root:None,provenance_root:None,generation:0,locked:false,picked:vec![],input:TextEdit::new(""),worker:None,error:None}}
 }
 
 pub(super) fn load(s:&mut App){
@@ -38,6 +41,9 @@ pub(super) fn load(s:&mut App){
     state.root=s.store.root.clone();
     state.generation=crate::store::location_generation();
     if state.root.is_none(){state.locked=true;state.error=Some(t("Group workspace is unavailable.").into());s.bot_ui.group=state;return}
+    // Pin the physical workspace/DB selected when this actual group state was loaded.
+    // If unavailable, keep old audit readable but fail closed for new creation.
+    state.provenance_root=state.root.as_ref().and_then(|root|s.store.read(|db|rootpin::current(db,root)).ok());
     match s.store.read(|db|vestra_core::read_setting(db,KEY)){
         Ok(raw)=>{
             if let Some(ref raw)=raw{
@@ -183,7 +189,7 @@ fn finish(s:&mut App,id:u64,reply:worker::Reply)->bool{
     live.status=Status::Done;live.answer=Some(answer);live.answer_raw=Some(raw);live.tokens=reply.tokens;
     if let Some(request)=request{
         let source=room.jobs.iter().find(|j|j.id==id).cloned().unwrap();
-        match workspace::offer(s,&room,&source,request){
+        match workspace::offer(s,&mut room,&source,request){
             Ok(action)=>room.job_mut(id).unwrap().action=Some(action),
             Err(error)=>room.job_mut(id).unwrap().error=Some(error),
         }
@@ -380,6 +386,18 @@ pub(super) fn pane(s:&App,k:&Kit)->El{
             .child(btn(None,t("Stop"),Look::Danger,false,k).key("group-stop").on_press(stop))))
 }
 
+/// Verified typed source lookup for the local Tasks surface. No raw group JSON
+/// or historical text leaves this module, and copied/legacy receipts return None.
+pub(crate) fn accepted_task_origins(s:&App)->Vec<TaskOrigin>{
+    if s.notch||!same_root(s){return Vec::new()}
+    let (Some(db),Some(root))=(s.store.reader(),s.store.root.as_ref())else{return Vec::new()};
+    let Ok(live)=rootpin::current(db,root)else{return Vec::new()};
+    if s.bot_ui.group.provenance_root.as_ref()!=Some(&live){return Vec::new()}
+    workspace::task_origins(db,root)
+}
+pub(crate) fn accepted_task_origin(s:&App,item:i64)->Option<TaskOrigin>{
+    accepted_task_origins(s).into_iter().find(|origin|origin.item==item)
+}
 /// Notch only reads a summary, never starts or recovers a group worker.
 pub(super) fn notch_words(s:&App)->Option<String>{
     let raw=s.store.read(|db|vestra_core::read_setting(db,KEY)).ok()??;
@@ -755,6 +773,157 @@ mod tests{
         assert_eq!(accepted["fingerprint"],action["fingerprint"]);
         assert!(accepted["receipt"]["digest"].as_str().is_some_and(|s|s.len()==64));
         assert!(!after.to_string().contains(&root.path().to_string_lossy().to_string()));
+        let escaped=serde_json::to_string(root.path().to_string_lossy().as_ref() as &str).unwrap();
+        assert!(!after.to_string().contains(escaped.trim_matches('"')));
+        test_model::nothing(&inbox);
+    }
+
+    #[test]
+    fn actual_group_backup_restore_preserves_audit_but_only_new_root_receipt_links(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,ids)=setup(&base,&root);
+        let ordinary=rt.state.chat.thread.clone();
+        ask(&mut rt,&format!("@#{} Propose source task",ids[1]));
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN original task",None)).unwrap();finished(&mut rt,1);
+        rt.click("group-workspace-accept");frames(&mut rt);
+        let id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='ROOTPIN original task'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        let source=accepted_task_origin(&rt.state,id).expect("exact new root-bound Task source");
+        assert_eq!((source.member,source.job,source.item),(ids[1],1,id));
+        ask(&mut rt,"Propose pending task before snapshot");
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN pending copied",None)).unwrap();finished(&mut rt,2);
+        let captured=rt.state.bot_ui.group.room.as_ref().unwrap().pending_action().unwrap().clone();
+        let original_raw=rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap();
+        // Actual Settings snapshot and restore controls, not an invented DB copy.
+        rt.state.page=crate::Page::Settings;
+        super::super::settings::load_settings(&mut rt.state);
+        super::super::settings::select_settings(&mut rt.state,5);rt.state.set.advanced=true;
+        rt.set_viewport((1560.,2600.),1.);rt.invalidate();frames(&mut rt);
+        assert!(rt.find("set-backup-now").is_some());rt.click("set-backup-now");frames(&mut rt);
+        assert_eq!(rt.state.set.safety.points.len(),1);
+        rt.click("set-point-restore-0");frames(&mut rt);
+        assert!(rt.state.store.error.is_none(),"{:?}",rt.state.store.error);
+        let restored=std::fs::read_dir(root.path()).unwrap().filter_map(Result::ok).map(|e|e.path())
+            .find(|p|p.is_dir()&&p.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.starts_with("Restored-"))).unwrap();
+        let mut copied=crate::test_app(&restored);
+        bot_view::load(&mut copied);bot_view::enter(&mut copied,true);
+        super::super::assistant::load_chats(&mut copied);
+        let copied_room=copied.bot_ui.group.room.as_ref().unwrap();
+        let original:Room=serde_json::from_str(&original_raw).unwrap();
+        assert_eq!(copied_room.identity,original.identity);
+        assert_eq!(copied_room.jobs[0],original.jobs[0],"old accepted receipt stays byte-equivalent audit");
+        assert_eq!(copied_room.jobs[1].action.as_ref().unwrap().state,workspace::State::Interrupted);
+        assert!(accepted_task_origin(&copied,id).is_none(),"copied root cannot link original accepted receipt");
+        workspace::decide(&mut copied,&captured,true);
+        assert_eq!(copied.chat.thread,ordinary);
+        let mut fork=Runtime::new(copied,crate::view,(1280.,860.),Env::new(true,1.));
+        frames(&mut fork);fork.click("bot-group-open");frames(&mut fork);
+        assert!(fork.find("group-workspace-accept").is_none());
+        assert_eq!(task_count(&fork,"ROOTPIN original task"),1);
+        assert_eq!(task_count(&fork,"ROOTPIN pending copied"),0);
+        test_model::nothing(&inbox);
+        ask(&mut fork,&format!("@#{} Propose fresh copied-root task",ids[1]));
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN fresh copy task",None)).unwrap();finished(&mut fork,3);
+        let fresh=fork.state.bot_ui.group.room.as_ref().unwrap().pending_action().unwrap().origin.as_ref().unwrap();
+        assert_ne!(fresh.root,source.root);assert_eq!(fresh.room,source.room);
+        assert_eq!(task_count(&fork,"ROOTPIN fresh copy task"),0);
+        fork.click("group-workspace-accept");frames(&mut fork);
+        let fresh_id=fork.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='ROOTPIN fresh copy task'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        let linked=accepted_task_origin(&fork.state,fresh_id).expect("new exact receipt in copied root");
+        assert_ne!(linked.root,source.root);assert_eq!(linked.room,source.room);
+        assert!(accepted_task_origin(&fork.state,id).is_none());
+        assert_eq!(fork.state.chat.thread,ordinary);
+        assert_eq!(rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),original_raw);
+        assert_eq!(task_count(&rt,"ROOTPIN fresh copy task"),0);
+        assert_eq!(accepted_task_origin(&rt.state,id),Some(source));
+        test_model::nothing(&inbox);
+    }
+    #[test]
+    fn legacy_group_audit_wire_is_not_backfilled_when_new_source_is_created(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,_ids)=setup(&base,&root);
+        ask(&mut rt,"Propose synthetic legacy history item");
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN legacy task",None)).unwrap();finished(&mut rt,1);
+        rt.click("group-workspace-accept");frames(&mut rt);
+        let mut old=rt.state.bot_ui.group.room.as_ref().unwrap().clone();
+        old.identity=None;
+        let job=old.jobs.first_mut().unwrap();
+        let action=job.action.as_mut().unwrap();
+        // Exact pre-root-pin #433 fingerprint formula and omitted optional fields.
+        action.fingerprint=crate::bots::skill_files::digest(&serde_json::to_string(&(
+            job.id,&job.to,&job.chain,&job.stamp,&job.model,&job.task,&action.request,&action.scope)).unwrap());
+        action.origin=None;action.receipt=None;
+        let workspace::State::Accepted{id,..}=action.state else{panic!("old audit missing accepted state")};
+        assert!(old.valid());
+        let legacy=serde_json::to_string(&old).unwrap();
+        rt.state.store.write(|db|vestra_core::write_setting(db,KEY,&legacy)).unwrap();
+        drop(rt);
+        let mut app=super::super::migration_gate_tests::start();
+        assert_eq!(app.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),legacy);
+        assert!(app.bot_ui.group.room.as_ref().unwrap().identity.is_none());
+        assert!(accepted_task_origin(&app,id).is_none());
+        bot_view::enter(&mut app,true);
+        let mut rt=Runtime::new(app,crate::view,(1280.,860.),Env::new(true,1.));
+        frames(&mut rt);rt.click("bot-group-open");frames(&mut rt);
+        let old_job=rt.state.bot_ui.group.room.as_ref().unwrap().jobs[0].clone();
+        ask(&mut rt,"Propose fresh item after legacy history");
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN post-upgrade task",None)).unwrap();finished(&mut rt,2);
+        rt.click("group-workspace-accept");frames(&mut rt);
+        let room=rt.state.bot_ui.group.room.as_ref().unwrap();
+        assert!(room.identity.is_some());assert_eq!(room.jobs[0],old_job);
+        assert!(room.jobs[0].action.as_ref().unwrap().origin.is_none()&&room.jobs[0].action.as_ref().unwrap().receipt.is_none());
+        assert!(accepted_task_origin(&rt.state,id).is_none());
+        let new_id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='ROOTPIN post-upgrade task'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        assert!(accepted_task_origin(&rt.state,new_id).is_some());
+        test_model::nothing(&inbox);
+    }
+    #[test]
+    fn same_path_replaced_database_cannot_link_old_bound_receipt(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,_ids)=setup(&base,&root);
+        ask(&mut rt,"Propose one source-bound item");
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN replacement task",None)).unwrap();finished(&mut rt,1);
+        rt.click("group-workspace-accept");frames(&mut rt);
+        let id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='ROOTPIN replacement task'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        assert!(accepted_task_origin(&rt.state,id).is_some());
+        let raw=rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap();
+        drop(rt);
+        let path=vestra_core::database_path(root.path());
+        let db=vestra_core::open_database(&path).unwrap();db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();drop(db);
+        let preserved=path.with_file_name("original-db-synthetic.sqlite");
+        std::fs::rename(&path,&preserved).unwrap();
+        std::fs::copy(&preserved,&path).unwrap();
+        let app=super::super::migration_gate_tests::start();
+        assert_eq!(app.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),raw);
+        assert!(accepted_task_origin(&app,id).is_none(),"same path but replaced physical DB cannot link old receipt");
+        assert_eq!(app.store.read(|db|db.query_row("SELECT count(*) FROM tasks WHERE id=?1",[id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
+        test_model::nothing(&inbox);
+    }
+
+    #[test]
+    fn typed_group_task_origin_checks_exact_live_item_and_project_without_mutation(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,_ids)=setup(&base,&root);
+        ask(&mut rt,"Propose precise item identity");
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN live identity",None)).unwrap();finished(&mut rt,1);
+        rt.click("group-workspace-accept");frames(&mut rt);
+        let id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='ROOTPIN live identity'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        let accepted=accepted_task_origin(&rt.state,id).unwrap();
+        let raw=rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap();
+        assert_eq!(accepted_task_origins(&rt.state),vec![accepted.clone()]);
+        rt.state.store.write(|db|db.execute("UPDATE tasks SET created_at=created_at+1 WHERE id=?1",[id]).map(|_|()).map_err(|e|e.to_string())).unwrap();
+        assert!(accepted_task_origin(&rt.state,id).is_none());
+        rt.state.store.write(|db|db.execute("UPDATE tasks SET created_at=?2 WHERE id=?1",rusqlite::params![id,accepted.item_created]).map(|_|()).map_err(|e|e.to_string())).unwrap();
+        assert_eq!(accepted_task_origin(&rt.state,id),Some(accepted.clone()));
+        let project=rt.state.store.write(|db|Ok(vestra_core::create_project(db,"ROOTPIN moved project".into(),String::new(),None)?.id)).unwrap();
+        rt.state.store.write(|db|db.execute("UPDATE tasks SET project_id=?2 WHERE id=?1",rusqlite::params![id,project]).map(|_|()).map_err(|e|e.to_string())).unwrap();
+        assert!(accepted_task_origin(&rt.state,id).is_none());
+        rt.state.store.write(|db|db.execute("UPDATE tasks SET project_id=NULL,deleted_at=1 WHERE id=?1",[id]).map(|_|()).map_err(|e|e.to_string())).unwrap();
+        assert!(accepted_task_origin(&rt.state,id).is_none());
+        assert_eq!(rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),raw);
         test_model::nothing(&inbox);
     }
 
