@@ -185,6 +185,7 @@ pub(super) fn ask_latest(s: &mut App, tx: &mut Tx, design: bool) {
 
 pub(super) fn article(words: &str, k: &Kit) -> El {
     Markdown::new(words.to_owned())
+        .selectable(true)
         .on_link_tx(|_: &mut App, destination, tx: &mut Tx| {
             if let Ok(url) = url::Url::parse(destination)
                 && matches!(url.scheme(), "https" | "http")
@@ -300,8 +301,18 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                 )
                 .child(
                     col()
-                        .on_secondary_press(move |s: &mut App, at, _| {
-                            s.bot_ui.msg_menu = super::assistant_more::answer_copy_text(s, index)
+                        .on_secondary_press(move |s: &mut App, at, tx| {
+                            // Rune supplies the visible selected text. Only accept a selection
+                            // wholly inside this answer, never one from another turn or input.
+                            let key = format!("chat-turn-{index}");
+                            let selected = tx.text_selection().filter(|sel| {
+                                !sel.text().is_empty()
+                                    && sel.texts().iter().any(|part| part.is_selected())
+                                    && sel.texts().iter().filter(|part| part.is_selected())
+                                        .all(|part| part.path().split('/').any(|segment| segment == key))
+                            }).map(|sel| sel.text().to_owned());
+                            s.bot_ui.msg_menu = selected
+                                .or_else(|| super::assistant_more::answer_copy_text(s, index))
                                 .map(|words| (words, at.x, at.y));
                         })
                         .grow(1.0)
