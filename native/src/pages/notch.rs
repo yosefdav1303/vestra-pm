@@ -55,6 +55,7 @@ pub enum Detail {
     CaptureProject,
     CaptureTime,
     Tray,
+    MorningBrief,
 }
 
 /// What one Notch window shows, apart from the workspace it shares with the main window.
@@ -67,6 +68,7 @@ pub struct Island {
     pub shell: Shell,
     /// The reminder or report that waits to be closed.
     pub(super) card: super::notch_alert::Card,
+    pub(super) brief_pending: Option<super::morning_brief::Pending>,
     pub(super) tray: super::notch_tray::Tray,
     /// The bots that think, are done or need the user.
     pub(super) bots: super::notch_bot::Bots,
@@ -132,6 +134,7 @@ impl Default for Island {
             anchor: None,
             shell: Shell::default(),
             card: Default::default(),
+            brief_pending: None,
             tray: Default::default(),
             bots: Default::default(),
             tab: 0,
@@ -1424,25 +1427,31 @@ pub(super) fn divider() -> El {
 }
 
 fn today_tab(s: &App) -> El {
-    if due_counts(s) == (0, 0) && today_reminders(s).is_empty() && super::update_notice::news(s).is_none()
+    let normal = if due_counts(s) == (0, 0) && today_reminders(s).is_empty() && super::update_notice::news(s).is_none()
     {
-        return all_clear(s);
-    }
-    row()
-        .w_full()
-        .h_full()
-        .gap(20.0)
-        .center_y()
-        .child(day_so_far(s))
-        .child(divider())
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .justify_center()
-                .child(agenda(s)),
-        )
+        all_clear(s)
+    } else {
+        row()
+            .w_full()
+            .h_full()
+            .gap(20.0)
+            .center_y()
+            .child(day_so_far(s))
+            .child(divider())
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .justify_center()
+                    .child(agenda(s)),
+            )
+    };
+    if super::morning_brief::ready(s) {
+        col().w_full().h_full().gap(4.0)
+            .child(button(None,t("Morning Brief"),false).key("notch-today-brief").on_press_tx(super::morning_brief::open))
+            .child(normal.grow(1.0).min_h(0.0))
+    } else { normal }
 }
 
 /// Nothing is due: the pet, and what the user may want to do instead.
@@ -2664,6 +2673,7 @@ fn back(s: &mut App) {
         return;
     }
     s.island.detail = None;
+    s.island.brief_pending = None;
     s.island.city_edit = false;
     s.open = None;
 }
@@ -2784,6 +2794,7 @@ fn panel(s: &App, k: &Kit) -> El {
     let tab = s.island.tab.min(TABS.len() - 1);
     let body = match s.island.detail {
         Some(Detail::Tray) => super::notch_tray::view(s, k),
+        Some(Detail::MorningBrief) => super::morning_brief::panel(s),
         Some(Detail::Search) => search(s, k),
         Some(Detail::Weather) => notch_desk::weather(s, k),
         Some(Detail::Tasks) => row()
@@ -2864,7 +2875,7 @@ fn panel(s: &App, k: &Kit) -> El {
     // Locked lyrics give the tab bar's height back, so the panel is that much shorter.
     let bare = island::lyrics_locked(s);
     // Below the page, so nothing moves under the pointer when a reminder comes.
-    let strip = s.island.card.alert().map(|alert| super::notch_alert::strip(s, alert));
+    let strip = super::notch_alert::panel_alert(s).map(|alert| super::notch_alert::strip(s, alert));
     let taken = if bare { 0.0 } else { island::RAIL } + strip.as_ref().map_or(0.0, |_| island::STRIP);
     let mut inner = row()
         .w_full()

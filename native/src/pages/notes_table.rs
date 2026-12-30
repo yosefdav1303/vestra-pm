@@ -2,7 +2,7 @@
 //! from the table itself. A table is the run of `|` lines around a row.
 
 use rune::{El, Phase, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, TextArea};
+use rune_kit::{Kit, TextArea, TextInput};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
@@ -142,6 +142,9 @@ fn setting(id: i64) -> String {
     format!("notes.table-widths.{id}")
 }
 pub(super) fn load(s: &mut App, id: i64) {
+    s.nv.calc=None;
+    s.nv.calc_receipt_open=None;
+    s.nv.calc_receipts=s.store.setting(&calc_setting(id)).and_then(|raw|serde_json::from_str(&raw).ok()).unwrap_or_default();
     s.nv.widths = Widths {
         saved: s
             .store
@@ -672,5 +675,132 @@ pub fn view(s: &App, index: usize, found: &str, k: &Kit) -> El {
                 .on_press(move |s: &mut App| remove_column(s, index)),
         );
     }
-    col().w_full().child(line).child(under)
+    under=under.child(foot(&ui::CHECK,t("Calculate"),k).key(format!("table-calc-{index}")).on_press(move|s:&mut App|open_calculation(s,start)));
+    let mut block=col().w_full().child(line).child(under);
+    if s.nv.calc.as_ref().is_some_and(|panel|s.note==Some(panel.note)&&panel.start==start){block=block.child(calc_panel(s,k));}
+    if let Some(receipt)=receipt_for(s,&key(&all,start,end)){
+        let id=receipt.id.clone();
+        block=block.child(foot(&ui::CHECK,t("Calculated by Local Engine: saved snapshot"),k)
+            .key(format!("notes-calc-receipt-{start}"))
+            .on_press(move|s:&mut App|s.nv.calc_receipt_open=if s.nv.calc_receipt_open.as_deref()==Some(id.as_str()){None}else{Some(id.clone())}));
+        if s.nv.calc_receipt_open.as_deref()==Some(receipt.id.as_str()){
+            block=block.child(text(receipt.details.clone()).font(face(12.,400.)).color(k.c.text_muted).wrap().w_full());
+        }
+    }
+    block
+}
+
+
+/// A read-only local result; source binding covers the whole current note, including unsaved
+/// edits. Insert is explicit and refuses a stale preview. Cancel never changes the note.
+pub(super) struct CalcPanel{
+ note:i64,start:usize,end:usize,snapshot:String,input:TextEdit,review:Option<super::calc_engine::Review>,error:Option<String>,method:bool,
+}
+#[derive(Clone,serde::Serialize,serde::Deserialize)]
+pub(super) struct CalcReceipt{id:String,table_key:String,block:String,details:String}
+fn calc_setting(id:i64)->String{format!("notes.calc-receipts.{id}")}
+fn receipt_for<'a>(s:&'a App,table_key:&str)->Option<&'a CalcReceipt>{
+    s.nv.calc_receipts.iter().rev().find(|r|r.table_key==table_key&&s.note_body.text.contains(&r.block)&&!r.block.is_empty())
+}
+fn snapshot(s:&App)->String{format!("{:x}",Sha256::digest(s.note_body.text.as_bytes()))}
+pub(super) fn open_calculation(s:&mut App,start:usize){
+ let Some(note)=s.note else{return;};let all=lines(s);
+ if start>=all.len()||!in_table(&all[start]){return;}
+ let(start,end)=range(&all,start);let rows=grid(&all,start,end);
+ let column=rows.first().and_then(|r|r.first()).map(String::as_str).unwrap_or("");
+ s.nv.calc=Some(CalcPanel{note,start,end,snapshot:snapshot(s),input:TextEdit::new(format!("sum | {column}")),review:None,error:None,method:false});
+}
+fn calc_valid(s:&App,panel:&CalcPanel)->bool{s.note==Some(panel.note)&&snapshot(s)==panel.snapshot}
+pub(super) fn preview_calculation(s:&mut App){
+ let Some(panel)=s.nv.calc.as_ref()else{return;};
+ let result=(||{
+  if !calc_valid(s,panel){return Err("Note changed; open Calculate again.".into());}
+  let all=lines(s);let mut rows=grid(&all,panel.start,panel.end);
+  if rows.len()<2{return Err("Table needs a header and data.".into());}
+  let headers=rows.remove(0);let table=super::calc_engine::Table{headers,rows};
+  let plan=super::calc_engine::plan(&panel.input.text)?;
+  if plan.sheet.is_some(){return Err("Notes calculations use only the selected table.".into());}
+  super::calc_engine::calculate(&table,&plan,&format!("Note {:?}, table at lines {}–{} • SHA256 {}",s.note_title.text,panel.start+1,panel.end+1,panel.snapshot))
+ })();
+ if let Some(panel)=s.nv.calc.as_mut(){match result{Ok(review)=>{panel.review=Some(review);panel.error=None;}Err(error)=>{panel.review=None;panel.error=Some(error);}}}
+}
+pub(super) fn accept_calculation(s:&mut App){
+ let Some(panel)=s.nv.calc.as_ref()else{return;};
+ if !calc_valid(s,panel){s.nv.calc.as_mut().unwrap().error=Some("Note changed; no result inserted. Open Calculate again.".into());return;}
+ let Some(review)=panel.review.as_ref()else{return;};
+ let mut all=lines(s);let at=panel.end+1;
+ let block=format!("\n### Local calculation snapshot: {}\n{}\n\n{}\n",review.title,review.result,review.details);
+ let table_key=key(&all,panel.start,panel.end);
+ let receipt=CalcReceipt{id:format!("{:x}",Sha256::digest(format!("{table_key}\n{block}").as_bytes())),table_key,block:block.clone(),details:review.details.clone()};
+ let id=panel.note;
+ all.splice(at..at,block.split('\n').map(str::to_owned));
+ s.nv.calc=None;set_body(s,&all);
+ super::notes::flush_note(s);
+ if s.store.note(id).is_some_and(|note|note.body==s.note_body.text&&note.body.contains(&receipt.block)){
+    s.nv.calc_receipts.retain(|r|r.id!=receipt.id);
+    s.nv.calc_receipts.push(receipt);
+    if s.nv.calc_receipts.len()>16{s.nv.calc_receipts.remove(0);}
+    if let Ok(raw)=serde_json::to_string(&s.nv.calc_receipts){s.store.write(|db|vestra_core::write_setting(db,&calc_setting(id),&raw));}
+ }
+}
+fn calc_panel(s:&App,k:&Kit)->El{
+ let panel=s.nv.calc.as_ref().unwrap();let c=&k.c;
+ let mut body=col().w_full().px(8.).py(8.).gap(5.).fill(c.layer_02).radius(6.0)
+     .child(text(t("Local calculation: selected table")).font(face(13.,600.)).color(c.text_base))
+     .child(text(t("Use operation | exact column | optional cell range | optional other/group column. Examples: sum | Revenue; ratio | Profit | B2:B4 | Revenue. JSON also supports season, horizon and window. Row 1 is the table header.")).font(face(11.,400.)).color(c.text_muted).wrap().w_full())
+     .child(TextInput::new(&panel.input).plain().width(None).on_edit(|s:&mut App|&mut s.nv.calc.as_mut().expect("open calculation").input).on_change(|s:&mut App,_|if let Some(panel)=s.nv.calc.as_mut(){panel.review=None;panel.error=None;}).build(k).key("notes-calc-request"))
+     .child(row().gap(6.).child(foot(&ui::CHECK,t("Preview calculation"),k).key("notes-calc-preview").on_press(preview_calculation)).child(foot(&ui::CLOSE,t("Cancel"),k).on_press(|s:&mut App|s.nv.calc=None)));
+ if let Some(error)=&panel.error{body=body.child(text(error.clone()).font(face(12.,400.)).color(c.danger.fg).wrap().w_full());}
+ if let Some(review)=&panel.review{
+  body=body.child(text(review.result.clone()).font(face(13.,600.)).color(c.text_base).wrap().w_full())
+     .child(foot(&ui::CHECK,t("Calculated by Local Engine: method"),k).key("notes-calc-method").on_press(|s:&mut App|if let Some(panel)=s.nv.calc.as_mut(){panel.method=!panel.method;}));
+  if panel.method{body=body.child(text(review.details.clone()).font(face(12.,400.)).color(c.text_muted).wrap().w_full());}
+  body=body.child(foot(&ui::PLUS,t("Accept: insert result into note"),k).key("notes-calc-accept").on_press(accept_calculation));
+ }
+ body
+}
+
+#[cfg(test)]
+mod calc_tests{
+ use super::*;
+ #[test]
+ fn note_table_preview_is_read_only_and_accept_binds_current_source(){
+  let dir=tempfile::tempdir().unwrap();let mut s=crate::test_app(dir.path());
+  let source="| Revenue | Cost |\n| --- | --- |\n| 100 | 70 |\n| 120 | 80 |\n\nOriginal text";
+  crate::pages::new_note(&mut s,"Synthetic report","","",source);
+  let initial=s.note_body.text.clone();let id=s.note.unwrap();
+  open_calculation(&mut s,0);preview_calculation(&mut s);
+  assert_eq!(s.note_body.text,initial);
+  assert!(s.nv.calc.as_ref().unwrap().review.as_ref().unwrap().result.contains("220"));
+  s.note_body=rune::TextEdit::new(format!("{source}\nOther edit"));
+  let changed=s.note_body.text.clone();
+  accept_calculation(&mut s);assert_eq!(s.note_body.text,changed);
+  assert!(s.nv.calc.as_ref().unwrap().error.is_some());
+  open_calculation(&mut s,0);preview_calculation(&mut s);
+  accept_calculation(&mut s);assert!(s.note_body.text.contains("Total Revenue = 220"));
+  assert!(s.note_body.text.contains("=SUM(A2:A3)"));
+  assert!(s.note_body.text.contains("Original text"));assert!(s.note_body.text.contains("Other edit"));
+  super::super::notes::flush_note(&mut s);
+  assert!(s.store.note(id).unwrap().body.contains("Total Revenue = 220"));
+  load(&mut s,id);let all=lines(&s);let(start,end)=range(&all,0);assert!(receipt_for(&s,&key(&all,start,end)).is_some());
+  s.note_body=rune::TextEdit::new(s.note_body.text.replace("| 100 | 70 |","| 101 | 70 |"));
+  let all=lines(&s);let(start,end)=range(&all,0);assert!(receipt_for(&s,&key(&all,start,end)).is_none(),"changed source may not show the old result as current");
+ }
+
+ #[test]
+ fn note_uses_same_30_month_sales_oracle_as_workbook_and_native_chart(){
+  let dir=tempfile::tempdir().unwrap();let mut s=crate::test_app(dir.path());
+  let table=super::super::bot_pptx::read_sales(include_bytes!("fixtures/company_sales_30m_forecast.xlsx")).unwrap();
+  let col=table.headers.iter().position(|h|h=="Omzet_IDR").unwrap();
+  let rows=table.rows.iter().map(|r|format!("| {} |",r[col])).collect::<Vec<_>>().join("\n");
+  let source=format!("| Omzet_IDR |\n| --- |\n{rows}");
+  crate::pages::new_note(&mut s,"Synthetic 30-month sales","","",&source);
+  open_calculation(&mut s,0);preview_calculation(&mut s);
+  let panel=s.nv.calc.as_ref().unwrap();
+  assert!(panel.review.as_ref().unwrap().result.contains("8118700000"));
+  assert!(panel.review.as_ref().unwrap().details.contains("=SUM(A2:A31)"));
+  let id=s.note.unwrap();assert!(!s.store.note(id).unwrap().body.contains("Local calculation snapshot"));
+  accept_calculation(&mut s);
+  assert!(s.store.note(id).unwrap().body.contains("Total Omzet_IDR = 8118700000"));
+ }
 }

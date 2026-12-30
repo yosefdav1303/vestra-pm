@@ -25,6 +25,9 @@ const BELL: u32 = 0xc98a14;
 pub(super) enum What {
     Reminder(i64),
     Report(i64),
+    SkillRoutine(i64,i64), // exact owner, candidate
+    SkillPermission(i64,i64,i64,[u8;64]), // owner, candidate, base, exact SHA-256 hex
+    Brief,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +71,8 @@ impl Card {
 /// What waits for the user now: the latest of the reminders and reports that are still open.
 pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
     let reports = s.store.reader().map(bots::waiting).unwrap_or_default();
+    let skills=s.store.read(bots::skill_routine::waiting).unwrap_or_default();
+    let permissions=s.store.read(bots::skill_permission::waiting).unwrap_or_default();
     let mut found: Vec<Alert> = notch::ringing(s, now)
         .into_iter()
         .map(|(id, words, at)| Alert { what: What::Reminder(id), words, from: None, at, more: 0 })
@@ -78,15 +83,39 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             at: report.at,
             more: 0,
         }))
+        .chain(skills.into_iter().map(|skill|Alert{
+            what:What::SkillRoutine(skill.bot,skill.candidate),
+            words:if let Some((_,version))=skill.activated{format!("{} · v{version}",t(if skill.active{"Verified routine skill activated"}else{"Verified routine skill version saved"}))}else{t("Verified routine skill suggestion").into()},
+            from:Some(skill.name),at:skill.at,more:0,
+        }))
+        .chain(permissions.into_iter().filter_map(|notice|{
+            let c=notice.candidate;
+            let hash:[u8;64]=c.digest.as_bytes().try_into().ok()?;
+            Some(Alert{
+                what:What::SkillPermission(c.bot,c.id,c.base,hash),
+                words:format!("{}: [] → [{}]",t("Sensitive skill permission"),c.permission.word()),
+                from:Some(format!("{} · {}",notice.name,t(c.permission.label()))),at:c.at,more:0,
+            })
+        }))
         .collect();
+    // A convenience brief must never displace an existing reminder/report,
+    // active Bot status (including consent), or a running Focus session. It
+    // remains accessible from Today and resumes its card when these clear.
+    if super::notch_bot::width(s).is_none() && s.timer.running.is_none() {
+        if let Some((words,at))=super::morning_brief::alert(s,now){
+            found.push(Alert{what:What::Brief,words,from:None,at,more:0});
+        }
+    }
     let more = found.len().saturating_sub(1);
-    // Both lists are newest first, and the first of equals wins.
-    found.sort_by_key(|alert| std::cmp::Reverse(alert.at));
+    // Preserve the existing newest-first ordering, then the lower priority brief.
+    found.sort_by_key(|alert| (alert.what == What::Brief,std::cmp::Reverse(alert.at)));
     found.into_iter().next().map(|alert| Alert { more, ..alert })
 }
 
 /// Looks once a second for a reminder whose time has come; true when the card changed.
 pub(super) fn tick(s: &mut App, tx: &mut Tx) -> bool {
+    let brief_changed=super::morning_brief::poll(s,Local::now(),tx);
+    if brief_changed { s.island.card.looked=None; }
     if let Some(wait) = s.island.card.looked.and_then(|at| LOOK.checked_sub(at.elapsed())) {
         if s.island.card.alert.is_some() {
             tx.wake_after(wait);
@@ -122,6 +151,9 @@ pub(super) fn close(s: &mut App, what: What) {
     match what {
         What::Reminder(id) => _ = notch::close_reminder(s, id),
         What::Report(id) => _ = s.store.write(|db| bots::close_waiting(db, id)),
+        What::SkillRoutine(bot,id)=>_ = s.store.write(|db|bots::skill_routine::close_notice(db,bot,id)),
+        What::SkillPermission(bot,id,_,hash)=>_ = s.store.write(|db|bots::skill_permission::reject(db,bot,id,String::from_utf8_lossy(&hash).as_ref())),
+        What::Brief => super::morning_brief::dismiss(s),
     }
 }
 
@@ -141,9 +173,12 @@ fn when(at: i64) -> String {
 }
 
 fn about(alert: &Alert) -> String {
-    let mut words = match &alert.from {
-        Some(bot) => format!("{bot} · {} · {}", t("New report"), when(alert.at)),
-        None => format!("{} · {}", t("Reminder"), when(alert.at)),
+    let mut words=match (alert.what,&alert.from){
+        (What::Brief,_)=>t("Source: Local").to_owned(),
+        (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
+        (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
+        (_,Some(bot))=>format!("{bot} · {} · {}",t("New report"),when(alert.at)),
+        (_,None)=>format!("{} · {}",t("Reminder"),when(alert.at)),
     };
     if alert.more > 0 {
         words.push_str(&format!(" · +{}", alert.more));
@@ -167,10 +202,30 @@ fn buttons(alert: &Alert) -> El {
                     .on_press_tx(move |s: &mut App, tx| press(s, tx, |s| snooze(s, id))),
             )
             .child(close(true)),
+        What::Brief => line.child(close(false)).child(
+            button(None,t("Open"),true).key("notch-brief-open")
+                .on_press_tx(super::morning_brief::open),
+        ),
         What::Report(id) => line.child(close(false)).child(
             button(None, t("Open"), true)
                 .key("notch-alert-open")
                 .on_press_tx(move |_: &mut App, tx| crate::open_in_main(NotchJump::Report(id), tx)),
+        ),
+        What::SkillRoutine(bot,id)=>line.child(close(false)).child(
+            button(None,t("Review skill"),true).key("notch-skill-review-open")
+                .on_press_tx(move |_:&mut App,tx|crate::open_in_main(NotchJump::SkillReview(bot,id),tx)),
+        ),
+        What::SkillPermission(bot,id,_,hash)=>line.child(
+            button(None,t("Reject"),false).key("notch-skill-permission-reject")
+                .on_press_tx(move |s:&mut App,tx|press(s,tx,|s|{
+                    let _=s.store.write(|db|bots::skill_permission::reject(db,bot,id,String::from_utf8_lossy(&hash).as_ref()));
+                })),
+        ).child(
+            button(None,t("Accept"),true).key("notch-skill-permission-accept")
+                .on_press_tx(move |s:&mut App,tx|press(s,tx,|s|{
+                    let Some(root)=s.store.root.clone() else{return};
+                    let _=super::bot_view::change(s,|fleet,db|fleet.accept_sensitive_permission(db,&root,bot,id,String::from_utf8_lossy(&hash).as_ref()));
+                })),
         ),
     }
 }
@@ -186,6 +241,9 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::Reminder(id) => (&ui::BELL, BELL, id),
         What::Report(id) if alert.from.is_none() => (&ui::BELL, BELL, id),
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
+        What::SkillRoutine(_,id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
+        What::SkillPermission(_,id,..)=>(&ui::BELL,BELL,id),
+        What::Brief => (&ui::ASSISTANT, notch::ASK_TILE, 0),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -210,6 +268,9 @@ fn told(alert: &Alert, lines: usize) -> El {
         .key("notch-alert-words")
         .on_press_tx(move |s: &mut App, tx| match what {
             What::Report(id) => crate::open_in_main(NotchJump::Report(id), tx),
+            What::SkillRoutine(bot,id)=>crate::open_in_main(NotchJump::SkillReview(bot,id),tx),
+            What::SkillPermission(bot,id,_,_)=>crate::open_in_main(NotchJump::SkillPermission(bot,id),tx),
+            What::Brief => super::morning_brief::open(s,tx),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })
@@ -228,6 +289,14 @@ pub(super) fn card(s: &App, alert: &Alert) -> El {
         .child(mark(s, alert, 24.0))
         .child(told(alert, if alert.long() { 2 } else { 1 }))
         .child(buttons(alert))
+}
+
+/// Avoid duplicating the brief alert beneath the same open brief. Other alerts
+/// continue to wait in their existing strip.
+pub(super) fn panel_alert(s: &App) -> Option<&Alert> {
+    s.island.card.alert().filter(|a| {
+        a.what != What::Brief || s.island.detail != Some(notch::Detail::MorningBrief)
+    })
 }
 
 /// The same in one line under the open panel.
@@ -310,3 +379,4 @@ mod tests {
         assert!(!Card::default().fresh());
     }
 }
+

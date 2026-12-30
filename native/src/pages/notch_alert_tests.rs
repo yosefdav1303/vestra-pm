@@ -198,3 +198,36 @@ fn a_run_the_user_started_and_watches_needs_no_card() {
         assert_eq!(current(&app, now()).is_some(), shows, "watching: {watching}");
     }
 }
+
+/// M1-2: the real Notch alert poll should publish a local brief at its configured
+/// time without modifying the source note or reminder.
+#[test]
+fn morning_brief_at_configured_time_is_a_local_notch_card() {
+    use chrono::Timelike;
+    let root = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(root.path());
+    super::bot_view::load(&mut app);
+    let local = Local::now();
+    let minute = local.hour() * 60 + local.minute();
+    let config = serde_json::json!({
+        "enabled":true,"minute":minute,"weekdays":false,
+        "quiet_start":0,"quiet_end":0,"catchup_end":1439
+    }).to_string();
+    let body = "- [ ] Check the invoice\n- [ ] Review the report\n- [ ] Call the supplier\n- [x] Finished";
+    let note = app.store.write(|db| {
+        vestra_core::write_setting(db,"native.onboarded","1")?;
+        vestra_core::write_setting(db,"native.morning-brief.config",&config)?;
+        vestra_core::create_note(db,"Synthetic priorities".into(),"Inbox".into(),String::new(),body.into(),None,None)
+    }).expect("synthetic note").id;
+    app.store.reload();
+    app.notch = true;
+    super::notch_alert::tick(&mut app, &mut rune::Tx::default());
+    let alert = current(&app, local.timestamp() + 1);
+    assert!(alert.as_ref().is_some_and(|a| a.words.contains(crate::i18n::t("Morning Brief"))),
+        "local Morning Brief should become a real Notch alert at its configured minute: {alert:?}");
+    let stored = app.store.reader().and_then(|db|vestra_core::get_note(db,note).ok()).unwrap();
+    assert_eq!(stored.body,body,"assembling the brief never modifies source notes");
+    let mut rt = rune::Runtime::new(app,crate::view,(780.,330.),rune::Env::new(true,1.));
+    for _ in 0..30 { rt.frame(1./60.); }
+    assert!(rt.find("notch-brief-open").is_some(),"the real Notch offers a local Morning Brief card");
+}

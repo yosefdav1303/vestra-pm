@@ -67,6 +67,12 @@ fn subscription(s: &App, to: &ModelRef) -> Option<usize> {
 
 pub(super) fn line(s: &App, bot: i64) -> Result<Line, Shut> {
     let to = of(s, bot).ok_or(Shut::NoModel)?;
+    line_to(s,to)
+}
+
+pub(super) fn line_to(s: &App,to: ModelRef) -> Result<Line, Shut> {
+    #[cfg(test)]
+    if let Some(route) = super::routine_model::simulated_route(&to) { return Ok(Line { to, way: Way::Route(route) }); }
     if let Some((index, root)) = subscription(s, &to).zip(super::settings_sub::root()) {
         let way = Way::Account { root, index };
         return Ok(Line { to, way });
@@ -82,6 +88,15 @@ pub(super) fn line(s: &App, bot: i64) -> Result<Line, Shut> {
 }
 
 impl Line {
+    /// Non-secret identity of the actual resolved primary model route for comparable skill uses.
+    pub fn skill_use_route_digest(&self)->Result<String,String>{
+        let resolved=match &self.way {
+            Way::Route(route)=>("route",Some(route.kind.as_str()),Some(route.base.as_str())),
+            Way::Account{index,..}=>("account",Some(MAKERS[*index].id),None),
+        };
+        serde_json::to_string(&(&self.to,resolved)).map(|raw|crate::bots::skill_files::digest(&raw)).map_err(|e|e.to_string())
+    }
+
     /// Whether an account answers. Only accounts report their steps while they work.
     pub fn account(&self) -> bool {
         matches!(self.way, Way::Account { .. })
@@ -110,6 +125,21 @@ impl Line {
             false => Ok(answer),
         });
         answer.map_err(|error| if errors::full(&error) { t(errors::FULL).to_owned() } else { error })
+    }
+
+    /// A routine keeps the provider's reported token parts without inventing them.
+    pub fn routine_ask(&self, system: &str, prompt: &str, reasoning: &str) -> Result<(Answer, crate::bots::routine_models::TokenUsage), String> {
+        use crate::bots::routine_models::TokenUsage;
+        let answer = match &self.way {
+            Way::Route(route) => ai::send_detail(route,system,prompt,&[]).map(|(text,usage)| (
+                Answer { text, tokens:usage.total, context_used:usage.total, context_size:route.context_size, ..Answer::default() }, usage)),
+            Way::Account {..} => self.ask(system,prompt,&[],reasoning,None).map(|answer| {
+                let usage=TokenUsage { input:None,output:None,total:answer.tokens };
+                (answer,usage)
+            }),
+        };
+        answer.and_then(|(answer,usage)| if errors::posing(&answer.text) { Err(answer.text) } else { Ok((answer,usage)) })
+            .map_err(|error| if errors::full(&error) { t(errors::FULL).to_owned() } else { error })
     }
 
     fn send(
@@ -146,3 +176,4 @@ impl Line {
 #[cfg(test)]
 #[path = "bot_model_tests.rs"]
 mod tests;
+

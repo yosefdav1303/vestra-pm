@@ -400,6 +400,9 @@ fn exit_frame_progress_reaches_face_after_thinking() {
         let mut s = crate::test_app(dir.path());
         s.notch = true;
         s.island.shell.prefs.bot = true;
+        // This fixture exercises the bot's exit animation, not a scheduled brief.
+        // The independent coexistence test below keeps the brief enabled.
+        s.store.write(|db| vestra_core::write_setting(db, "native.morning-brief.config", r#"{"enabled":false}"#)).unwrap();
         let now = 100_000; // The system clock starts at 10 seconds.
         let time = Arc::new(AtomicU64::new(now));
         s.island.bots.clock = Clock::Manual(time.clone());
@@ -559,4 +562,22 @@ fn a_failed_request_shows_failed_in_the_pill() {
     share(&s);
     let stages: Vec<_> = MARKS.lock().unwrap().iter().map(|mark| mark.stage).collect();
     assert_eq!(stages, [Stage::Failed]);
+}
+
+#[test]
+fn morning_brief_waits_while_bot_needs_consent() {
+    let _serial=SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir=tempfile::tempdir().unwrap();
+    let mut s=crate::test_app(dir.path());
+    s.notch=true;
+    s.island.shell.prefs.bot=true;
+    s.store.write(|db| vestra_core::write_setting(db,"native.morning-brief.config",
+        r#"{"enabled":true,"minute":0,"weekdays":false,"quiet_start":0,"quiet_end":0,"catchup_end":1439}"#)).unwrap();
+    s.island.bots.shown=vec![mark(1,Stage::Asks,0)];
+    let now=chrono::Local::now();
+    assert!(super::super::morning_brief::poll(&mut s,now,&mut rune::Tx::default()));
+    assert!(super::super::morning_brief::ready(&s),"local brief still accessible from Today");
+    assert!(super::super::notch_alert::current(&s,now.timestamp()).is_none(),"brief must not hide the Bot consent pill");
+    s.island.bots.shown.clear();
+    assert_eq!(super::super::notch_alert::current(&s,now.timestamp()).unwrap().what,super::super::notch_alert::What::Brief);
 }

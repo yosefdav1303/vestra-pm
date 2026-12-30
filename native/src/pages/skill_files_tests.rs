@@ -822,3 +822,114 @@ fn a13_a_slash_calls_a_skill_only_by_its_exact_name() {
     let call = talk(&mut app, &inbox, "/weekly-summary", "Done.");
     assert!(call.system().contains("WEEKLY-BODY"), "{}", call.system());
 }
+
+#[cfg(unix)]
+fn link_file(from:&Path,to:&Path){std::os::unix::fs::symlink(from,to).unwrap();}
+#[cfg(windows)]
+fn link_file(from:&Path,to:&Path){std::os::windows::fs::symlink_file(from,to).unwrap();}
+#[cfg(unix)]
+fn link_dir(from:&Path,to:&Path){std::os::unix::fs::symlink(from,to).unwrap();}
+#[cfg(windows)]
+fn link_dir(from:&Path,to:&Path){std::os::windows::fs::symlink_dir(from,to).unwrap();}
+
+#[cfg(any(unix,windows))]
+#[test]
+fn linked_skill_file_is_rejected_before_loading_outside_content() {
+    let root=tempfile::tempdir().unwrap();
+    let external=tempfile::tempdir().unwrap();
+    let source=external.path().join("outside.md");
+    std::fs::write(&source,skill("Outside synthetic marker","QA only","EXTERNAL_SKILL_SHOULD_NOT_LOAD")).unwrap();
+    let target=skill_dir(root.path(),1,"linked").join("SKILL.md");
+    link_file(&source,&target);
+    put(root.path(),1,"valid",&skill("Internal","QA only","Internal benign procedure"));
+    let loaded=crate::bots::skill_files::load(root.path(),1);
+    assert_eq!(loaded.skills.iter().map(|s|s.id.as_str()).collect::<Vec<_>>(),["valid"],"linked SKILL.md must never load");
+    let rejection=loaded.rejected.iter().find(|s|s.folder=="linked").expect("visible rejection");
+    assert!(!rejection.reason.contains("EXTERNAL_SKILL_SHOULD_NOT_LOAD"));
+    assert!(rejection.reason.to_lowercase().contains("link"));
+}
+
+#[cfg(any(unix,windows))]
+#[test]
+fn linked_skill_ancestors_cannot_escape_workspace_or_cross_bots() {
+    let root=tempfile::tempdir().unwrap();
+    let external=tempfile::tempdir().unwrap();
+    put(external.path(),1,"outside",&skill("Outside","QA only","OUTSIDE_SKILL_MARKER"));
+    link_dir(&external.path().join("bots"),&root.path().join("bots"));
+    let loaded=crate::bots::skill_files::load(root.path(),1);
+    assert!(loaded.skills.is_empty(),"linked ancestor must not load outside workspace content");
+    assert!(!loaded.rejected.is_empty(),"visible rejected ancestor");
+    let internal=tempfile::tempdir().unwrap();
+    put(internal.path(),2,"other",&skill("Other bot","QA only","OTHER_BOT_MARKER"));
+    std::fs::create_dir_all(internal.path().join("bots/1")).unwrap();
+    link_dir(&internal.path().join("bots/2/skills"),&internal.path().join("bots/1/skills"));
+    let alias=crate::bots::skill_files::load(internal.path(),1);
+    assert!(alias.skills.is_empty()&&!alias.rejected.is_empty(),"another bot's skills cannot be aliased");
+    assert_eq!(crate::bots::skill_files::load(internal.path(),2).skills.len(),1,"owner's valid internal skill remains");
+}
+
+#[cfg(any(unix,windows))]
+#[test]
+fn provider_never_receives_linked_skill_or_companion_content() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let external=tempfile::tempdir().unwrap();
+    let outside=external.path().join("secret-like-fixture.md");
+    std::fs::write(&outside,skill("Outside","QA only","SYNTHETIC_LINKED_CONTENT_MUST_NOT_LEAVE")).unwrap();
+    link_file(&outside,&skill_dir(dir.path(),0,"linked").join("SKILL.md"));
+    put(dir.path(),0,"valid",&skill("Valid","QA only","Internal benign procedure"));
+    let valid=skill_dir(dir.path(),0,"valid");
+    link_file(&outside,&valid.join("AGENTS.md"));
+    std::fs::write(valid.join("reference.txt"),"Internal reference marker").unwrap();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let call=talk(&mut app,&inbox,"/linked review example","No outside information.");
+    assert!(!call.all().contains("SYNTHETIC_LINKED_CONTENT_MUST_NOT_LEAVE"));
+    let call=talk(&mut app,&inbox,"/valid review example","Review.");
+    assert!(call.all().contains("Internal benign procedure") && call.all().contains("Internal reference marker"));
+    assert!(!call.all().contains("SYNTHETIC_LINKED_CONTENT_MUST_NOT_LEAVE"));
+}
+
+#[test]
+fn creating_a_new_bot_after_deleting_highest_owner_never_inherits_its_local_skill() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    crate::pages::bot_view::add(&mut app,"Former owner","");
+    crate::pages::bot_view::create(&mut app);
+    let old=app.bot_ui.active;
+    assert!(old>0);
+    put(dir.path(),old,"owner-only",&skill("Owner only","QA only","FORMER_OWNER_QA_MARKER"));
+    let path=skill_dir(dir.path(),old,"owner-only").join("SKILL.md");
+    let original=std::fs::read(&path).unwrap();
+    let first=talk(&mut app,&inbox,"/owner-only QA example","Former owner reply.");
+    assert!(first.all().contains("FORMER_OWNER_QA_MARKER"));
+    assert!(crate::pages::bot_view::remove(&mut app,old));
+    assert_eq!(std::fs::read(&path).unwrap(),original,"deleting the bot must not blindly delete the old skill file");
+    crate::pages::bot_view::add(&mut app,"New owner","");
+    crate::pages::bot_view::create(&mut app);
+    let new=app.bot_ui.active;
+    let call=talk(&mut app,&inbox,"/owner-only QA example","New owner reply.");
+    assert!(!call.all().contains("FORMER_OWNER_QA_MARKER"),"new bot must never receive deleted owner's local skill");
+    assert_ne!(new,old,"bot directory identity is never reused");
+    assert_eq!(std::fs::read(&path).unwrap(),original);
+}
+
+#[test]
+fn old_orphan_bot_directory_is_reserved_before_the_first_new_owner_is_created() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    put(dir.path(),1,"orphan",&skill("Orphan","QA only","ORPHAN_OWNER_QA_MARKER"));
+    let path=skill_dir(dir.path(),1,"orphan").join("SKILL.md");
+    let before=std::fs::read(&path).unwrap();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    crate::pages::bot_view::add(&mut app,"Fresh owner","");
+    crate::pages::bot_view::create(&mut app);
+    let id=app.bot_ui.active;
+    let call=talk(&mut app,&inbox,"/orphan QA example","Fresh reply.");
+    assert!(!call.all().contains("ORPHAN_OWNER_QA_MARKER"),"legacy orphan bot directory must not become a new owner's skill directory");
+    assert!(id>1,"reserve historical numeric directories before allocating new identity");
+    assert_eq!(std::fs::read(&path).unwrap(),before);
+}

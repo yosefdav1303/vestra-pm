@@ -18,6 +18,10 @@ mod bot_fold;
 mod bot_turn;
 mod bot_learn;
 mod bot_learn_view;
+mod skill_review;
+mod skill_active_retest;
+#[cfg(test)]
+mod skill_review_tests;
 #[cfg(test)]
 mod skill_files_tests;
 mod bot_form;
@@ -33,6 +37,7 @@ mod mascot_picker_tests;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
+mod routine_model;
 mod bot_hunt;
 mod bot_hunt_view;
 mod bot_routine_card;
@@ -128,6 +133,7 @@ mod menu;
 mod mockup;
 mod notch;
 mod notch_alert;
+mod morning_brief;
 #[cfg(test)]
 mod notch_alert_tests;
 pub(crate) mod notch_bot;
@@ -258,3 +264,4 @@ pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String
 
 #[cfg(test)]
 mod assistant_tables_tests;
+

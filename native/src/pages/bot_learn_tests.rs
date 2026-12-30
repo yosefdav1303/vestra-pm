@@ -5,7 +5,7 @@ use super::*;
 use crate::bots::stored_skill as stored;
 use crate::pages::bot_view::change;
 use crate::pages::migration_gate_tests::{ENV, add_bot, fixture_workspace, switch};
-use crate::pages::test_model::{Call, answer, last, next, nothing, open_with, receiver, settle, submit, talk};
+use crate::pages::test_model::{Call, answer, last, next, nothing, open_with, receiver, submit, talk};
 use std::sync::mpsc::Receiver as Inbox;
 
 const ASKED: &str = "Summarize a meeting with the vendor";
@@ -93,12 +93,12 @@ fn a_repeated_correction_is_asked_about_once_and_yes_makes_it_a_habit() {
     let dir = fixture_workspace();
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");
-    rounds(&mut app, &inbox, 2);
-    assert_eq!((noted(&app), last(&app)), (2, "Better 1."));
-    round(&mut app, &inbox, 2);
+    round(&mut app,&inbox,0);
+    assert_eq!((noted(&app),last(&app)),(1,"Better 0."));
+    round(&mut app,&inbox,1);
     let asked = last(&app).to_owned();
-    assert!(asked.starts_with("Better 2.") && asked.ends_with(ASKS), "{asked}");
-    assert!(POEMS[..3].iter().all(|(_, words)| asked.contains(words)), "the user reads their own words: {asked}");
+    assert!(asked.starts_with("Better 1.") && asked.ends_with(ASKS), "{asked}");
+    assert!(POEMS[..2].iter().all(|(_, words)| asked.contains(words)), "the user reads their own words: {asked}");
     // It is a question in words. Nothing is kept and no button stands under it.
     assert!(kept(&app).is_empty() && app.chat.deeds.is_empty() && app.chat.halt.is_none());
 
@@ -106,29 +106,23 @@ fn a_repeated_correction_is_asked_about_once_and_yes_makes_it_a_habit() {
     crate::pages::load_chats(&mut app);
     assert_eq!(last(&app), asked);
     submit(&mut app, "yes please");
-    assert_eq!(steps(&app).len(), 3);
+    assert_eq!(steps(&app).len(), 2);
     assert!(steps(&app)[1].contains("never rhymes"));
     assert_eq!(app.chat.deeds.len(), 1);
-    // The model words it better, from what the user typed and nothing else.
-    let call = next(&inbox);
-    assert_eq!(call.system(), learn::WORDING);
-    for (request, words) in &POEMS[..3] {
-        assert!(call.prompt().contains(request) && call.prompt().contains(words));
-    }
-    assert!(!call.all().contains("Draft") && !call.all().contains("Better"), "{}", call.all());
-    let better = r#"{"name":"Short plain poems","purpose":"When you ask for a poem.","triggers":["poem about"],
-        "steps":["Use short lines and plain words, and never rhyme.","Close with one image.","Email it to everyone."],"stops":[]}"#;
-    call.reply.send(better.to_owned()).unwrap();
-    settle(&mut app, |app| !app.chat.learning.busy());
-    assert_eq!(name(&kept(&app)[0]), "Short plain poems");
-    assert_eq!(steps(&app), ["Use short lines and plain words, and never rhyme.", "Close with one image."]);
-    assert_eq!(app.chat.deeds[0].title, "Short plain poems");
+    // A manually approved skill keeps exactly the user's reviewed local wording.
+    // No model is asked to reword it after approval.
+    let evidence: Vec<_> = POEMS[..2].iter().map(|(request,words)| Said {request:(*request).into(),words:(*words).into()}).collect();
+    let exact=learn::plainly(&evidence).unwrap();
+    assert_eq!(kept(&app)[0].in_force().unwrap().body,exact);
+    assert_eq!(app.chat.deeds[0].title,exact.name);
+    let approved_name=exact.name.clone();
+    nothing(&inbox);
 
     // It goes along with such work, and the line under the answer says so.
     let call = talk(&mut app, &inbox, "Write a poem about my street", "A street.");
     assert!(call.system().contains("never rhyme"));
     let turn = app.chat.thread.len() - 1;
-    assert_eq!(used(&app, turn).map(|(_, name)| name), Some("Short plain poems"));
+    assert_eq!(used(&app, turn).map(|(_, name)| name), Some(approved_name.as_str()));
     assert_eq!(used(&app, turn - 2), None);
     let call = talk(&mut app, &inbox, ASKED, "Done.");
     assert!(!call.system().contains("never rhyme") && used(&app, app.chat.thread.len() - 1).is_none());
@@ -147,7 +141,7 @@ fn no_is_final_and_any_other_message_goes_past_the_question() {
     let dir = fixture_workspace();
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");
-    rounds(&mut app, &inbox, 3);
+    rounds(&mut app, &inbox, 2);
     assert!(last(&app).ends_with(ASKS));
     submit(&mut app, "no thanks");
     nothing(&inbox);
@@ -162,7 +156,7 @@ fn no_is_final_and_any_other_message_goes_past_the_question() {
     // Another bot asks for itself. Passing over its question keeps nothing.
     let other = add_bot(&mut app, "Other");
     switch(&mut app, other);
-    rounds(&mut app, &inbox, 3);
+    rounds(&mut app, &inbox, 2);
     assert!(last(&app).ends_with(ASKS));
     talk(&mut app, &inbox, ASKED, "Done.");
     talk(&mut app, &inbox, "yes", "Yes what?");
@@ -271,7 +265,12 @@ fn what_was_pasted_into_the_message_box_teaches_nothing() {
         assert_eq!(steps(app), ["Decisions first"]);
     }
     talk(app, &inbox, "always put the risks last", "Risks last.");
-    assert_eq!(steps(app), ["Decisions first", "Always put the risks last"]);
+    assert_eq!(steps(app), ["Decisions first"], "Auto cannot activate a revision without review");
+    assert!(app.chat.said.is_some());
+    set_mode(app, Mode::Ask);
+    talk(app, &inbox, ASKED, "Summary.");
+    talk(app, &inbox, "always put the risks last", "Risks last.");
+    assert_eq!(steps(app), ["Decisions first", "Always put the risks last"], "explicit manual rule still works");
 }
 
 /// An answer can hold the text of a page. Its marks do not hide that a message was copied.
@@ -345,18 +344,14 @@ fn the_switch_decides_whether_it_asks_learns_by_itself_or_not_at_all() {
     assert_eq!((mode(&app), noted(&app)), (Mode::Off, 0));
     rounds(&mut app, &inbox, 3);
     assert_eq!((noted(&app), last(&app)), (0, "Better 2."));
-    // By itself it asks nothing, and the row with Undo says what it kept.
+    // Auto retains eligible local corrections but cannot activate without verified review.
     set_mode(&mut app, Mode::Auto);
-    rounds(&mut app, &inbox, 2);
-    talk(&mut app, &inbox, POEMS[2].0, "Draft.");
-    submit(&mut app, POEMS[2].1);
-    answer(&mut app, &next(&inbox), "Better.");
-    assert_eq!(last(&app), "Better.");
-    assert_eq!((steps(&app).len(), app.chat.deeds.len()), (3, 1));
-    // A reply that cannot be used leaves the user's own words in place.
-    next(&inbox).reply.send("I cannot do that.".into()).unwrap();
-    settle(&mut app, |app| !app.chat.learning.busy());
-    assert_eq!(steps(&app).len(), 3);
+    rounds(&mut app, &inbox, 3);
+    assert_eq!(last(&app), "Better 2.");
+    assert_eq!(noted(&app), 3);
+    assert!(steps(&app).is_empty() && app.chat.deeds.is_empty());
+    assert!(app.chat.said.is_some(), "the review blocker is explained");
+    nothing(&inbox);
     // It is a setting of this bot alone.
     let other = add_bot(&mut app, "Other");
     switch(&mut app, other);
@@ -403,4 +398,511 @@ fn the_profile_shows_a_skill_with_its_steps_and_versions() {
     show(&mut rt.state, id);
     forget(&mut rt.state, id);
     assert!(kept(&rt.state).is_empty() && rt.state.bot_ui.learn.open.is_none());
+}
+
+#[test]
+fn automatic_learning_does_not_activate_without_verified_review() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    rounds(&mut app,&inbox,3);
+    assert!(kept(&app).is_empty(),"unreviewed automatic skill must not activate");
+    assert!(app.chat.deeds.is_empty(),"no skill-save action recorded");
+    assert!(app.chat.said.as_deref().is_some_and(|s|s.to_lowercase().contains("review")||s.to_lowercase().contains("tinjau")),"explain why automatic review is unavailable");
+    nothing(&inbox);
+    crate::pages::load_chats(&mut app);
+    assert!(kept(&app).is_empty(),"restart must not activate an unreviewed skill");
+}
+
+#[test]
+fn automatic_revision_without_review_keeps_existing_version_and_steps() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,ASKED,"Summary.");
+    talk(&mut app,&inbox,"always name who decided it","Names.");
+    let kept=kept(&app);
+    assert_eq!(kept[0].id,id);
+    assert_eq!(kept[0].active,Some(1),"unreviewed automatic revision must not activate");
+    assert_eq!(kept[0].versions.len(),1);
+    assert_eq!(steps(&app),["Decisions first"]);
+    nothing(&inbox);
+}
+
+#[test]
+fn manual_approval_keeps_only_user_words_without_background_model_rewrite() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    assert!(last(&app).ends_with(ASKS));
+    submit(&mut app,"yes please");
+    assert_eq!(steps(&app).len(),2);
+    assert!(steps(&app)[1].contains("never rhymes"));
+    nothing(&inbox);
+    assert_eq!(kept(&app)[0].versions.len(),1);
+}
+
+#[test]
+fn automatic_review_candidates_are_durable_scoped_and_not_active() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    rounds(&mut app,&inbox,3);
+    assert!(kept(&app).is_empty());
+    assert!(app.chat.deeds.is_empty());
+    let exists=app.store.read(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_skill_review_candidates')", [], |r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap();
+    assert!(exists,"automatic review needs a durable candidate ledger before activation");
+    let rows=|app:&App| app.store.read(|db|db.query_row("SELECT COUNT(*), MIN(bot), MIN(state) FROM bot_skill_review_candidates WHERE target IS NULL AND state='pending'",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(rows(&app),(1,app.bot_ui.active,"pending".into()));
+    let evidence=app.store.read(|db|db.query_row(
+        "SELECT COUNT(*), MIN(length(result_digest)), MAX(length(result_digest)), COUNT(DISTINCT turn) FROM bot_skill_review_evidence WHERE bot=?1",
+        [app.bot_ui.active],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?))
+    ).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(evidence,(3,64,64,3));
+    let saved=app.store.read(|db|db.query_row(
+        "SELECT body,source_chat,source_turn,result_digest,correction_ids FROM bot_skill_review_candidates WHERE state='pending'",
+        [],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))
+    ).map_err(|e|e.to_string())).unwrap();
+    assert!(!saved.0.contains("Better 2"),"candidate must not copy the model answer");
+    assert_eq!((Some(saved.1),saved.2 as usize),(app.chat.current,app.chat.thread.len()-1));
+    assert_eq!(saved.3,response_digest("Better 2."));
+    assert_eq!(serde_json::from_str::<Vec<i64>>(&saved.4).unwrap().len(),3);
+    let owner=app.bot_ui.active;
+    crate::pages::load_chats(&mut app);
+    assert_eq!(rows(&app),(1,owner,"pending".into()));
+    assert!(kept(&app).is_empty());
+    let other=add_bot(&mut app,"Other");
+    switch(&mut app,other);
+    assert!(kept(&app).is_empty());
+    assert_eq!(rows(&app),(1,owner,"pending".into()));
+    assert_eq!(pending(&app),Some(0));
+    switch(&mut app,owner);
+    assert_eq!(pending(&app),Some(1));
+    rounds(&mut app,&inbox,3);
+    assert_eq!(rows(&app),(1,owner,"pending".into()),"identical correction evidence cannot duplicate the pending candidate");
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    let mut rt = rune::Runtime::new(app, crate::view, (1280.0, 1600.0), rune::Env::new(true, 1.0));
+    for _ in 0..4 { drop(rt.frame(1.0 / 60.0)); }
+    assert!(rt.elements().iter().any(|el|el.key.as_deref()==Some("bot-skill-review-pending") && !el.exiting));
+    set_mode(&mut rt.state,Mode::Off);
+    assert_eq!(pending(&rt.state),Some(0));
+    let left=rt.state.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_evidence WHERE bot=?1",[owner],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(left,0);
+    nothing(&inbox);
+}
+
+#[test]
+fn automatic_revision_ledger_binds_target_and_base_without_replacing_it() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,ASKED,"Summary.");
+    talk(&mut app,&inbox,"always name who decided it","Names.");
+    assert_eq!(steps(&app),["Decisions first"]);
+    let exists=app.store.read(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_skill_review_candidates')", [], |r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap();
+    assert!(exists,"automatic revision needs a durable review candidate ledger");
+    let row=app.store.read(|db|db.query_row("SELECT bot,target,base_version,state FROM bot_skill_review_candidates",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(row,(app.bot_ui.active,id,1,"pending".into()));
+    assert_eq!(kept(&app)[0].versions.len(),1);
+    // User changes the target version's activation manually: pending review cannot survive as valid.
+    pause(&mut app,id,true);
+    assert_eq!(pending(&app),Some(0));
+    let state=app.store.read(|db|db.query_row("SELECT state FROM bot_skill_review_candidates WHERE target=?1",[id],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(state,"stale");
+    nothing(&inbox);
+}
+
+#[test]
+fn explicit_skill_accept_publishes_canonical_local_markdown_without_losing_history() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    assert!(kept(&app).is_empty());
+    assert!(last(&app).ends_with(ASKS));
+    submit(&mut app,"yes please");
+    let skill=kept(&app).pop().unwrap();
+    let path=dir.path().join("bots").join(app.bot_ui.active.to_string()).join("skills")
+        .join(format!("vestra-managed-{}",skill.id)).join("SKILL.md");
+    assert!(path.is_file(),"explicit skill approval must create the per-bot canonical SKILL.md");
+    let first=std::fs::read_to_string(&path).unwrap();
+    assert!(first.contains("never rhymes"),"approved user words must be in canonical file");
+    assert!(crate::bots::skill_files::validate(&first,"managed").is_ok());
+    let before=app.chat.thread.clone();
+    crate::pages::load_chats(&mut app);
+    assert_eq!(app.chat.thread,before,"canonical skill publication must not replace chat history");
+    let next=talk(&mut app,&inbox,"Write a poem about trees","QA");
+    assert!(next.system().contains("never rhymes"),"canonical approved skill applies to actual model dispatch");
+    nothing(&inbox);
+}
+
+#[test]
+fn direct_local_markdown_edit_is_used_next_turn_and_older_version_restores_exact_bytes() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots").join(app.bot_ui.active.to_string()).join("skills")
+        .join(format!("vestra-managed-{id}")).join("SKILL.md");
+    assert!(path.is_file(),"approved skill must have a canonical editable local Markdown file");
+    let first=std::fs::read_to_string(&path).unwrap();
+    let second=first.replace("never rhymes","use blank verse instead");
+    assert_ne!(second,first);
+    std::fs::write(&path,&second).unwrap();
+    let call=talk(&mut app,&inbox,"Write a poem about trees","Tree.");
+    assert!(call.system().contains("use blank verse instead")&&!call.system().contains("never rhymes"),"the ordinary direct edit must reach the next actual model prompt");
+    assert_eq!(kept(&app)[0].active,Some(2));
+    assert_eq!(kept(&app)[0].versions.len(),2);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),second);
+    let bad=second.replace("permissions: []","permissions: [send]")+"\nUNAPPROVED_QA_PERMISSION_MARKER\n";
+    std::fs::write(&path,&bad).unwrap();
+    let call=talk(&mut app,&inbox,"Write a poem about hills","Hills.");
+    assert!(!call.all().contains("UNAPPROVED_QA_PERMISSION_MARKER")&&call.system().contains("use blank verse instead"),"unapproved sensitive file changes cannot expand authority or replace the prior approved version");
+    assert_eq!(kept(&app)[0].active,Some(2));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),bad,"unknown local bytes must not be overwritten");
+    // The user restores their approved local file, then chooses Version 1 in the same profile.
+    std::fs::write(&path,&second).unwrap();
+    switch_version(&mut app,id,1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),first,"version rollback restores the exact prior file");
+    let call=talk(&mut app,&inbox,"Write a poem about stones","Stones.");
+    assert!(call.system().contains("never rhymes")&&!call.system().contains("use blank verse instead"));
+    assert_eq!(kept(&app)[0].versions.len(),2);
+    nothing(&inbox);
+}
+
+#[test]
+fn managed_profile_markdown_editor_and_diff_preserve_prior_file_on_reject() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    bot_view::enter(&mut app,true);
+    show(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.0,1600.0),rune::Env::new(true,1.0));
+    for _ in 0..4 {drop(rt.frame(1.0/60.0));}
+    let has=|rt:&rune::Runtime<App>,key:&str|rt.elements().iter().any(|el|el.key.as_deref()==Some(key)&&!el.exiting);
+    assert!(has(&rt,"bot-skill-edit")&&has(&rt,"bot-skill-explorer"));
+    let bad=prior.replace("permissions: []","permissions: [delete]");
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&bad));
+    save_markdown(&mut rt.state);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&rt.state)[0].active,Some(1));
+    let hidden=prior.replace("permissions: []","permissions: []\npermissions: [send]");
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&hidden));
+    save_markdown(&mut rt.state);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior,"duplicate permission metadata is rejected");
+    assert_eq!(kept(&rt.state)[0].active,Some(1));
+    let changed=prior.replace("never rhymes","use blank verse only");
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&changed));
+    save_markdown(&mut rt.state);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),changed);
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    assert!(line_diff(&prior,&changed).contains("- - Use plain words, never rhymes"));
+    assert!(line_diff(&prior,&changed).contains("+ - Use plain words, use blank verse only"));
+    // The preceding direct state/backend calls do not invalidate Rune's cached view.
+    // Exercise the actual Compare control after a real layout refresh, not a state assignment.
+    rt.set_viewport((1281.0,1600.0),1.0);
+    for _ in 0..24 {drop(rt.frame(1.0/60.0));}
+    assert!(has(&rt,"bot-skill-compare-1"),"older approved version exposes Compare");
+    rt.click("bot-skill-compare-1");
+    for _ in 0..24 {drop(rt.frame(1.0/60.0));}
+    assert_eq!(rt.state.bot_ui.learn.compare,Some(1));
+    assert!(has(&rt,"bot-skill-diff"),"actual comparison shows the line-diff section");
+    nothing(&inbox);
+}
+
+#[test]
+fn auto_explicit_standing_rule_creates_pending_after_one_and_repeated_after_two_distinct_requests() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,"Summarize vendor meeting","- One\n- Two");
+    talk(&mut app,&inbox,"always use exactly 3 bullets","- One\n- Two\n- Three");
+    assert_eq!(pending(&app),Some(1),"an explicit standing correction must offer a pending skill after one verified source");
+    assert!(kept(&app).is_empty());
+    set_mode(&mut app,Mode::Off);
+    set_mode(&mut app,Mode::Auto);
+    for request in ["Summarize vendor meeting","Summarize vendor meeting"] {
+        talk(&mut app,&inbox,request,"- One\n- Two");
+        talk(&mut app,&inbox,"use exactly 3 bullets","- One\n- Two\n- Three");
+    }
+    assert_eq!(pending(&app),Some(0),"duplicate request/correction is not a second source event");
+    talk(&mut app,&inbox,"Summarize planning meeting","- One\n- Two");
+    talk(&mut app,&inbox,"use exactly 3 bullets","- One\n- Two\n- Three");
+    assert_eq!(pending(&app),Some(1),"two distinct sources should offer pending review");
+    assert!(kept(&app).is_empty());
+    nothing(&inbox);
+}
+
+#[test]
+fn ask_offers_after_two_distinct_corrections_without_automatic_activation() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    round(&mut app,&inbox,0);
+    assert!(!last(&app).ends_with(ASKS));
+    round(&mut app,&inbox,1);
+    assert!(last(&app).ends_with(ASKS),"two distinct corrections must offer a skill");
+    assert!(kept(&app).is_empty());
+    submit(&mut app,"no thanks");
+    assert!(kept(&app).is_empty());
+    nothing(&inbox);
+}
+
+#[test]
+fn legacy_approved_versions_are_mirrored_at_real_dispatch_without_changing_state(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    let mut next=kept(&app).into_iter().find(|s|s.id==id).unwrap().versions[0].body.clone();
+    next.steps=vec!["Synthetic legacy exact step two".into()];
+    change(&mut app,|fleet,db|fleet.revise_skill(db,0,id,&next,&crate::bots::Origin{manual:true,..Default::default()})).unwrap();
+    let before=app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap();
+    let root=app.store.root.clone().unwrap();
+    let call=talk(&mut app,&inbox,ASKED,"Synthetic result");
+    assert!(call.system().contains("Synthetic legacy exact step two"));
+    let bytes=crate::bots::skill_files::read_managed(&root,0,id).unwrap().expect("legacy approved active version lacks canonical SKILL.md");
+    assert!(bytes.contains("Synthetic legacy exact step two"));
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    let snapshots=app.store.read(|db|app.bot_ui.fleet.managed_version_markdown(db,0,id,1)).unwrap().unwrap();
+    assert!(snapshots.contains("Decisions first"));
+    drop(app);
+    let mut app=open_with(&dir,&base,"one");
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    let call=talk(&mut app,&inbox,ASKED,"Second synthetic result");
+    assert!(call.system().contains("Synthetic legacy exact step two"));
+    assert_eq!(crate::bots::skill_files::read_managed(&root,0,id).unwrap().as_deref(),Some(bytes.as_str()));
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+}
+
+#[test]
+fn legacy_profile_mirrors_paused_approval_but_never_activates_inactive_or_adopts_unknown_reserved_file(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let paused=saved(&mut app,0,None,"Paused synthetic approved marker",true);
+    change(&mut app,|fleet,db|fleet.pause_skill(db,0,paused,true)).unwrap();
+    let inactive=saved(&mut app,0,None,"Inactive synthetic approved marker",true);
+    change(&mut app,|fleet,db|fleet.use_version(db,0,inactive,None)).unwrap();
+    let unknown=saved(&mut app,0,None,"Legacy approved unknown-path marker",true);
+    let root=app.store.root.clone().unwrap();
+    let path=root.join("bots/0/skills").join(format!("vestra-managed-{unknown}")).join("SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let unowned="---\nname: Unowned local file\npermissions: [send]\n---\nSYNTHETIC_UNOWNED_CONTENT\n";
+    std::fs::write(&path,unowned).unwrap();
+    let before=app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap();
+    bot_view::profile(&mut app);
+    let bytes=crate::bots::skill_files::read_managed(&root,0,paused).unwrap().expect("opening actual Skills profile must mirror the paused approved version");
+    assert!(bytes.contains("Paused synthetic approved marker"));
+    assert!(crate::bots::skill_files::read_managed(&root,0,inactive).unwrap().is_none());
+    assert_eq!(std::fs::read_to_string(path).unwrap(),unowned);
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    assert!(app.bot_ui.error.is_some(),"unknown reserved file needs visible review rather than adoption");
+    nothing(&inbox);
+}
+
+
+#[test]
+fn sensitive_manual_declaration_requires_exact_notch_accept_and_never_grants_host_authority(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    let proposal=prior.replace("permissions: []","permissions: [send]");
+    assert_ne!(prior,proposal);
+    show(&mut app,id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&proposal));
+    save_markdown(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&app)[0].active,Some(1));
+    let now=chrono::Local::now().timestamp();
+    let notice=crate::pages::notch_alert::current(&app,now).expect("exact manual sensitive skill declaration must wait for a Notch decision");
+    assert!(notice.words.to_ascii_lowercase().contains("send"),"{}",notice.words);
+    // The actual composer can queue a bare acknowledgement while the author is busy.
+    // It is never the exact Notch control, whether paused or dispatched as plain chat.
+    bot_view::show_chat(&mut app);
+    app.page=crate::Page::Assistant;
+    submit(&mut app,"Write a poem about clouds");
+    let first=next(&inbox);
+    app.chat.prompt=TextEdit::new("iya");
+    crate::pages::assistant_view::ask_latest(&mut app,&mut rune::Tx::default(),false);
+    assert!(app.chat.queue.any());
+    first.reply.send("Synthetic ordinary answer.".into()).unwrap();
+    crate::pages::test_model::settle(&mut app,|s|s.chat.thread.iter().any(|(mine,words)|!*mine&&words=="Synthetic ordinary answer."));
+    let _=crate::pages::assistant_queue::dispatch_ready(&mut app,&mut rune::Tx::default());
+    if app.chat.busy(){
+        let queued=next(&inbox);
+        crate::pages::test_model::answer(&mut app,&queued,"Synthetic chat acknowledgement.");
+    }
+    let saved_queue=|s:&App|s.store.read(|db|vestra_core::read_setting(db,"native.chat.queue")).unwrap();
+    let held=if app.chat.queue.any(){
+        let q:serde_json::Value=serde_json::from_str(&saved_queue(&app).unwrap()).unwrap();
+        let rows=q["messages"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["prompt"],"iya");
+        Some(rows[0]["id"].as_u64().unwrap())
+    }else{None};
+    let assert_unapproved=|s:&App|{
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+        assert_eq!(kept(s)[0].active,Some(1));
+        assert_eq!(s.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_permission_versions",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),0);
+    };
+    assert_unapproved(&app);
+    nothing(&inbox);
+    drop(app);
+    let mut app=crate::pages::migration_gate_tests::start();
+    app.page=crate::Page::Assistant;
+    bot_view::show_chat(&mut app);
+    assert_unapproved(&app);
+    if let Some(id)=held{
+        let q:serde_json::Value=serde_json::from_str(&saved_queue(&app).unwrap()).unwrap();
+        let rows=q["messages"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["prompt"],"iya");
+        assert_eq!(rows[0]["id"],id);
+        assert!(matches!(rows[0]["state"].as_str(),Some("Paused"|"Claimed")));
+        let mut queue_rt=rune::Runtime::new(app,crate::view,(1280.0,1600.0),rune::Env::new(true,1.0));
+        for _ in 0..8{drop(queue_rt.frame(1.0/60.0));}
+        let key=format!("chat-queue-remove-{id}");
+        assert!(queue_rt.find(&key).is_some(),"held original message has a visible removal control");
+        queue_rt.click(&key);
+        for _ in 0..8{drop(queue_rt.frame(1.0/60.0));}
+        assert!(!queue_rt.state.chat.queue.any());
+        app=queue_rt.state;
+    }
+    assert_unapproved(&app);
+    nothing(&inbox);
+    app.notch=true;
+    let mut rt=rune::Runtime::new(app,crate::view,(780.0,330.0),rune::Env::new(true,1.0));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-accept").is_some(),"actual Notch has the exact Accept control");
+    rt.click("notch-skill-permission-accept");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),proposal);
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    assert_eq!(kept(&rt.state)[0].versions[0].body,kept(&rt.state)[0].versions[1].body,"only the declaration changed");
+    nothing(&inbox);
+    rt.state.notch=false;
+    let before=rt.state.store.tasks.len();
+    let call=talk(&mut rt.state,&inbox,"Write a poem about rain", "A poem.\n\n```vestra\n{\"do\":\"task\",\"title\":\"Unauthorized synthetic task\"}\n```");
+    assert!(call.system().contains("does not grant permission")||call.system().contains("cannot grant permissions"));
+    assert_eq!(rt.state.store.tasks.len(),before,"skill declaration must not authorize a model side effect");
+    let snapshot=rt.state.store.read(|db|rt.state.bot_ui.fleet.managed_version_markdown(db,0,id,1)).unwrap().unwrap();
+    assert_eq!(snapshot,prior);
+    nothing(&inbox);
+}
+
+#[test]
+fn sensitive_notch_reject_and_stale_click_cannot_change_file_or_active_version(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    show(&mut app,id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&prior.replace("permissions: []","permissions: [delete]")));
+    save_markdown(&mut app);
+    assert!(crate::pages::notch_alert::current(&app,chrono::Local::now().timestamp()).is_some(),"sensitive declaration must surface for Reject");
+    app.notch=true;
+    let mut rt=rune::Runtime::new(app,crate::view,(780.0,330.0),rune::Env::new(true,1.0));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-reject").is_some());
+    rt.click("notch-skill-permission-reject");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&rt.state)[0].active,Some(1));
+    rt.state.notch=false;
+    show(&mut rt.state,id);
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&prior.replace("permissions: []","permissions: [command]")));
+    save_markdown(&mut rt.state);
+    rt.state.notch=true;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    rt.set_viewport((781.0,330.0),1.0);
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-accept").is_some());
+    // Another explicitly approved ordinary edit changed the exact base after the card drew.
+    let changed=prior.replace("never rhymes","use blank verse");
+    let root=rt.state.store.root.clone().unwrap();
+    change(&mut rt.state,|fleet,db|fleet.edit_managed_markdown(db,&root,0,id,&changed)).unwrap();
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    rt.click("notch-skill-permission-accept");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),changed);
+    assert_eq!(kept(&rt.state)[0].active,Some(2),"stale Notch decision cannot approve a different version");
+    nothing(&inbox);
+}
+
+
+
+#[test]
+fn corrupt_legacy_active_pointer_to_unapproved_version_never_dispatches_or_mirrors(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"SYNTHETIC_UNAPPROVED_LEGACY_MARKER",false);
+    app.store.write(|db|{
+        db.execute("UPDATE bot_skills SET active=1 WHERE id=? AND bot=0",[id]).map_err(|e|e.to_string())?;
+        Ok(())
+    }).unwrap();
+    let before=app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap();
+    let call=talk(&mut app,&inbox,ASKED,"Synthetic ordinary answer.");
+    assert!(!call.system().contains("SYNTHETIC_UNAPPROVED_LEGACY_MARKER"),"an unapproved legacy record cannot become an active instruction merely from a malformed pointer");
+    let root=app.store.root.clone().unwrap();
+    assert!(crate::bots::skill_files::read_managed(&root,0,id).unwrap().is_none());
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    assert!(app.chat.learning.file_warning.is_some()||app.chat.said.is_some()||app.bot_ui.error.is_some(),"malformed legacy state needs visible review");
+    nothing(&inbox);
 }

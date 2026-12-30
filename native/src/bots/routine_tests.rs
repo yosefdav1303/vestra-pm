@@ -562,3 +562,102 @@ fn schedules_of_an_earlier_version_stay_the_same_schedules() {
     two.greet(true);
     assert_eq!(one.identity().unwrap(), two.identity().unwrap());
 }
+
+fn deletion_fixture(fleet:&mut Fleet,db:&mut Connection,bot:i64,label:&str,folder:&std::path::Path)->i64{
+    use super::super::{events,routine_models as models,ModelRef};
+    let mut job=Job::asking(bot,Ask{what:format!("Notify me if a new task or deadline changes: {label}"),reads:true,..Default::default()},When::Every(60),at(1,8,0)).unwrap();
+    job.approve(at(1,8,0));
+    let id=fleet.save_job(db,&job).unwrap();
+    let job=fleet.jobs.iter().find(|job|job.id==id).unwrap().clone();
+    let primary=ModelRef{provider:"chatgpt".into(),via:"key".into(),model:"gpt-6.2-sol".into(),base:None};
+    let checker=ModelRef{provider:"claude".into(),via:"key".into(),model:"claude-haiku-5-5".into(),base:None};
+    models::save(db,id,&models::Policy{primary:Some(primary.clone()),fallback:None}).unwrap();
+    events::save_trigger(db,&events::Watch{job:id,folder:folder.display().to_string(),filter:events::Filter{extensions:vec!["xlsx".into()],..Default::default()},hourly:Some(5),budget:None},"").unwrap();
+    models::save_check(db,&job,checker,"Only urgent delivery reports".into()).unwrap();
+    let filename=format!("synthetic-private-{label}.xlsx");
+    std::fs::write(folder.join(&filename),b"synthetic").unwrap();
+    let mut engine=events::Engine::default();
+    engine.file(db,&events::FileEvent{job:id,name:filename,change:events::Change::Created},1).unwrap();
+    events::queue_note(db,id,9999).unwrap();
+    events::remember(db,id).unwrap();
+    let mut claim=fleet.claim_now(db,id,at(1,10,0)).unwrap();
+    claim.cost=Cost::call(Some(20));
+    claim.attempts=vec![models::Attempt::new(primary,models::TokenUsage{input:Some(13),output:Some(7),total:Some(20)},"Answered",true)];
+    fleet.settle(db,claim,answer(&format!("Retained report {label}")),at(1,10,1)).unwrap();
+    id
+}
+
+fn routine_private_counts(db:&Connection,id:i64)->Vec<(&'static str,u64)>{
+    let mut rows=Vec::new();
+    for table in ["bot_event_watches","bot_event_log","bot_event_pending","bot_event_note_pending","bot_event_costs","bot_task_seen","bot_task_seen_jobs","bot_routine_attempts"]{
+        let count=db.query_row(&format!("SELECT count(*) FROM {table} WHERE job=?"),[id],|row|row.get::<_,u64>(0)).unwrap();
+        rows.push((table,count));
+    }
+    rows.push(("model setting",db.query_row("SELECT count(*) FROM settings WHERE key=?",[format!("routine.model.{id}")],|r|r.get(0)).unwrap()));
+    rows.push(("checker setting",db.query_row("SELECT count(*) FROM settings WHERE key=?",[format!("routine.check.{id}")],|r|r.get(0)).unwrap()));
+    rows
+}
+
+#[test]
+fn deletion_red_explicit_job_removes_private_metadata_preserves_reports_and_late_completion(){
+    use super::super::{events,routine_models as models,ModelRef};
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("deletion.db");
+    let mut db=vestra_core::open_database(&path).unwrap();
+    let mut fleet=Fleet::load(&db).unwrap();
+    db.execute("INSERT INTO tasks(title,created_at,updated_at) VALUES('SYNTHETIC_PRIVATE_BASELINE',0,0)",[]).unwrap();
+    // Verify actual existing schema: foreign-keyed source/pending/task rows cascade;
+    // event audit/cost and route settings/attempts are not covered by those foreign keys.
+    assert_eq!(db.query_row("PRAGMA foreign_keys",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    for table in ["bot_event_watches","bot_event_pending","bot_event_note_pending","bot_task_seen","bot_task_seen_jobs"]{
+        assert_eq!(db.query_row(&format!("SELECT count(*) FROM pragma_foreign_key_list('{table}') WHERE \"table\"='bot_jobs' AND on_delete='CASCADE'"),[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    }
+    for table in ["bot_event_log","bot_event_costs","bot_routine_attempts"]{
+        assert_eq!(db.query_row(&format!("SELECT count(*) FROM pragma_foreign_key_list('{table}')"),[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+    let target=deletion_fixture(&mut fleet,&mut db,0,"target-job",dir.path());
+    let other=deletion_fixture(&mut fleet,&mut db,0,"other-job",dir.path());
+    let kept=routine_private_counts(&db,other);
+    assert!(routine_private_counts(&db,target).iter().all(|(_,count)|*count>0));
+    let mut late=fleet.claim_now(&mut db,target,at(1,11,0)).unwrap();
+    late.cost=Cost::call(Some(20));
+    late.attempts=vec![models::Attempt::new(ModelRef{provider:"chatgpt".into(),via:"key".into(),model:"gpt-6.2-sol".into(),base:None},models::TokenUsage{input:Some(13),output:Some(7),total:Some(20)},"Answered",true)];
+    fleet.delete_job(&mut db,target).unwrap();
+    // Explicit routine deletion does not erase its already delivered bot report.
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_runs WHERE body='Retained report target-job'",[],|r|r.get::<_,u64>(0)).unwrap(),1);
+    let dropped=fleet.settle(&mut db,late,answer("Must never resurrect"),at(1,11,1)).unwrap();
+    assert_eq!(dropped,Settled::Dropped);
+    events::record_rejected(&db,target,2,&["late-private-filename.xlsx".into()]).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_runs WHERE body='Must never resurrect'",[],|r|r.get::<_,u64>(0)).unwrap(),0);
+    let deleted=routine_private_counts(&db,target);
+    assert!(deleted.iter().all(|(_,count)|*count==0),"Orphaned private rows: {deleted:?}");
+    assert!(models::save(&db,target,&models::Policy::default()).is_err(),"A stale settings dialog must not recreate deleted metadata");
+    assert_eq!(routine_private_counts(&db,other),kept);
+    drop(fleet);drop(db);
+    let reopened=vestra_core::open_database(&path).unwrap();let _fleet=Fleet::load(&reopened).unwrap();
+    assert!(routine_private_counts(&reopened,target).iter().all(|(_,count)|*count==0));
+    assert_eq!(routine_private_counts(&reopened,other),kept);
+    assert_eq!(reopened.query_row("SELECT count(*) FROM bot_runs WHERE body='Retained report target-job'",[],|r|r.get::<_,u64>(0)).unwrap(),1);
+}
+
+#[test]
+fn deletion_red_explicit_bot_removes_only_its_routines_private_metadata(){
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("bot-deletion.db");
+    let mut db=vestra_core::open_database(&path).unwrap();
+    let mut fleet=Fleet::load(&db).unwrap();
+    db.execute("INSERT INTO tasks(title,created_at,updated_at) VALUES('SYNTHETIC_PRIVATE_BASELINE',0,0)",[]).unwrap();
+    let one=fleet.add(&mut db,"Deleted fixture bot".into(),String::new()).unwrap();
+    let two=fleet.add(&mut db,"Retained fixture bot".into(),String::new()).unwrap();
+    let target=deletion_fixture(&mut fleet,&mut db,one,"deleted-bot",dir.path());
+    let retained=deletion_fixture(&mut fleet,&mut db,two,"retained-bot",dir.path());
+    let kept=routine_private_counts(&db,retained);
+    fleet.delete_bot(&mut db,one).unwrap();
+    assert!(routine_private_counts(&db,target).iter().all(|(_,count)|*count==0),"Orphaned private rows: {:?}",routine_private_counts(&db,target));
+    assert_eq!(routine_private_counts(&db,retained),kept);
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_runs WHERE body='Retained report retained-bot'",[],|r|r.get::<_,u64>(0)).unwrap(),1);
+    drop(fleet);drop(db);
+    let reopened=vestra_core::open_database(&path).unwrap();let _fleet=Fleet::load(&reopened).unwrap();
+    assert!(routine_private_counts(&reopened,target).iter().all(|(_,count)|*count==0));
+    assert_eq!(routine_private_counts(&reopened,retained),kept);
+}

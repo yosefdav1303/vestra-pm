@@ -20,6 +20,8 @@ enum Mode {
 
 pub struct BotUi {
     pub(super) connectors: super::bot_connectors::State,
+    pub(super) skill_review: super::skill_review::State,
+    pub(super) active_retest: super::skill_active_retest::State,
     pub fleet: Fleet,
     pub active: i64,
     pub parked: HashMap<i64, super::assistant::Chat>,
@@ -91,6 +93,8 @@ impl Default for BotUi {
     fn default() -> Self {
         BotUi {
             connectors: Default::default(),
+            skill_review: Default::default(),
+            active_retest: Default::default(),
             fleet: Fleet::default(),
             active: 0,
             parked: HashMap::new(),
@@ -235,7 +239,7 @@ pub fn load(s: &mut App) {
 
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
-    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx);
+    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx) | super::skill_active_retest::poll(s,tx) | super::skill_active_retest::poll_recovery(s,tx);
     let changed = super::bot_hunt_view::deliver(s) | changed;
     super::bot_remind::announce(s);
     changed || moved
@@ -297,6 +301,24 @@ pub fn open_chat(s: &mut App, bot: i64) {
     enter(s, true);
     super::assistant::switch_bot(s, bot);
     show_chat(s);
+}
+/// The Notch points at an exact local routine source or saved version owned by this bot.
+pub fn open_skill_review(s:&mut App,bot:i64,id:i64){
+    let found=s.store.read(crate::bots::skill_routine::waiting).ok().and_then(|all|all.into_iter().find(|n|n.bot==bot&&n.candidate==id));
+    let Some(found)=found else{return};
+    open_chat(s,bot);
+    if s.bot_ui.active!=bot{return}
+    if let Some((skill,version))=found.activated{
+        super::bot_learn::show(s,skill);
+        if s.bot_ui.learn.open==Some(skill){s.bot_ui.learn.compare=Some(version);}
+    }else{profile(s);super::skill_review::focus_routine(s,bot,id);}
+}
+/// Open the exact sensitive declaration diff from the Notch; viewing is not approval.
+pub fn open_skill_permission(s:&mut App,bot:i64,id:i64){
+    let found=s.store.read(crate::bots::skill_permission::waiting).ok().and_then(|all|all.into_iter().find(|n|n.candidate.bot==bot&&n.candidate.id==id));
+    let Some(found)=found else{return};
+    open_chat(s,bot);
+    if s.bot_ui.active==bot{super::bot_learn::show(s,found.candidate.skill);}
 }
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
@@ -389,6 +411,10 @@ pub fn escape(s: &mut App) -> bool {
         s.bot_ui.remind.close();
     } else if s.bot_ui.removing.is_some() {
         s.bot_ui.removing = None;
+    } else if profile_open(s) && s.bot_ui.learn.markdown.is_some() {
+        s.bot_ui.learn.markdown=None;
+    } else if profile_open(s) && s.bot_ui.learn.compare.is_some() {
+        s.bot_ui.learn.compare=None;
     } else if profile_open(s) && s.bot_ui.learn.open.is_some() {
         s.bot_ui.learn = Default::default();
     } else if s.bot_ui.mode != Mode::Chat {
@@ -474,7 +500,7 @@ pub(super) fn add(s: &mut App, name: &str, role: &str) {
     ui.instructions = TextEdit::new(role);
     ui.project = None;
     ui.projects_open = false;
-    let next_id = ui.fleet.bots.iter().map(|b| b.id).max().unwrap_or(0) + 1;
+    let next_id = ui.fleet.bots.iter().map(|b| b.id).max().unwrap_or(0).saturating_add(1);
     ui.look = (crate::bots::Animal::default_for(next_id), crate::bots::Motion::default());
     ui.color = Default::default();
     ui.saved_color = Default::default();
@@ -504,6 +530,13 @@ pub(super) fn profile(s: &mut App) {
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;
     s.bot_ui.mode = Mode::Profile;
+    if let Some(error)=super::bot_learn::mirror_legacy(s){s.bot_ui.error=Some(error);}
+}
+
+/// The workspace is part of bot identity. Never allocate against an unverifiable owner path.
+pub(super) fn identity_floor(s: &App) -> Result<i64, String> {
+    let root = s.store.root.as_deref().ok_or_else(|| t("The skill path could not be verified").to_owned())?;
+    crate::bots::skill_files::reserved_bot_floor(root).map_err(|error| t(&error).to_owned())
 }
 
 pub(super) fn create(s: &mut App) {
@@ -533,8 +566,12 @@ pub(super) fn create(s: &mut App) {
         }
     } else {
         let (animal, motion) = s.bot_ui.look;
+        let floor = match identity_floor(s) {
+            Ok(floor) => floor,
+            Err(error) => { s.bot_ui.error = Some(error); return; }
+        };
         if let Some(id) = change(s, |f, db| {
-            let id = f.add_scoped(db, name, role.clone(), scope)?;
+            let id = f.add_scoped_with_floor(db, name, role.clone(), scope, floor)?;
             f.set_look(db, id, animal, motion)?;
             if color.is_some() {
                 f.set_color(db, id, color)?;

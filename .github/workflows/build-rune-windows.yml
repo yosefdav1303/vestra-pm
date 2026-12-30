@@ -41,6 +41,10 @@ jobs:
         shell: pwsh
         run: native\scripts\windows-shots.ps1
 
+      - name: Verify local Morning Brief against the built Windows app
+        shell: pwsh
+        run: native\scripts\windows-morning-brief.ps1
+
       - name: Upload Windows screenshots
         if: always()
         uses: actions/upload-artifact@v4

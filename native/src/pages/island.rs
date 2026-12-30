@@ -1068,6 +1068,7 @@ enum Fill {
     /// The search box with this many results under it.
     Hits(usize),
     Roomy,
+    Brief,
     Base,
 }
 
@@ -1082,6 +1083,7 @@ fn next_panel_height(open: bool, fill: Fill) -> f32 {
         Fill::Hits(0) => RAIL + 56.0,
         Fill::Hits(count) => RAIL + 61.0 + 28.0 * count.min(5) as f32,
         Fill::Roomy => ROOMY,
+        Fill::Brief => ASK_PANEL.1,
         Fill::Base => PANEL.1,
     }
 }
@@ -1091,6 +1093,7 @@ fn fill_of(s: &App, lyrics: bool) -> Fill {
     match s.island.detail {
         Some(Detail::Search) => return Fill::Hits(super::notch::search_hits(s).len()),
         Some(Detail::Tasks) => return Fill::Rows(super::notch::pickable(s).count() + 1),
+        Some(Detail::MorningBrief) => return Fill::Brief,
         Some(Detail::CaptureProject) => {
             let open = s.store.projects.iter().filter(|p| p.status != "archived");
             return Fill::Rows(open.count() + 1);
@@ -1139,7 +1142,7 @@ pub fn sync_panel_height(s: &mut App) -> bool {
     let lyrics = lyrics_locked(s);
     s.island.shell.pinned = ask_chat_open(s) || lyrics;
     let mut next = next_panel_height(s.island.shell.open(), fill_of(s, lyrics));
-    if s.island.shell.open() && s.island.card.alert().is_some() {
+    if s.island.shell.open() && super::notch_alert::panel_alert(s).is_some() {
         // The window is as high as the tallest panel, so the page gives way in that one.
         next = (next + STRIP).min(ASK_PANEL.1);
     }
@@ -1457,6 +1460,15 @@ pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     changed || before != (s.island.shell.mode, s.island.shell.prefs)
+}
+
+// Runtime::new does not run the desktop window's poll callback. Native UI
+// tests still exercise the same wall-clock expansion and sizing used by tick,
+// without starting desktop media/weather workers or sampling the host pointer.
+#[cfg(test)]
+pub(super) fn advance_test_animation(s: &mut App, tx: &mut Tx) {
+    s.island.shell.animate(tx);
+    fit(s, tx);
 }
 
 fn agenda_pet_visible(s: &App) -> bool {
