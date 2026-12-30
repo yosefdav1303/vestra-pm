@@ -129,7 +129,7 @@ function Find-Name([string]$name) {
   foreach($node in $nodes) {
     try {
       $q=$node.Current
-      if ($q.Name -eq $name -and $q.IsKeyboardFocusable -and -not $q.IsOffscreen -and $q.BoundingRectangle.Width -gt 0) { return $node }
+      if ($q.Name -eq $name -and $q.IsEnabled -and $q.IsKeyboardFocusable -and -not $q.IsOffscreen -and $q.BoundingRectangle.Width -gt 0) { return $node }
     } catch {}
   }
   return $null
@@ -158,6 +158,19 @@ function Click-Name([string]$name) {
 function Db-Check([string]$code) {
   python -c "import sqlite3,sys,json; db=sqlite3.connect(sys.argv[1]); $code" $db
   if($LASTEXITCODE -ne 0){throw "DB synthetic assertion failed"}
+}
+function Approve-Event([int]$count){
+  foreach($round in 1..8){
+    $enabled=python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT count(*) FROM bot_jobs WHERE enabled=1').fetchone()[0])" $db
+    if([int]$enabled -eq $count){return}
+    $clicked=$false
+    foreach($name in @("Approve this action","Activate routine","Activate")){
+      if(Find-Name $name){Click-Name $name; $clicked=$true; break}
+    }
+    if(-not $clicked){Start-Sleep -Seconds 1}
+  }
+  Nodes | ForEach-Object { try { "$($_.Current.Name) $($_.Current.AutomationId) $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" } catch {} } | Out-File "event-uia.txt"
+  Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs WHERE enabled=1').fetchone()[0]==$count"
 }
 function Fill-Event([string]$title,[string]$folder) {
   if(-not (Find-Name $title)){ Click-Name "About Vestra" }
@@ -208,10 +221,10 @@ try {
   Start-Sleep -Seconds 2
   Open "assistant"
   Ask "create synthetic event A"
-  Ask "ya aktifkan"
+  Approve-Event 1
   Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs').fetchone()[0]==1"
   Ask "create synthetic event B"
-  Ask "ya aktifkan"
+  Approve-Event 2
   Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs').fetchone()[0]==2"
   $folder=Join-Path $env:TEMP "SyntheticEventWatch"
   New-Item -ItemType Directory -Force $folder | Out-Null
