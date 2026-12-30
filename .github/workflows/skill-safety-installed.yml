@@ -60,6 +60,7 @@ jobs:
           name: installed-skill-safety-synthetic-evidence
           path: |
             skill-*.jpg
+            skill-controls-*.txt
             skill-model.jsonl
             skill-model.txt
             skill-model-errors.txt

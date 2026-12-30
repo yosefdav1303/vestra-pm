@@ -22,6 +22,7 @@ def text(rows):
 if phase=="seed":
     assert not count("SELECT COUNT(*) FROM settings WHERE key='skill.uat.synthetic'"),"not fresh synthetic workspace"
     for k,v in {"skill.uat.synthetic":"1","native.onboarded":"1","native.bot_intro":"1","native.language":"en","native.theme":"dark","provider.kind":"ollama","provider.name":"Ollama","provider.model":"fake","provider.url":"http://127.0.0.1:11434","bot.learns":"auto"}.items():set_(k,v)
+    set_("native.chats",json.dumps({"folders":[],"chats":[{"id":1,"title":"Synthetic skill QA","folder":"","turns":[[True,"Synthetic QA only"],[False,"Ready for synthetic test."]]}],"archived":[],"current":1}))
     db.commit()
     skills=root/"bots"/"0"/"skills";skills.mkdir(parents=True,exist_ok=True)
     valid=skills/"valid";valid.mkdir()

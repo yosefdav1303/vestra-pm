@@ -90,21 +90,39 @@ function Open([string]$page) {
 
 
 $script:askCount=0
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Dump-Controls([string]$label) {
+  $win=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+  $all=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  $all | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle)" } | Set-Content "skill-controls-$label.txt"
+  return $all
+}
+function Click-Rect($r) {
+  Press ([int]($r.X+$r.Width/2-$script:x)) ([int]($r.Y+$r.Height/2-$script:y))
+}
 function Ask([string]$words) {
   $script:askCount++
-  Press 600 632; [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 500
+  $all=Dump-Controls ("before-input-"+$script:askCount)
+  $edits=@($all | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 70 -and
+    ($_.Current.AutomationId -eq "chat-input" -or $_.Current.Name -like "Ask a follow-up*" -or $_.Current.Name -like "Write work for*") })
+  if ($edits.Count -gt 0) { Click-Rect $edits[0].Current.BoundingRectangle } else { Press 600 632 }
+  [System.Windows.Forms.SendKeys]::SendWait($words); Start-Sleep -Milliseconds 600
   Shot ("skill-input-"+$script:askCount)
-  [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep -Seconds 3
+  $all=Dump-Controls ("after-input-"+$script:askCount)
+  $send=@($all | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -eq "Send" -and $_.Current.BoundingRectangle.Width -gt 8 })
+  if ($send.Count -eq 0) { throw "no visible Send button after typing" }
+  Click-Rect $send[0].Current.BoundingRectangle
+  Start-Sleep -Seconds 3
 }
 
 function Wait-Turn([string]$needle, [int]$most) {
   $from = Get-Date
   while (((Get-Date) - $from).TotalSeconds -lt $most) {
-    [int]$found = python -c "import json,sqlite3,sys; d=json.loads(sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone()[0]); print(int(any(not mine and sys.argv[2] in words for c in d['chats'] for mine,words in c['turns'])))" $db $needle
+    [int]$found = python -c "import json,sqlite3,sys; rows=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=? OR key LIKE ?',('native.chats','native.chats.bot.%')).fetchall(); print(int(any(not mine and sys.argv[2] in words for (raw,) in rows for c in json.loads(raw).get('chats',[]) for mine,words in c['turns'])))" $db $needle
     if ($found -eq 1) { Start-Sleep -Seconds 3; return }
     Start-Sleep -Seconds 2
   }
-  throw "Timed out waiting for synthetic reply: $needle"
+  Shot "skill-timeout"; Dump-Controls "timeout" | Out-Null; throw "Timed out waiting for synthetic reply: $needle"
 }
 
 
