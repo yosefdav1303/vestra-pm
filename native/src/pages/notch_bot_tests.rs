@@ -383,19 +383,31 @@ fn window_returns_to_36px_after_done_failed_and_asks() {
 /// rendered width/height ratio shows the squash face() received.
 #[test]
 fn exit_frame_progress_reaches_face_after_thinking() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Independent solution of the POP spring at 230 ms followed by the EXIT spring.
+    let frames: [(u64, f32, f32); 4] = [
+        (0, 1.077963, 1.127635),
+        (16, 1.022606, 1.127635),
+        (32, 0.916475, 1.106120),
+        (48, 0.789585, 1.077706),
+    ];
     for stage in [Stage::Done, Stage::Failed, Stage::Asks] {
         MARKS.lock().unwrap().clear();
         let dir = tempfile::tempdir().unwrap();
         let mut s = crate::test_app(dir.path());
         s.notch = true;
         s.island.shell.prefs.bot = true;
-        let now = mascot::clock();
+        let now = 100_000; // The system clock starts at 10 seconds.
+        let time = Arc::new(AtomicU64::new(now));
+        s.island.bots.clock = Clock::Manual(time.clone());
         let mut m = mark(0, Stage::Thinks, 0);
         m.animal = Animal::Bear;
         MARKS.lock().unwrap().push(m.clone());
         // Think until the squash wave is near its peak (~227 ms).
-        let start = now.saturating_sub(230);
+        let start = now - 230;
         s.island.bots.thinking.set_thinking(true, start, false);
         s.island.bots.thinking.tick(start, 1, false);
         s.island.bots.thinking.tick(now, 1, false);
@@ -406,26 +418,29 @@ fn exit_frame_progress_reaches_face_after_thinking() {
 
         let mut rt = rune::Runtime::new(s, crate::view, (400.0, 120.0), rune::Env::new(true, 1.0));
         rt.poll = Some(|s, _c, tx| super::super::island::tick(s, tx));
-        let mut checked = 0_u32;
-        for _ in 0..8 {
+        for (elapsed, progress, expected) in frames {
+            time.store(now + elapsed, Ordering::Relaxed);
             rt.frame(1.0 / 60.0);
             let thinking = &rt.state.island.bots.thinking;
-            if !thinking.springs_active() {
-                break;
-            }
-            let f = thinking.frame().clone();
-            let p = f.progress.clamp(0.0, 1.25);
-            let pop = 1.0 + (p - 1.0).max(0.0) * 0.5;
-            let sx = (1.0 + (f.scale_x - 1.0) * p.min(1.0)) * pop;
-            let sy = (1.0 + (f.scale_y - 1.0) * p.min(1.0)) * pop;
-            let expected = sx / sy;
-            if (expected - 1.0).abs() < 0.05 {
-                continue;
-            }
-            // The squash wrapper is the only face element whose width and height differ.
-            let rendered = rt
-                .elements()
+            assert!(thinking.springs_active(), "{stage:?}: exit spring must still be active at {elapsed} ms");
+            let f = thinking.frame();
+            assert!(
+                (f.progress - progress).abs() < 0.001,
+                "{stage:?}: exit progress at {elapsed} ms must be {progress}, got {}",
+                f.progress
+            );
+            assert!(rt.wake_deadline().is_some(), "{stage:?}: an active exit spring must schedule another frame");
+
+            // Look only inside the face: the neighboring clock text changes width with the time of day.
+            let elements = rt.elements();
+            let face = elements
                 .iter()
+                .find(|e| e.key.as_deref() == Some("notch-bot-face-0"))
+                .expect("the Notch shows the bot's face");
+            let inside = format!("{}/", face.path);
+            let rendered = elements
+                .iter()
+                .filter(|e| e.path.starts_with(&inside))
                 .map(|e| e.target)
                 .filter(|t| t[2] > 15.0 && t[3] > 15.0 && t[2] < 32.0 && t[3] < 32.0)
                 .map(|t| t[2] / t[3])
@@ -436,9 +451,19 @@ fn exit_frame_progress_reaches_face_after_thinking() {
                 "{stage:?}: face() must receive the EXIT frame (progress {}, ratio {expected}), rendered ratio {rendered}",
                 f.progress
             );
-            checked += 1;
+
+            // Redrawing without advancing the clock keeps the same animation frame.
+            let before = rt.state.island.bots.thinking.frame().clone();
+            rt.frame(1.0 / 60.0);
+            assert_eq!(&before, rt.state.island.bots.thinking.frame(), "{stage:?}: only the clock advances the exit");
         }
-        assert!(checked >= 2, "{stage:?}: expected exit frames with visible squash, checked {checked}");
+
+        time.store(now + 1000, Ordering::Relaxed);
+        rt.frame(1.0 / 60.0);
+        let thinking = &mut rt.state.island.bots.thinking;
+        assert!(!thinking.springs_active(), "{stage:?}: exit spring must settle");
+        assert_eq!(thinking.frame().progress, 0.0);
+        assert_eq!(thinking.tick(now + 1000, 0, false).1, None, "{stage:?}: a settled exit must not request animation wakes");
     }
     MARKS.lock().unwrap().clear();
 }
