@@ -1254,7 +1254,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         root.on_paste_content(move |s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
             pages::paste_note(s, content, width)
         })
-    } else if s.page == Page::Canvas && s.detail.is_none() {
+    } else if s.page == Page::Canvas && s.detail.is_none() && !s.board.workflow_active() {
         root.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, _: &mut Tx| {
             pages::paste_canvas(s, content)
         })
@@ -1338,6 +1338,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             refresh_main(s, Some(jump));
             changed = true;
         }
+        changed |= pages::canvas_workflow_view::tick(s, tx);
         changed |= pages::pdf_tools::tick(s, tx);
         changed |= pages::tick_zoom(s);
         if s.page == Page::Settings && s.set.section == 1 {
