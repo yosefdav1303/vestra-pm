@@ -1197,4 +1197,36 @@ mod tests {
         assert!(app.chat.connector_waiting.is_none());
         assert!(!app.chat.thread.iter().any(|(_, words)| words.contains("STALE_PRIVATE_BODY")));
     }
+    #[test]
+    fn mcp_local_gateway_is_explicitly_opt_in_per_bot_and_not_connected_by_default() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1"));
+        bot_view::load(&mut app);
+        let other = bot_view::change(&mut app, |fleet, db| fleet.add(db, "Other MCP fixture".into(), "QA".into())).unwrap();
+        app.page = crate::Page::Assistant;
+        let mut rt = rune::Runtime::new(app, crate::view, (1200., 800.), rune::Env::new(true, 1.));
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-mcp-beta-enable").is_some(),
+            "MCP requires explicit native per-bot opt-in and a default-off local gateway");
+        assert!(rt.find("connector-mcp-port").is_none() && rt.find("connector-mcp-key").is_none());
+        rt.click("connector-mcp-beta-enable");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-mcp-port").is_some() && rt.find("connector-mcp-key").is_some());
+        assert!(rt.find("connector-mcp-beta-disable").is_some());
+        assert!(rt.find("connector-mcp-verified").is_none(), "Enable alone never verifies or dispatches");
+        rt.click(&format!("bot-{other}"));
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert_eq!(rt.state.bot_ui.active, other);
+        assert!(rt.find("connector-mcp-beta-enable").is_some() && rt.find("connector-mcp-port").is_none());
+        rt.click("bot-0");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-mcp-port").is_some() && rt.find("connector-mcp-verified").is_none());
+    }
 }
