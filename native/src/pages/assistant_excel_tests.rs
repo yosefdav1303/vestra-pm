@@ -690,3 +690,33 @@ fn complete_review_includes_every_cell_and_refuses_unreviewable_size() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(),1);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn typed_currency_decimal_is_not_locale_thousands_and_unrelated_types_formats_survive(){
+ let(dir,target)=workbook();
+ let mut book=umya_spreadsheet::new_file();let ws=book.active_sheet_mut();ws.set_name("Data");
+ for(i,title)in ["Debit","Kredit","Date","Currency","Flag","Shared text","Formula"].iter().enumerate(){ws.cell_mut((i as u32+1,1)).set_value_string(*title);}
+ ws.cell_mut("A2").set_value_number(1.234);ws.cell_mut("B2").set_value_number(0);
+ ws.cell_mut("C2").set_value_number(46000);ws.style_mut("C2").number_format_mut().set_format_code("yyyy-mm-dd");
+ ws.cell_mut("D2").set_value_number(1234.56);ws.style_mut("D2").number_format_mut().set_format_code("\"USD\" #,##0.00");
+ ws.cell_mut("E2").set_value_bool(true);ws.cell_mut("F2").set_value_string("00123");ws.cell_mut("G2").set_formula("A2+B2");
+ umya_spreadsheet::writer::xlsx::write(&book,&target.path).unwrap();let original=std::fs::read(&target.path).unwrap();
+ for cell in ["A2","G2"]{
+  let plan=format!(r#"{{"operations":[{{"type":"normalize_number","sheet":"Data","cell":"{cell}","reason":"must refuse typed input"}}]}}"#);
+  assert!(prepare_proposal(&target,&plan).is_err());
+ }
+ let plan=parse(r#"{"operations":[{"type":"swap_debit_credit","sheet":"Data","row":2,"debit_col":"A","credit_col":"B","reason":"synthetic reviewed move"}]}"#).unwrap();
+ let mut pending=propose(&target,&plan).unwrap();
+ assert!(pending.verified_totals.is_none(),"fractional journal must not be claimed exact whole rupiah");
+ assert!(pending.diff_summary.contains("1.234"));assert!(pending.diff_summary.contains("synthetic reviewed move"));
+ let output=accept(&dir,&mut pending).unwrap();assert_eq!(std::fs::read(&target.path).unwrap(),original);
+ let reopened=umya_spreadsheet::reader::xlsx::read(output).unwrap();let ws=reopened.sheet_by_name("Data").unwrap();
+ assert_eq!(ws.cell("A2").unwrap().value_number(),Some(0.0));assert_eq!(ws.cell("B2").unwrap().value_number(),Some(1.234));
+ assert_eq!(ws.cell("C2").unwrap().value_number(),Some(46000.0));assert_eq!(ws.cell("C2").unwrap().style().number_format().unwrap().format_code(),"yyyy-mm-dd");
+ assert_eq!(ws.cell("D2").unwrap().value_number(),Some(1234.56));assert_eq!(ws.cell("D2").unwrap().style().number_format().unwrap().format_code(),"\"USD\" #,##0.00");
+ assert_eq!(ws.cell("E2").unwrap().data_type(),"b");assert_eq!(ws.value("E2"),"TRUE");
+ assert_eq!(ws.cell("F2").unwrap().data_type(),"s");assert_eq!(ws.value("F2"),"00123");
+ assert_eq!(ws.cell("G2").unwrap().formula(),"A2+B2");
+ let log=reopened.sheet_by_name("Change Log").unwrap();assert_eq!(log.highest_row(),2);assert_eq!(log.value("F2"),"synthetic reviewed move");
+ std::fs::remove_dir_all(dir).ok();
+}

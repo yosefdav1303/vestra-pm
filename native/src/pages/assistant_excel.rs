@@ -561,17 +561,28 @@ pub(super) fn planner_scope_hint(target:&Target,request:&str,digest:&str)->Resul
 
 /// Formula caches are deliberately excluded; actual cell types, values, formulas and sheet
 /// dimensions are compared after writing and reopening.
-type Snapshot = Vec<(String,u32,u32,BTreeMap<(u32,u32),(u8,String)>)>;
+type Snapshot = Vec<(String,u32,u32,BTreeMap<(u32,u32),(String,String,String)>)>;
 fn snapshot(book:&umya_spreadsheet::Workbook)->Snapshot {
     book.sheet_collection().iter().map(|sheet|{
         let cells=sheet.cells().into_iter().filter_map(|cell|{
             let value=if cell.is_formula(){cell.formula().to_owned()}else{cell.value().into_owned()};
             if value.is_empty() && !cell.is_formula(){ return None; }
             let at=cell.coordinate();
-            Some(((at.col_num(),at.row_num()),(if cell.is_formula(){2}else if cell.value_number().is_some(){1}else{0},value)))
+            let kind=if cell.is_formula(){"formula"}else{cell.data_type()};
+            let format=cell.style().number_format().map(|f|f.format_code()).filter(|f|!f.is_empty()).unwrap_or("General");
+            Some(((at.col_num(),at.row_num()),(kind.to_owned(),value,format.to_owned())))
         }).collect();
         (sheet.name().to_owned(),sheet.highest_column(),sheet.highest_row(),cells)
     }).collect()
+}
+fn number_from_cell(sheet:&umya_spreadsheet::Worksheet,at:(u32,u32))->Option<f64>{
+    let cell=sheet.cell(at)?;
+    if cell.is_formula(){return None;}
+    let value=if let Some(value)=cell.value_number(){value}else{
+        if cell.data_type()!="s"{return None;}
+        calc_engine::parse_number(cell.value().as_ref())?
+    };
+    value.is_finite().then_some(value)
 }
 
 /// Whether a formula reaches out of the workbook: to the web, another file or a program.
@@ -806,8 +817,10 @@ fn apply_operation(book: &mut umya_spreadsheet::Workbook, operation: &Operation,
         Operation::NormalizeNumber { sheet: name, cell, reason } => {
             let at = coordinate(cell).ok_or_else(|| t("The Excel cell address is not valid.").to_owned())?;
             let ws = sheet(book, name)?;
+            let source=ws.cell(at).ok_or("Number normalization requires an existing text cell.")?;
+            if source.is_formula()||source.data_type()!="s"||source.value_number().is_some(){return Err("Number normalization applies only to literal text, not an existing numeric cell or formula.".into());}
             let old = cell_display(ws, at);
-            let parsed = calc_engine::parse_number(&old).ok_or_else(|| format!("Cell {cell} value '{old}' is not a valid number."))?;
+            let parsed = number_from_cell(ws,at).ok_or_else(|| format!("Cell {cell} value '{old}' is not a valid number."))?;
             ws.cell_mut(at).set_value_number(parsed);
             changes.push(ChangeEntry {
                 sheet: name.clone(),
@@ -826,8 +839,9 @@ fn apply_operation(book: &mut umya_spreadsheet::Workbook, operation: &Operation,
                 return Err(format!("Row {row} does not exist in sheet {name}."));
             }
             if ws.cell((d_col,*row)).is_some_and(|cell|cell.is_formula()) || ws.cell((c_col,*row)).is_some_and(|cell|cell.is_formula()) {return Err("Cannot swap unverified formula results.".into());}
-            let d_val = calc_engine::parse_number(&cell_display(ws, (d_col, *row))).ok_or("Debit value unavailable; cannot assume zero.")?;
-            let c_val = calc_engine::parse_number(&cell_display(ws, (c_col, *row))).ok_or("Credit value unavailable; cannot assume zero.")?;
+            if d_col==c_col{return Err("Debit and credit must be distinct columns.".into());}
+            let d_val=number_from_cell(ws,(d_col,*row)).ok_or("Debit value unavailable; cannot assume zero.")?;
+            let c_val=number_from_cell(ws,(c_col,*row)).ok_or("Credit value unavailable; cannot assume zero.")?;
             ws.cell_mut((d_col, *row)).set_value_number(c_val);
             ws.cell_mut((c_col, *row)).set_value_number(d_val);
             changes.push(ChangeEntry {
@@ -1012,7 +1026,8 @@ fn is_total_row(ws: &umya_spreadsheet::Worksheet, row: u32) -> bool {
     })
 }
 
-fn reconcile_workbook(book: &umya_spreadsheet::Workbook) -> Option<calc_engine::Reconciliation> {
+fn reconcile_workbook(book: &umya_spreadsheet::Workbook) -> Option<(String,calc_engine::Reconciliation)> {
+    let mut result=None;
     for ws in book.sheet_collection() {
         if ws.name() == "Change Log" {
             continue;
@@ -1028,10 +1043,7 @@ fn reconcile_workbook(book: &umya_spreadsheet::Workbook) -> Option<calc_engine::
                 break;
             }
             let exact_integer = |at| -> Option<i128> {
-                let cell=ws.cell(at)?;
-                if cell.is_formula(){return None;}
-                let raw=cell.value();
-                let value=calc_engine::parse_number(raw.as_ref())?;
+                let value=number_from_cell(ws,at)?;
                 (value.is_finite() && value.fract()==0.0 && value.abs()<=9_007_199_254_740_991.0).then_some(value as i128)
             };
             let d=exact_integer((d_col,r))?;
@@ -1040,10 +1052,11 @@ fn reconcile_workbook(book: &umya_spreadsheet::Workbook) -> Option<calc_engine::
             credits.push(c);
         }
         if !debits.is_empty() {
-            return Some(calc_engine::reconcile(&debits, &credits));
+            if result.is_some(){return None;}
+            result=Some((ws.name().to_owned(),calc_engine::reconcile(&debits,&credits)));
         }
     }
-    None
+    result
 }
 
 /// Deterministically audits a financial journal workbook (duplicates, text-as-number,
@@ -1111,8 +1124,7 @@ pub fn audit_journal_plan(target: &Target) -> Result<Plan, String> {
             }
 
             if let (Some(d_col), Some(c_col)) = (cols.debit, cols.credit) {
-                let d_val = calc_engine::parse_number(&cell_display(ws, (d_col, r))).unwrap_or(0.0);
-                let c_val = calc_engine::parse_number(&cell_display(ws, (c_col, r))).unwrap_or(0.0);
+                let (Some(d_val),Some(c_val))=(number_from_cell(ws,(d_col,r)),number_from_cell(ws,(c_col,r)))else{continue;};
                 let acct = cols.account.map(|c| ws.value((c, r)).trim().to_owned()).unwrap_or_default();
                 let desc = cols.desc.map(|c| ws.value((c, r)).trim().to_ascii_lowercase()).unwrap_or_default();
                 let is_outflow = acct.starts_with('5') || desc.contains("biaya") || desc.contains("beban") || desc.contains("gaji") || desc.contains("sewa") || desc.contains("pembelian") || desc.contains("salah kolom");
@@ -1199,7 +1211,7 @@ fn bounded_review(before:&Snapshot, after:&Snapshot, suggested_name:&str, log_na
         for at in keys {
             let from=old.and_then(|m|m.get(&at)); let to=cells.get(&at);
             if from!=to {
-                let label=|v:Option<&(u8,String)>| match v { None=>"blank".into(), Some((kind,text))=>format!("{} {:?}",match kind {2=>"formula (result not verified)",1=>"number",_=>"text"},text) };
+                let label=|v:Option<&(String,String,String)>| match v {None=>"blank".into(),Some((kind,text,format))=>format!("{} {:?} [format {:?}]",match kind.as_str(){"formula"=>"formula (result not verified)","n"=>"number","b"=>"boolean","e"=>"error",_=>"text"},text,format)};
                 lines.push(format!("- {name:?} {}{}: {} -> {}",column_letters(at.0),at.1,label(from),label(to)));
             }
         }
@@ -1236,11 +1248,10 @@ fn propose_checked(target:&Target,plan:&Plan,request:Option<&str>,expected_diges
     for operation in &plan.operations { apply_operation(&mut book,operation,&mut changes)?; }
     if changes.is_empty(){return Err("No actual edit was proposed.".into());}
     let after=snapshot(&book);
-    let verified_totals=reconcile_workbook(&book);
+    let (journal_sheet,verified_totals)=match reconcile_workbook(&book){Some((name,totals))=>(Some(name),Some(totals)),None=>(None,None)};
     let stem=target.path.file_stem().map(|s|s.to_string_lossy().into_owned()).filter(|s|!s.is_empty()).unwrap_or_else(||"workbook".to_owned());
     let name=format!("{stem}_fixed.xlsx");
     let log_name=change_log_name(&book)?;
-    let journal_sheet=verified_totals.as_ref().and_then(|_|book.sheet_collection().iter().find(|ws|{let cols=detect_journal_cols(ws);cols.debit.is_some()&&cols.credit.is_some()&&ws.name()!="Change Log"}).map(|ws|ws.name().to_owned()));
     let diff_summary=bounded_review(&before,&after,&name,&log_name,&changes,verified_totals.as_ref(),journal_sheet.as_deref())?;
     write_change_log(&mut book,&log_name,&changes)?;
     let expected=snapshot(&book);
@@ -1251,7 +1262,7 @@ fn propose_checked(target:&Target,plan:&Plan,request:Option<&str>,expected_diges
     let check_tmp=tempfile::NamedTempFile::new().map_err(|e|e.to_string())?;
     std::fs::write(check_tmp.path(),&clean_bytes).map_err(|e|e.to_string())?;
     let reopened=umya_spreadsheet::reader::xlsx::read(check_tmp.path()).map_err(|e|format!("Generated Excel copy failed round-trip verification: {e}"))?;
-    if snapshot(&reopened)!=expected {return Err("Excel output changed values, formula types or sheet dimensions during export. Nothing was saved.".into());}
+    if snapshot(&reopened)!=expected {return Err("Excel output changed values, cell types, number formats or sheet dimensions during export. Nothing was saved.".into());}
     Ok(Pending{source:target.path.clone(),source_sha256,name,changes,diff_summary,verified_totals,saved:None,rejected:false,bytes:clean_bytes})
 }
 
