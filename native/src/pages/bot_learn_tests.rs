@@ -638,3 +638,45 @@ fn managed_profile_markdown_editor_and_diff_preserve_prior_file_on_reject() {
     assert!(has(&rt,"bot-skill-diff"),"actual comparison shows the line-diff section");
     nothing(&inbox);
 }
+
+#[test]
+fn auto_explicit_standing_rule_creates_pending_after_one_and_repeated_after_two_distinct_requests() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Auto);
+    talk(&mut app,&inbox,"Summarize vendor meeting","- One\n- Two");
+    talk(&mut app,&inbox,"always use exactly 3 bullets","- One\n- Two\n- Three");
+    assert_eq!(pending(&app),Some(1),"an explicit standing correction must offer a pending skill after one verified source");
+    assert!(kept(&app).is_empty());
+    set_mode(&mut app,Mode::Off);
+    set_mode(&mut app,Mode::Auto);
+    for request in ["Summarize vendor meeting","Summarize vendor meeting"] {
+        talk(&mut app,&inbox,request,"- One\n- Two");
+        talk(&mut app,&inbox,"use exactly 3 bullets","- One\n- Two\n- Three");
+    }
+    assert_eq!(pending(&app),Some(0),"duplicate request/correction is not a second source event");
+    talk(&mut app,&inbox,"Summarize planning meeting","- One\n- Two");
+    talk(&mut app,&inbox,"use exactly 3 bullets","- One\n- Two\n- Three");
+    assert_eq!(pending(&app),Some(1),"two distinct sources should offer pending review");
+    assert!(kept(&app).is_empty());
+    nothing(&inbox);
+}
+
+#[test]
+fn ask_offers_after_two_distinct_corrections_without_automatic_activation() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    round(&mut app,&inbox,0);
+    assert!(!last(&app).ends_with(ASKS));
+    round(&mut app,&inbox,1);
+    assert!(last(&app).ends_with(ASKS),"two distinct corrections must offer a skill");
+    assert!(kept(&app).is_empty());
+    submit(&mut app,"no thanks");
+    assert!(kept(&app).is_empty());
+    nothing(&inbox);
+}

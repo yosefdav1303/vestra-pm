@@ -355,3 +355,99 @@ fn changed_source_and_durable_interrupted_claim_fail_closed() {
     assert_eq!((attempts, unknown), (1, 1));
     assert!(bot_learn::kept(&app).is_empty());
 }
+
+#[test]
+fn reviewed_skill_activates_exact_canonical_version_and_rolls_back_nine_to_seven_actual_uses() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    candidate(&mut app,&inbox,3);
+    let bot=app.bot_ui.active;
+    let(initial,initial_digest)=candidate_id(&app);
+    skill_review::enable(&mut app,fixture_model(&base,"reviewer"));
+    skill_review::start(&mut app,initial);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    assert!(call.prompt().contains("exactly 3"));
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug".into()).unwrap();
+    settle_review(&mut app,initial,"verified");
+    let old=bot_learn::kept(&app);
+    assert_eq!(old.len(),1,"verified and opted-in ordinary skill must activate through canonical file publication");
+    let id=old[0].id;
+    assert_eq!(old[0].active,Some(1));
+    let path=dir.path().join("bots").join(bot.to_string()).join("skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    assert!(path.is_file());
+    let first=std::fs::read_to_string(&path).unwrap();
+    assert!(first.contains("exactly 3 bullets"));
+    assert!(skill_review::verified(&app,bot,initial,&initial_digest).is_err(),"spent proof cannot be used twice");
+    let good3="- One\n- Two\n- Three";
+    let bad3="- One\n- Two";
+    for n in 0..10{
+        let call=talk(&mut app,&inbox,"Summarize vendor meeting",if n==9{bad3}else{good3});
+        assert!(call.system().contains("exactly 3 bullets"));
+    }
+    talk(&mut app,&inbox,"Summarize planning meeting",good3);
+    talk(&mut app,&inbox,"always use exactly 4 bullets","- One\n- Two\n- Three\n- Four");
+    let(revision,revision_digest)=candidate_id(&app);
+    assert_ne!(revision,initial);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    assert!(call.prompt().contains("exactly 4")&&!call.all().contains("Summarize planning"));
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug\n- Yellow pencil".into()).unwrap();
+    settle_review(&mut app,revision,"verified");
+    assert_eq!(bot_learn::kept(&app)[0].id,id);
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(2));
+    let second=std::fs::read_to_string(&path).unwrap();
+    assert!(second.contains("exactly 4 bullets")&&!second.contains("exactly 3 bullets"));
+    assert!(skill_review::verified(&app,bot,revision,&revision_digest).is_err());
+    let good4="- One\n- Two\n- Three\n- Four";
+    for n in 0..10{
+        let call=talk(&mut app,&inbox,"Summarize vendor meeting",if n<7{good4}else{good3});
+        assert!(call.system().contains("exactly 4 bullets"),"actual dispatched version 2 before decline rollback");
+    }
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1),"9/10 to 7/10 must roll back");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),first,"actual automatic rollback must restore original canonical bytes");
+    let stats=app.store.read(|db|{
+        let last=|version:i64|{
+            db.query_row("SELECT COUNT(*),SUM(verified) FROM (SELECT verified FROM bot_skill_uses WHERE bot=?1 AND skill=?2 AND version=?3 AND trial=1 ORDER BY id DESC LIMIT 10)",rusqlite::params![bot,id,version],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).map_err(|e|e.to_string())
+        };
+        Ok((last(1)?,last(2)?))
+    }).unwrap();
+    assert_eq!(stats,((10,9),(10,7)));
+    let correction=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_uses WHERE bot=?1 AND skill=?2 AND version=1 AND trial=0 AND verified IS NULL",rusqlite::params![bot,id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert!(correction>=1,"explicit revision audit is not a performance trial");
+    let rollbacks=|app:&App|app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_changelog WHERE skill=? AND operation='rollback-performance'",[id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(rollbacks(&app),1);
+    nothing(&inbox);
+    drop(app);
+    let mut app=crate::pages::migration_gate_tests::start();
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),first);
+    nothing(&inbox);
+    // User explicitly chooses version 2, then changes primary model. Even ten bad results
+    // on the new route are not evidence that this skill version deteriorated relative to
+    // the old route's ten trials.
+    bot_learn::switch(&mut app,id,2);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),second);
+    crate::pages::test_model::give(&mut app,bot,&base,"alternate");
+    for _ in 0..10{
+        let call=talk(&mut app,&inbox,"Summarize vendor meeting",good3);
+        assert_eq!(call.model(),"alternate");
+    }
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(2));
+    assert_eq!(rollbacks(&app),1,"confounded model change must not trigger another rollback");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),second);
+    let routes=app.store.read(|db|db.query_row("SELECT COUNT(DISTINCT model_digest) FROM bot_skill_uses WHERE skill=? AND version=2 AND trial=1",[id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(routes,2,"actual main model/route changes must be pinned in the observations");
+    // An ordinary prompt with an attachment is an actual use but unknown performance.
+    bot_learn::switch(&mut app,id,1);
+    crate::pages::test_model::give(&mut app,bot,&base,"author");
+    app.chat.docs=vec![crate::pages::assistant_attach::image_bytes("synthetic.png","image/png",&[42;64],None).unwrap()];
+    let call=talk(&mut app,&inbox,"Summarize vendor meeting",good3);
+    assert!(call.system().contains("exactly 3 bullets"));
+    let unknown=app.store.read(|db|db.query_row("SELECT verified FROM bot_skill_uses WHERE skill=? AND version=1 AND trial=1 ORDER BY id DESC LIMIT 1",[id],|r|r.get::<_,Option<bool>>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(unknown,None,"attachment-context ordinary use must be recorded but never scored as success");
+    nothing(&inbox);
+}
