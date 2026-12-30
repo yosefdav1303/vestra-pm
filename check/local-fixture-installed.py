@@ -10,9 +10,9 @@ if phase == "seed":
     for k, v in {"native.onboarded":"1", "native.bot_intro":"1", "native.language":"en", "native.theme":"dark"}.items():
         c.execute("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES(?,?,0)", (k,v))
     c.commit()
-if phase == "state":
-    row = c.execute("SELECT state FROM bot_local_fixture_audit ORDER BY id DESC LIMIT 1").fetchone()
-    print(row[0] if row else "none"); sys.exit(0)
+if phase in ("state","state-kind"):
+    row = c.execute("SELECT state,kind FROM bot_local_fixture_audit ORDER BY id DESC LIMIT 1").fetchone()
+    print((row[1]+":"+row[0] if phase=="state-kind" else row[0]) if row else "none"); sys.exit(0)
 if phase=="symlink-capability":
     with tempfile.TemporaryDirectory(prefix="vestra-fixture-probe-") as tmp:
         p=pathlib.Path(tmp);other=p/"synthetic.txt";other.write_bytes(b"synthetic")

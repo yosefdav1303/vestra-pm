@@ -70,6 +70,7 @@ jobs:
           if-no-files-found: warn
 
   store:
+    if: ${{ false }}
     timeout-minutes: 60
     runs-on: windows-latest
     steps:

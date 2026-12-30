@@ -186,7 +186,14 @@ function Press-ControlGate([string]$name,[string]$key) {
     $buttons=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8 -and ($_.Current.AutomationId -eq $key -or ($_.Current.Name -eq $name -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button"))})
     if($buttons.Count -gt 0){
       $r=$buttons[0].Current.BoundingRectangle
-      if($r.Y -ge $script:y -and $r.Y+$r.Height -le $script:y+680){Shot "control-before-$key";Click-Rect $r;return}
+      # UIA includes clipped children of the scroll panel. A centre inside the
+      # main window is not necessarily inside the actual profile body.
+      $panes=@($all|Where-Object{$_.Current.AutomationId -eq "bot-profile-body" -and -not $_.Current.IsOffscreen})
+      if($panes.Count -ne 1){throw "exact scrollable bot profile body unavailable"}
+      $body=$panes[0].Current.BoundingRectangle
+      if($r.Y -ge $body.Y+2 -and $r.Y+$r.Height -le $body.Y+$body.Height-2 -and $r.X -ge $body.X -and $r.X+$r.Width -le $body.X+$body.Width){
+        Shot "control-before-$key";Click-Rect $r;return
+      }
     }
     [W]::SetCursorPos($script:x+850,$script:y+525)|Out-Null
     [W]::mouse_event(0x800,0,0,[uint32]4294966936,[UIntPtr]::Zero)
@@ -264,6 +271,14 @@ function Wait-Worker {
 function Start-Review([string]$kind,[string]$label){
   $title=if($kind -eq "check"){"Review fixture check"}elseif($kind -eq "timeout"){"Review fixture timeout"}else{"Review fixture patch"}
   Fixture-Button $title ("bot-local-fixture-"+$kind)|Out-Host
+  $pending=$false
+  for($i=0;$i -lt 6;$i++){
+    $state=(python check/local-fixture-installed.py $db state-kind).Trim()
+    if($LASTEXITCODE -ne 0){throw "fixture pending gate read failed"}
+    if($state -eq ("fixture_"+$kind+":waiting")){$pending=$true;break}
+    Start-Sleep -Milliseconds 350
+  }
+  if(-not $pending){throw "physical profile click did not create the expected pending fixture ($state)"}
   $review=Fixture-Review $label
   Check-Fixture ("pending-"+$kind) $review|Out-Host
   Assert-NoWorker
