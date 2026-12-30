@@ -24,6 +24,7 @@ pub(super) struct State {
     worker: Option<(std::path::PathBuf, db_review::Evidence, Receiver<Retest>)>,
     notice: Option<(i64, String)>,
     queued: std::collections::VecDeque<(i64, i64)>,
+    routine_focus:Option<(i64,i64)>,
 }
 struct Retest {
     answer: Option<String>,
@@ -161,7 +162,10 @@ pub(super) fn start(s: &mut App, id: i64) {
     launch(s, s.bot_ui.active, id, false);
 }
 pub(super) fn on_staged(s: &mut App, id: i64) {
-    let bot = s.bot_ui.active;
+    let bot=s.bot_ui.active;
+    on_staged_for(s,bot,id);
+}
+pub(super) fn on_staged_for(s:&mut App,bot:i64,id:i64){
     if s.store
         .read(|db| db_review::config(db, bot))
         .ok()
@@ -362,6 +366,36 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         return true;
     }
     false
+}
+
+pub(super) fn focus_routine(s:&mut App,bot:i64,id:i64){
+    s.bot_ui.skill_review.routine_focus=Some((bot,id));
+}
+/// Show only the exact proposed procedure and optional base diff, never report data.
+pub(super) fn routine_focus_panel(s:&App,k:&Kit)->Option<El>{
+    let(bot,id)=s.bot_ui.skill_review.routine_focus?;
+    if s.bot_ui.active!=bot{return None}
+    let (body,old)=s.store.read(|db|{
+        let(raw,target,base):(String,Option<i64>,Option<i64>)=db.query_row("SELECT body,target,base_version FROM bot_skill_review_candidates WHERE bot=?1 AND id=?2 AND state='pending' AND id IN (SELECT candidate FROM bot_skill_routine_sources WHERE bot=?1)",rusqlite::params![bot,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;
+        let body:crate::bots::Procedure=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
+        let old=if let(Some(skill),Some(version))=(target,base){
+            s.bot_ui.fleet.skills(db,bot)?.into_iter().find(|s|s.id==skill).and_then(|s|s.version(version).map(|v|v.body.clone()))
+        }else{None};
+        Ok((body,old))
+    }).ok()?;
+    let mut panel=col().w_full().gap(7.0).key("bot-routine-skill-draft")
+        .child(bot_view::label(&format!("{} #{id}",t("Verified routine skill suggestion")),k))
+        .child(bot_view::hint(&body.name,k))
+        .child(bot_view::hint(&body.purpose,k))
+        .child(bot_view::hint(&body.steps.join("\n"),k))
+        .child(bot_view::hint(t("Only the formatting property was verified, not the content of the routine."),k));
+    if let Some(old)=old{
+        panel=panel.child(bot_view::hint(&super::bot_learn::line_diff(&old.steps.join("\n"),&body.steps.join("\n")),k));
+    }
+    if super::bot_learn::mode(s)!=super::bot_learn::Mode::Auto{
+        panel=panel.child(bot_view::hint(t("Choose Automatic and configure an independent reviewer to activate this routine suggestion."),k));
+    }
+    Some(panel)
 }
 
 pub(super) fn reviewer_panel(s: &App, k: &Kit) -> El {
