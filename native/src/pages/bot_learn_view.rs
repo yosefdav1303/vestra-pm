@@ -145,6 +145,7 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
                     "markdown-edit"=>"Edited in Markdown",
                     "switch"=>"Selected version",
                     "rollback-performance"=>"Automatic rollback after measured decline",
+                    "rollback-retest"=>"Automatic rollback after independent retest failure",
                     "rollback-inactive"=>"Disabled after failed retest",
                     _=>"Saved skill version",
                 });

@@ -11,6 +11,8 @@ const COST:&str="Retest this exact version with one fictional API example. Charg
 pub(super) struct State{
     worker:Option<(std::path::PathBuf,db_retest::Claim,Receiver<skill_review::Retest>)>,
     notice:Option<(i64,i64,String)>,
+    recovery_due:bool,
+    recovery_at:Option<std::time::Instant>,
 }
 /// Route-only recheck for a prepared journal whose target file may already be swapped.
 /// This does not prove the canonical file or authorize a switch.
@@ -65,6 +67,7 @@ pub(super) fn poll(s:&mut App,tx:&mut Tx)->bool{
     let e=&claim.evidence;
     let stamp=eligible(s,e.bot,e.skill).ok().filter(|current|current==e).map(|current|current.config.stamp);
     let result=s.store.write(|db|Ok(db_retest::finish(db,&claim,stamp.as_deref(),result.answer.as_deref(),result.tokens))).and_then(Result::ok);
+    if matches!(&result,Some(db_retest::ResultState::Failed(_))){s.bot_ui.active_retest.recovery_due=true;}
     let notice=t(match result{
         Some(db_retest::ResultState::Passed)=>"Independent active-version retest passed.",
         Some(db_retest::ResultState::Failed(_))=>"Independent active-version retest found a verified failure. Rollback review is pending.",
@@ -72,6 +75,20 @@ pub(super) fn poll(s:&mut App,tx:&mut Tx)->bool{
     });
     s.bot_ui.active_retest.notice=Some((e.bot,e.skill,notice.into()));
     true
+}
+pub(super) fn rollback_notice(s:&mut App,bot:i64,skill:i64,words:&str){
+    s.bot_ui.active_retest.notice=Some((bot,skill,words.to_owned()));
+}
+/// Polling the real application after a worker completion, or after restart, applies the
+/// exact durable failure. A worker never directly changes the active version.
+pub(super) fn poll_recovery(s:&mut App,_tx:&mut Tx)->bool{
+    let state=&mut s.bot_ui.active_retest;
+    if !state.recovery_due&&state.recovery_at.is_some_and(|at|at.elapsed()<Duration::from_secs(1)){
+        return false
+    }
+    state.recovery_due=false;
+    state.recovery_at=Some(std::time::Instant::now());
+    super::bot_learn::consume_active_retest_failures(s)
 }
 pub(super) fn panel(s:&App,k:&Kit,skill:i64,version:i64)->Option<El>{
     let bot=s.bot_ui.active;

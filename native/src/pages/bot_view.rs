@@ -239,7 +239,7 @@ pub fn load(s: &mut App) {
 
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
-    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx) | super::skill_active_retest::poll(s,tx);
+    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx) | super::skill_active_retest::poll(s,tx) | super::skill_active_retest::poll_recovery(s,tx);
     let changed = super::bot_hunt_view::deliver(s) | changed;
     super::bot_remind::announce(s);
     changed || moved

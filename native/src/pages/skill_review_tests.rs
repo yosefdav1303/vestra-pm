@@ -787,3 +787,40 @@ fn off_then_auto_preserves_consumed_activation_audit_but_never_replays_pending_r
     nothing(&inbox);
 }
 
+#[test]
+fn prepared_retest_swap_recovers_after_restart_with_exact_route_and_consumes_once(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    let skill=activate_for_retest(&mut app,&base,&inbox);
+    let bot=app.bot_ui.active;
+    let path=active_file(dir.path(),bot,skill);
+    let prior=std::fs::read(&path).unwrap();
+    talk(&mut app,&inbox,"Summarize planning meeting","- One\n- Two\n- Three");
+    talk(&mut app,&inbox,"always use exactly 4 bullets","- One\n- Two\n- Three\n- Four");
+    let(revision,_)=candidate_id(&app);
+    next(&inbox).reply.send("- Blue notebook\n- Green kite\n- Red mug\n- Yellow pencil".into()).unwrap();
+    settle_review(&mut app,revision,"verified");
+    let digest=finish_failed_active_version(&mut app,bot,skill,2,&inbox);
+    let proof=active_ui::verified_active_failure(&app,bot,skill,2,&digest).unwrap();
+    let rollback=bot_view::change(&mut app,|fleet,db|fleet.schedule_verified_retest_rollback(db,&proof)).unwrap().unwrap();
+    let root=app.store.root.clone().unwrap();
+    bot_view::change(&mut app,|fleet,db|fleet.prepare_retest_swap_for_test(db,&root,&rollback)).unwrap();
+    // Crash after the atomic target-file swap, before the old active pointer transaction.
+    assert_eq!(std::fs::read(&path).unwrap(),prior);
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(2));
+    assert!(app.store.read(|db|active_review::verified_active_failure(db,bot,skill,2,&digest)).is_ok());
+    assert!(active_ui::verified_active_failure(&app,bot,skill,2,&digest).is_err(),"old active physical bytes are already swapped");
+    nothing(&inbox);
+    drop(app);
+    let mut app=crate::pages::migration_gate_tests::start();
+    bot_view::poll(&mut app,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(),prior);
+    assert!(app.store.read(active_review::pending_active_failures).unwrap().is_empty());
+    let events=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_changelog WHERE skill=? AND operation='rollback-retest'",[skill],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(events,1);
+    nothing(&inbox);
+}
+

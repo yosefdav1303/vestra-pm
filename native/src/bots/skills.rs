@@ -315,7 +315,9 @@ impl Fleet {
     /// User can discard pending examples without touching active skill versions.
     pub fn discard_skill_reviews(&self, db: &Connection, bot: i64) -> Result<(), String> {
         live(db, bot)?;
-        db.execute("DELETE FROM bot_skill_review_candidates WHERE bot=?1",[bot]).map_err(err)?;
+        // Learning Off discards unused proposals, not the consumed evidence of versions
+        // that were already independently reviewed and approved. No pending call is resumed.
+        db.execute("DELETE FROM bot_skill_review_candidates WHERE bot=?1 AND id NOT IN (SELECT candidate FROM bot_skill_review_activations WHERE bot=?1)",[bot]).map_err(err)?;
         Ok(())
     }
 
