@@ -884,3 +884,25 @@ fn sensitive_notch_reject_and_stale_click_cannot_change_file_or_active_version()
     nothing(&inbox);
 }
 
+
+
+#[test]
+fn corrupt_legacy_active_pointer_to_unapproved_version_never_dispatches_or_mirrors(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"SYNTHETIC_UNAPPROVED_LEGACY_MARKER",false);
+    app.store.write(|db|{
+        db.execute("UPDATE bot_skills SET active=1 WHERE id=? AND bot=0",[id]).map_err(|e|e.to_string())?;
+        Ok(())
+    }).unwrap();
+    let before=app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap();
+    let call=talk(&mut app,&inbox,ASKED,"Synthetic ordinary answer.");
+    assert!(!call.system().contains("SYNTHETIC_UNAPPROVED_LEGACY_MARKER"),"an unapproved legacy record cannot become an active instruction merely from a malformed pointer");
+    let root=app.store.root.clone().unwrap();
+    assert!(crate::bots::skill_files::read_managed(&root,0,id).unwrap().is_none());
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    assert!(app.chat.learning.file_warning.is_some()||app.chat.said.is_some()||app.bot_ui.error.is_some(),"malformed legacy state needs visible review");
+    nothing(&inbox);
+}

@@ -224,4 +224,24 @@ mod tests{
         assert!(!fleet.apply_managed_rollback(&mut db,root.path(),&stale).unwrap());
         assert_eq!(fleet.skills(&db,0).unwrap()[0].active,Some(2));
     }
+    #[test]
+    fn forged_or_unverified_performance_pending_rows_do_not_switch_an_approved_skill(){
+        let root=tempfile::tempdir().unwrap();
+        let mut db=vestra_core::open_database(":memory:".as_ref()).unwrap();
+        let mut fleet=Fleet::load(&db).unwrap();
+        vestra_core::write_setting(&db,"bot.learns","auto").unwrap();
+        let origin=Origin{manual:true,..Default::default()};
+        let(id,_)=fleet.publish_manual_skill(&mut db,root.path(),0,None,None,&body(3),&origin,None).unwrap();
+        fleet.publish_manual_skill(&mut db,root.path(),0,None,Some(id),&body(4),&origin,None).unwrap();
+        let approved=fleet.approved_skill_markdown(&db,0,id).unwrap().unwrap();
+        for reason in ["unknown","performance"]{
+            let pending=Rollback{bot:0,skill:id,current:2,previous:Some(1),reason:reason.into(),evidence_digest:skill_files::digest("unverified synthetic row")};
+            schedule(&db,&pending).unwrap();
+            assert_ne!(fleet.apply_managed_rollback(&mut db,root.path(),&pending),Ok(true),"a pending SQL row alone cannot authorize rollback: {reason}");
+            assert_eq!(fleet.approved_skill_markdown(&db,0,id).unwrap().unwrap(),approved);
+            assert_eq!(fleet.skills(&db,0).unwrap()[0].active,Some(2));
+            fleet.cancel_skill_rollback(&db,&pending).unwrap();
+        }
+    }
+
 }

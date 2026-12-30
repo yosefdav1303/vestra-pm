@@ -695,3 +695,524 @@ fn selected_portable_backup_refuses_directory_alias_before_new_root() {
     );
     assert_skill_backup_root(root.path(), &known, &attachment);
 }
+
+// Append to pages/settings_backup_tests.rs on the exact integrated tree.
+#[test]
+fn fork_snapshot_never_replays_pending_performance_rollback_after_opening_assistant() {
+    use crate::bots::{Origin,Procedure,UseTicket,skill_files};
+    let (root, mut app, mut known, attachment)=skill_backup_fixture();
+    let origin=Origin{manual:true,..Default::default()};
+    let body=|n|Procedure{name:"Fork formatting QA".into(),purpose:"Synthetic summary".into(),triggers:vec!["synthetic summary".into()],steps:vec![format!("Always use exactly {n} bullets")],..Default::default()};
+    let route=skill_files::digest("synthetic route A");
+    let (id,v1)=super::super::bot_view::change(&mut app,|fleet,db| {
+        vestra_core::write_setting(db,"bot.learns","auto")?;
+        fleet.publish_manual_skill(db,root.path(),0,None,None,&body(3),&origin,None)
+    }).unwrap();
+    assert_eq!(v1,1);
+    let first=skill_files::read_managed(root.path(),0,id).unwrap().unwrap();
+    let old=UseTicket{bot:0,skill:id,version:1,raw_digest:skill_files::digest(&first),model_digest:route.clone(),name:"Fork formatting QA".into(),exact_file:true,score_eligible:true,performance_trial:true};
+    for n in 0..10 {
+        assert!(super::super::bot_view::change(&mut app,|fleet,db|fleet.record_managed_use(db,&old,1,n,"Synthetic summary","- One\n- Two\n- Three",true,true)).unwrap().is_none());
+    }
+    let (_,v2)=super::super::bot_view::change(&mut app,|fleet,db|fleet.publish_manual_skill(db,root.path(),0,None,Some(id),&body(4),&origin,None)).unwrap();
+    assert_eq!(v2,2);
+    let second=skill_files::read_managed(root.path(),0,id).unwrap().unwrap();
+    // Same synthetic historical activation receipt as skill_uses backend scoring
+    // test. Actual provider activation is tested separately in reviewer fixture.
+    app.store.write(|db| {
+        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(777,0,?1,2,?2,?3,0)",rusqlite::params![id,skill_files::digest("synthetic activation body"),skill_files::digest("synthetic activation proof")]).map_err(|e|e.to_string())?;
+        vestra_core::write_setting(db,"native.chats",r#"{"folders":[],"chats":[{"id":1,"title":"Synthetic retained","folder":"","turns":[[true,"old synthetic question"],[false,"old synthetic answer"]]}],"archived":[],"current":1}"#)?;
+        Ok(())
+    }).unwrap();
+    let current=UseTicket{bot:0,skill:id,version:2,raw_digest:skill_files::digest(&second),model_digest:route,name:"Fork formatting QA".into(),exact_file:true,score_eligible:true,performance_trial:true};
+    for n in 10..20 {
+        let rollback=super::super::bot_view::change(&mut app,|fleet,db|fleet.record_managed_use(db,&current,1,n,"Synthetic summary","- Wrong",true,true)).unwrap();
+        if n<19 {assert!(rollback.is_none());}else{assert_eq!(rollback.unwrap().previous,Some(1));}
+    }
+    known.push(KnownSkill{bot:0,id,active:2,paused:false,raw:vec![(1,first.clone()),(2,second.clone())]});
+    let mut rt=skill_backup_window(app);
+    rt.click("set-backup-now");
+    assert_eq!(rt.state.set.safety.points.len(),1);
+    // Normal same-root claim finishes after snapshot; its authorization is not
+    // retroactively inherited by restored roots.
+    super::super::assistant::load_chats(&mut rt.state);
+    let read_active=|path:&Path| {
+        let db=rusqlite::Connection::open(vestra_core::database_path(path)).unwrap();
+        db.query_row("SELECT active FROM bot_skills WHERE id=?",[id],|r|r.get::<_,Option<i64>>(0)).unwrap()
+    };
+    assert_eq!(read_active(root.path()),Some(1));
+    assert_eq!(skill_files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(first.as_str()));
+    let original_before=std::fs::read(root.path().join(&attachment)).unwrap();
+    rt.click("set-point-restore-0");
+    let restored=one_new_root(root.path(),"Restored-");
+    assert_eq!(read_active(&restored),Some(2));
+    for _ in 0..2 {
+        let mut copy=crate::test_app(&restored);
+        super::super::bot_view::load(&mut copy);
+        copy.page=crate::Page::Assistant;
+        super::super::assistant::load_chats(&mut copy);
+        assert_eq!(read_active(&restored),Some(2),"restored root applied copied pending performance rollback");
+        assert_eq!(copy.chat.thread.iter().map(|(mine,words)|(*mine,words.as_str())).collect::<Vec<_>>(),vec![(true,"old synthetic question"),(false,"old synthetic answer")]);
+        assert_skill_backup_root(&restored,&known,&attachment);
+        assert_eq!(copy.store.read(|db|db.query_row("SELECT count(*) FROM bot_skill_uses WHERE skill=?",[id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),20);
+    }
+    assert_eq!(read_active(root.path()),Some(1));
+    assert_eq!(skill_files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(first.as_str()));
+    assert_eq!(std::fs::read(root.path().join(&attachment)).unwrap(),original_before);
+}
+// Append to exact joint pages/settings_backup_tests.rs. The ordinary parser must
+// reject permission-bearing Markdown; only a receipt-bound restore may write it.
+#[test]
+fn fork_copy_recovers_sensitive_exact_approved_raw_only_with_consumed_permission_receipt() {
+    use crate::bots::{skill_files,skill_permission};
+    for receipt in ["consumed","missing","stale","rejected"] {
+        let (root, mut app, known, attachment)=skill_backup_fixture();
+        let active=&known[0];
+        let old=active.raw.last().unwrap().1.clone();
+        let raw=old.replace("permissions: []","permissions: [send]");
+        assert_ne!(old,raw);
+        // Real exact explicit consent pipeline, not hand-constructed accepted receipt.
+        let candidate=super::super::bot_view::change(&mut app,|fleet,db|fleet.stage_sensitive_permission(db,root.path(),0,active.id,&raw)).unwrap().unwrap();
+        let digest=skill_files::digest(&raw);
+        super::super::bot_view::change(&mut app,|fleet,db|fleet.accept_sensitive_permission(db,root.path(),0,candidate,&digest)).unwrap();
+        let version=active.active+1;
+        assert_eq!(app.store.read(|db|skill_permission::accepted(db,0,active.id,version,&digest)).unwrap(),Some(skill_permission::Permission::Send));
+        assert_eq!(skill_files::read_managed(root.path(),0,active.id).unwrap().as_deref(),Some(raw.as_str()));
+        // Negative cases simulate a historical damaged/corrupt receipt in isolated test DB,
+        // not an alternate permission pipeline. Never publish from such a record.
+        app.store.write(|db| {
+            if receipt=="missing" {
+                db.execute("DELETE FROM bot_skill_permission_versions WHERE skill=? AND version=?",rusqlite::params![active.id,version]).map_err(|e|e.to_string())?;
+            }else if receipt!="consumed" {
+                db.execute("UPDATE bot_skill_permission_candidates SET state=? WHERE id=?",rusqlite::params![receipt,candidate]).map_err(|e|e.to_string())?;
+            }
+            Ok(())
+        }).unwrap();
+        let original_receipt=|db:&rusqlite::Connection| db.query_row("SELECT state,digest,permission FROM bot_skill_permission_candidates WHERE id=?",[candidate],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string());
+        let expected_receipt=app.store.read(original_receipt).unwrap();
+        let mut rt=skill_backup_window(app);
+        rt.click("set-backup-export");
+        let output=one_new_root(&root.path().join("Exports"),"Workspace-");
+        let restored=rusqlite::Connection::open(vestra_core::database_path(&output)).unwrap();
+        assert_eq!(original_receipt(&restored).unwrap(),expected_receipt);
+        assert_eq!(restored.query_row("SELECT active FROM bot_skills WHERE id=?",[active.id],|r|r.get::<_,i64>(0)).unwrap(),version);
+        assert_eq!(rt.state.store.read(original_receipt).unwrap(),expected_receipt);
+        assert_eq!(skill_files::read_managed(root.path(),0,active.id).unwrap().as_deref(),Some(raw.as_str()));
+        assert_eq!(std::fs::read(output.join(&attachment)).unwrap(),FIXTURE_ATTACHMENT);
+        assert_eq!(skill_files::read_managed(&output,known[1].bot,known[1].id).unwrap().as_deref(),Some(known[1].raw.last().unwrap().1.as_str()));
+        if receipt=="consumed" {
+            assert_eq!(skill_permission::accepted(&restored,0,active.id,version,&digest).unwrap(),Some(skill_permission::Permission::Send));
+            assert_eq!(skill_files::read_managed(&output,0,active.id).unwrap().as_deref(),Some(raw.as_str()),"exact accepted approved SKILL.md is missing");
+            assert!(rt.state.store.error.is_none(),"valid exact consumed receipt should recover: {:?}",rt.state.store.error);
+        }else {
+            assert_eq!(skill_files::read_managed(&output,0,active.id).unwrap(),None,"receipt {receipt} must not publish a sensitive declaration");
+            assert!(rt.state.store.error.is_some(),"invalid receipt must be explicitly reported");
+        }
+    }
+}
+// Append to settings_backup_tests.rs. Core-only export simulates crash before
+// native fork finalization. Store::at must hold this root, but not the source.
+#[test]
+fn incomplete_fresh_copy_cannot_open_native_workspace_before_authority_recovery() {
+    let (root, _app, known, attachment)=skill_backup_fixture();
+    let creation=super::skill_backup::Creation::before(root.path(),super::skill_backup::Kind::Copy).unwrap();
+    let fork=PathBuf::from(vestra_core::export_workspace_copy(root.path()).unwrap());
+    let marker=fork.join(".vestra").join("skill-fork.pending");
+    assert!(marker.is_file(),"fresh core copy must create durable pending marker before native recovery");
+    assert!(!root.path().join(".vestra").join("skill-fork.pending").exists());
+    let held=crate::store::Store::at(Some(fork.clone()),false);
+    assert!(held.reader().is_none() && held.error.is_some(),"partial fork must not load Bot DB");
+    let notch=crate::store::Store::at(Some(fork.clone()),true);
+    assert!(notch.reader().is_none() && notch.error.is_some(),"partial fork must not load through Notch");
+    assert!(crate::store::Store::at(Some(root.path().to_owned()),false).reader().is_some());
+    creation.recover(&fork).unwrap();
+    assert!(!marker.exists(),"only successful fresh-root recovery clears marker");
+    assert!(crate::store::Store::at(Some(fork.clone()),false).reader().is_some());
+    assert_skill_backup_root(&fork,&known,&attachment);
+    assert_skill_backup_root(root.path(),&known,&attachment);
+}
+
+#[test]
+fn invalid_fresh_copy_marker_stays_closed_without_mutating_original(){
+    let (root,_app,known,attachment)=skill_backup_fixture();
+    let creation=super::skill_backup::Creation::before(root.path(),super::skill_backup::Kind::Copy).unwrap();
+    let fork=PathBuf::from(vestra_core::export_workspace_copy(root.path()).unwrap());
+    let marker=fork.join(".vestra").join("skill-fork.pending");
+    assert!(marker.is_file(),"fresh root must be marked before it is available");
+    std::fs::write(&marker,b"synthetic damaged marker").unwrap();
+    assert!(creation.recover(&fork).is_err());
+    assert_eq!(std::fs::read(&marker).unwrap(),b"synthetic damaged marker");
+    let held=crate::store::Store::at(Some(fork.clone()),false);
+    assert!(held.reader().is_none()&&held.error.is_some());
+    assert_skill_backup_root(root.path(),&known,&attachment);
+}
+
+// Append to native/src/pages/settings_backup_tests.rs on the joint tree.
+// Fake provider only; actual Settings backup/restoration and actual source correction.
+// No candidate row, reviewer result, active skill or approval is fabricated.
+#[test]
+fn restored_pending_reviewer_authority_cannot_autospend_after_fresh_correction() {
+    use crate::bots::{ModelRef, skill_files, skill_review as db_review};
+    use super::super::{assistant, bot_learn, bot_view, settings, skill_review, test_model};
+    use std::time::{Duration, Instant};
+    let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let (root,mut app,mut known,attachment)=skill_backup_fixture();
+    let (base,inbox)=test_model::receiver_with_usage();
+    test_model::write(&mut app,"provider.kind","ollama");
+    test_model::write(&mut app,"provider.name","QA synthetic reviewer");
+    test_model::write(&mut app,"provider.url",&base);
+    test_model::write(&mut app,"provider.model","author");
+    let reviewer=ModelRef{provider:"custom".into(),via:"custom".into(),model:"reviewer".into(),base:Some(base.clone())};
+    let new_bot=|app:&mut App,name:&str|bot_view::change(app,|fleet,db|fleet.add_scoped_with_floor(db,name.into(),String::new(),None,0)).unwrap();
+    let approved_bot=new_bot(&mut app,"Synthetic approved reviewer owner");
+    let pending_bot=new_bot(&mut app,"Synthetic pending reviewer owner");
+    for bot in [approved_bot,pending_bot]{test_model::give(&mut app,bot,&base,"author");}
+    let pick=|app:&mut App,bot|{bot_view::enter(app,true);assistant::switch_bot(app,bot);bot_learn::set_mode(app,bot_learn::Mode::Auto);};
+    let make_candidate=|app:&mut App,bot|{
+        test_model::talk(app,&inbox,"Summarize vendor meeting","- One\n- Two");
+        test_model::talk(app,&inbox,"always use exactly 3 bullets","- One\n- Two\n- Three");
+        app.store.read(|db|db.query_row("SELECT id FROM bot_skill_review_candidates WHERE bot=? AND state='pending' ORDER BY id DESC LIMIT 1",[bot],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap()
+    };
+    let finish=|app:&mut App,candidate|{
+        let call=test_model::next(&inbox);
+        assert_eq!(call.model(),"reviewer");
+        assert!(call.prompt().contains("exactly 3"));
+        assert!(!call.all().contains("Summarize vendor"));
+        call.reply.send("- Blue notebook\n- Green kite\n- Red mug".into()).unwrap();
+        let until=Instant::now()+Duration::from_secs(20);
+        loop{
+            skill_review::poll(app,&mut rune::Tx::default());
+            if app.store.read(|db|db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_activations WHERE candidate=?)",[candidate],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap(){break;}
+            assert!(Instant::now()<until,"actual reviewer did not activate source candidate");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let skill=app.store.read(|db|db.query_row("SELECT skill FROM bot_skill_review_activations WHERE candidate=?",[candidate],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        assert_eq!(bot_learn::kept(app).iter().find(|s|s.id==skill).unwrap().active,Some(1));
+        skill
+    };
+    pick(&mut app,approved_bot);
+    let accepted_candidate=make_candidate(&mut app,approved_bot);
+    skill_review::enable(&mut app,reviewer.clone());
+    skill_review::start(&mut app,accepted_candidate);
+    let approved_skill=finish(&mut app,accepted_candidate);
+    let approved_raw=skill_files::read_managed(root.path(),approved_bot,approved_skill).unwrap().unwrap();
+    known.push(KnownSkill{bot:approved_bot,id:approved_skill,active:1,paused:false,raw:vec![(1,approved_raw.clone())]});
+    let receipt=app.store.read(|db|db.query_row("SELECT body_digest,proof_digest FROM bot_skill_review_activations WHERE candidate=?",[accepted_candidate],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())).unwrap();
+
+    pick(&mut app,pending_bot);
+    let pending_candidate=make_candidate(&mut app,pending_bot);
+    // Configuring after staging is real user consent, but existing candidates need the
+    // explicit Run button: this produces a durable unclaimed pending snapshot.
+    skill_review::enable(&mut app,reviewer.clone());
+    let source_config=app.store.read(|db|db_review::config(db,pending_bot)).unwrap().unwrap();
+    assert!(source_config.enabled);
+    assert!(app.store.read(|db|db_review::preview(db,pending_bot,pending_candidate)).is_ok());
+    let old_thread=app.chat.thread.clone();
+    let budget=|app:&App|app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_budget",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(budget(&app),1);
+    test_model::nothing(&inbox);
+
+    app.page=crate::Page::Settings;
+    settings::load_settings(&mut app);
+    settings::select_settings(&mut app,5);
+    app.set.advanced=true;
+    let mut rt=skill_backup_window(app);
+    rt.click("set-backup-now");
+    assert_eq!(rt.state.set.safety.points.len(),1);
+    // Source explicitly consumes the pending snapshot candidate AFTER the backup.
+    skill_review::start(&mut rt.state,pending_candidate);
+    let source_skill=finish(&mut rt.state,pending_candidate);
+    let source_raw=skill_files::read_managed(root.path(),pending_bot,source_skill).unwrap().unwrap();
+    assert_eq!(budget(&rt.state),2);
+    assert_eq!(rt.state.chat.thread,old_thread);
+    test_model::nothing(&inbox);
+    rt.click("set-point-restore-0");
+    let restored=one_new_root(root.path(),"Restored-");
+    assert_ne!(restored,root.path());
+    assert_skill_backup_root(&restored,&known,&attachment);
+    let mut copy=crate::test_app(&restored);
+    bot_view::load(&mut copy);
+    bot_view::enter(&mut copy,true);
+    assistant::switch_bot(&mut copy,pending_bot);
+    assistant::load_chats(&mut copy);
+    assert_eq!(copy.chat.thread,old_thread);
+    assert_eq!(budget(&copy),1);
+    assert!(bot_learn::kept(&copy).is_empty(),"copied pending work cannot activate during load");
+    test_model::nothing(&inbox);
+    let ordinary=test_model::talk(&mut copy,&inbox,"Summarize planning meeting","- One\n- Two");
+    assert_eq!(ordinary.model(),"author");
+    test_model::nothing(&inbox);
+    assert_eq!(budget(&copy),1);
+    assert!(bot_learn::kept(&copy).is_empty());
+
+    // A genuinely new correction above copied after_id exposes copied auto-spend
+    // authority. It must remain a local candidate until fresh explicit consent.
+    let corrected=test_model::talk(&mut copy,&inbox,"always use exactly 4 bullets","- One\n- Two\n- Three\n- Four");
+    assert_eq!(corrected.model(),"author");
+    if let Ok(call)=inbox.recv_timeout(Duration::from_millis(800)){
+        let model=call.model().to_owned();
+        drop(call);
+        panic!("restored fork must not dispatch copied reviewer authority after fresh eligible correction; got {model}");
+    }
+    assert_eq!(budget(&copy),1,"copied reviewer authorization must not reserve a new paid attempt");
+    assert!(bot_learn::kept(&copy).is_empty());
+    assert_eq!(&copy.chat.thread[..old_thread.len()],old_thread.as_slice());
+    let restored_config=copy.store.read(|db|db_review::config(db,pending_bot)).unwrap();
+    assert!(restored_config.is_none_or(|c|!c.enabled&&c.epoch>source_config.epoch),"fork must require fresh reviewer consent");
+    assert_eq!(copy.store.read(|db|db.query_row("SELECT state FROM bot_skill_review_candidates WHERE id=? AND bot=?",rusqlite::params![pending_candidate,pending_bot],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap(),"stale");
+    assert_eq!(copy.store.read(|db|db.query_row("SELECT body_digest,proof_digest FROM bot_skill_review_activations WHERE candidate=?",[accepted_candidate],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())).unwrap(),receipt);
+    drop(copy);
+    let mut reopened=crate::test_app(&restored);
+    bot_view::load(&mut reopened);
+    bot_view::enter(&mut reopened,true);
+    assistant::switch_bot(&mut reopened,pending_bot);
+    assistant::load_chats(&mut reopened);
+    assert_eq!(budget(&reopened),1);
+    assert!(bot_learn::kept(&reopened).is_empty());
+    test_model::nothing(&inbox);
+    assert_skill_backup_root(&restored,&known,&attachment);
+    let source_db=vestra_core::open_database(&vestra_core::database_path(root.path())).unwrap();
+    assert_eq!(source_db.query_row("SELECT COUNT(*) FROM bot_skill_review_budget",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(source_db.query_row("SELECT active FROM bot_skills WHERE id=? AND bot=?",rusqlite::params![source_skill,pending_bot],|r|r.get::<_,Option<i64>>(0)).unwrap(),Some(1));
+    assert_eq!(skill_files::read_managed(root.path(),pending_bot,source_skill).unwrap().as_deref(),Some(source_raw.as_str()));
+}
+// Append to settings_backup_tests.rs. Real independent reviewer retest failure;
+// capture the exact crash window between worker persist and recovery consumer.
+#[test]
+fn restored_verified_active_retest_failure_never_rolls_back_snapshot_version() {
+    use crate::bots::{ModelRef,skill_files,skill_active_retest as db_active};
+    use super::super::{assistant,bot_learn,bot_view,settings,skill_review,skill_active_retest as active_ui,test_model};
+    use std::time::{Duration,Instant};
+    let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let (root,mut app,mut known,attachment)=skill_backup_fixture();
+    let(base,inbox)=test_model::receiver_with_usage();
+    test_model::write(&mut app,"provider.kind","ollama");
+    test_model::write(&mut app,"provider.name","Synthetic active reviewer QA");
+    test_model::write(&mut app,"provider.url",&base);
+    test_model::write(&mut app,"provider.model","author");
+    let reviewer=ModelRef{provider:"custom".into(),via:"custom".into(),model:"reviewer".into(),base:Some(base.clone())};
+    let bot=bot_view::change(&mut app,|fleet,db|fleet.add_scoped_with_floor(db,"Synthetic active retest owner".into(),String::new(),None,0)).unwrap();
+    test_model::give(&mut app,bot,&base,"author");
+    bot_view::enter(&mut app,true);
+    assistant::switch_bot(&mut app,bot);
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    let candidate=|app:&App|app.store.read(|db|db.query_row("SELECT id FROM bot_skill_review_candidates WHERE bot=? ORDER BY id DESC LIMIT 1",[bot],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    let finish=|app:&mut App,id,words:&str|{
+        let call=test_model::next(&inbox);
+        assert_eq!(call.model(),"reviewer");
+        call.reply.send(words.into()).unwrap();
+        let until=Instant::now()+Duration::from_secs(20);
+        loop{
+            skill_review::poll(app,&mut rune::Tx::default());
+            if app.store.read(|db|db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_activations WHERE candidate=?)",[id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap(){break;}
+            assert!(Instant::now()<until,"reviewed snapshot version did not activate");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    };
+    test_model::talk(&mut app,&inbox,"Summarize vendor meeting","- One\n- Two");
+    test_model::talk(&mut app,&inbox,"always use exactly 3 bullets","- One\n- Two\n- Three");
+    let initial=candidate(&app);
+    skill_review::enable(&mut app,reviewer);
+    skill_review::start(&mut app,initial);
+    finish(&mut app,initial,"- Blue notebook\n- Green kite\n- Red mug");
+    let skill=bot_learn::kept(&app)[0].id;
+    let first=skill_files::read_managed(root.path(),bot,skill).unwrap().unwrap();
+    test_model::talk(&mut app,&inbox,"Summarize planning meeting","- One\n- Two\n- Three");
+    test_model::talk(&mut app,&inbox,"always use exactly 4 bullets","- One\n- Two\n- Three\n- Four");
+    let revision=candidate(&app);
+    assert_ne!(revision,initial);
+    finish(&mut app,revision,"- Blue notebook\n- Green kite\n- Red mug\n- Yellow pencil");
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(2));
+    let second=skill_files::read_managed(root.path(),bot,skill).unwrap().unwrap();
+    known.push(KnownSkill{bot,id:skill,active:2,paused:false,raw:vec![(1,first.clone()),(2,second.clone())]});
+    let history=app.chat.thread.clone();
+    app.bot_ui.learn.open=Some(skill);
+    let evidence=app.store.read(|db|db_active::active_evidence(db,bot,skill)).unwrap();
+    active_ui::start(&mut app,bot,skill,2,&evidence.identity);
+    let call=test_model::next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    assert!(call.prompt().contains("exactly 4"));
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug".into()).unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    let failure=loop{
+        // Worker only, NOT poll_recovery: exact durable result just before crash.
+        active_ui::poll(&mut app,&mut rune::Tx::default());
+        let failures=app.store.read(db_active::pending_active_failures).unwrap();
+        if let Some((owner,which,version,digest))=failures.first(){
+            assert_eq!((*owner,*which,*version),(bot,skill,2));
+            break digest.clone();
+        }
+        assert!(Instant::now()<until,"actual evaluated failure not persisted");
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    assert!(active_ui::verified_active_failure(&app,bot,skill,2,&failure).is_ok());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(2));
+    let budget=|app:&App|app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_budget",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(budget(&app),3);
+    // This is exactly Settings > Back up now's core action. Capture before
+    // running a UI frame because normal same-root recovery would consume it.
+    vestra_core::backup_workspace_now(root.path()).unwrap();
+    active_ui::poll_recovery(&mut app,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert_eq!(skill_files::read_managed(root.path(),bot,skill).unwrap().as_deref(),Some(first.as_str()));
+    assert_eq!(app.store.read(|db|db.query_row("SELECT consumed FROM bot_skill_active_retests WHERE failure_digest=?",[&failure],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
+    app.page=crate::Page::Settings;
+    settings::load_settings(&mut app);
+    settings::select_settings(&mut app,5);
+    app.set.advanced=true;
+    let mut rt=skill_backup_window(app);
+    assert_eq!(rt.state.set.safety.points.len(),1);
+    rt.click("set-point-restore-0");
+    let restored=one_new_root(root.path(),"Restored-");
+    assert_skill_backup_root(&restored,&known,&attachment);
+    let mut copy=crate::test_app(&restored);
+    bot_view::load(&mut copy);
+    bot_view::enter(&mut copy,true);
+    assistant::switch_bot(&mut copy,bot);
+    assistant::load_chats(&mut copy);
+    // A normal restored-root startup/poll must not consume the copied receipt.
+    active_ui::poll_recovery(&mut copy,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&copy)[0].active,Some(2),"restored fork replayed old verified active retest failure");
+    assert_eq!(copy.chat.thread,history);
+    assert_eq!(budget(&copy),3);
+    assert_eq!(copy.store.read(|db|db.query_row("SELECT consumed,invalidated FROM bot_skill_active_retests WHERE failure_digest=?",[&failure],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).map_err(|e|e.to_string())).unwrap(),(0,1));
+    assert!(db_active::pending_active_failures(copy.store.reader().unwrap()).unwrap().is_empty());
+    let ordinary=test_model::talk(&mut copy,&inbox,"Summarize vendor meeting","- One\n- Two\n- Three\n- Four");
+    assert_eq!(ordinary.model(),"author");
+    test_model::nothing(&inbox);
+    assert_eq!(bot_learn::kept(&copy)[0].active,Some(2));
+    assert_eq!(budget(&copy),3);
+    assert_skill_backup_root(&restored,&known,&attachment);
+    drop(copy);
+    let mut reopened=crate::test_app(&restored);
+    bot_view::load(&mut reopened);
+    bot_view::enter(&mut reopened,true);
+    assistant::switch_bot(&mut reopened,bot);
+    assistant::load_chats(&mut reopened);
+    active_ui::poll_recovery(&mut reopened,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&reopened)[0].active,Some(2));
+    assert_eq!(budget(&reopened),3);
+    test_model::nothing(&inbox);
+    assert_eq!(skill_files::read_managed(root.path(),bot,skill).unwrap().as_deref(),Some(first.as_str()));
+    assert_eq!(rt.state.store.read(|db|db.query_row("SELECT consumed FROM bot_skill_active_retests WHERE failure_digest=?",[&failure],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
+}
+
+// Append to settings_backup_tests.rs. Real independent reviewer retest failure;
+// capture the exact crash window between worker persist and recovery consumer.
+#[test]
+fn restored_first_version_failure_never_pauses_snapshot_skill() {
+    use crate::bots::{ModelRef,skill_files,skill_active_retest as db_active};
+    use super::super::{assistant,bot_learn,bot_view,settings,skill_review,skill_active_retest as active_ui,test_model};
+    use std::time::{Duration,Instant};
+    let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let (root,mut app,mut known,attachment)=skill_backup_fixture();
+    let(base,inbox)=test_model::receiver_with_usage();
+    test_model::write(&mut app,"provider.kind","ollama");
+    test_model::write(&mut app,"provider.name","Synthetic active reviewer QA");
+    test_model::write(&mut app,"provider.url",&base);
+    test_model::write(&mut app,"provider.model","author");
+    let reviewer=ModelRef{provider:"custom".into(),via:"custom".into(),model:"reviewer".into(),base:Some(base.clone())};
+    let bot=bot_view::change(&mut app,|fleet,db|fleet.add_scoped_with_floor(db,"Synthetic active retest owner".into(),String::new(),None,0)).unwrap();
+    test_model::give(&mut app,bot,&base,"author");
+    bot_view::enter(&mut app,true);
+    assistant::switch_bot(&mut app,bot);
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    let candidate=|app:&App|app.store.read(|db|db.query_row("SELECT id FROM bot_skill_review_candidates WHERE bot=? ORDER BY id DESC LIMIT 1",[bot],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    let finish=|app:&mut App,id,words:&str|{
+        let call=test_model::next(&inbox);
+        assert_eq!(call.model(),"reviewer");
+        call.reply.send(words.into()).unwrap();
+        let until=Instant::now()+Duration::from_secs(20);
+        loop{
+            skill_review::poll(app,&mut rune::Tx::default());
+            if app.store.read(|db|db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_activations WHERE candidate=?)",[id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap(){break;}
+            assert!(Instant::now()<until,"reviewed snapshot version did not activate");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    };
+    test_model::talk(&mut app,&inbox,"Summarize vendor meeting","- One\n- Two");
+    test_model::talk(&mut app,&inbox,"always use exactly 3 bullets","- One\n- Two\n- Three");
+    let initial=candidate(&app);
+    skill_review::enable(&mut app,reviewer);
+    skill_review::start(&mut app,initial);
+    finish(&mut app,initial,"- Blue notebook\n- Green kite\n- Red mug");
+    let skill=bot_learn::kept(&app)[0].id;
+    let first=skill_files::read_managed(root.path(),bot,skill).unwrap().unwrap();
+    known.push(KnownSkill{bot,id:skill,active:1,paused:false,raw:vec![(1,first.clone())]});
+    let history=app.chat.thread.clone();
+    app.bot_ui.learn.open=Some(skill);
+    let evidence=app.store.read(|db|db_active::active_evidence(db,bot,skill)).unwrap();
+    active_ui::start(&mut app,bot,skill,1,&evidence.identity);
+    let call=test_model::next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    assert!(call.prompt().contains("exactly 3"));
+    call.reply.send("- Blue notebook\n- Green kite".into()).unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    let failure=loop{
+        // Worker only, NOT poll_recovery: exact durable result just before crash.
+        active_ui::poll(&mut app,&mut rune::Tx::default());
+        let failures=app.store.read(db_active::pending_active_failures).unwrap();
+        if let Some((owner,which,version,digest))=failures.first(){
+            assert_eq!((*owner,*which,*version),(bot,skill,1));
+            break digest.clone();
+        }
+        assert!(Instant::now()<until,"actual evaluated failure not persisted");
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    assert!(active_ui::verified_active_failure(&app,bot,skill,1,&failure).is_ok());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert!(!bot_learn::kept(&app)[0].paused);
+    let budget=|app:&App|app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_budget",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(budget(&app),2);
+    // This is exactly Settings > Back up now's core action. Capture before
+    // running a UI frame because normal same-root recovery would consume it.
+    vestra_core::backup_workspace_now(root.path()).unwrap();
+    active_ui::poll_recovery(&mut app,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    assert!(bot_learn::kept(&app)[0].paused,"source first version must be paused by genuine failed retest");
+    assert_eq!(skill_files::read_managed(root.path(),bot,skill).unwrap().as_deref(),Some(first.as_str()));
+    assert_eq!(app.store.read(|db|db.query_row("SELECT consumed FROM bot_skill_active_retests WHERE failure_digest=?",[&failure],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
+    app.page=crate::Page::Settings;
+    settings::load_settings(&mut app);
+    settings::select_settings(&mut app,5);
+    app.set.advanced=true;
+    let mut rt=skill_backup_window(app);
+    assert_eq!(rt.state.set.safety.points.len(),1);
+    rt.click("set-point-restore-0");
+    let restored=one_new_root(root.path(),"Restored-");
+    assert_skill_backup_root(&restored,&known,&attachment);
+    let mut copy=crate::test_app(&restored);
+    bot_view::load(&mut copy);
+    bot_view::enter(&mut copy,true);
+    assistant::switch_bot(&mut copy,bot);
+    assistant::load_chats(&mut copy);
+    // A normal restored-root startup/poll must not consume the copied receipt.
+    active_ui::poll_recovery(&mut copy,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&copy)[0].active,Some(1));
+    assert!(!bot_learn::kept(&copy)[0].paused,"restored fork replayed copied first-version pause");
+    assert_eq!(copy.chat.thread,history);
+    assert_eq!(budget(&copy),2);
+    assert_eq!(copy.store.read(|db|db.query_row("SELECT consumed,invalidated FROM bot_skill_active_retests WHERE failure_digest=?",[&failure],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).map_err(|e|e.to_string())).unwrap(),(0,1));
+    assert!(db_active::pending_active_failures(copy.store.reader().unwrap()).unwrap().is_empty());
+    let ordinary=test_model::talk(&mut copy,&inbox,"Summarize vendor meeting","- One\n- Two\n- Three");
+    assert_eq!(ordinary.model(),"author");
+    test_model::nothing(&inbox);
+    assert_eq!(bot_learn::kept(&copy)[0].active,Some(1));
+    assert!(!bot_learn::kept(&copy)[0].paused);
+    assert_eq!(budget(&copy),2);
+    assert_skill_backup_root(&restored,&known,&attachment);
+    drop(copy);
+    let mut reopened=crate::test_app(&restored);
+    bot_view::load(&mut reopened);
+    bot_view::enter(&mut reopened,true);
+    assistant::switch_bot(&mut reopened,bot);
+    assistant::load_chats(&mut reopened);
+    active_ui::poll_recovery(&mut reopened,&mut rune::Tx::default());
+    assert_eq!(bot_learn::kept(&reopened)[0].active,Some(1));
+    assert!(!bot_learn::kept(&reopened)[0].paused);
+    assert_eq!(budget(&reopened),2);
+    test_model::nothing(&inbox);
+    assert_eq!(skill_files::read_managed(root.path(),bot,skill).unwrap().as_deref(),Some(first.as_str()));
+    assert_eq!(rt.state.store.read(|db|db.query_row("SELECT paused FROM bot_skills WHERE id=?",[skill],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap(),true);
+    assert_eq!(rt.state.store.read(|db|db.query_row("SELECT consumed FROM bot_skill_active_retests WHERE failure_digest=?",[&failure],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
+}

@@ -321,6 +321,7 @@ fn actual_routine_source_independent_reviewer_uses_only_synthetic_example_and_ac
     let updated=super::super::bot_learn::kept(&app)[0].clone();
     assert_eq!(updated.id,first.id);
     assert_eq!(updated.versions.len(),2);
+    assert!(app.store.read(crate::bots::skill_routine::waiting).unwrap().iter().any(|n|n.candidate==candidate),"fast activation preserves an accurate routine Notch notice until dismissal");
     assert!(crate::bots::skill_files::read_managed(&root,0,first.id).unwrap().unwrap().contains("exactly 4 bullets"));
     assert_eq!(app.store.read(|db|app.bot_ui.fleet.managed_version_markdown(db,0,first.id,1)).unwrap().as_deref(),Some(initial.as_str()));
     nothing(&inbox);

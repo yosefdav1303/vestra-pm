@@ -779,4 +779,38 @@ mod tests {
         assert_eq!(files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(raw.as_str()));
         assert_eq!(owned(&db,0,id).unwrap().versions.len(),2);
     }
+    #[test]
+    fn genuine_performance_pending_rolls_back_once_after_same_root_file_swap_crash(){
+        use super::super::skill_uses::UseTicket;
+        let(root,mut db,mut fleet)=start();
+        vestra_core::write_setting(&db,"bot.learns","auto").unwrap();
+        let origin=Origin{manual:true,..Default::default()};
+        let(id,_)=fleet.publish_manual_skill(&mut db,root.path(),0,None,None,&body("Always use exactly 3 bullets"),&origin,None).unwrap();
+        let v1=files::read_managed(root.path(),0,id).unwrap().unwrap();
+        let route=files::digest("synthetic comparable route");
+        let ticket=|version,raw:&str|UseTicket{bot:0,skill:id,version,raw_digest:files::digest(raw),model_digest:route.clone(),name:"Synthetic format".into(),exact_file:true,score_eligible:true,performance_trial:true};
+        for turn in 0..10{
+            assert!(fleet.record_managed_use(&mut db,&ticket(1,&v1),1,turn,"synthetic summary","- A\n- B\n- C",true,true).unwrap().is_none());
+        }
+        fleet.publish_manual_skill(&mut db,root.path(),0,None,Some(id),&body("Always use exactly 4 bullets"),&origin,None).unwrap();
+        let v2=files::read_managed(root.path(),0,id).unwrap().unwrap();
+        // Backend synthetic historical activation fixture; actual reviewed activation and
+        // exact model dispatch are independently covered by real App Runtime tests.
+        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(997,0,?1,2,'fixture','fixture',1)",[id]).unwrap();
+        let mut pending=None;
+        for turn in 10..20{
+            pending=fleet.record_managed_use(&mut db,&ticket(2,&v2),1,turn,"synthetic summary","- A",true,true).unwrap().or(pending);
+        }
+        let rollback=pending.expect("actual 10 + 10 known comparable trials");
+        let j=prepare_switch(&mut db,0,id,1,Some(&rollback)).unwrap();
+        publish_switch(&db,root.path(),&j).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap().active,Some(2));
+        let fleet=Fleet::load(&db).unwrap();
+        fleet.recover_managed_skills(&mut db,root.path(),0).unwrap();
+        fleet.recover_managed_skills(&mut db,root.path(),0).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap().active,Some(1));
+        assert_eq!(files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(v1.as_str()));
+        assert!(fleet.pending_skill_rollbacks(&db,0).unwrap().is_empty());
+    }
+
 }
