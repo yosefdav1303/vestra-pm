@@ -855,4 +855,14 @@ fn history_route_fingerprint_changes_on_credential_rotation_without_exposing_key
     assert_eq!(app.chat.fold_route.as_deref(),Some(before.as_str()));
     super::super::bot_fold::bind_model(&mut app,&rotated);
     assert!(super::super::bot_fold::private_history(&app),"new credential must not inherit old history permission");
+    // The helper temporary chat has no turns; its remembered facts need durable provenance.
+    app.chat=Default::default();
+    super::super::assistant_side::keep(&mut app,"SYNTHETIC_HELPER_BOUND_FACT").unwrap();
+    let raw=serde_json::json!({"chats":[{"id":1,"turns":[[true,"SYNTHETIC_HELPER_BOUND_FACT"],[false,"Okay"]],"summary":"","folded":0,"fold_private":false,"fold_route":before}],"archived":[]}).to_string();
+    write(&mut app,assistant::CHATS,&raw);
+    super::super::bot_fold::bind_helper(&mut app,&old,false);
+    assert!(!super::super::bot_fold::memory_private(&app),"same credential with known clean durable helper history can retain memory");
+    app.chat.fold_route=None;app.chat.fold_private=false;
+    super::super::bot_fold::bind_helper(&mut app,&rotated,false);
+    assert!(super::super::bot_fold::memory_private(&app),"rotated credential does not inherit helper memory");
 }

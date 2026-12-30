@@ -117,6 +117,33 @@ pub(super) fn bind_model(s: &mut App, line: &bot_model::Line) {
     }
 }
 
+/// Helper preparation intentionally holds no conversation, only remembered facts.
+/// A blank temporary Chat must not make legacy helper memory appear newly authorized.
+/// Inspect durable provenance only; never append the helper's prior turns to the prompt.
+pub(super) fn bind_helper(s:&mut App,line:&bot_model::Line,has_files:bool) {
+    if has_files {s.chat.fold_private=true;return;}
+    let Ok(route)=line.history_route_digest() else{s.chat.fold_private=true;return;};
+    if !s.chat.memory.facts.is_empty() {
+        let key=super::assistant::bot_key(super::assistant::CHATS,s.bot_ui.active);
+        let saved=s.store.read(|db|vestra_core::read_setting(db,&key)).ok().flatten()
+            .and_then(|raw|serde_json::from_str::<serde_json::Value>(&raw).ok());
+        let verified=saved.as_ref().is_some_and(|raw|{
+            let (Some(chats),Some(archived))=(raw["chats"].as_array(),raw["archived"].as_array()) else{return false;};
+            !chats.is_empty() && chats.iter().chain(archived).all(|chat|!legacy_private(chat)&&chat["fold_route"].as_str()==Some(route.as_str()))
+        });
+        let parked=s.bot_ui.parked.get(&s.bot_ui.active).is_some_and(|chat|{
+            chat.history_locked||chat.fold_private||!chat.docs.is_empty()||!chat.attachments.is_empty()||!chat.documents.is_empty()
+            || !chat.helped.is_empty()||chat.outcomes.iter().any(|o|!o.public())||chat.deeds.iter().any(sensitive_deed)
+            || connector_turn(&chat.thread)||!chat.used.is_empty()
+            || (!chat.thread.is_empty()&&chat.fold_route.as_deref()!=Some(route.as_str()))
+            || chat.chats.iter().any(|c|saved_private(c)||c.fold_route.as_deref()!=Some(route.as_str()))
+            || chat.archived.iter().any(|c|legacy_private(c)||c["fold_route"].as_str()!=Some(route.as_str()))
+        });
+        if !verified||parked{s.chat.fold_private=true;return;}
+    }
+    s.chat.fold_route=Some(route);
+}
+
 /// Legacy remembered facts have no trustworthy per-source provenance. A bot with any
 /// protected conversation retains them locally, but cannot implicitly send them to a model
 /// in another conversation. Clean, newly authorized bot memory still works as before.

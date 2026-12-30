@@ -225,8 +225,10 @@ fn alone<T>(s: &mut App, bot: i64, work: impl FnOnce(&mut App) -> T) -> T {
 fn ready(s: &mut App, asked: &str, docs: &[Doc]) -> Result<Box<Trip>, String> {
     let bot = s.bot_ui.active;
     let line = crate::pages::bot_model::line(s, bot).map_err(|shut| shut.words(s, bot))?;
+    super::super::bot_fold::bind_helper(s,&line,!docs.is_empty());
     let prompt = brief::prompt(s, asked, docs, chrono::Local::now());
-    let system = system(s, asked);
+    let mut system = system(s, asked);
+    if super::super::bot_fold::memory_private(s) {system.push_str("\n\n");system.push_str(super::super::bot_fold::ISOLATED_RULE);}
     Ok(Box::new(Trip::new(s, line, system, prompt, asked).with_files(docs)))
 }
 
@@ -364,6 +366,8 @@ impl Trip {
                     && s.store.setting(&assistant::bot_key("assistant.memory_project", seat.id)) == seat.selected_project
                     && seat.trip.as_ref().map_or(true, |trip| {
                         super::super::bot_model::of(s, seat.id).as_ref() == Some(&trip.line.to)
+                            && trip.line.history_route_digest().ok().is_none_or(|stamp|
+                                super::super::bot_model::line(s,seat.id).ok().and_then(|line|line.history_route_digest().ok()).as_deref()==Some(stamp.as_str()))
                     })
             })
     }
