@@ -25,6 +25,7 @@ ureq = { version = "2", features = ["json"] }
 scraper = { version = "0.24", default-features = false }
 url = "2"
 sha2 = "0.10"
+getrandom = "0.4"
 base64 = "0.22"
 pdf-extract = "0.9"
 lopdf = { version = "0.36", default-features = false }
