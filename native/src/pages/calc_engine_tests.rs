@@ -523,3 +523,21 @@ fn exact_integer_totals_do_not_round_through_float_or_overflow(){
  let overflow=Table{headers:t.headers,rows:vec![vec![i128::MAX.to_string()],vec!["1".into()]]};
  assert!(exact_totals(&overflow,"Amount",None,None).is_err());
 }
+
+#[test]
+fn strict_workbook_calculation_refuses_formula_and_typed_decimal_totals(){
+ let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.xlsx");
+ for formula in [false,true]{
+  let mut book=umya_spreadsheet::new_file();
+  let ws=book.active_sheet_mut();ws.set_name("Data");ws.cell_mut("A1").set_value_string("Revenue");
+  if formula{ws.cell_mut("A2").set_formula("1+1");}else{ws.cell_mut("A2").set_value_number(1.234);}
+  umya_spreadsheet::writer::xlsx::write(&book,&path).unwrap();
+  let table=super::calc_engine::workbook(&path).unwrap();
+  let plan=super::calc_engine::plan("/calc sum | Revenue").unwrap();
+  assert!(table.calculate(&plan).is_err());
+  if !formula{
+   let plan=super::calc_engine::plan("/calc avg | Revenue").unwrap();
+   assert!(table.calculate(&plan).unwrap().result.contains("1.234"),"typed numeric decimal may not be interpreted as 1234");
+  }
+ }
+}

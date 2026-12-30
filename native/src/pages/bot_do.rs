@@ -54,6 +54,7 @@ pub enum Kind {
     Proposed(Box<Order>, Option<i64>, Option<i64>, Option<i64>),
     ExcelCopy(String),
     PresentationCopy(String),
+    Calculation,
     None,
 }
 
@@ -436,6 +437,7 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
         let title = order.title();
         let made = match order {
             Order::Search(_) | Order::Look(_) | Order::Hand { .. } => continue,
+            Order::Calculated { title,details } => Ok((title,Kind::Calculation,Some(details))),
             Order::Barred(_) => {
                 Err(t("Not done, because it came from a page Vestra read. Ask for it in a new message.").to_owned())
             }
@@ -877,7 +879,7 @@ fn decide(s: &mut App, turn: usize, go: bool) {
 fn reversible(deed: &Deed) -> bool {
     deed.state == State::Done
         && match &deed.kind {
-            Kind::None | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::Proposed(..) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
+            Kind::None | Kind::Calculation | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::Proposed(..) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
             _ => true,
         }
 }
@@ -941,7 +943,7 @@ pub(super) fn undo(s: &mut App, turn: usize) {
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
             Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
-            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::None => false,
+            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::Calculation | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::None => false,
         };
         if done {
             s.chat.deeds[at].state = State::Undone;
@@ -976,6 +978,7 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Proposed(..) => "workspace proposal".to_owned(),
                 Kind::ExcelCopy(_) => "Excel copy saved".to_owned(),
                 Kind::PresentationCopy(_) => "presentation saved".to_owned(),
+                Kind::Calculation => "local calculation (read-only)".to_owned(),
                 Kind::None => "request".to_owned(),
             };
             let state = match &deed.state {
@@ -1010,6 +1013,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Proposed(..) => ("Workspace proposal (not executed)", &ui::TASKS),
         Kind::ExcelCopy(_) => ("Excel copy", &ui::NOTES),
         Kind::PresentationCopy(_) => ("PowerPoint presentation", &ui::NOTES),
+        Kind::Calculation => ("Dihitung Engine Lokal", &ui::CHECK),
         Kind::None => ("Not done", &ui::CLOSE),
     }
 }
@@ -1125,7 +1129,7 @@ fn open(s: &mut App, kind: &Kind) {
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
         Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
         Kind::ExcelCopy(path) | Kind::PresentationCopy(path) => {if let Err(error)=vestra_core::open_in_os(std::path::Path::new(path)){s.chat.error=Some(error);}},
-        Kind::Delete(_) | Kind::Reminder(_) | Kind::Proposed(..) | Kind::None => {}
+        Kind::Delete(_) | Kind::Reminder(_) | Kind::Proposed(..) | Kind::Calculation | Kind::None => {}
     }
 }
 
@@ -1269,6 +1273,7 @@ fn proposal_details(s: &App, order: &Order, destination: Option<i64>) -> String 
         Order::Search(words) => add(l, "Search", words.join(", ")),
         Order::Look(_) => {}
         Order::Unread(words) | Order::Barred(words) => add(l, "Contents", words),
+        Order::Calculated { title,details } => {add(l,"Calculation",title);add(l,"Method",details);}
         Order::ExportPptx { title, source, .. } => {
             add(l, "Type", "PowerPoint presentation (.pptx)");
             add(l, "Name", title);
@@ -1377,7 +1382,8 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
             }
         }
         if let Some(note) = &deed.note {
-            words = words.child(faint(note.clone()).wrap().w_full());
+            if !matches!(deed.kind,Kind::Calculation)||all{words = words.child(faint(note.clone()).wrap().w_full());}
+            else{words=words.child(faint("Click to see source, method, range and parameters".into()).wrap().w_full());}
         }
         let mut line = row()
             .w_full()
@@ -1398,7 +1404,7 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
                 .label(format!("{}: {}", t(name), deed.title))
                 .focusable(true)
                 .press_on_return()
-                .on_press(move |s: &mut App| open(s, &kind));
+                .on_press(move |s: &mut App| if matches!(kind,Kind::Calculation){s.bot_ui.unfolded=if s.bot_ui.unfolded==Some(turn){None}else{Some(turn)}}else{open(s,&kind)});
         }
         body = body.child(line);
     }

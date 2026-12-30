@@ -103,6 +103,7 @@ pub struct NotesView {
     pub block: Option<usize>,
     pub cell: Option<usize>,
     pub(super) widths: super::notes_table::Widths,
+    pub(super) calc: Option<super::notes_table::CalcPanel>,
     export_status: Option<String>,
     pub line: TextEdit,
     pub font: Font,

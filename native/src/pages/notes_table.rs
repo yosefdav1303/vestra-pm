@@ -2,7 +2,7 @@
 //! from the table itself. A table is the run of `|` lines around a row.
 
 use rune::{El, Phase, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Kit, TextArea};
+use rune_kit::{Kit, TextArea, TextInput};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
@@ -672,5 +672,87 @@ pub fn view(s: &App, index: usize, found: &str, k: &Kit) -> El {
                 .on_press(move |s: &mut App| remove_column(s, index)),
         );
     }
-    col().w_full().child(line).child(under)
+    under=under.child(foot(&ui::CHECK,"Calculate",k).key(format!("table-calc-{index}")).on_press(move|s:&mut App|open_calculation(s,start)));
+    let mut block=col().w_full().child(line).child(under);
+    if s.nv.calc.as_ref().is_some_and(|panel|s.note==Some(panel.note)&&panel.start==start){block=block.child(calc_panel(s,k));}
+    block
+}
+
+
+/// A read-only local result; source binding covers the whole current note, including unsaved
+/// edits. Insert is explicit and refuses a stale preview. Cancel never changes the note.
+pub(super) struct CalcPanel{
+ note:i64,start:usize,end:usize,snapshot:String,input:TextEdit,review:Option<super::calc_engine::Review>,error:Option<String>,method:bool,
+}
+fn snapshot(s:&App)->String{format!("{:x}",Sha256::digest(s.note_body.text.as_bytes()))}
+pub(super) fn open_calculation(s:&mut App,start:usize){
+ let Some(note)=s.note else{return;};let all=lines(s);
+ if start>=all.len()||!in_table(&all[start]){return;}
+ let(start,end)=range(&all,start);let rows=grid(&all,start,end);
+ let column=rows.first().and_then(|r|r.first()).map(String::as_str).unwrap_or("");
+ s.nv.calc=Some(CalcPanel{note,start,end,snapshot:snapshot(s),input:TextEdit::new(format!("sum | {column}")),review:None,error:None,method:false});
+}
+fn calc_valid(s:&App,panel:&CalcPanel)->bool{s.note==Some(panel.note)&&snapshot(s)==panel.snapshot}
+pub(super) fn preview_calculation(s:&mut App){
+ let Some(panel)=s.nv.calc.as_ref()else{return;};
+ let result=(||{
+  if !calc_valid(s,panel){return Err("Note changed; open Calculate again.".into());}
+  let all=lines(s);let mut rows=grid(&all,panel.start,panel.end);
+  if rows.len()<2{return Err("Table needs a header and data.".into());}
+  let headers=rows.remove(0);let table=super::calc_engine::Table{headers,rows};
+  let plan=super::calc_engine::plan(&panel.input.text)?;
+  if plan.sheet.is_some(){return Err("Notes calculations use only the selected table.".into());}
+  super::calc_engine::calculate(&table,&plan,&format!("Note {:?}, table at lines {}–{} • SHA256 {}",s.note_title.text,panel.start+1,panel.end+1,panel.snapshot))
+ })();
+ if let Some(panel)=s.nv.calc.as_mut(){match result{Ok(review)=>{panel.review=Some(review);panel.error=None;}Err(error)=>{panel.review=None;panel.error=Some(error);}}}
+}
+pub(super) fn accept_calculation(s:&mut App){
+ let Some(panel)=s.nv.calc.as_ref()else{return;};
+ if !calc_valid(s,panel){s.nv.calc.as_mut().unwrap().error=Some("Note changed; no result inserted. Open Calculate again.".into());return;}
+ let Some(review)=panel.review.as_ref()else{return;};
+ let mut all=lines(s);let at=panel.end+1;
+ let block=format!("\n### Local calculation snapshot — {}\n{}\n\n{}\n",review.title,review.result,review.details);
+ all.splice(at..at,block.split('\n').map(str::to_owned));
+ s.nv.calc=None;set_body(s,&all);
+}
+fn calc_panel(s:&App,k:&Kit)->El{
+ let panel=s.nv.calc.as_ref().unwrap();let c=&k.c;
+ let mut body=col().w_full().px(8.).py(8.).gap(5.).fill(c.layer_02).radius(6.0)
+     .child(text("Local calculation — selected table").font(face(13.,600.)).color(c.text_base))
+     .child(text("Use operation | exact column | optional cell range | optional other/group column. Examples: sum | Revenue; ratio | Profit | B2:B4 | Revenue. JSON also supports season, horizon and window. Row 1 is the table header.").font(face(11.,400.)).color(c.text_muted).wrap().w_full())
+     .child(TextInput::new(&panel.input).plain().width(None).on_edit(|s:&mut App|&mut s.nv.calc.as_mut().expect("open calculation").input).on_change(|s:&mut App,_|if let Some(panel)=s.nv.calc.as_mut(){panel.review=None;panel.error=None;}).build(k).key("notes-calc-request"))
+     .child(row().gap(6.).child(foot(&ui::CHECK,"Preview calculation",k).key("notes-calc-preview").on_press(preview_calculation)).child(foot(&ui::CLOSE,"Cancel",k).on_press(|s:&mut App|s.nv.calc=None)));
+ if let Some(error)=&panel.error{body=body.child(text(error.clone()).font(face(12.,400.)).color(c.danger.fg).wrap().w_full());}
+ if let Some(review)=&panel.review{
+  body=body.child(text(review.result.clone()).font(face(13.,600.)).color(c.text_base).wrap().w_full())
+     .child(foot(&ui::CHECK,"Dihitung Engine Lokal — method",k).key("notes-calc-method").on_press(|s:&mut App|if let Some(panel)=s.nv.calc.as_mut(){panel.method=!panel.method;}));
+  if panel.method{body=body.child(text(review.details.clone()).font(face(12.,400.)).color(c.text_muted).wrap().w_full());}
+  body=body.child(foot(&ui::PLUS,"Accept — insert result into note",k).key("notes-calc-accept").on_press(accept_calculation));
+ }
+ body
+}
+
+#[cfg(test)]
+mod calc_tests{
+ use super::*;
+ #[test]
+ fn note_table_preview_is_read_only_and_accept_binds_current_source(){
+  let dir=tempfile::tempdir().unwrap();let mut s=crate::test_app(dir.path());
+  let source="| Revenue | Cost |\n| --- | --- |\n| 100 | 70 |\n| 120 | 80 |\n\nOriginal text";
+  crate::pages::new_note(&mut s,"Synthetic report","","",source);
+  let initial=s.note_body.text.clone();let id=s.note.unwrap();
+  open_calculation(&mut s,0);preview_calculation(&mut s);
+  assert_eq!(s.note_body.text,initial);
+  assert!(s.nv.calc.as_ref().unwrap().review.as_ref().unwrap().result.contains("220"));
+  s.note_body=rune::TextEdit::new(format!("{source}\nOther edit"));
+  let changed=s.note_body.text.clone();
+  accept_calculation(&mut s);assert_eq!(s.note_body.text,changed);
+  assert!(s.nv.calc.as_ref().unwrap().error.is_some());
+  open_calculation(&mut s,0);preview_calculation(&mut s);
+  accept_calculation(&mut s);assert!(s.note_body.text.contains("Total Revenue = 220"));
+  assert!(s.note_body.text.contains("=SUM(A2:A3)"));
+  assert!(s.note_body.text.contains("Original text"));assert!(s.note_body.text.contains("Other edit"));
+  super::super::notes::flush_note(&mut s);
+  assert!(s.store.note(id).unwrap().body.contains("Total Revenue = 220"));
+ }
 }
