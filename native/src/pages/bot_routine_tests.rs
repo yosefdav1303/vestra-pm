@@ -369,7 +369,7 @@ fn m14_status_server_traced(gate:Option<std::sync::mpsc::Receiver<()>>,trace:Opt
             let model=data["model"].as_str().unwrap().to_owned();
             seen.lock().unwrap().push(model.clone());
             if let Some(trace)=trace.as_ref(){trace.lock().unwrap().push((model.clone(),data["messages"][1]["content"].as_str().unwrap_or_default().to_owned()));}
-            if model.contains("hold429") && let Some(gate)=gate.as_ref(){let _=gate.recv_timeout(Duration::from_secs(15));}
+            if (model.contains("hold429")||model.contains("mini-check-hold")) && let Some(gate)=gate.as_ref(){let _=gate.recv_timeout(Duration::from_secs(15));}
             let (status,body)=if model.contains("429") || model=="gpt-6-luna"{
                 ("429 Too Many Requests",serde_json::json!({"error":{"message":"Rate limit"}}))
             }else if model.contains("401"){
@@ -674,11 +674,11 @@ fn g19_configure_file_checker(app:&mut App, folder:&std::path::Path, label:&str,
     let execution=m14_cloud("chatgpt","synthetic-strong-execution");
     for to in [&checker,&execution]{crate::pages::routine_model::test_route(to.clone(),base.into());}
     m14_choice(app,id,execution,None);
+    let job=app.bot_ui.fleet.jobs.iter().find(|job|job.id==id).unwrap().clone();
     app.store.with_bots(|db|{
         crate::bots::events::save_trigger(db,&crate::bots::events::Watch{job:id,folder:folder.display().to_string(),filter:crate::bots::events::Filter{extensions:vec!["xlsx".into()],..Default::default()},hourly:Some(5),budget},"").unwrap();
         // Persist the approved narrow scope exactly as the production checker form will.
-        let cfg=serde_json::json!({"model":checker,"criterion":"Only urgent delivery reports","scope":"files"});
-        vestra_core::write_setting(db,&format!("routine.check.{id}"),&cfg.to_string()).unwrap();
+        crate::bots::routine_models::save_check(db,&job,checker,"Only urgent delivery reports".into()).unwrap();
     }).unwrap();
     id
 }
@@ -758,4 +758,169 @@ fn g19_red_run_unknown_and_unreported_budget_check_never_silently_choose_other_m
     assert_eq!(*seen.lock().unwrap(),vec!["synthetic-mini-check-run","synthetic-strong-execution","synthetic-mini-check-unknown","synthetic-mini-check-run-unreported"]);
     assert!(crate::bots::events::over_budget(app.store.reader().unwrap(),capped));
     crate::pages::routine_model::clear_test_routes();
+}
+
+#[test]
+fn g19_strict_checker_decisions_never_turn_malformed_output_into_execution(){
+    use crate::bots::routine_models::{Decision,decision};
+    assert_eq!(decision(r#"{"decision":"run"}"#),Decision::Run);
+    assert_eq!(decision(r#"{"decision":"skip"}"#),Decision::Skip);
+    for malformed in ["run",r#"{"decision":"RUN"}"#,r#"{"decision":"run","extra":1}"#,r#"{"decision":"skip","decision":"run"}"#,"\x60\x60\x60json\n{\"decision\":\"run\"}\n\x60\x60\x60",r#"{"decision":"unknown"}"#]{
+        assert_eq!(decision(malformed),Decision::Unknown);
+    }
+}
+
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn g19_known_checker_cost_reserves_execution_headroom_and_reports_both_attempts(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    crate::pages::routine_model::clear_test_routes();let _routes=G19Routes;
+    let dir=fixture_workspace();
+    let a=tempfile::tempdir().unwrap();let b=tempfile::tempdir().unwrap();
+    let (base,seen)=m14_status_server();
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let enough=g19_configure_file_checker(&mut app,a.path(),"Known sufficient budget","run",Some(5000),&base);
+    let small=g19_configure_file_checker(&mut app,b.path(),"Known insufficient budget","run",Some(30),&base);
+    poll(&mut app,&mut Tx::default());std::thread::sleep(Duration::from_millis(250));
+    std::fs::write(a.path().join("urgent.xlsx"),b"synthetic").unwrap();
+    let one=g19_settled_event(&mut app,enough);
+    assert_eq!(one.came,crate::bots::history::Came::Sent);
+    assert_eq!(one.cost.unwrap().calls,2);
+    let attempts=crate::bots::routine_models::attempts(app.store.reader().unwrap(),one.id);
+    assert_eq!(attempts.len(),2);assert_eq!(attempts[0].outcome,"Check: run");
+    assert_eq!(attempts[1].to.model,"synthetic-strong-execution");
+    std::fs::write(b.path().join("urgent.xlsx"),b"synthetic").unwrap();
+    let two=g19_settled_event(&mut app,small);
+    assert_eq!(two.came,crate::bots::history::Came::Deferred);
+    assert_eq!(two.cost.unwrap().calls,1);
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-mini-check-run","synthetic-strong-execution","synthetic-mini-check-run"]);
+}
+
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn g19_task_change_uses_only_approved_changed_titles_and_respects_revoked_permission(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    crate::pages::routine_model::clear_test_routes();let _routes=G19Routes;
+    let dir=fixture_workspace();
+    let trace:Trace=Default::default();
+    let (base,seen)=m14_status_server_traced(None,Some(trace.clone()));
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let id=event_job(&mut app,"Notify me if a new task or deadline changes",true);
+    let checker=m14_cloud("claude","synthetic-mini-check-skip");
+    let execution=m14_cloud("chatgpt","synthetic-strong-execution");
+    for to in [&checker,&execution]{crate::pages::routine_model::test_route(to.clone(),base.clone());}
+    m14_choice(&mut app,id,execution,None);
+    let job=app.bot_ui.fleet.jobs.iter().find(|job|job.id==id).unwrap().clone();
+    app.store.with_bots(|db|{
+        db.execute("INSERT INTO tasks(title,due_date,created_at,updated_at) VALUES('UNRELATED_BASELINE_MARKER',NULL,1,1)",[]).unwrap();
+        crate::bots::routine_models::save_check(db,&job,checker,"Only urgent task changes".into()).unwrap();
+        crate::bots::events::remember(db,id).unwrap();
+    });
+    poll_at(&mut app,&mut Tx::default(),Local::now()+chrono::Duration::hours(2));
+    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(crate::bots::history::of(app.store.reader().unwrap(),id,1)[0].came,crate::bots::history::Came::Quiet);
+    app.store.with_bots(|db|{db.execute("INSERT INTO tasks(title,due_date,created_at,updated_at) VALUES('NEW_TASK_CHANGE_MARKER',NULL,1,1)",[]).unwrap();});
+    poll_at(&mut app,&mut Tx::default(),Local::now()+chrono::Duration::hours(4));
+    let until=Instant::now()+Duration::from_secs(20);
+    while busy(){poll(&mut app,&mut Tx::default());assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-mini-check-skip"]);
+    let checked=trace.lock().unwrap()[0].1.clone();
+    assert!(checked.contains("NEW_TASK_CHANGE_MARKER")&&!checked.contains("UNRELATED_BASELINE_MARKER"));
+    let job=app.bot_ui.fleet.jobs.iter().find(|job|job.id==id).unwrap();
+    let mut raw=serde_json::to_value(job).unwrap();raw["output"]["Ask"]["reads"]=serde_json::Value::Bool(false);
+    let job:Job=serde_json::from_value(raw).unwrap();assert!(!job.ask().unwrap().reads);
+    change(&mut app,|fleet,db|fleet.save_job(db,&job)).unwrap();
+    run_now(&mut app,id);
+    assert_eq!(report(&mut app,id).extra,Extra::Failed(Fix::Deferred));
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-mini-check-skip"]);
+}
+
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn g19_checker_authorization_form_uses_cloud_economy_and_persists_without_touching_source(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let folder=tempfile::tempdir().unwrap();
+    let (base,_inbox)=receiver();let mut app=open_with(&dir,&base,"local-only");
+    let id=event_job(&mut app,"Relevance form fixture",false);
+    app.store.with_bots(|db|crate::bots::events::save_trigger(db,&crate::bots::events::Watch{job:id,folder:folder.path().display().to_string(),..Default::default()},"")).unwrap().unwrap();
+    let account=super::super::settings_sub::account(&mut app,0);
+    account.seen.installed=true;account.sign=super::super::settings_sub::Sign::In;
+    account.models=vec![
+        crate::acp::AiModel{id:"synthetic-mini-check-ui".into(),name:"Economy".into()},
+        crate::acp::AiModel{id:"synthetic-pro-ui".into(),name:"Strong".into()}
+    ];
+    app.page=crate::Page::Assistant;
+    super::super::bot_routine_view::open(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1440.,900.),rune::Env::new(true,1.));
+    let settle=|rt:&mut rune::Runtime<App>|{for _ in 0..20{rt.frame(1./60.);}};
+    settle(&mut rt);rt.click("routine-model-picker");settle(&mut rt);
+    rt.click("routine-model-picker-chatgpt|subscription|synthetic-pro-ui");settle(&mut rt);
+    rt.click("routine-check-edit");settle(&mut rt);
+    rt.set_viewport((800.,600.),1.);settle(&mut rt);
+    assert!(rt.find("routine-check-save").is_some());
+    assert!(!rt.elements().iter().any(|el|!el.exiting&&el.key.as_deref()==Some("routine-delete")));
+    let el=rt.elements().into_iter().find(|el|!el.exiting&&el.key.as_deref()==Some("routine-check-save")).unwrap();
+    let [x,y,w,h]=el.rect;assert!(x>=0.&&x+w<=800.&&y>=0.&&y+h<=600.);
+    rt.click("routine-check-picker");settle(&mut rt);
+    assert!(rt.find("routine-check-choice-chatgpt|subscription|synthetic-mini-check-ui").is_some());
+    assert!(rt.find("routine-check-choice-chatgpt|subscription|synthetic-pro-ui").is_none());
+    rt.click("routine-check-choice-chatgpt|subscription|synthetic-mini-check-ui");settle(&mut rt);
+    let field=rt.elements().into_iter().find(|el|!el.exiting&&el.key.as_deref()==Some("routine-check-criterion")).unwrap();
+    let [x,y,w,h]=field.rect;rt.pointer_move(x+w/2.,y+h/2.);settle(&mut rt);rt.pointer_down(x+w/2.,y+h/2.);rt.pointer_up(x+w/2.,y+h/2.);
+    for letter in "Only urgent deliveries".chars(){rt.key(rune::KeyEvent{key:rune::Key::Text(letter.to_string()),mods:rune::Mods::default()});}
+    settle(&mut rt);rt.click("routine-check-save");settle(&mut rt);
+    let cfg=crate::bots::routine_models::check_policy(rt.state.store.reader().unwrap(),id).unwrap().unwrap();
+    assert_eq!(cfg.criterion,"Only urgent deliveries");assert_eq!(cfg.scope,"files");
+    assert_eq!(cfg.model.model,"synthetic-mini-check-ui");
+    assert_eq!(crate::bots::events::watch_of(rt.state.store.reader().unwrap(),id).unwrap().folder,folder.path().display().to_string());
+    drop(rt);let reopened=start();
+    assert_eq!(crate::bots::routine_models::check_policy(reopened.store.reader().unwrap(),id).unwrap(),Some(cfg));
+}
+
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn g19_checker_revoked_during_call_never_reaches_execution(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    crate::pages::routine_model::clear_test_routes();let _routes=G19Routes;
+    let dir=fixture_workspace();let folder=tempfile::tempdir().unwrap();
+    let (release,gate)=std::sync::mpsc::channel();
+    let (base,seen)=m14_status_server_with_gate(Some(gate));
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let id=g19_configure_file_checker(&mut app,folder.path(),"Revocable check","hold-run",None,&base);
+    poll(&mut app,&mut Tx::default());std::thread::sleep(Duration::from_millis(250));
+    std::fs::write(folder.path().join("urgent.xlsx"),b"synthetic").unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    while seen.lock().unwrap().is_empty(){poll(&mut app,&mut Tx::default());assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(20));}
+    app.store.with_bots(|db|crate::bots::routine_models::forget_check(db,id)).unwrap().unwrap();
+    release.send(()).unwrap();
+    let one=g19_settled_event(&mut app,id);
+    assert_eq!(one.came,crate::bots::history::Came::Deferred);
+    assert_eq!(one.cost.unwrap().calls,1);
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-mini-check-hold-run"]);
+}
+
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn g19_removed_file_is_not_a_readable_relevance_check(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    crate::pages::routine_model::clear_test_routes();let _routes=G19Routes;
+    let dir=fixture_workspace();let folder=tempfile::tempdir().unwrap();
+    let (base,seen)=m14_status_server();
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let id=g19_configure_file_checker(&mut app,folder.path(),"File disappears","run",None,&base);
+    poll(&mut app,&mut Tx::default());std::thread::sleep(Duration::from_millis(250));
+    let path=folder.path().join("removed.xlsx");std::fs::write(&path,b"synthetic").unwrap();
+    let until=Instant::now()+Duration::from_secs(10);
+    loop{
+        poll(&mut app,&mut Tx::default());
+        let waiting:bool=app.store.reader().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM bot_event_pending WHERE job=?)",[id],|row|row.get(0)).unwrap();
+        if waiting{break;}
+        assert!(Instant::now()<until,"File event never entered debounce");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::remove_file(path).unwrap();
+    let one=g19_settled_event(&mut app,id);
+    assert_eq!(one.came,crate::bots::history::Came::Deferred);
+    assert_eq!(one.cost.unwrap().calls,0);
+    assert!(seen.lock().unwrap().is_empty());
 }

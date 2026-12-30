@@ -22,6 +22,14 @@ pub struct State {
     wish: Option<Wish>,
     /// Folder, extensions and hourly limit of a file trigger, while they are edited.
     files: Option<[TextEdit; 8]>,
+    checker: Option<CheckEdit>,
+}
+
+#[derive(Clone,Default)]
+struct CheckEdit{
+    criterion:TextEdit,
+    model:Option<crate::bots::ModelRef>,
+    menu:bool,
 }
 
 /// A change in the user's own words, and what it comes to once they looked.
@@ -39,7 +47,7 @@ const LINES: usize = 7;
 
 pub(super) fn open(s: &mut App, job: i64) {
     s.bot_ui.error = None;
-    s.bot_ui.panel.detail = Some(State { job, history: false, finds: false, full: false, deleting: false, wish: None, files: None });
+    s.bot_ui.panel.detail = Some(State { job, history: false, finds: false, full: false, deleting: false, wish: None, files: None, checker:None });
 }
 
 pub(super) fn open_history(s: &mut App, job: i64) {
@@ -62,6 +70,7 @@ fn wish(s: &mut App) -> &mut Wish {
         deleting: false,
         wish: None,
         files: None,
+        checker: None,
     });
     state.wish.get_or_insert_with(Wish::default)
 }
@@ -447,6 +456,86 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
         .child(field(7, "Note tag, optional"))
 }
 
+
+fn check_body(s:&App,job:&Job,state:&State,k:&Kit)->El{
+    use crate::bots::routine_models as models;
+    let id=job.id;
+    let scope=s.store.reader().and_then(|db|models::check_scope(db,job));
+    let config=s.store.reader().map(|db|models::check_policy(db,id));
+    let exists=matches!(config.as_ref(),Some(Ok(Some(_))|Err(_)));
+    let selected=config.and_then(Result::ok).flatten();
+    let execution=super::routine_model::policy(s,id).ok();
+    if state.checker.is_none()&&!exists&&(scope.is_none()||execution.as_ref().and_then(|p|p.primary.as_ref()).is_none()){return col();}
+    let mut body=col().w_full().gap(6.).child(label(t("Relevance check"),k));
+    if let Some(edit)=state.checker.as_ref(){
+        let scope=scope.unwrap_or("");
+        body=body.child(hint(t(if scope=="files"{"Send only matching filenames, not folder paths or file contents."}else if scope=="tasks"{"Send only changed task titles and old/new deadlines, within this routine's approved workspace scope."}else{"This routine no longer has a permitted local source for the relevance checker."}),k));
+        if scope=="files" && let Some(watch)=s.store.reader().and_then(|db|crate::bots::events::watch_of(db,id)){
+            body=body.child(hint(&t("Watches {0}").replace("{0}",&watch.folder),k));
+        }
+        if scope=="tasks"{body=body.children(shares(job,k));}
+        body=body.child(hint(t("Save authorizes the selected economy model to receive only this change evidence when local relevance needs judgment. No model is called for no change or an unreadable source."),k))
+            .child(label(t("Relevance condition"),k))
+            .child(TextArea::new(&edit.criterion).width(None).auto_grow(2,120).placeholder(t("For example: only urgent delivery reports"))
+                .on_edit(|s:&mut App|&mut s.bot_ui.panel.detail.as_mut().expect("routine detail").checker.as_mut().expect("checker edit").criterion)
+                .build(k).key("routine-check-criterion"))
+            .child(label(t("Economy check model"),k));
+        let name=edit.model.as_ref().map(|to|super::assistant_view::maker_and_model(s,to)).unwrap_or_else(||t("Choose an economy model").into());
+        body=body.child(btn(None,&name,Look::Outline,false,k).key("routine-check-picker").on_press(|s:&mut App|with(s,|state|{if let Some(edit)=state.checker.as_mut(){edit.menu=!edit.menu;}})));
+        if edit.menu{
+            let mut count=0;
+            for (value,words,_) in super::routine_model::options(s){
+                let Some(to)=super::routine_model::parse(&value).filter(|to|models::tier(to)=="Cloud · Economy") else{continue;};
+                if execution.as_ref().is_some_and(|p|p.primary.as_ref()==Some(&to)||p.fallback.as_ref()==Some(&to)){continue;}
+                count+=1;
+                let chosen=edit.model.as_ref()==Some(&to);
+                body=body.child(btn(None,&words,if chosen{Look::Primary}else{Look::Outline},false,k).key(format!("routine-check-choice-{value}")).on_press(move|s:&mut App|with(s,|state|{if let Some(edit)=state.checker.as_mut(){edit.model=Some(to.clone());edit.menu=false;}})));
+            }
+            if count==0{body=body.child(hint(t("No connected economy model is available."),k));}
+        }
+        return body;
+    }
+    if let Some(cfg)=selected.as_ref(){
+        body=body.child(hint(&format!("{} · {}",super::assistant_view::maker_and_model(s,&cfg.model),cfg.criterion),k));
+        if s.store.reader().and_then(|db|models::check_binding(db,job,&cfg.scope)).as_ref()!=Some(&cfg.binding){
+            body=body.child(hint(t("The relevance checker needs review before the routine can run."),k));
+        }
+    }else if exists{
+        body=body.child(hint(t("The relevance checker needs review before the routine can run."),k));
+    }else{
+        body=body.child(hint(t("Optional: use a separate economy model only when a known local change needs a relevance judgment."),k));
+    }
+    body.child(btn(None,t(if exists{"Edit relevance check"}else{"Add relevance check"}),Look::Outline,false,k).key("routine-check-edit")
+        .on_press(move|s:&mut App|{
+            let config=s.store.reader().and_then(|db|models::check_policy(db,id).ok().flatten());
+            s.bot_ui.error=None;
+            with(s,|state|state.checker=Some(CheckEdit{criterion:TextEdit::new(config.as_ref().map(|cfg|cfg.criterion.as_str()).unwrap_or_default()),model:config.map(|cfg|cfg.model),menu:false}));
+        }))
+}
+fn check_footer(s:&App,job:&Job,k:&Kit)->El{
+    use crate::bots::routine_models as models;
+    let id=job.id;
+    let exists=s.store.reader().is_some_and(|db|!matches!(models::check_policy(db,id),Ok(None)));
+    row().w_full().gap(8.).center_y().flex_wrap()
+        .children(exists.then(||btn(None,t("Disable relevance check"),Look::Danger,false,k).key("routine-check-remove").on_press(move|s:&mut App|{
+            match s.store.with_bots(|db|models::forget_check(db,id)){
+                Some(Ok(()))=>{s.bot_ui.error=None;with(s,|state|state.checker=None);super::wake_windows();}
+                Some(Err(error))=>s.bot_ui.error=Some(error),None=>{}
+            }
+        })))
+        .child(spacer())
+        .child(btn(None,t("Cancel"),Look::Ghost,false,k).key("routine-check-cancel").on_press(|s:&mut App|{s.bot_ui.error=None;with(s,|state|state.checker=None);}))
+        .child(btn(None,t("Save and authorize check"),Look::Primary,false,k).key("routine-check-save").on_press(move|s:&mut App|{
+            let Some(job)=s.bot_ui.fleet.jobs.iter().find(|job|job.id==id).cloned()else{return;};
+            let Some(edit)=s.bot_ui.panel.detail.as_ref().and_then(|state|state.checker.clone())else{return;};
+            let Some(to)=edit.model.filter(|to|super::routine_model::connected(s,to))else{s.bot_ui.error=Some(t("Choose a connected economy model.").into());return;};
+            match s.store.with_bots(|db|models::save_check(db,&job,to,edit.criterion.text)){
+                Some(Ok(()))=>{s.bot_ui.error=None;with(s,|state|state.checker=None);super::wake_windows();}
+                Some(Err(error))=>s.bot_ui.error=Some(error),None=>{}
+            }
+        }))
+}
+
 /// Dedicated fixed footer. The scrollable editor never overlaps the routine's Delete or Run controls.
 fn event_footer(s:&App,id:i64,k:&Kit)->El{
     let saved=s.store.reader().is_some_and(|db|crate::bots::events::has_trigger(db,id));
@@ -600,12 +689,15 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 )
             }
         };
+    } else if state.checker.is_some() {
+        body = body.child(check_body(s,job,state,k));
+        foot = check_footer(s,job,k);
     } else if state.files.is_some() {
         body = body.child(file_trigger(s,id,state,k));
         foot = event_footer(s,id,k);
     } else {
         if words {
-            body = body.child(super::routine_model::view(s,job,k)).child(file_trigger(s, id, state, k));
+            body = body.child(super::routine_model::view(s,job,k)).child(file_trigger(s, id, state, k)).child(check_body(s,job,state,k));
         }
         body = body
             .child(times(s, job, k))
@@ -646,6 +738,7 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
         (true, _) => t("Run history").to_owned(),
         _ if state.finds => t("Jobs on the list").to_owned(),
         _ if state.wish.is_some() => t("Edit “{0}”").replace("{0}", &job.short()),
+        _ if state.checker.is_some() => t("Relevance check").to_owned(),
         _ if state.files.is_some() => t("Event trigger").to_owned(),
         (_, true) => t("Delete “{0}”?").replace("{0}", &job.short()),
         _ => job.short(),

@@ -87,6 +87,8 @@ pub struct Claim {
     pub spare: bool,
     pub event: bool,
     pub event_text: Option<String>,
+    /// Basenames that the local filter actually matched; never note events or file contents.
+    pub event_files: Vec<String>,
     event_watch: Option<super::events::Watch>,
     event_note: Option<String>,
     seen: Option<super::events::Seen>,
@@ -96,6 +98,9 @@ pub struct Claim {
 
 impl Claim {
     /// Whether this is another try of a run that could not reach everything.
+    pub fn execution_id(&self)->i64{self.log}
+    pub fn has_task_snapshot(&self)->bool{self.seen.is_some()}
+    pub fn is_file_event(&self)->bool{!self.event_files.is_empty()}
     pub fn again(&self) -> bool {
         self.tries > 1
     }
@@ -125,6 +130,8 @@ pub enum Ended {
     Answer { body: String, tasks: Vec<i64> },
     /// The configured cloud connection cannot answer; no unapproved model takes over.
     Deferred { words: String },
+    /// A local baseline or an explicitly configured relevance check had nothing to report.
+    CheckedQuiet { words: String },
     /// The model was never asked, so the run does not count.
     Shut { words: String, fix: Fix },
     Failed { words: String, connection: bool },
@@ -495,6 +502,7 @@ fn start(
         spare,
         event: false,
         event_text: None,
+        event_files: Vec::new(),
         event_watch: None,
         event_note: None,
         seen,
@@ -734,6 +742,15 @@ impl Fleet {
             return Ok(Settled::Dropped);
         }
         let ended = match ended {
+            Ended::CheckedQuiet { words } => {
+                if let Some(seen)=claim.seen.as_ref(){super::events::remember_snapshot(&tx,&claim.job,seen)?;}
+                over(Came::Quiet,&words,None,None)?;
+                close(&tx,&claim.job,period,at)?;
+                if claim.cost.calls==0{tx.execute("UPDATE bot_ask_days SET runs=max(0,runs-1) WHERE day=?",[now.date_naive().to_string()]).map_err(err)?;}
+                tx.commit().map_err(err)?;
+                self.refresh(db)?;
+                return Ok(Settled::Quiet);
+            }
             Ended::Hunted(hunted) => {
                 let settled = hunted.settle(&tx, &claim, now)?;
                 tx.commit().map_err(err)?;
@@ -760,7 +777,7 @@ impl Fleet {
             return Ok(Settled::Later);
         }
         let run = match &ended {
-            Ended::Hunted(_) => unreachable!(),
+            Ended::Hunted(_) | Ended::CheckedQuiet { .. } => unreachable!(),
             Ended::Answer { body, tasks } => {
                 claim.job.tell(&tx, now, body, tasks, &Extra::Answer)?
             }
@@ -781,7 +798,7 @@ impl Fleet {
         }
         match &ended {
             Ended::Answer { .. } => over(Came::Sent, "", Some(run), None)?,
-            Ended::Hunted(_) => {}
+            Ended::Hunted(_) | Ended::CheckedQuiet { .. } => {}
             Ended::Deferred { words } => over(Came::Deferred, words, Some(run), None)?,
             Ended::Shut { words, .. } | Ended::Failed { words, .. } => over(Came::Failed, words, Some(run), None)?,
         }
@@ -964,6 +981,7 @@ impl Fleet {
         claim.event_watch = super::events::trigger_of(&tx, id);
         claim.event_note = note;
         let list: Vec<String> = files.iter().map(|f| format!("- {f}")).collect();
+        if note_event.is_none(){claim.event_files=files.to_vec();}
         claim.event_text = Some(super::events::untrusted(&format!("{}\n{}", t("Files that changed:"), list.join("\n"))));
         super::events::log_claim(&tx, id, millis.max(0) as u64, files)?;
         if let Some(note) = note_event { super::events::discard_note(&tx, id, note)?; } else { super::events::clear_pending(&tx, id)?; }
