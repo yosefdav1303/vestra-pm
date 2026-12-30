@@ -266,6 +266,35 @@ pub fn find(s: &App, question: &str) -> Vec<Source> {
     ranked.into_iter().take(MOST).map(|(_, _, source)| source).collect()
 }
 
+/// When history is isolated, do not let a broad body-keyword search become an
+/// implicit request for a different private note. Only the current exact source
+/// name (or explicitly named single-word note/task) can carry its data now.
+pub fn find_current(s: &App, question: &str) -> Vec<Source> {
+    let tokens = |text: &str| text.to_lowercase().split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let asked=tokens(question);
+    let note=asked.iter().any(|w|matches!(w.as_str(),"note"|"notes"|"catatan"));
+    let task=asked.iter().any(|w|matches!(w.as_str(),"task"|"tasks"|"tugas"));
+    let named_kind=|kind:&str| match kind { "note"=>note,"task"=>task,_=>false };
+    let all=asked.iter().any(|w|matches!(w.as_str(),"all"|"semua"|"seluruh"));
+    let ids:Vec<i64>=question.split_whitespace().filter_map(|w|w.trim_matches(|c:char|!c.is_alphanumeric()&&c!='#').strip_prefix('#')?.parse().ok()).collect();
+    if ids.len()>MOST || !ids.is_empty() && note==task { return Vec::new(); }
+    let names:Vec<(&str,i64,&str)>=s.store.notes.iter().filter(|n|n.deleted_at.is_none()&&readable(s,n.project_id))
+        .map(|n|("note",n.id,n.title.as_str())).chain(s.store.tasks.iter().filter(|t|t.deleted_at.is_none()&&readable(s,t.project_id))
+        .map(|t|("task",t.id,t.title.as_str()))).collect();
+    // ID lookup ranks the exactly named readable source without including any unrelated results.
+    let mut query=question.to_owned();
+    for (kind,id,title) in &names {if !ids.is_empty()&&named_kind(kind)&&ids.contains(id){query.push(' ');query.push_str(title);}}
+    find(s,&query).into_iter().filter(|source| {
+        if !ids.is_empty(){return named_kind(source.kind)&&ids.contains(&source.id);}
+        let title=tokens(&source.title);
+        if title.is_empty() || (title.len()==1&&!named_kind(source.kind))
+            || !asked.windows(title.len()).any(|window|window==title.as_slice())
+            || (note||task)&&!named_kind(source.kind) {return false;}
+        let count=names.iter().filter(|(kind,_,name)|(!(note||task)||named_kind(kind))&&tokens(name)==title).count();
+        count==1 || all&&named_kind(source.kind)
+    }).collect()
+}
+
 /// The part of a long note that holds the words, starting a little before the first of them.
 fn around(body: &str, words: &[String]) -> String {
     if body.chars().count() <= SNIPPET {
@@ -291,13 +320,18 @@ pub fn context(sources: &[Source]) -> String {
 }
 
 /// What was said about this in older chats with the same bot.
-pub fn recall(s: &App, question: &str) -> String {
+pub fn recall(s: &App, question: &str) -> String { recall_inner(s,question,false) }
+
+/// Provider context uses only verified, same-route history. The local search above remains complete.
+pub fn recall_for_model(s: &App, question: &str) -> String { recall_inner(s,question,true) }
+
+fn recall_inner(s: &App, question: &str, model: bool) -> String {
     let words = words(question);
     if words.len() < 2 {
         return String::new();
     }
     let mut found: Vec<(usize, i64, String)> = Vec::new();
-    for chat in s.chat.chats.iter().filter(|chat| Some(chat.id) != s.chat.current) {
+    for chat in s.chat.chats.iter().filter(|chat| Some(chat.id) != s.chat.current && (!model || !super::bot_fold::saved_private(chat) && chat.fold_route == s.chat.fold_route)) {
         let best = chat.turns.iter().enumerate().filter(|(_, (mine, _))| *mine).map(|(at, (_, said))| (score(&words, said, ""), at)).max();
         let Some((hit, at)) = best.filter(|(hit, _)| *hit >= 4) else { continue };
         // What a connected service wrote stays in the chat it was asked for.
@@ -306,7 +340,7 @@ pub fn recall(s: &App, question: &str) -> String {
         found.push((hit, chat.id, format!("User: {}\nYou: {}", cut(&chat.turns[at].1, 200), cut(&answer, 400))));
     }
     // The part of the open chat that is only a summary by now counts as an older one.
-    let old = s.chat.thread.iter().take(s.chat.folded).enumerate();
+    let old = s.chat.thread.iter().take(if model && super::bot_fold::private_history(s) {0} else {s.chat.folded}).enumerate();
     let mut near: Vec<(usize, usize)> = old.filter(|(_, (mine, _))| *mine).map(|(at, (_, said))| (score(&words, said, ""), at)).filter(|(hit, _)| *hit >= 4).collect();
     near.sort_unstable_by(|a, b| b.cmp(a));
     for (hit, at) in near.into_iter().take(3) {

@@ -51,11 +51,27 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
+/// Reviewer mechanics are synthetic-only, not a grant to inject workspace notes.
+/// This fixture contains an unrelated 'Meeting notes' and 'Write the brief' task;
+/// generic author examples otherwise fuzzy-match them and are correctly ineligible.
+fn synthetic_author_only(app:&mut App) {
+    let bot=app.bot_ui.active;
+    let mut off=bot_view::active(app).map(|bot|bot.off.clone()).unwrap_or_default();
+    if !off.contains(&crate::bots::Builtin::Workspace){off.push(crate::bots::Builtin::Workspace);}
+    bot_view::change(app,|fleet,db|fleet.set_builtins(db,bot,&off)).unwrap();
+    assert!(!bot_view::allows(app,crate::bots::Builtin::Workspace));
+}
+fn author_without_workspace(call:&crate::pages::test_model::Call) {
+    let actual=call.prompt();
+    assert!(!actual.contains("THE USER'S WORKSPACE")&&!actual.contains("Discussed the launch plan.")&&!actual.contains("Write the brief"),"synthetic author input contains local workspace data");
+}
+
 fn candidate(
     app: &mut App,
     inbox: &std::sync::mpsc::Receiver<crate::pages::test_model::Call>,
     count: usize,
 ) {
+    synthetic_author_only(app);
     let fixed = (0..count)
         .map(|n| format!("- Internal source item {n}"))
         .collect::<Vec<_>>()
@@ -74,13 +90,15 @@ fn candidate(
             format!("from now on use exactly {count} bullets"),
         ),
     ] {
-        talk(
+        let original=talk(
             app,
             inbox,
             request,
             "- Confidential fictional source one\n- Confidential fictional source two",
         );
-        talk(app, inbox, &correction, &fixed);
+        author_without_workspace(&original);
+        let corrected=talk(app, inbox, &correction, &fixed);
+        author_without_workspace(&corrected);
     }
 }
 fn fixture_model(base: &str, model: &str) -> ModelRef {
@@ -210,8 +228,9 @@ fn automatic_retest_failure_and_interruption_are_not_approval_or_replay() {
             .is_none()
     );
     skill_review::enable(&mut app, fixture_model(&base, "reviewer"));
-    talk(&mut app,&inbox,"Summarize vendor meeting","- First\n- Second");
-    talk(&mut app,&inbox,"always use exactly 3 bullets","- First\n- Second\n- Third");
+    synthetic_author_only(&mut app);
+    author_without_workspace(&talk(&mut app,&inbox,"Summarize vendor meeting","- First\n- Second"));
+    author_without_workspace(&talk(&mut app,&inbox,"always use exactly 3 bullets","- First\n- Second\n- Third"));
     let (id, digest) = candidate_id(&app);
     let call = next(&inbox);
     assert_eq!(
@@ -831,3 +850,32 @@ fn prepared_retest_swap_recovers_after_restart_with_exact_route_and_consumes_onc
     nothing(&inbox);
 }
 
+
+#[test]
+fn actual_current_note_or_memory_in_author_input_cannot_be_independent_skill_evidence() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    for memory in [false,true] {
+        let dir=fixture_workspace();let (base,inbox)=receiver_with_usage();
+        let mut app=open_with(&dir,&base,"author");
+        bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+        if memory {
+            synthetic_author_only(&mut app);
+            talk(&mut app,&inbox,"Tell me about birds","Birds have feathers.");
+            crate::pages::assistant_side::keep(&mut app,"Vendor meeting remembered fact SYNTHETIC_PRIVATE_MEMORY_REVIEW_728344").unwrap();
+        }
+        let original=talk(&mut app,&inbox,"Summarize vendor meeting","- One\n- Two");
+        let marker=if memory{"SYNTHETIC_PRIVATE_MEMORY_REVIEW_728344"}else{"Discussed the launch plan."};
+        assert!(original.prompt().contains(marker),"expected actual local source in author input");
+        let turn=app.chat.thread.len()-1;
+        let chat=app.chat.current.unwrap();
+        assert!(!app.store.read(|db|db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_turns WHERE bot=?1 AND chat=?2 AND turn=?3)",rusqlite::params![app.bot_ui.active,chat,turn as i64],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap());
+        talk(&mut app,&inbox,"always use exactly 3 bullets","- One\n- Two\n- Three");
+        assert!(bot_learn::kept(&app).is_empty());
+        let (id,_)=candidate_id(&app);
+        skill_review::enable(&mut app,fixture_model(&base,"reviewer"));
+        assert!(app.store.read(|db|review::preview(db,app.bot_ui.active,id)).is_err());
+        skill_review::start(&mut app,id);
+        nothing(&inbox);
+        assert!(bot_learn::kept(&app).is_empty());
+    }
+}

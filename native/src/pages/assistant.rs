@@ -62,6 +62,7 @@ struct Sent {
     design: bool,
     author: Option<crate::bots::ModelRef>,
     skill_use: Option<crate::bots::UseTicket>,
+    isolated_history: bool,
 }
 
 pub struct Chat {
@@ -82,6 +83,10 @@ pub struct Chat {
     /// The older part of this conversation in short, and how many turns it stands for.
     pub(super) summary: String,
     pub(super) folded: usize,
+    /// Once protected, a conversation is never remotely folded or replayed implicitly.
+    pub(super) fold_private: bool,
+    /// Non-secret identity of the model route used for clean, intentional requests.
+    pub(super) fold_route: Option<String>,
     pub(super) folding: Option<bot_fold::Folding>,
     pub(super) learning: bot_learn::Learning,
     /// What happened during the latest model request.
@@ -156,6 +161,8 @@ impl Default for Chat {
             halt: None,
             summary: String::new(),
             folded: 0,
+            fold_private: false,
+            fold_route: None,
             folding: None,
             learning: Default::default(),
             work: None,
@@ -202,6 +209,8 @@ pub struct SavedChat {
     pub(super) helped: Vec<Help>,
     pub(super) summary: String,
     pub(super) folded: usize,
+    pub(super) fold_private: bool,
+    pub(super) fold_route: Option<String>,
     pub id: i64,
     pub title: String,
     pub folder: String,
@@ -354,6 +363,8 @@ pub(super) fn read_chats(saved: &serde_json::Value) -> Vec<SavedChat> {
                     helped: serde_json::from_value(chat["helped"].clone()).unwrap_or_default(),
                     summary: chat["summary"].as_str().unwrap_or_default().to_owned(),
                     folded: chat["folded"].as_u64().unwrap_or_default() as usize,
+                    fold_private: bot_fold::legacy_private(chat),
+                    fold_route: chat["fold_route"].as_str().filter(|v|bot_fold::valid_route(v)).map(str::to_owned),
                     id: chat["id"].as_i64().unwrap_or_default(),
                     title: chat["title"].as_str().unwrap_or_default().to_owned(),
                     folder: chat["folder"].as_str().unwrap_or_default().to_owned(),
@@ -415,6 +426,7 @@ fn keep_stored(s: &mut App, key: &str) -> bool {
 /// Writes the open conversation back into the saved list and stores the list.
 pub(super) fn save_chats(s: &mut App) {
     if s.chat.history_locked { return; }
+    bot_fold::mark_sensitive(s);
     let key = bot_key(CHATS, s.bot_ui.active);
     let safe = keep_stored(s, &key);
     if !s.chat.thread.is_empty() {
@@ -440,6 +452,8 @@ pub(super) fn save_chats(s: &mut App) {
                 chat.documents = s.chat.documents.clone();
                 chat.summary = s.chat.summary.clone();
                 chat.folded = s.chat.folded;
+                chat.fold_private |= s.chat.fold_private;
+                chat.fold_route = s.chat.fold_route.clone();
                 (
                     chat.turns,
                     chat.acts,
@@ -474,6 +488,8 @@ pub(super) fn save_chats(s: &mut App) {
                         documents: s.chat.documents.clone(),
                         summary: s.chat.summary.clone(),
                         folded: s.chat.folded,
+                        fold_private: s.chat.fold_private,
+                        fold_route: s.chat.fold_route.clone(),
                         id,
                         title,
                         folder: String::new(),
@@ -515,6 +531,8 @@ impl Chat {
         self.attachments.clear();
         self.summary.clear();
         self.folded = 0;
+        self.fold_private = false;
+        self.fold_route = None;
         (self.context_used, self.context_size) = (None, None);
     }
 
@@ -643,6 +661,10 @@ pub(super) fn ask(s: &mut App, design: bool) {
         }
     };
     if exact(s) {
+        return;
+    }
+    if s.chat.docs.is_empty() && bot_fold::private_history(s) && bot_fold::needs_prior(&prompt) {
+        s.chat.error=Some(t("Earlier private data stays local. Reattach the exact source or restate the needed information before asking the model.").to_owned());
         return;
     }
     if shaped { shape(s, line, prompt, design) } else { converse(s, line, prompt) }
@@ -826,6 +848,7 @@ fn without_model(s: &mut App, prompt: &str) {
 
 /// Joins the message to the conversation and remembers how to send it again.
 fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step> {
+    if !docs.is_empty() || !s.chat.used.is_empty() { s.chat.fold_private = true; }
     s.chat.docs.clear();
     attach::remember(s, &docs);
     s.chat.thread.push((true, attach::shown(&prompt, &docs)));
@@ -838,7 +861,7 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
         known.push(Step::Sources(s.chat.used.iter().map(|used| used.title.clone()).collect()));
     }
     let (chat, turns) = (s.chat.current, s.chat.thread.len());
-    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None, skill_use: None });
+    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None, skill_use: None, isolated_history: false });
     known
 }
 
@@ -858,6 +881,8 @@ fn finance_caution(s: &App, system: &mut String) {
 }
 
 fn converse(s: &mut App, line: Line, prompt: String) {
+    bot_fold::bind_model(s,&line);
+    let isolated = bot_fold::memory_private(s);
     let docs = s.chat.docs.clone();
     let (mut system,mut skill_use)=bot_turn::system_bound(s,&prompt);
     bot_learn::pin_use_model(&mut skill_use,line.skill_use_route_digest());
@@ -867,19 +892,23 @@ fn converse(s: &mut App, line: Line, prompt: String) {
         system = format!("{system}\n\n{skill}");
     }
     finance_caution(s,&mut system);
+    if isolated { system.push_str("\n\n"); system.push_str(bot_fold::ISOLATED_RULE); }
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
     let author = (!line.account()).then(||line.to.clone());
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs).with_skill_context(has_file_skill);
     let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
     let known = begin(s, prompt, docs, false);
-    if let Some(sent)=&mut s.chat.sent {sent.author=author;sent.skill_use=skill_use;}
+    if let Some(sent)=&mut s.chat.sent {sent.author=author;sent.skill_use=skill_use;sent.isolated_history=isolated;}
     bot_turn::launch(s, trip, known);
 }
 
 /// One request whose answer has a fixed format.
 fn shape(s: &mut App, line: Line, asked: String, design: bool) {
+    bot_fold::bind_model(s,&line);
+    let private = bot_fold::private_history(s);
+    let isolated = bot_fold::memory_private(s);
     let docs = s.chat.docs.clone();
-    let earlier: Vec<_> = s
+    let earlier: Vec<_> = if private { Vec::new() } else { s
         .chat
         .thread
         .iter()
@@ -888,7 +917,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             let public = !user && (hand::outside(s, turn) || s.chat.outcomes.iter().any(|o| o.turn == turn && o.public()));
             (*user, if public { format!("{PUBLIC}\n{words}") } else { words.clone() })
         })
-        .collect();
+        .collect() };
     let attached: Vec<_> = docs.iter().filter(|doc| super::assistant_excel::is_excel(&doc.name)).collect();
     let remembered = if attached.is_empty() {
         {
@@ -911,6 +940,11 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     let presentation=!design&&super::bot_pptx::presentation_output(&asked);
     if presentation{want=Want::Document;}
     let explicit_edit = !design && !presentation && excel_edit(s, &asked);
+    if private && attached.is_empty() && explicit_edit {
+        s.chat.error=Some(t("Earlier private data stays local. Reattach the exact source or restate the needed information before asking the model.").to_owned());
+        return;
+    }
+
     let excel_target = if explicit_edit {
         // Never substitute a historical/workspace file when the current attachment is missing
         // or ambiguous; never silently send this request to the generic model route.
@@ -919,7 +953,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             return;
         };
         Some(target)
-    } else if !design && !presentation && want != Want::Diagram && attached.is_empty()
+    } else if !private && !design && !presentation && want != Want::Diagram && attached.is_empty()
         && super::assistant_excel::wants_edit(&asked, true) && anywhere {
         super::assistant_excel::workspace_target(s)
     } else { None };
@@ -960,14 +994,19 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         system = format!("{system}\n\n{skill}");
     }
     if excel_target.is_none(){finance_caution(s,&mut system);}
-    let known = super::assistant_side::context(s, &asked);
+    if isolated { system.push_str("\n\n"); system.push_str(bot_fold::ISOLATED_RULE); }
+    let known = bot_fold::memory_for_model(s, &asked);
     let mut around = Vec::new();
     s.chat.used = Vec::new();
-    if want != Want::Design {
+    if want != Want::Design && !private {
         around.push(super::assistant_ctx::overview(s, chrono::Local::now()));
         s.chat.used = super::assistant_ctx::find(s, &task);
         around.push(super::assistant_ctx::context(&s.chat.used));
         around.push(known);
+    } else if want != Want::Design && excel_target.is_none() && docs.is_empty() {
+        // An explicit current scoped note query is independent of an isolated past.
+        s.chat.used = super::assistant_ctx::find_current(s, &task);
+        around.push(super::assistant_ctx::context(&s.chat.used));
     }
     let words = attach::outgoing(&earlier, &docs, &task);
     around.retain(|part| !part.is_empty());
@@ -981,7 +1020,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
     }
     let edit_request=asked.clone();
     let mut known = begin(s, asked, docs, design);
-    if let Some(sent)=&mut s.chat.sent{sent.skill_use=skill_use;}
+    if let Some(sent)=&mut s.chat.sent{sent.skill_use=skill_use;sent.isolated_history=isolated;}
     if !line.account() {
         known.push(Step::Waiting(line.to.model.clone()));
     }
@@ -1168,7 +1207,7 @@ impl SavedChat {
             "turns": self.turns, "acts": self.acts, "attachments": self.attachments,
             "context_used": self.context_used, "context_size": self.context_size,
             "slots": self.slots, "outcomes": self.outcomes, "drafts": self.drafts, "deeds": self.deeds, "helped": self.helped, "documents": self.documents,
-            "summary": self.summary, "folded": self.folded })
+            "summary": self.summary, "folded": self.folded, "fold_private": self.fold_private, "fold_route": self.fold_route })
     }
 }
 
@@ -1264,6 +1303,7 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     // is not an authorization source. A stale/missing Sent fails closed.
     let sent = s.chat.sent.as_ref().filter(|sent| sent.chat.is_none_or(|chat| s.chat.current == Some(chat)) && sent.turns == s.chat.thread.len());
     let typed = sent.map(|sent| sent.prompt.clone());
+    let isolated_history = sent.is_some_and(|sent|sent.isolated_history);
     let attached = sent.is_none_or(|sent| !sent.docs.is_empty());
     let requested_draw = sent.is_some_and(|sent| sent.design) || bot_do::can_draw(typed.as_deref());
     let mut halt = None;
@@ -1351,6 +1391,11 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         bot_learn::landed(s, turn, typed.map(|sent| sent.prompt).as_deref());
         bot_fold::start(s);
     }
+    // Presentation-only isolation notice must not prevent a local lesson/approval prompt.
+    if isolated_history && s.chat.error.is_none() {
+        let notice=t(bot_fold::ISOLATED_NOTICE);
+        s.chat.said=Some(s.chat.said.take().filter(|w|!w.is_empty()).map_or_else(||notice.to_owned(),|w|format!("{w}\n\n{notice}")));
+    }
     // Only now are the answer's permission cards and learning prompts installed.
     super::assistant_queue::finished(s, success);
     true
@@ -1410,6 +1455,7 @@ mod tests {
             design: false,
             author: None,
             skill_use: None,
+            isolated_history: false,
         });
         assert!(chat.can_retry());
         chat.current = Some(4);
