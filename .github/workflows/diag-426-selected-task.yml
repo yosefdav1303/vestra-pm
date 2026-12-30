@@ -1,0 +1,21 @@
+name: Focused isolated selected task localization
+on:
+  push:
+    branches: ["diag/426-selected-task-localization"]
+permissions:
+  contents: read
+jobs:
+  selected-task-display:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Exact native ordinary-chat localization test
+        run: cargo test --locked --bin vestra-native pages::bot_turn::tests::a_word_that_only_vestra_uses_is_said_in_the_user_s_language -- --exact --nocapture

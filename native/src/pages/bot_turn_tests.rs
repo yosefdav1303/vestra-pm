@@ -301,7 +301,9 @@ fn a_word_that_only_vestra_uses_is_said_in_the_user_s_language() {
         (format!("Ini daftarnya:\n- #{id}: Draft brief\n- PR #9876"), "Ini daftarnya:\n- Draft brief\n- PR #9876"),
         ("# Judul\n#9876 di dunia".to_owned(), "# Judul\n#9876 di dunia"),
     ] {
-        talk(&mut app, &inbox, "Tulis satu kalimat soal tugas Draft brief", &reply);
+        let call=talk(&mut app, &inbox, "Mengapa tugas Draft brief penting?", &reply);
+        assert!(!call.system().contains("You write documents for Vestra"),"must exercise ordinary chat, not document shape");
+        assert!(call.prompt().contains(&format!("[task #{id}] Draft brief"))||call.prompt().contains(&format!("#{id} Draft brief |")),"actual current task source not selected: {}",call.prompt());
         assert_eq!(last(&app), shown);
     }
     // The user's own word is not touched.
