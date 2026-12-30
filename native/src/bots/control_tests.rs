@@ -349,3 +349,74 @@ fn store_build_cannot_enable_or_propose_control() {
         .is_err()
     );
 }
+
+#[cfg(not(feature = "store"))]
+#[test]
+fn late_fixture_done_ack_keeps_uncertain_evidence_and_completed_history_without_replay() {
+    let _lock = CONTROL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, db) = fixture();
+    let root = root.path();
+    set_enabled(&db, 0, true).unwrap();
+    let calls = Cell::new(0);
+    let completed = submit(&db, root, 0);
+    assert_eq!(
+        fake_decide(&db, root, &completed, Decision::Accept, &calls).unwrap(),
+        "completed"
+    );
+    let late = submit(&db, root, 0);
+    assert_eq!(
+        decide_with(
+            &db,
+            root,
+            &late,
+            Decision::Accept,
+            |o, _| Some((o.clone(), target(Risk::Safe))),
+            |_, cancel| {
+                calls.set(calls.get() + 1);
+                stop_now();
+                assert!(cancel.stopped());
+                Execution::FixtureDoneAfterCancel
+            }
+        )
+        .unwrap(),
+        "uncertain"
+    );
+    let reason: String = db
+        .query_row(
+            "SELECT reason FROM bot_control_audit WHERE id=?",
+            [late.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reason, "fixture_acknowledged_done_after_cancel");
+    assert_eq!(state(&db, completed.id), "completed");
+    assert!(fake_decide(&db, root, &late, Decision::Accept, &calls).is_err());
+    assert_eq!(calls.get(), 2);
+    let generic = submit(&db, root, 0);
+    assert_eq!(
+        decide_with(
+            &db,
+            root,
+            &generic,
+            Decision::Accept,
+            |o, _| Some((o.clone(), target(Risk::Safe))),
+            |_, _| {
+                stop_now();
+                Execution::Completed
+            }
+        )
+        .unwrap(),
+        "uncertain"
+    );
+    let reason: String = db
+        .query_row(
+            "SELECT reason FROM bot_control_audit WHERE id=?",
+            [generic.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        reason, "completion_after_cancel_or_deadline",
+        "generic guard unchanged"
+    );
+}

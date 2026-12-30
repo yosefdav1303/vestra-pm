@@ -231,6 +231,7 @@ impl Store {
         let current = self.root.clone().ok_or("No workspace folder found")?;
         let data = app_data_dir().ok_or("No workspace folder found")?;
         let default = data.join("workspace");
+        if crate::control_fixture::has_worker(&current) || crate::bots::control::next_check(&current).is_some(){crate::bots::control::stop_now();}
         let (root, adopted) = match target {
             Some(target) => vestra_core::relocate_workspace(&current, target)?,
             None if current == default => {

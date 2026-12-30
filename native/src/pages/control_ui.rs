@@ -55,6 +55,26 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     }
     s.store.write(|db| control::recover(db, &root)).is_some()
 }
+fn lab_propose(s: &mut App, which: control::LabAction) {
+    let Some(root) = s.store.root.clone() else {
+        return write_error(s, "Control workspace is unavailable.");
+    };
+    let Some(chat) = s.chat.current else {
+        return write_error(s, "Select a saved chat to review a synthetic lab action.");
+    };
+    if s.chat.history_locked {
+        return write_error(s, "Select a saved chat to review a synthetic lab action.");
+    }
+    let bot = s.bot_ui.active;
+    super::assistant::save_chats(s);
+    if s.store
+        .write(|db| control::fixture_propose(db, &root, bot, chat, which))
+        .is_some()
+    {
+        s.bot_ui.error = None;
+        super::focus::wake_windows();
+    }
+}
 pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
     if !control::supported() {
         return None;
@@ -67,7 +87,7 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
     let eligible = bot_view::active(s).is_some_and(|b| b.project.is_none());
     let mut card=col().w_full().gap(8.0)
         .child(bot_view::label(t("Computer Control Beta"),k))
-        .child(bot_view::hint(t("Safety foundation only. No desktop or browser actuator is connected. Every action will require a fresh explicit Accept in Notch; no auto approval."),k));
+        .child(bot_view::hint(t("Safety beta: only the synthetic lab is available. No user apps or browser. Each action needs a fresh physical Accept in Notch."),k));
     if eligible {
         let key = if enabled {
             "bot-control-disable"
@@ -97,6 +117,44 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
         ));
     }
     if enabled {
+        let running = s
+            .store
+            .root
+            .as_deref()
+            .is_some_and(crate::control_fixture::has_worker);
+        card=card.child(bot_view::label(t("Synthetic control lab"),k))
+            .child(bot_view::hint(t("Only a disposable Vestra-owned test window. No real desktop data, user apps or model tools."),k));
+        if running {
+            for (name, key, which) in [
+                (
+                    "Click fixture counter",
+                    "bot-fixture-click",
+                    control::LabAction::Click,
+                ),
+                (
+                    "Type fixed sample",
+                    "bot-fixture-type",
+                    control::LabAction::Type,
+                ),
+                (
+                    "Capture fixture window locally",
+                    "bot-fixture-capture",
+                    control::LabAction::Capture,
+                ),
+            ] {
+                card = card.child(
+                    btn(None, t(name), Look::Outline, true, k)
+                        .key(key)
+                        .on_press(move |s: &mut App| lab_propose(s, which)),
+                );
+            }
+        } else {
+            card = card.child(
+                btn(None, t("Open synthetic lab review"), Look::Outline, true, k)
+                    .key("bot-fixture-launch")
+                    .on_press(|s: &mut App| lab_propose(s, control::LabAction::Launch)),
+            );
+        }
         card=card.child(btn(None,t("Emergency stop"),Look::Danger,true,k).key("bot-control-stop").on_press(stop))
             .child(bot_view::hint(t("Stop the next action from Notch or Ctrl+Alt+Esc. A completed external action cannot be undone."),k));
     }
@@ -149,6 +207,11 @@ fn decide(s: &mut App, review: &control::Review, decision: control::Decision) {
     let Some(root) = s.store.root.clone() else {
         return write_error(s, "Control workspace is unavailable.");
     };
+    if control::fixture_review(review) {
+        control::decide_fixture_async(root, review.clone(), decision);
+        super::focus::wake_windows();
+        return;
+    }
     if s.store
         .write(|db| control::decide_ui(db, &root, review, decision))
         .is_none()
@@ -164,6 +227,12 @@ pub(super) fn notch_review(s: &App) -> Option<El> {
     if !control::supported() {
         return None;
     }
+    if control::fixture_active() {
+        return Some(col().w_full().h_full().gap(8.0)
+            .child(notch::heading(t("Synthetic lab control active")))
+            .child(text(t("Only the approved synthetic fixture is being controlled. Stop or take over in its window.")).font(notch::face(12.0,500.0)).color(notch::ink(0.92)).wrap())
+            .child(notch::button(None,t("Stop"),false).key("notch-fixture-active-stop").label(t("Emergency stop computer control")).on_press(stop)));
+    }
     let review = control::reviews(s.store.root.as_deref()?)
         .into_iter()
         .next()?;
@@ -175,7 +244,7 @@ pub(super) fn notch_review(s: &App) -> Option<El> {
         .child(text(review.target().to_owned()).font(notch::face(12.0,650.0)).color(notch::ink(0.96)).wrap())
         .child(text(review.action().to_owned()).font(notch::face(12.0,500.0)).color(notch::ink(0.92)).wrap())
         .child(text(format!("Review {}",&review.fingerprint()[..12])).font(notch::face(10.0,400.0)).color(notch::ink(0.7)))
-        .child(text(t("Only this action is reviewed. No live actuator is connected in this safety foundation.")).font(notch::face(11.0,500.0)).color(notch::ink(0.8)).wrap());
+        .child(text(t("Only this exact action is reviewed. Synthetic lab actions cannot access user apps or the desktop.")).font(notch::face(11.0,500.0)).color(notch::ink(0.8)).wrap());
     Some(
         col()
             .w_full()
