@@ -423,7 +423,7 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
         );
     };
     let field = |at: usize, placeholder: &str| {
-        TextArea::new(&edits[at])
+        col().w_full().gap(4.).child(label(t(placeholder), k)).child(TextArea::new(&edits[at])
             .width(None)
             .auto_grow(1, 40)
             .placeholder(t(placeholder))
@@ -431,9 +431,9 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
                 let state = s.bot_ui.panel.detail.as_mut().expect("routine detail");
                 &mut state.files.get_or_insert_with(Default::default)[at]
             })
-            .build(k)
+            .build(k))
     };
-    body.child(field(0, "Full path of the folder to watch"))
+    body.child(hint(t("This replaces the scheduled run. Matching filenames are sent to the configured model; keyword checks read matching file contents locally."), k)).child(field(0, "Full path of the folder to watch"))
         .child(field(1, "Extensions, for example xlsx, csv"))
         .child(field(2, "Most runs per hour, empty for no limit"))
         .child(field(3, "Filename patterns, for example report-*.csv"))

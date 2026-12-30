@@ -199,3 +199,80 @@ fn retries_while_a_routine_is_running_are_not_queued_and_the_notice_clears() {
     assert_eq!(app.chat.thread, history);
     nothing(&inbox);
 }
+
+fn event_job(app: &mut App, what: &str, reads: bool) -> i64 {
+    let now = Local::now();
+    let mut job = Job::asking(0, Ask { what: what.into(), reads, ..Default::default() }, When::Every(60), now).unwrap();
+    job.approve(now);
+    change(app, |fleet, db| fleet.save_job(db, &job)).unwrap()
+}
+
+#[test]
+fn review_regression_real_routine_prompt_does_not_include_denied_task_marker() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "synthetic");
+    let id = event_job(&mut app, "Notify me if a new task or deadline changes", false);
+    // Model the legacy baseline before permission was removed.
+    app.store.with_bots(|db| {
+        db.execute("INSERT INTO bot_task_seen_jobs(job) VALUES(?)", [id]).unwrap();
+        db.execute("INSERT INTO tasks(title,due_date,created_at,updated_at) VALUES('SYNTHETIC_PRIVATE_TASK_MARKER',NULL,1,1)", []).unwrap();
+    });
+    run_now(&mut app, id);
+    let call = next(&inbox);
+    let disclosed = call.prompt().to_owned();
+    call.reply.send("No workspace access".into()).unwrap();
+    report(&mut app, id);
+    assert!(!disclosed.contains("SYNTHETIC_PRIVATE_TASK_MARKER"), "{disclosed}");
+}
+
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn review_regression_actual_event_routines_do_not_overlap_or_disappear() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let folder = tempfile::tempdir().unwrap();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "synthetic");
+    let a = event_job(&mut app, "Routine A", false);
+    let b = event_job(&mut app, "Routine B", false);
+    app.store.with_bots(|db| {
+        for id in [a,b] {
+            crate::bots::events::save_trigger(db, &crate::bots::events::Watch {
+                job: id, folder: folder.path().display().to_string(),
+                filter: crate::bots::events::Filter { extensions: vec!["xlsx".into()], ..Default::default() },
+                hourly: Some(2), budget: None,
+            }, "").unwrap();
+        }
+    });
+    poll(&mut app, &mut Tx::default());
+    // Register the actual OS watcher, then create one file observed by both routines.
+    std::thread::sleep(Duration::from_millis(250));
+    std::fs::write(folder.path().join("synthetic.xlsx"), b"test").unwrap();
+    let await_call = |app: &mut App| {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            poll(app, &mut Tx::default());
+            if let Ok(call) = inbox.recv_timeout(Duration::from_millis(25)) { break call; }
+            assert!(Instant::now() < until, "event model not called: {:?}", app.bot_ui.error);
+        }
+    };
+    let one = await_call(&mut app);
+    for _ in 0..20 { poll(&mut app, &mut Tx::default()); std::thread::sleep(Duration::from_millis(20)); }
+    nothing(&inbox);
+    let first = if one.prompt().contains("Routine A") { a } else { b };
+    let second = if first == a { b } else { a };
+    assert!(one.prompt().contains("synthetic.xlsx"));
+    one.reply.send("First done".into()).unwrap();
+    report(&mut app, first);
+    let two = await_call(&mut app);
+    assert!(two.prompt().contains(if second == a { "Routine A" } else { "Routine B" }));
+    assert!(two.prompt().contains("synthetic.xlsx"));
+    two.reply.send("Second done".into()).unwrap();
+    report(&mut app, second);
+    assert!(!busy());
+    nothing(&inbox);
+    for id in [a,b] { change(&mut app, |fleet, db| fleet.enable_job(db, id, false)).unwrap(); }
+    poll(&mut app, &mut Tx::default());
+}

@@ -32,6 +32,7 @@ pub(super) fn words(source: &str) -> &str {
         "Token budget, empty for no limit" => "Anggaran token, kosongkan untuk tanpa batas",
         "This replaces the scheduled run. Matching filenames are sent to the configured model; keyword checks read matching file contents locally." => "Ini menggantikan jadwal. Nama file yang cocok dikirim ke model terpilih; kata kunci diperiksa pada isi file secara lokal.",
         "Checks held" => "Pemeriksaan ditahan",
+        "Use at most 32 filter values, each up to 128 characters." => "Gunakan paling banyak 32 nilai filter, masing-masing hingga 128 karakter.",
         "Choose a folder with its full path or enter a note tag." => "Pilih folder dengan path lengkap atau masukkan tag catatan.",
         "A note trigger requires workspace read permission." => "Pemicu catatan membutuhkan izin baca workspace.",
         "Event trigger" => "Pemicu peristiwa",

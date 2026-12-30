@@ -155,12 +155,24 @@ fn log(db: &Connection, job: i64, at: u64, kind: &str, name: &str) -> Result<(),
 // ---------- filters ----------
 
 fn glob(pattern: &[char], name: &[char]) -> bool {
-    match pattern.split_first() {
-        None => name.is_empty(),
-        Some(('*', rest)) => (0..=name.len()).any(|n| glob(rest, &name[n..])),
-        Some(('?', rest)) => !name.is_empty() && glob(rest, &name[1..]),
-        Some((c, rest)) => name.first() == Some(c) && glob(rest, &name[1..]),
+    let mut possible = vec![false; name.len() + 1];
+    possible[0] = true;
+    for &token in pattern {
+        let mut next = vec![false; name.len() + 1];
+        if token == '*' {
+            let mut reached = false;
+            for (at, &before) in possible.iter().enumerate() {
+                reached |= before;
+                next[at] = reached;
+            }
+        } else {
+            for at in 0..name.len() {
+                if possible[at] && (token == '?' || token == name[at]) { next[at + 1] = true; }
+            }
+        }
+        possible = next;
     }
+    possible[name.len()]
 }
 
 /// A small regular expression matcher: literals, '.', '*', '+', '?', '^', '$',
@@ -207,7 +219,8 @@ fn class_escape(c: char) -> Option<(bool, Vec<(char, char)>)> {
 
 impl Regex {
     fn parse(pattern: &str) -> Option<Self> {
-        let mut chars: Vec<char> = pattern.chars().collect();
+        let mut chars: Vec<char> = pattern.chars().take(129).collect();
+        if chars.len() > 128 { return None; }
         let start = chars.first() == Some(&'^');
         if start {
             chars.remove(0);
@@ -268,29 +281,22 @@ impl Regex {
 
     fn matches(&self, text: &str) -> bool {
         let chars: Vec<char> = text.chars().collect();
-        let starts: Vec<usize> = if self.start { vec![0] } else { (0..=chars.len()).collect() };
-        starts.into_iter().any(|from| self.run(0, &chars, from))
-    }
-
-    fn run(&self, piece: usize, chars: &[char], at: usize) -> bool {
-        let Some(p) = self.parts.get(piece) else {
-            return !self.end || at == chars.len();
-        };
-        let mut count = 0;
-        // Greedy, then give back one at a time.
-        while count < p.max && chars.get(at + count).is_some_and(|c| p.atom.has(*c)) {
-            count += 1;
-        }
-        while count >= p.min {
-            if self.run(piece + 1, chars, at + count) {
-                return true;
+        let mut possible = vec![!self.start; chars.len() + 1];
+        possible[0] = true;
+        for piece in &self.parts {
+            let mut next = vec![false; chars.len() + 1];
+            for (at, reached) in possible.into_iter().enumerate() {
+                if !reached { continue; }
+                let mut count = 0;
+                loop {
+                    if count >= piece.min { next[at + count] = true; }
+                    if count == piece.max || !chars.get(at + count).is_some_and(|ch| piece.atom.has(*ch)) { break; }
+                    count += 1;
+                }
             }
-            if count == 0 {
-                break;
-            }
-            count -= 1;
+            possible = next;
         }
-        false
+        if self.end { possible[chars.len()] } else { possible.into_iter().any(|yes| yes) }
     }
 }
 
@@ -363,6 +369,9 @@ pub fn save_trigger(db: &Connection, watch: &Watch, tag: &str) -> Result<(), Str
     if watch.filter.regex.as_deref().is_some_and(|pattern| Regex::parse(pattern).is_none()) {
         return Err(t("Enter a supported regular expression.").into());
     }
+    if [&watch.filter.extensions, &watch.filter.patterns, &watch.filter.keywords].iter().any(|items| items.len() > 32 || items.iter().any(|item| item.chars().count() > 128)) {
+        return Err(t("Use at most 32 filter values, each up to 128 characters.").into());
+    }
     let filter = serde_json::to_string(&watch.filter).map_err(err)?;
     let tx = db.unchecked_transaction().map_err(err)?;
     tx.execute(
@@ -386,7 +395,7 @@ fn watch_row(r: &rusqlite::Row) -> rusqlite::Result<Watch> {
     Ok(Watch {
         job: r.get(0)?,
         folder: r.get(1)?,
-        filter: serde_json::from_str(&filter).unwrap_or_default(),
+        filter: serde_json::from_str(&filter).map_err(|error| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error)))?,
         hourly: r.get::<_, Option<i64>>(3)?.map(|n| n as u32),
         budget: r.get::<_, Option<i64>>(4)?.map(|n| n as u64),
     })
@@ -477,6 +486,28 @@ pub(super) fn log_claim(db: &Connection, job: i64, now_ms: u64, files: &[String]
     log(db, job, now_ms, "run", &files.join(", "))
 }
 
+fn read_limited(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() { return None; }
+    let mut bytes = Vec::new();
+    file.take(CONTENT_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > CONTENT_LIMIT { return None; }
+    String::from_utf8(bytes).ok()
+}
+
 /// Collects file events for one workspace. Only one due batch is taken per call.
 #[derive(Default)]
 pub struct Engine {
@@ -519,9 +550,12 @@ impl Engine {
         if name.components().count() != 1 || !matches!(name.components().next(), Some(std::path::Component::Normal(_))) {
             return Ok(());
         }
+        let mut names_only = watch.filter.clone();
+        names_only.keywords.clear();
+        if !matches(&names_only, &event.name, None) { log(db, event.job, now_ms, "skipped", &event.name)?; return Ok(()); }
         let path = std::path::Path::new(&watch.folder).join(name);
         // Do not read a symlink/reparse point or a file outside the chosen directory.
-        let content = if watch.filter.keywords.is_empty() {
+        let content = if watch.filter.keywords.is_empty() || matches(&watch.filter, &event.name, None) {
             None
         } else {
             let root = std::fs::canonicalize(&watch.folder).ok();
@@ -529,7 +563,7 @@ impl Engine {
             if absolute.as_deref().and_then(std::path::Path::parent) == root.as_deref() && root.is_some() {
                 std::fs::symlink_metadata(&path).ok()
                     .filter(|m| m.is_file() && !m.file_type().is_symlink() && m.len() <= CONTENT_LIMIT)
-                    .and_then(|_| std::fs::read_to_string(&path).ok())
+                    .and_then(|_| read_limited(&path))
             } else { None }
         };
         if content.is_none() && !watch.filter.keywords.is_empty() && !matches(&watch.filter, &event.name, None) {
@@ -682,7 +716,7 @@ pub(crate) fn note_tag(db: &Connection, job: i64) -> Option<String> {
 }
 
 pub(crate) fn has_trigger(db: &Connection, job: i64) -> bool {
-    watch_of(db, job).is_some() || note_tag(db, job).is_some()
+    db.query_row("SELECT EXISTS(SELECT 1 FROM bot_event_watches WHERE job=? AND (folder<>'' OR (note_tag IS NOT NULL AND note_tag<>'')))", [job], |r| r.get(0)).unwrap_or(true)
 }
 
 /// Notes with an id above the given one, oldest first, with their tags.
