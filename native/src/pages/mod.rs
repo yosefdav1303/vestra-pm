@@ -133,6 +133,7 @@ mod menu;
 mod mockup;
 mod notch;
 mod notch_alert;
+mod morning_brief;
 #[cfg(test)]
 mod notch_alert_tests;
 pub(crate) mod notch_bot;
