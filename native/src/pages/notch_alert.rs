@@ -243,6 +243,14 @@ pub(super) fn card(s: &App, alert: &Alert) -> El {
         .child(buttons(alert))
 }
 
+/// Avoid duplicating the brief alert beneath the same open brief. Other alerts
+/// continue to wait in their existing strip.
+pub(super) fn panel_alert(s: &App) -> Option<&Alert> {
+    s.island.card.alert().filter(|a| {
+        a.what != What::Brief || s.island.detail != Some(notch::Detail::MorningBrief)
+    })
+}
+
 /// The same in one line under the open panel.
 pub(super) fn strip(s: &App, alert: &Alert) -> El {
     row()

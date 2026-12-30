@@ -2875,7 +2875,7 @@ fn panel(s: &App, k: &Kit) -> El {
     // Locked lyrics give the tab bar's height back, so the panel is that much shorter.
     let bare = island::lyrics_locked(s);
     // Below the page, so nothing moves under the pointer when a reminder comes.
-    let strip = s.island.card.alert().map(|alert| super::notch_alert::strip(s, alert));
+    let strip = super::notch_alert::panel_alert(s).map(|alert| super::notch_alert::strip(s, alert));
     let taken = if bare { 0.0 } else { island::RAIL } + strip.as_ref().map_or(0.0, |_| island::STRIP);
     let mut inner = row()
         .w_full()

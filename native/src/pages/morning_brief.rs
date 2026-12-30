@@ -1,7 +1,7 @@
 //! M1-2: a local, read-only daily brief. Only explicit Accept changes a source.
 use super::{island, notch, settings};
 use crate::{App, NotchJump, i18n::t};
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Kit, TextInput};
 use serde::{Deserialize, Serialize};
@@ -637,12 +637,9 @@ pub(super) fn panel(s: &App) -> El {
                 ),
         );
     }
-    let mut list = col()
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .gap(5.)
-        .scroll(rune::ScrollSpec::default());
+    // Keep the list in its own bounded scroller, just like the other native
+    // Notch lists. The confirmation controls must not overlap the viewport.
+    let mut list = col().w_full().gap(5.);
     if b.items.is_empty() {
         list = list.child(notch::hint(t("No urgent decisions today")))
     }
@@ -703,7 +700,7 @@ pub(super) fn panel(s: &App) -> El {
         line = line.child(actions);
         list = list.child(line);
     }
-    out.child(list)
+    out.child(notch::scroll(list))
 }
 
 // Existing Notch Settings section; one Save validates the complete local schedule.
@@ -831,6 +828,8 @@ pub(super) fn settings_rows(s: &App, k: &Kit) -> El {
             t("Local time (HH:MM)"),
             Some(
                 TextInput::new(edit)
+                    .label(t(name))
+                    .description(t("Local time (HH:MM)"))
                     .width(Some(100.))
                     .on_edit(get)
                     .build(k)
@@ -903,7 +902,7 @@ mod tests {
     #[test]
     fn schedule_quiet_hours_catchup_and_weekdays_are_deterministic() {
         let monday = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
-        let saturday = monday + Duration::days(5);
+        let saturday = monday + chrono::Duration::days(5);
         let c = Config {
             minute: 480,
             quiet_start: 1320,
@@ -1059,7 +1058,21 @@ mod tests {
         }
         assert!(rt.find("brief-item-0").is_some());
         // Reminder 0 is first; selecting Done does not mutate it.
+        let (x, y) = rt
+            .find("brief-done-0")
+            .expect("Done on the visible first brief record");
+        let hit = rt
+            .elements_at(x, y)
+            .into_iter()
+            .filter_map(|e| e.key().map(str::to_owned))
+            .collect::<Vec<_>>();
         rt.click("brief-done-0");
+        assert!(
+            rt.state.island.brief_pending.is_some() && rt.find("brief-reject").is_some(),
+            "Done must open a real confirmation; hit={hit:?}, detail={}, panel open={}",
+            rt.state.island.detail == Some(notch::Detail::MorningBrief),
+            rt.state.island.shell.open()
+        );
         assert_eq!(
             rt.state.store.setting(REMINDERS).as_deref(),
             Some(reminders.as_str())
@@ -1070,6 +1083,14 @@ mod tests {
             Some(reminders.as_str())
         );
         rt.click("brief-done-0");
+        assert!(
+            rt.find("brief-accept").is_some(),
+            "fresh selection shows Accept"
+        );
+        assert_eq!(
+            rt.state.store.setting(REMINDERS).as_deref(),
+            Some(reminders.as_str())
+        );
         rt.click("brief-accept");
         assert!(
             !reminder_rows(rt.state.store.reader().unwrap())
