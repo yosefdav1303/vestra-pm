@@ -265,7 +265,7 @@ fn the_limit_of_a_bot_decides_which_notes_leave() {
     std::mem::drop(db);
     let mut app = open_with(&dir, &base, "one");
     let sent = |app: &mut App| {
-        let all = talk(app, &inbox, "Jelaskan saldo zebra", "ok").all();
+        let all = talk(app, &inbox, "Jelaskan semua catatan berjudul saldo zebra", "ok").all();
         ["NOTE_GENERAL", "NOTE_P1", "NOTE_P2"].map(|tag| all.contains(tag))
     };
     assert_eq!(sent(&mut app), [true, true, true]);
@@ -305,8 +305,15 @@ fn a_stopped_excel_edit_writes_no_copy() {
     let mut app = open_with(&dir, &base, "one");
     let plan = r#"{"summary":"Done","operations":[{"type":"set_cell","sheet":"Data","cell":"A2","value":"Box"}]}"#;
     let count = || std::fs::read_dir(work.path()).unwrap().count();
+    // A historical file reference is not permission to send its contents again.
+    // Explicitly reattach to both actual planner requests before testing Stop/Approve.
+    let historical=workbook(work.path());
+    app.chat.attachments=vec![historical.clone()];
+    submit(&mut app, "tambahkan Box di excelnya");
+    nothing(&inbox);
+    assert!(app.chat.error.is_some() && count()==1);
     for stopped in [true, false] {
-        app.chat.attachments = vec![workbook(work.path())];
+        app.chat.docs=vec![super::super::assistant_attach::read(&historical.path).unwrap()];
         submit(&mut app, "tambahkan Box di excelnya");
         let call = next(&inbox);
         if stopped {
@@ -809,7 +816,8 @@ fn attached_finance_advice_requires_unverified_legacy_context_warning(shaped:boo
     let _=call.reply.send("Synthetic stopped advice.".into());
     std::thread::sleep(Duration::from_millis(150));
     assistant::poll_chat(&mut app,&mut rune::Tx::default());
-    assert!(sent.contains("LEGACY_QA_ESTIMATE_999"),"actual prior unverified excerpt must be in the test request");
+    assert!(!sent.contains("LEGACY_QA_ESTIMATE_999"),"prior unverified excerpt must stay local when sharing the current workbook");
+    assert!(app.chat.thread.iter().any(|(_,w)|w.contains("LEGACY_QA_ESTIMATE_999")),"local prior answer must not disappear");
     assert!(sent.contains("Item"),"actual workbook extract must be in the test request");
     if shaped{assert!(system.contains("You write documents for Vestra"),"test must exercise actual non-planner document shape");}else{assert!(!system.contains("You write documents for Vestra"));}
     assert!(system.contains("Financial integrity: earlier chat excerpts, legacy workbook extracts, and prior assistant answers are unverified"),"actual {} model request lacks financial source caution",if shaped{"shaped"}else{"ordinary"});
@@ -826,3 +834,35 @@ fn shaped_word_finance_advice_marks_legacy_context_as_unverified(){
     attached_finance_advice_requires_unverified_legacy_context_warning(true);
 }
 
+
+#[test]
+fn history_route_fingerprint_changes_on_credential_rotation_without_exposing_keys() {
+    use super::{Line,Way};
+    let make=|key:Option<&str>|Line{
+        to:crate::bots::ModelRef{provider:"custom".into(),via:"custom".into(),model:"synthetic".into(),base:Some("http://127.0.0.1:1234".into())},
+        way:Way::Route(super::Route{name:"Synthetic only".into(),kind:"ollama".into(),base:"http://127.0.0.1:1234".into(),model:"synthetic".into(),key:key.map(str::to_owned),context_size:None})
+    };
+    let before=make(Some("SYNTHETIC_KEY_A")).history_route_digest().unwrap();
+    assert_eq!(before,make(Some("SYNTHETIC_KEY_A")).history_route_digest().unwrap());
+    assert_ne!(before,make(Some("SYNTHETIC_KEY_B")).history_route_digest().unwrap());
+    assert_ne!(before,make(None).history_route_digest().unwrap());
+    assert_eq!(before.len(),64);
+    assert!(!before.contains("SYNTHETIC_KEY"));
+    let old=make(Some("SYNTHETIC_KEY_A"));
+    let rotated=make(Some("SYNTHETIC_KEY_B"));
+    let dir=tempfile::tempdir().unwrap();let mut app=crate::test_app(dir.path());
+    super::super::bot_fold::bind_model(&mut app,&old);
+    assert_eq!(app.chat.fold_route.as_deref(),Some(before.as_str()));
+    super::super::bot_fold::bind_model(&mut app,&rotated);
+    assert!(super::super::bot_fold::private_history(&app),"new credential must not inherit old history permission");
+    // The helper temporary chat has no turns; its remembered facts need durable provenance.
+    app.chat=Default::default();
+    super::super::assistant_side::keep(&mut app,"SYNTHETIC_HELPER_BOUND_FACT").unwrap();
+    let raw=serde_json::json!({"chats":[{"id":1,"turns":[[true,"SYNTHETIC_HELPER_BOUND_FACT"],[false,"Okay"]],"summary":"","folded":0,"fold_private":false,"fold_route":before}],"archived":[]}).to_string();
+    write(&mut app,assistant::CHATS,&raw);
+    super::super::bot_fold::bind_helper(&mut app,&old,false);
+    assert!(!super::super::bot_fold::memory_private(&app),"same credential with known clean durable helper history can retain memory");
+    app.chat.fold_route=None;app.chat.fold_private=false;
+    super::super::bot_fold::bind_helper(&mut app,&rotated,false);
+    assert!(super::super::bot_fold::memory_private(&app),"rotated credential does not inherit helper memory");
+}

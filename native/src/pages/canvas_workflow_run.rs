@@ -173,7 +173,7 @@ fn poll(s:&mut App,live:&mut Live,r:&mut Runner)->Result<bool,String>{
     if !registered(&ctx,r.id){return Err("Workflow lease ended".into());}
     let (_,digest)=line(s,&r.plan.binding.model)?;
     if digest!=r.plan.binding.route_digest{return Err("Model route changed; no downstream action".into());}
-    if record.phase==db::Phase::Waiting{
+    if matches!(record.phase,db::Phase::Waiting|db::Phase::Publishing){
         // Revalidate the current binding while waiting, not only at Accept.
         s.store.read(|conn|db::binding_text(conn,std::path::Path::new(&ctx.root),&r.plan.binding))?;
         return Ok(true)
@@ -259,7 +259,10 @@ pub(super) fn preview(live:&Live,k:&Kit)->Option<El>{
 
 pub(super) fn current(s:&App)->Option<db::Run>{
     let ctx=context(s)?;
-    s.store.read(|conn|db::active(conn,&ctx)).ok().flatten().filter(|r|registered(&ctx,r.id))
+    s.store.read(|conn|db::active(conn,&ctx)).ok().flatten().filter(|r|registered(&ctx,r.id)).map(|mut r|{
+        if r.phase==db::Phase::Publishing{r.pending=None;}
+        r
+    })
 }
 pub(super) fn notice(s:&App)->Option<db::Run>{
     let ctx=context(s)?;s.store.read(|conn|db::notices(conn,&ctx)).ok()?.into_iter().next()
@@ -286,7 +289,12 @@ fn decide(s:&mut App,tx:&mut Tx,id:i64,digest:String,yes:bool){
     let Some(run)=s.store.read(|conn|db::get(conn,id)).ok().flatten()else{return;};
     let route=if yes{line(s,&run.binding.model).ok().map(|(_,digest)|digest)}else{Some(run.binding.route_digest.clone())};
     let Some(route)=route else{return;};
-    if s.store.write(|conn|db::decide(conn,&ctx,id,&digest,&route,yes)).is_some(){
+    if let Some(done)=s.store.write(|conn|db::decide(conn,&ctx,id,&digest,&route,yes)){
+        if done.phase==db::Phase::Done{
+            if let Some(receipt)=done.receipt.as_ref().filter(|r|r.file.is_some()){
+                super::notch_bot::made_for(s,done.binding.bot,receipt.id);
+            }
+        }
         s.island.workflow_review=None;s.island.detail=None;island::fit(s,tx);super::focus::wake_windows();
     }
 }
@@ -318,10 +326,22 @@ pub(super) fn panel(s:&App)->El{
                     format!("Local Notes · Inbox · {name} (#{id})")
                 }
             },
+            graph::Action::Word|graph::Action::Markdown=>match run.binding.project{
+                None=>"Local Exports · workspace text file".into(),
+                Some(id)=>format!("Local Exports · project scope #{id}"),
+            },
             _=>"Local Notch notification".into()
         };
+        let mut exact=col().w_full().gap(5.0);
+        if let Some(file)=&p.file{
+            exact=exact.child(notch::hint(format!("Destination: {}",std::path::Path::new(&run.root).join("Exports").join(&file.name).display())).key("workflow-export-destination").wrap())
+                .child(notch::hint("New local file only. Existing files are never overwritten.").wrap())
+                .child(notch::hint(format!("Source SHA256: {}",file.source_sha256)).wrap())
+                .child(notch::hint(format!("Expected output SHA256: {}",file.expected_sha256)).wrap());
+        }
+        exact=exact.child(notch::hint("Exact text to be created").wrap()).child(notch::hint(p.body).key("workflow-export-body").wrap());
         out=out.child(notch::hint(destination).wrap()).child(notch::hint(format!("Title: {}",p.title)).wrap())
-            .child(notch::scroll(col().w_full().gap(5.0).child(notch::hint("Exact text to be created").wrap()).child(notch::hint(p.body).wrap())));
+            .child(notch::scroll(exact));
         let yes=p.digest.clone();let no=p.digest;
         out.child(row().gap(6.0)
             .child(notch::button(None,"Accept",true).key("workflow-review-accept").on_press_tx(move|s:&mut App,tx|decide(s,tx,id,yes.clone(),true)))
@@ -430,4 +450,99 @@ mod tests{
         drop(main);drop(island_rt);
         let reopened=crate::test_app(root.path());assert!(current(&reopened).is_none());test_model::nothing(&inbox);
     }
+    #[test]
+    fn real_workflow_word_and_markdown_physical_notch_accept_make_exact_source(){
+        let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
+        use super::super::{bot_make,bot_view};
+        for output in [graph::Action::Word,graph::Action::Markdown]{
+            let root=tempfile::tempdir().unwrap();let mut app=crate::test_app(root.path());
+            let (base,inbox)=test_model::receiver_with_usage();
+            for (key,value) in [("native.onboarded","1"),("provider.kind","ollama"),("provider.name","Workflow export QA"),("provider.url",&base),("provider.model","workflow-export-fake")]{test_model::write(&mut app,key,value);}
+            let canvas=app.store.canvas;
+            let (bot,skill,version,digest)=app.store.write(|conn|{
+                let mut fleet=Fleet::load(conn)?;
+                let bot=fleet.add(conn,"Exact Workflow Export Bot".into(),"PRIVATE_WORKFLOW_PROFILE".into())?;
+                let(skill,version)=fleet.publish_manual_skill(conn,root.path(),bot,None,None,&Procedure{name:"Export QA".into(),purpose:"Synthetic current text".into(),steps:vec!["Keep the supplied facts only".into()],..Default::default()},&Origin{manual:true,..Default::default()},None)?;
+                let(_,digest)=fleet.approved_skill_markdown(conn,bot,skill)?.unwrap();Ok((bot,skill,version,digest))
+            }).unwrap();
+            let model=ModelRef{provider:"custom".into(),via:"custom".into(),model:"workflow-export-fake".into(),base:Some(base.clone())};
+            let definition=graph::Definition{nodes:vec![
+                graph::Node{id:1,label:"Current typed input".into(),kind:Kind::Trigger{source:Trigger::Schedule,pattern:"manual only".into()}},
+                graph::Node{id:2,label:"Bot Step".into(),kind:Kind::BotStep{bot_id:bot,skill:format!("managed:{skill}:{version}:{digest}"),cloud_model:format!("local|{}",serde_json::to_string(&model).unwrap()),sample:"PRIVATE_WORKFLOW_SAMPLE".into(),fail_sample:false}},
+                graph::Node{id:3,label:"Exact export".into(),kind:Kind::Action{title:"Approved synthetic workflow report".into(),output}}],
+                edges:vec![graph::Edge{from:1,to:2,route:Route::Next},graph::Edge{from:2,to:3,route:Route::Next}],hop_limit:8,timeout_ms:30000};
+            app.store.write(|conn|{
+                graph::save(conn,canvas,0,&definition)?;
+                vestra_core::create_note(conn,"Private note".into(),"Inbox".into(),String::new(),"PRIVATE_WORKFLOW_NOTE".into(),None,None)?;
+                Ok(())
+            }).unwrap();
+            app.chat.thread=vec![(true,"PRIVATE_WORKFLOW_OLD_CHAT".into()),(false,"SECRET_OLD_RESULT".into())];
+            app.page=Page::Canvas;
+            let mut main=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+            click(&mut main,"workflow-mode");click(&mut main,"workflow-review-live");
+            assert!(main.state.board.workflow.live.preview.is_some(),"{}",main.state.board.workflow.live.words);
+            click(&mut main,"workflow-cancel-live");test_model::nothing(&inbox);
+            let body="## Approved facts
+**Decision:** synthetic local export.";
+            let decisions=if output==graph::Action::Word{vec![false,true]}else{vec![true]};
+            let mut committed=None;
+            for yes in decisions{
+                click(&mut main,"workflow-review-live");click(&mut main,"workflow-start-live");
+                wait_main(&mut main,|s|current(s).is_some_and(|r|r.attempt.is_some()));
+                let call=test_model::next(&inbox);assert_eq!(call.prompt(),"sample.xlsx");assert_eq!(call.model(),"workflow-export-fake");
+                assert!(call.system().contains("Keep the supplied facts only"));assert!(!call.all().contains("PRIVATE_")&&!call.all().contains("SECRET_"));
+                call.reply.send(body.into()).unwrap();
+                wait_main(&mut main,|s|current(s).is_some_and(|r|r.phase==db::Phase::Waiting));
+                let run=current(&main.state).unwrap();let p=run.pending.clone().unwrap();let spec=p.file.clone().unwrap();
+                assert!(std::fs::read_dir(root.path().join("Exports")).unwrap().next().is_none());
+                assert!(bot_make::list(&main.state).unwrap().is_empty());
+                let mut notch_app=crate::test_app(root.path());notch_app.notch=true;
+                notch_alert::tick(&mut notch_app,&mut Tx::default());
+                assert!(matches!(notch_app.island.card.alert().map(|a|a.what),Some(notch_alert::What::WorkflowReview(..))));
+                let mut island=rune::Runtime::new(notch_app,crate::view,(780.,430.),rune::Env::new(true,1.));
+                std::thread::sleep(Duration::from_millis(750));click(&mut island,"notch-workflow-review");
+                let until=Instant::now()+Duration::from_secs(2);
+                while island.state.island.shell.expansion()<1.0&&Instant::now()<until{
+                    std::thread::sleep(Duration::from_millis(16));island::advance_test_animation(&mut island.state,&mut Tx::default());island.invalidate();island.frame(1./60.);
+                }
+                assert!(island.find("workflow-export-destination").is_some());
+                assert!(island.find("workflow-export-body").is_some());
+                let access=island.accessibility_json().to_string();
+                assert!(access.contains(&spec.name)&&access.contains(&spec.expected_sha256)&&access.contains("synthetic local export"),"{access}");
+                let key=if yes{"workflow-review-accept"}else{"workflow-review-reject"};
+                let rect=island.elements().iter().find(|e|e.key.as_deref()==Some(key)).unwrap().rect;
+                assert!(rect[0]>=0.&&rect[1]>=0.&&rect[0]+rect[2]<=780.&&rect[1]+rect[3]<=430.,"Notch exact decision outside viewport {rect:?}");
+                click(&mut island,key);
+                let done=island.state.store.read(|c|db::get(c,run.id)).unwrap().unwrap();
+                wait_main(&mut main,|s|!s.board.workflow.live.running());
+                if !yes{
+                    assert_eq!(done.phase,db::Phase::Rejected);
+                    assert!(std::fs::read_dir(root.path().join("Exports")).unwrap().next().is_none());
+                    assert!(bot_make::list(&main.state).unwrap().is_empty());
+                }else{
+                    assert_eq!(done.phase,db::Phase::Done,"{}",done.words);
+                    let receipt=done.receipt.as_ref().unwrap();let file=receipt.file.as_ref().unwrap();
+                    let path=root.path().join("Exports").join(&file.spec.name);
+                    let bytes=std::fs::read(&path).unwrap();assert_eq!(super::super::canvas_workflow_export::sha(&bytes),file.output_sha256);
+                    let rows=bot_make::list(&main.state).unwrap();assert_eq!(rows.len(),1);
+                    assert_eq!(rows[0].id,receipt.id);assert_eq!(rows[0].bot,bot);assert!(rows[0].chat.is_none()&&rows[0].turn.is_none());
+                    assert_eq!(super::super::notch_bot::committed_make_origin_for_test(&island.state,receipt.id),Some(bot),"completion belongs to actual workflow bot, not active Chat");
+                    committed=Some((run.id,receipt.id,path,file.output_sha256.clone()));
+                }
+                test_model::nothing(&inbox);drop(island);
+            }
+            let (run,id,path,sha)=committed.unwrap();drop(main);
+            let mut reopened=crate::test_app(root.path());
+            let fingerprint=bot_make::root_fingerprint(&reopened).unwrap();
+            bot_make::open_item(&mut reopened,id,fingerprint);
+            let mut gallery=rune::Runtime::new(reopened,crate::view,(1440.,1000.),rune::Env::new(true,1.));
+            click(&mut gallery,&format!("make-source-{id}"));
+            let actual=gallery.accessibility_json().to_string();
+            assert!(actual.contains("Exact historical workflow receipt")&&actual.contains(&format!("run #{run}"))&&actual.contains(&sha),"{actual}");
+            assert!(path.is_file());assert_eq!(bot_make::list(&gallery.state).unwrap().len(),1);
+            assert_eq!(gallery.state.store.read(|conn|conn.query_row("SELECT COUNT(*) FROM notes",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
+            test_model::nothing(&inbox);
+        }
+    }
+
 }

@@ -61,6 +61,10 @@ mod assistant_ctx;
 mod assistant_ctx_tests;
 mod assistant_docs;
 mod bot_documents;
+pub mod bot_make;
+mod bot_tasks;
+#[cfg(test)]
+mod m2_make_acceptance_tests;
 mod bot_pptx;
 #[cfg(test)]
 mod bot_pptx_tests;
@@ -119,6 +123,7 @@ mod canvas_link_tests;
 mod canvas_tools;
 mod canvas_workflow;
 mod canvas_workflow_live;
+mod canvas_workflow_export;
 mod canvas_workflow_run;
 pub(crate) mod canvas_workflow_view;
 #[cfg(test)]

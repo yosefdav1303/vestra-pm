@@ -97,6 +97,16 @@ impl Line {
         serde_json::to_string(&(&self.to,resolved)).map(|raw|crate::bots::skill_files::digest(&raw)).map_err(|e|e.to_string())
     }
 
+    /// History authorization has a stricter route identity than skill performance.
+    /// Reuse the local one-way credential stamp scheme used by independent skill review.
+    /// Never persist or report the key itself. Subscription account identity is unknown.
+    pub fn history_route_digest(&self)->Result<String,String>{
+        let Way::Route(route)=&self.way else { return Err("Account identity is not available for history reuse.".into()); };
+        let credential=route.key.as_deref().map(crate::bots::skill_files::digest);
+        serde_json::to_string(&("chat-history-v1",&self.to,&route.kind,&route.base,&route.model,credential))
+            .map(|raw|crate::bots::skill_files::digest(&raw)).map_err(|e|e.to_string())
+    }
+
     /// Whether an account answers. Only accounts report their steps while they work.
     pub fn account(&self) -> bool {
         matches!(self.way, Way::Account { .. })

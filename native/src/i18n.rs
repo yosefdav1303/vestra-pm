@@ -2983,6 +2983,8 @@ pub fn t(source: &str) -> &str {
         "Word document with chart" => "Dokumen Word dengan grafik",
         "The exact reviewed source and chart data appear above. No file saved before approval." => "Sumber dan data grafik yang ditinjau secara persis tampil di atas. File belum disimpan sebelum disetujui.",
         "Use the reviewed Word chart card; no plain Word copy made." => "Gunakan kartu grafik Word yang ditinjau; salinan Word biasa tidak dibuat.",
+        "Earlier private data stays local. Reattach the exact source or restate the needed information before asking the model." => "Data privat sebelumnya tetap lokal. Lampirkan kembali sumber yang persis atau nyatakan informasi yang dibutuhkan sebelum bertanya kepada model.",
+        "Earlier private history and remembered facts were kept local. To use an earlier source with the model, explicitly reattach it or restate the needed information." => "Riwayat privat dan ingatan sebelumnya tetap lokal. Untuk memakai sumber sebelumnya dengan model, lampirkan kembali atau nyatakan informasi yang dibutuhkan.",
         other => crate::i18n_excel::words(other),
     }
 }

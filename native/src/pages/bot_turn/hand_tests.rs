@@ -276,7 +276,12 @@ fn the_memory_of_a_bot_that_helped_stays_out_of_later_searches() {
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");
     let id = bot(&mut app, "Riset", "Cari di web.");
-    alone(&mut app, id, |s| assistant_side::keep(s, "Pemasok kopi langganan adalah Zambrudin").map(|_| ())).unwrap();
+    // This fact has a clean, directly authorized same-route source, not legacy memory-only provenance.
+    assistant::switch_bot(&mut app,id);
+    crate::pages::test_model::talk(&mut app,&inbox,"Pemasok kopi langganan adalah Zambrudin","Siap.");
+    assistant_side::keep(&mut app,"Pemasok kopi langganan adalah Zambrudin").unwrap();
+    assistant::save_chats(&mut app);
+    assistant::switch_bot(&mut app,0);
     let web = Web::pages(vec![("kopi", COFFEE)]);
     submit(&mut app, "tulis dua kalimat soal pemasok kopi");
     next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Sebut pemasok kopi"}"#)).unwrap();
@@ -321,7 +326,7 @@ fn text_of_someone_else_stays_marked_in_the_chat_of_the_bot() {
     assert!(app.chat.helped[0].outside && app.chat.helped[0].given);
     submit(&mut app, "tulis satu kalimat soal itu");
     let call = next(&inbox);
-    assert!(call.prompt().contains(brief::PUBLIC), "{}", call.prompt());
+    assert!(!call.prompt().contains("Rengganis") && !call.prompt().contains("tugu.example/masuk") && call.system().contains("Earlier private context"), "{}", call.prompt());
     call.reply.send(block(r#"{"do":"read","page":"https://tugu.example/masuk"}"#)).unwrap();
     settle(&mut app, |app| !app.chat.busy());
     assert_eq!(app.chat.halt.as_ref().expect("a question").wait, Wait::Search(vec!["https://tugu.example/masuk".into()]));
@@ -351,7 +356,7 @@ fn the_parts_alone_still_count_as_text_from_pages() {
     assert!(last(&app).contains("**Riset**\n\n") && app.chat.helped[0].outside);
     submit(&mut app, "tulis satu kalimat lagi");
     let call = next(&inbox);
-    assert!(call.prompt().contains(brief::PUBLIC));
+    assert!(!call.prompt().contains("Naik 40%") && call.system().contains("Earlier private context"));
     answer(&mut app, &call, &format!("Oke.\n\n{}", block(r#"{"do":"remember","fact":"Kopi naik"}"#)));
     assert!(app.chat.memory.facts.is_empty());
 }
@@ -951,4 +956,72 @@ fn delegated_brd_with_web_is_a_reviewable_exact_project_note_not_a_saved_claim()
     assert!(exported.contains("R-01 Catat pesanan") && exported.contains("R-02 Validasi stok") && !exported.contains("75"));
     nothing(&inbox);
     assert_eq!(web.asked(), ["tren kopi gula aren"]);
+}
+
+#[test]
+fn helper_memory_with_unknown_changed_or_parked_private_origin_is_never_implicitly_shared() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    const SECRET:&str="SYNTHETIC_HELPER_PRIVATE_MEMORY_538728";
+    for scenario in 0..3 {
+        let dir=fixture_workspace();let (base,inbox)=receiver();
+        let mut app=open_with(&dir,&base,"one");
+        let id=bot(&mut app,"Riset","Cari fakta kopi.");
+        let fact=format!("Pemasok kopi langganan adalah {SECRET}");
+        if scenario==0 {
+            alone(&mut app,id,|s|assistant_side::keep(s,&fact).map(|_|())).unwrap();
+        }else{
+            assistant::switch_bot(&mut app,id);
+            crate::pages::test_model::talk(&mut app,&inbox,&fact,"Siap.");
+            assistant_side::keep(&mut app,&fact).unwrap();
+            assistant::save_chats(&mut app);
+            assistant::switch_bot(&mut app,0);
+        }
+        // The one configured custom endpoint can route different model IDs; the model
+        // switch changes exact route provenance without inventing an inaccessible base.
+        if scenario==1 {crate::pages::test_model::give(&mut app,id,&base,"changed-helper");}
+        if scenario==2 {
+            // The parked helper has protected local data not committed to disk yet.
+            app.bot_ui.parked.get_mut(&id).unwrap().fold_private=true;
+        }
+        submit(&mut app,"tulis dua kalimat soal pemasok kopi");
+        next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Sebut pemasok kopi"}"#)).unwrap();
+        waiting(&mut app,&inbox);
+        submit(&mut app,"ya");
+        let helper=next(&inbox);
+        if scenario==1 {assert_eq!(helper.model(),"changed-helper");}
+        assert!(!helper.all().contains(SECRET),"scenario {scenario}: helper memory was implicitly dispatched");
+        assert!(helper.system().contains("Earlier private context"));
+        helper.reply.send("Pemasok tidak diketahui.".into()).unwrap();
+        answer(&mut app,&next(&inbox),"Pemasok tidak diketahui.");
+        nothing(&inbox);
+    }
+}
+
+#[test]
+fn current_attachment_approval_keeps_only_current_file_after_helper_route_change() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let (base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=bot(&mut app,"Riset","Cari fakta kopi.");
+    const PRIVATE:&str="SYNTHETIC_HELPER_OLD_FINANCE_MARKER_453091";
+    let fact=format!("Pemasok kopi langganan adalah {PRIVATE}");
+    assistant::switch_bot(&mut app,id);
+    crate::pages::test_model::talk(&mut app,&inbox,&fact,"Siap.");
+    assistant_side::keep(&mut app,&fact).unwrap();
+    assistant::save_chats(&mut app);
+    assistant::switch_bot(&mut app,0);
+    crate::pages::test_model::give(&mut app,id,&base,"changed-helper");
+    app.chat.docs=vec![Doc{name:"current-approved.txt".into(),text:"CURRENT_APPROVED_SYNTHETIC_SOURCE_42".into(),image:None,source:None}];
+    submit(&mut app,"Riset susun satu kalimat tentang lampiran kopi saat ini");
+    next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Riset","task":"Ringkas lampiran yang disetujui"}"#)).unwrap();
+    let scope=waiting(&mut app,&inbox);
+    assert!(scope.files.iter().any(|name|name=="current-approved.txt"));
+    submit(&mut app,"ya");
+    let call=next(&inbox);
+    assert_eq!(call.model(),"changed-helper");
+    assert!(call.all().contains("CURRENT_APPROVED_SYNTHETIC_SOURCE_42"));
+    assert!(!call.all().contains(PRIVATE));
+    call.reply.send("Lampiran sintetis.".into()).unwrap();
+    answer(&mut app,&next(&inbox),"Lampiran sintetis.");
+    nothing(&inbox);
 }

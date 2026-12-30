@@ -66,6 +66,8 @@ pub(super) struct Trip {
     note_review: Option<bool>,
     blocked_note: bool,
     typed: String,
+    /// Titles of tasks explicitly selected for the current request. Never history replay.
+    scoped_titles: Vec<(String,String)>,
     /// Bare words of the names in the workspace that would give something away in a search.
     names: Vec<String>,
     /// Bare words of the user's own work that go along with the message: notes, tasks, memory and
@@ -196,7 +198,9 @@ impl Trip {
             || !s.chat.attachments.is_empty() || !s.chat.documents.is_empty()
             || !s.chat.used.is_empty() || !super::assistant_side::context(s, asked).is_empty()
             || super::bot_learn::words(s, asked).is_some() || !posted.is_empty();
-        let review_clean = !reported && s.chat.helped.is_empty() && !from_pages(s) && s.chat.attachments.is_empty() && s.chat.documents.is_empty() && posted.is_empty();
+        // Evidence belongs to the sanitized current dispatch, not an inherited lifetime privacy flag.
+        // Current local sources, remembered facts and quoted/external data cannot become review evidence.
+        let review_clean = !reported && s.chat.helped.is_empty() && !from_pages(s) && s.chat.attachments.is_empty() && s.chat.documents.is_empty() && posted.is_empty() && s.chat.used.is_empty() && (super::bot_fold::memory_private(s) || !super::assistant_side::has_picked_facts(s,asked));
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
@@ -209,6 +213,7 @@ impl Trip {
             note_review: document_review_request(s, asked),
             blocked_note: false,
             typed: typed(s, asked),
+            scoped_titles: s.chat.used.iter().filter(|source|source.kind=="task").map(|source|(source.id.to_string(),source.title.clone())).collect(),
             names: super::bot_requests::workspace_names(s).iter().map(|name| web::spelled(name)).collect(),
             web,
             reach: reach(s, bot),
@@ -932,10 +937,12 @@ impl Trip {
         let at = self.prompt.match_indices(&mark).map(|(at, _)| at).find(|at| {
             let before = &self.prompt[..*at];
             before.is_empty() || ["\n", "; ", ": ", ". "].iter().any(|end| before.ends_with(end))
-        })?;
-        let line = self.prompt[at + mark.len()..].split(['\n', ';']).next()?;
-        let title = line.split(" | ").next()?.split(" (").next()?.trim();
-        (!title.is_empty()).then_some(title)
+        });
+        let listed=at.and_then(|at|self.prompt[at + mark.len()..].split(['\n', ';']).next())
+            .and_then(|line|line.split(" | ").next()?.split(" (").next()).map(str::trim).filter(|title|!title.is_empty());
+        // Isolated chat prompts omit the broad overview. The explicitly selected
+        // current task already carries an ID/title locally; use it for display only.
+        listed.or_else(||self.scoped_titles.iter().find(|(id,_)|id==number).map(|(_,title)|title.as_str()))
     }
 
     /// The user said no. The model answers without it.
@@ -974,6 +981,7 @@ impl Trip {
 /// What the user typed in the part of this chat that still goes along, with the message at the
 /// end. The chat of a bot never ends, so words of long ago are no leave to search for them now.
 pub(super) fn typed(s: &App, asked: &str) -> String {
+    if super::bot_fold::private_history(s) { return asked.to_owned(); }
     let mine = s.chat.thread.iter().skip(s.chat.folded).filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
     mine.chain([asked]).collect::<Vec<_>>().join("\n")
 }

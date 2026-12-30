@@ -487,7 +487,7 @@ pub(super) fn place(s: &mut App, diagram: &Diagram) -> Result<i64, String> {
 }
 
 /// Draws the diagram on a canvas of its own and opens it; the answer says what was drawn.
-pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
+pub fn draw(s: &mut App, answer: &str) -> Result<(i64,String), String> {
     let diagram = parse(answer, t("Diagram")).ok_or_else(|| {
         t("The model did not return a diagram. Try again or pick another model.").to_owned()
     })?;
@@ -506,10 +506,10 @@ pub fn draw(s: &mut App, answer: &str) -> Result<String, String> {
             }
         })
         .collect();
-    Ok(format!(
+    Ok((id,format!(
         "**{}**\n\n{}\n\n{}",
         diagram.title,
         t("Drawn on a new canvas."),
         lines.join("\n")
-    ))
+    )))
 }

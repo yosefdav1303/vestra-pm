@@ -42,6 +42,8 @@ pub(super) fn reopen(s: &mut App, id: i64) -> bool {
     s.chat.helped = chat.helped.clone();
     s.chat.documents = chat.documents.clone();
     (s.chat.summary, s.chat.folded) = (chat.summary.clone(), chat.folded);
+    s.chat.fold_private = chat.fold_private;
+    s.chat.fold_route = chat.fold_route.clone();
     s.chat.web_terms = TextEdit::new(
         s.chat
             .outcomes
@@ -440,6 +442,10 @@ pub(super) fn answer_tools(s: &App, index: usize, said: &Listed, k: &Kit) -> Vec
                     save_chats(s);
                 }),
         );
+    }
+    if worth_a_file(s,index,&said.text)&&!super::bot_do::proposal_waits(s,index)&&!super::bot_do::document_waits(s,index){
+        line=line.child(btn(Some(&ui::DOWNLOAD),"Markdown",Look::Ghost,true,k).key(format!("chat-markdown-{index}"))
+            .on_press(move|s:&mut App|super::bot_make::markdown(s,index)));
     }
     if let Some((id, name)) = super::bot_learn::used(s, index) {
         line = line.child(

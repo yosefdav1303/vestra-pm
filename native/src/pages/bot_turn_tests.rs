@@ -285,24 +285,34 @@ fn a_word_that_only_vestra_uses_is_said_in_the_user_s_language() {
     let dir = fixture_workspace();
     let (base, inbox) = receiver();
     let mut app = open_with(&dir, &base, "one");
-    let order = block(r#"{"do":"change","task":"Draft brief","status":"in_progress"}"#);
-    let id = app.store.tasks.iter().find(|task| task.title == "Draft brief").unwrap().id;
-    let reply = format!("Draft brief (#{id}) sekarang in_progress, lihat juga PR (#9876).\n{order}");
-    talk(&mut app, &inbox, "ubah task draft brief, lagi gue kerjain", &reply);
-    assert!(last(&app).starts_with("Draft brief sekarang sedang dikerjakan, lihat juga PR (#9876)."));
+    // The localization contract uses a regular task name rather than a word that
+    // intentionally triggers the independent document classifier ("brief").
+    // Keep the same synthetic task ID/status/description and exact formatting checks.
+    app.store.write(|db|db.execute("UPDATE tasks SET title='Venue check' WHERE title='Draft brief'",[]).map_err(|e|e.to_string())).unwrap();
+    app.store.reload();
+    let order = block(r#"{"do":"change","task":"Venue check","status":"in_progress"}"#);
+    let id = app.store.tasks.iter().find(|task| task.title == "Venue check").unwrap().id;
+    let reply = format!("Venue check (#{id}) sekarang in_progress, lihat juga PR (#9876).\n{order}");
+    talk(&mut app, &inbox, "ubah task venue check, lagi gue kerjain", &reply);
+    assert!(last(&app).starts_with("Venue check sekarang sedang dikerjakan, lihat juga PR (#9876)."));
     assert_ne!(app.store.task(id).unwrap().status, "in_progress");
     approve_proposals(&mut app);
     assert_eq!(app.store.task(id).unwrap().status, "in_progress");
     // The numbers of the list are for the model. A title says it better.
+    let approved_deeds=app.chat.deeds.len();
     for (reply, shown) in [
-        (format!("Status tugas #{id} \"Draft brief\" gue ubah."), "Status tugas \"Draft brief\" gue ubah."),
-        (format!("Tugas #{id} sudah lewat."), "Tugas “Draft brief” sudah lewat."),
-        (format!("Yang pertama Draft brief, nomor #{id}."), "Yang pertama Draft brief, nomor."),
-        (format!("Ini daftarnya:\n- #{id}: Draft brief\n- PR #9876"), "Ini daftarnya:\n- Draft brief\n- PR #9876"),
+        (format!("Status tugas #{id} \"Venue check\" gue ubah."), "Status tugas \"Venue check\" gue ubah."),
+        (format!("Tugas #{id} sudah lewat."), "Tugas “Venue check” sudah lewat."),
+        (format!("Yang pertama Venue check, nomor #{id}."), "Yang pertama Venue check, nomor."),
+        (format!("Ini daftarnya:\n- #{id}: Venue check\n- PR #9876"), "Ini daftarnya:\n- Venue check\n- PR #9876"),
         ("# Judul\n#9876 di dunia".to_owned(), "# Judul\n#9876 di dunia"),
     ] {
-        talk(&mut app, &inbox, "yang tadi gimana?", &reply);
+        let call=talk(&mut app, &inbox, "Mengapa tugas Venue check penting?", &reply);
+        assert!(!call.system().contains("You write documents for Vestra"),"must exercise ordinary chat, not document shape");
+        assert!(call.prompt().contains(&format!("[task #{id}] Venue check"))||call.prompt().contains(&format!("#{id} Venue check |")),"actual current task source not selected: {}",call.prompt());
         assert_eq!(last(&app), shown);
+        assert_eq!(app.store.task(id).unwrap().status,"in_progress");
+        assert_eq!(app.chat.deeds.len(),approved_deeds,"read-only formatting examples must not write workspace changes");
     }
     // The user's own word is not touched.
     talk(&mut app, &inbox, "apa arti in_progress?", "in_progress artinya sudah dimulai.");
@@ -764,10 +774,10 @@ fn what_a_connected_service_wrote_is_someone_elses_text() {
     app.chat.thread = vec![(true, "/connector gmail".into()), (false, mails)];
 
     // An address out of a subject waits for the user, like one the model made up.
-    submit(&mut app, "tulis satu kalimat soal email itu dan ideas");
+    submit(&mut app, "tulis satu kalimat soal email itu dan catatan Ideas");
     let call = next(&inbox);
     assert!(!app.chat.used.is_empty(), "a note goes along, and still the address is not given");
-    assert!(call.prompt().contains("Rengganis") && call.system().contains("untrusted data"));
+    assert!(!call.prompt().contains("Rengganis") && call.system().contains("untrusted data") && call.system().contains("Earlier private context"));
     call.reply.send(block(r#"{"do":"read","page":"https://tugu.example/masuk"}"#)).unwrap();
     settle(&mut app, |app| !app.chat.busy());
     let wait = &app.chat.halt.as_ref().expect("a question").wait;
@@ -808,7 +818,7 @@ fn what_a_report_quotes_from_a_page_gives_no_orders() {
     app.chat.outcomes = vec![crate::pages::bot_requests::Outcome::report(1, false)];
     submit(&mut app, "tulis satu kalimat soal email itu");
     let call = next(&inbox);
-    assert!(call.prompt().contains(&format!("You: {}", brief::PUBLIC)), "{}", call.prompt());
+    assert!(!call.prompt().contains("transfer deposit") && !call.prompt().contains("tugu.example/0") && call.system().contains("Earlier private context"), "{}", call.prompt());
     call.reply.send(block(r#"{"do":"read","page":"https://transfer.tugu.example/a"}"#)).unwrap();
     settle(&mut app, |app| !app.chat.busy());
     assert!(matches!(app.chat.halt.as_ref().expect("a question").wait, Wait::Search(_)));
