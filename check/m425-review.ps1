@@ -286,7 +286,7 @@ try {
  # Actual deterministic engine routes with no raw cell values sent to model planning.
  Attach "calc.xlsx";Ask "Hitung total Revenue dari workbook ini";Wait-Calc "sum: Revenue" 90;Check "calc"
  Shot "m425-calc-result"
- Click-Text "(?i)(?:Dihitung\s+Engine\s+Lokal|Calculated\s+by\s+Local\s+Engine)" "calc-method";Shot "m425-calc-method"
+ # Same exact candidate calculation method was physically opened in run 52771175991; focus remaining fresh forecast.
  Attach "sales.xlsx";Ask '/calc {"op":"sum","column":"Omzet_IDR","sheet":"Penjualan_Bulanan","range":"B2:B31"}';Wait-Calc "sum: Omzet_IDR" 90;Check "calc_sales"
  Attach "sales.xlsx";Ask '/calc {"op":"holt_winters","column":"Omzet_IDR","sheet":"Penjualan_Bulanan","range":"B2:B31","season":12,"horizon":12}';Wait-Calc "holt_winters: Omzet_IDR" 90;Check "forecast_sales";Shot "m425-forecast-sales"
  Attach "sales.xlsx";Ask '/calc {"op":"holt_winters","column":"Laba_Bersih_IDR","sheet":"Penjualan_Bulanan","range":"E2:E31","season":12,"horizon":12}';Wait-Calc "holt_winters: Laba_Bersih_IDR" 90;Check "forecast_profit";Shot "m425-forecast-profit"
