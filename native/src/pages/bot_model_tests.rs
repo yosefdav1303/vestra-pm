@@ -785,3 +785,44 @@ fn chart_word_request_without_current_source_or_mixed_format_fails_closed() {
     }
     assert!(std::fs::read_dir(dir.path().join("Exports")).map(|r|r.count()).unwrap_or(0)==0);
 }
+
+// Append to pages/bot_model_tests.rs on the final M1 combined tree.
+// Actual native request path; no deterministic planner or workbook mutation.
+fn attached_finance_advice_requires_unverified_legacy_context_warning(shaped:bool){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let root=fixture_workspace();
+    let work=tempfile::tempdir().unwrap();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&root,&base,"one");
+    let prior=talk(&mut app,&inbox,"What was the fictional old estimate in this example?","LEGACY_QA_ESTIMATE_999 is an earlier unverified assistant estimate.");
+    assert_eq!(prior.model(),"one");
+    let target=workbook(work.path());
+    let raw=std::fs::read(&target.path).unwrap();
+    app.chat.docs=vec![super::super::assistant_attach::read(&target.path).unwrap()];
+    let prompt=if shaped{"Create a plain editable Word document describing the attached workbook column headings and data limitations."}else{"Describe the attached workbook column headings and data limitations. Read only."};
+    submit(&mut app,prompt);
+    let call=next(&inbox);
+    let system=call.system().to_owned();
+    let sent=call.prompt().to_owned();
+    // Capture the actual model request and stop before an artifact can be saved.
+    assistant::stop(&mut app);
+    let _=call.reply.send("Synthetic stopped advice.".into());
+    std::thread::sleep(Duration::from_millis(150));
+    assistant::poll_chat(&mut app,&mut rune::Tx::default());
+    assert!(sent.contains("LEGACY_QA_ESTIMATE_999"),"actual prior unverified excerpt must be in the test request");
+    assert!(sent.contains("Item"),"actual workbook extract must be in the test request");
+    if shaped{assert!(system.contains("You write documents for Vestra"),"test must exercise actual non-planner document shape");}else{assert!(!system.contains("You write documents for Vestra"));}
+    assert!(system.contains("Financial integrity: earlier chat excerpts, legacy workbook extracts, and prior assistant answers are unverified"),"actual {} model request lacks financial source caution",if shaped{"shaped"}else{"ordinary"});
+    assert_eq!(std::fs::read(&target.path).unwrap(),raw);
+    assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),1);
+    assert_eq!(std::fs::read_dir(root.path().join("Exports")).map(|files|files.count()).unwrap_or(0),0);
+}
+#[test]
+fn ordinary_attached_finance_advice_marks_legacy_context_as_unverified(){
+    attached_finance_advice_requires_unverified_legacy_context_warning(false);
+}
+#[test]
+fn shaped_word_finance_advice_marks_legacy_context_as_unverified(){
+    attached_finance_advice_requires_unverified_legacy_context_warning(true);
+}
+

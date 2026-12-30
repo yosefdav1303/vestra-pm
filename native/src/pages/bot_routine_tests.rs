@@ -514,6 +514,8 @@ fn m14_status_server_traced(gate:Option<std::sync::mpsc::Receiver<()>>,trace:Opt
                 let content=serde_json::json!({"decision":decision}).to_string();
                 let body=if model.ends_with("unreported"){serde_json::json!({"choices":[{"message":{"content":content}}]})}else{serde_json::json!({"choices":[{"message":{"content":content}}],"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20}})};
                 ("200 OK",body)
+            }else if model.starts_with("synthetic-skill-"){
+                ("200 OK",serde_json::json!({"choices":[{"message":{"content":"- One\n- Two\n- Three"}}],"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20}}))
             }else{
                 ("200 OK",serde_json::json!({"choices":[{"message":{"content":"Synthetic answer"}}],"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20}}))
             };
@@ -1066,3 +1068,44 @@ fn g19_removed_file_is_not_a_readable_relevance_check(){
     assert!(seen.lock().unwrap().is_empty());
 }
 
+
+#[test]
+fn completed_fallback_routine_cannot_become_a_skill_attributed_to_failed_primary(){
+    struct Routes;
+    impl Drop for Routes{fn drop(&mut self){crate::pages::routine_model::clear_test_routes();}}
+    let _routes=Routes;
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,seen)=m14_status_server();
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    super::super::bot_learn::set_mode(&mut app,super::super::bot_learn::Mode::Auto);
+    let primary=m14_cloud("chatgpt","synthetic-429");
+    let fallback=m14_cloud("claude","synthetic-skill-fallback");
+    for model in [&primary,&fallback]{crate::pages::routine_model::test_route(model.clone(),base.clone());}
+    let job=formatting_routine(&mut app,3,8*60,false);
+    m14_choice(&mut app,job,primary.clone(),Some(fallback.clone()));
+    run_now(&mut app,job);
+    let run=report(&mut app,job);
+    assert_eq!(run.extra,Extra::Answer);
+    assert_eq!(run.body,"- One\n- Two\n- Three");
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-429","synthetic-skill-fallback"]);
+    let attempt=crate::bots::history::of(app.store.reader().unwrap(),job,1).remove(0);
+    assert_eq!(attempt.cost.unwrap().calls,2);
+    assert_eq!(super::super::bot_learn::pending(&app),Some(0),"a successful fallback is not evidence of the failed primary model's formatting rule");
+    assert_eq!(app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_routine_sources",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),0);
+
+    // A configured fallback that was not called does not disqualify the actual
+    // single successful plain primary model. Pin that real author's identity.
+    let actual=m14_cloud("chatgpt","synthetic-skill-primary");
+    crate::pages::routine_model::test_route(actual.clone(),base);
+    let next_job=formatting_routine(&mut app,3,9*60,false);
+    m14_choice(&mut app,next_job,actual.clone(),Some(fallback));
+    run_now(&mut app,next_job);
+    let run=report(&mut app,next_job);
+    assert_eq!(run.extra,Extra::Answer);
+    assert_eq!(super::super::bot_learn::pending(&app),Some(1));
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-429","synthetic-skill-fallback","synthetic-skill-primary"]);
+    let raw:String=app.store.read(|db|db.query_row("SELECT author FROM bot_skill_routine_sources WHERE job=? AND run=?",rusqlite::params![next_job,run.id],|r|r.get(0)).map_err(|e|e.to_string())).unwrap();
+    let author:crate::bots::ModelRef=serde_json::from_str(&raw).unwrap();
+    assert_eq!(author,actual);
+}

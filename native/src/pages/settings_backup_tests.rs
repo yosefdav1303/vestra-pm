@@ -1261,3 +1261,181 @@ fn restored_first_version_failure_never_pauses_snapshot_skill() {
     assert_eq!(rt.state.store.read(|db|db.query_row("SELECT paused FROM bot_skills WHERE id=?",[skill],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap(),true);
     assert_eq!(rt.state.store.read(|db|db.query_row("SELECT consumed FROM bot_skill_active_retests WHERE failure_digest=?",[&failure],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
 }
+
+// Append to native/src/pages/settings_backup_tests.rs on the exact joint tree that
+// includes #417. Test-only: actual native Settings restore-point UI, actual scheduler,
+// fake local HTTP provider, disposable synthetic source/copy. No production mutation.
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn copied_pending_routine_and_running_claim_are_held_until_fresh_enable() {
+    use crate::bots::{events,history::{Came,Cost},routine::{Ask,When,Ended},routine_models::{Attempt,TokenUsage},Job,ModelRef};
+    use super::super::{bot_routine,bot_view,test_model};
+    use std::time::{Duration,Instant};
+    use chrono::Local;
+    let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let (root,mut app,known,attachment)=skill_backup_fixture();
+    let watched=tempfile::tempdir().unwrap();
+    let other_watch=tempfile::tempdir().unwrap();
+    let (base,inbox)=test_model::receiver();
+    // The real custom route resolves only against the workspace's configured provider.
+    for (key,value) in [("provider.kind","ollama"),("provider.name","Synthetic fork QA"),("provider.url",base.as_str()),("provider.model","synthetic-fork-model")]{
+        test_model::write(&mut app,key,value);
+    }
+    test_model::give(&mut app,0,&base,"synthetic-fork-model");
+    let now=Local::now();
+    let save=|app:&mut App,words:&str|{
+        let mut job=Job::asking(0,Ask{what:words.into(),..Default::default()},When::Every(60),now).unwrap();
+        job.approve(now);
+        bot_view::change(app,|fleet,db|fleet.save_job(db,&job)).unwrap()
+    };
+    let pending=save(&mut app,"Synthetic fork pending report");
+    let running=save(&mut app,"Synthetic fork in flight report");
+    let unrelated=save(&mut app,"Synthetic unrelated future routine");
+    app.store.write(|db|{
+        for (job,folder) in [(pending,watched.path()),(running,other_watch.path())]{
+            events::save_trigger(db,&events::Watch{job,folder:folder.display().to_string(),filter:events::Filter{extensions:vec!["xlsx".into()],..Default::default()},hourly:None,budget:None},"")?;
+        }
+        Ok(())
+    }).unwrap();
+
+    // Synthetic already-delivered report and known historical audit rows, through actual
+    // Fleet claim/settle APIs. The restore must retain exact old IDs/body/usage.
+    let earlier=now-chrono::Duration::hours(2);
+    let mut historical=bot_view::change(&mut app,|fleet,db|fleet.claim_now(db,pending,earlier)).unwrap();
+    let historical_id=historical.execution_id();
+    historical.cost=Cost::call(Some(10));
+    historical.attempts=vec![Attempt::new(ModelRef{provider:"custom".into(),via:"custom".into(),model:"synthetic-fork-model".into(),base:Some(base.clone())},TokenUsage{input:Some(6),output:Some(4),total:Some(10)},"Answered",true)];
+    bot_view::change(&mut app,|fleet,db|fleet.settle(db,historical,Ended::Answer{body:"SYNTHETIC_FORK_HISTORICAL_REPORT".into(),tasks:vec![]},earlier+chrono::Duration::seconds(1))).unwrap();
+
+    // Actual source worker starts and waits at a fake localhost provider. Keep the
+    // single worker busy across backup/restore, preventing the pending batch from
+    // being consumed in the source while the snapshot is taken.
+    bot_routine::run_now(&mut app,running);
+    let source_call=test_model::next(&inbox);
+    assert!(source_call.prompt().contains("Synthetic fork in flight report"));
+    assert!(bot_routine::busy());
+    let running_id=app.store.reader().unwrap().query_row(
+        "SELECT id FROM bot_executions WHERE job=? AND came='running'",[running],|r|r.get::<_,i64>(0)).unwrap();
+    assert_eq!(app.store.reader().unwrap().query_row(
+        "SELECT tokens FROM bot_event_costs WHERE execution=?",[running_id],|r|r.get::<_,Option<i64>>(0)).unwrap(),None);
+    std::fs::write(watched.path().join("fork-pending.xlsx"),b"synthetic file bytes").unwrap();
+    let mut engine=events::Engine::default();
+    app.store.write(|db|engine.file(db,&events::FileEvent{job:pending,name:"fork-pending.xlsx".into(),change:events::Change::Created},(now.timestamp_millis()-60_000).max(0) as u64)).unwrap();
+    assert_eq!(app.store.reader().unwrap().query_row(
+        "SELECT count(*) FROM bot_event_pending WHERE job=?",[pending],|r|r.get::<_,i64>(0)).unwrap(),1);
+
+    // Use the actual Settings button paths, not a direct DB/file copy.
+    let mut rt=skill_backup_window(app);
+    rt.click("set-backup-now");
+    assert_eq!(rt.state.set.safety.points.len(),1);
+    assert!(rt.state.store.error.is_none(),"{:?}",rt.state.store.error);
+    rt.click("set-point-restore-0");
+    assert!(rt.state.store.error.is_none(),"{:?}",rt.state.store.error);
+    let restored=one_new_root(root.path(),"Restored-");
+    assert_ne!(restored,root.path());
+    // The source worker finishes legitimately only after the snapshot and restore.
+    // This normal source completion is not a copied-root effect.
+    source_call.reply.send("SYNTHETIC_SOURCE_COMPLETED_AFTER_SNAPSHOT".into()).unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    while bot_routine::busy(){
+        bot_routine::poll(&mut rt.state,&mut rune::Tx::default());
+        assert!(Instant::now()<until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(rt.state.store.reader().unwrap().query_row(
+        "SELECT count(*) FROM bot_event_pending WHERE job=?",[pending],|r|r.get::<_,i64>(0)).unwrap(),1,
+        "original pending event must still be in original source");
+    let oracle=|path:&Path| {
+        let db=rusqlite::Connection::open(vestra_core::database_path(path)).unwrap();
+        [
+            "SELECT json_group_array(json_array(id,enabled,config,last,period)) FROM (SELECT * FROM bot_jobs ORDER BY id)",
+            "SELECT json_group_array(json_array(job,watch,first,last,files)) FROM (SELECT * FROM bot_event_pending ORDER BY job)",
+            "SELECT json_group_array(json_array(id,job,at,kind,name)) FROM (SELECT * FROM bot_event_log ORDER BY id)",
+            "SELECT json_group_array(json_array(execution,job,calls,tokens)) FROM (SELECT * FROM bot_event_costs ORDER BY execution)",
+            "SELECT json_group_array(json_array(execution,job,details)) FROM (SELECT * FROM bot_routine_attempts ORDER BY execution)",
+            "SELECT json_group_array(json_array(id,job,came,words,calls,tokens,run)) FROM (SELECT * FROM bot_executions ORDER BY id)",
+            "SELECT json_group_array(json_array(id,job,title,body)) FROM (SELECT * FROM bot_runs ORDER BY id)",
+        ].iter().map(|sql|db.query_row(sql,[],|r|r.get::<_,String>(0)).unwrap()).collect::<Vec<_>>()
+    };
+    let original=oracle(root.path());
+    drop(rt);
+
+    // On an unguarded copy, Engine::restore reads the copied enabled pending row
+    // even though the DB path is different; exercise the actual scheduler and
+    // capture any real request. Reply and drain before asserting, so an expected
+    // RED never leaves a blocked global worker behind.
+    let mut copied_calls=Vec::new();
+    for _ in 0..2 {
+        let mut copy=crate::test_app(&restored);
+        bot_view::load(&mut copy);
+        copy.page=crate::Page::Assistant;
+        super::super::assistant::load_chats(&mut copy);
+        let until=Instant::now()+Duration::from_secs(4);
+        while Instant::now()<until || bot_routine::busy(){
+            bot_routine::poll(&mut copy,&mut rune::Tx::default());
+            while let Ok(call)=inbox.try_recv(){
+                copied_calls.push(call.prompt().to_owned());
+                call.reply.send("SYNTHETIC_COPIED_REPLAY".into()).unwrap();
+            }
+            if Instant::now()>until+Duration::from_secs(20){panic!("unsettled copied worker");}
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !copied_calls.is_empty(){break;}
+    }
+    assert!(copied_calls.is_empty(),"copied enabled pending event reached actual localhost provider: {copied_calls:?}");
+    assert_eq!(oracle(root.path()),original,"fork must not alter original root");
+    let mut copy=crate::test_app(&restored);
+    bot_view::load(&mut copy);
+    copy.page=crate::Page::Assistant;
+    super::super::assistant::load_chats(&mut copy);
+    let db=copy.store.reader().unwrap();
+    let enabled=|id|db.query_row("SELECT enabled FROM bot_jobs WHERE id=?",[id],|r|r.get::<_,bool>(0)).unwrap();
+    assert!(!enabled(pending)&&!enabled(running)&&enabled(unrelated),
+        "hold only copied pending/in-flight routines; unrelated future schedule unchanged");
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_event_pending WHERE job=?",[pending],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_asks WHERE job=? AND (lease<>0 OR next<>0 OR period IS NOT NULL)",[running],|r|r.get::<_,i64>(0)).unwrap(),0);
+    let held=db.query_row("SELECT came,words,calls,tokens,ended FROM bot_executions WHERE id=?",[running_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Option<i64>>(4)?))).unwrap();
+    assert_eq!(held.0,"stopped");assert!(!held.1.trim().is_empty());assert_eq!((held.2,held.3),(None,None));assert!(held.4.is_some());
+    assert_eq!(db.query_row("SELECT tokens FROM bot_event_costs WHERE execution=?",[running_id],|r|r.get::<_,Option<i64>>(0)).unwrap(),None,
+        "copied claimed cost must not become a fabricated zero");
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_runs WHERE body='SYNTHETIC_FORK_HISTORICAL_REPORT'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(db.query_row("SELECT tokens FROM bot_event_costs WHERE execution=?",[historical_id],|r|r.get::<_,i64>(0)).unwrap(),10);
+    assert_eq!(crate::bots::routine_models::attempts(db,historical_id)[0].usage.total,Some(10));
+    assert!(crate::bots::history::of(db,pending,8).iter().any(|entry|entry.came==Came::Stopped&&!entry.words.trim().is_empty()),
+        "preserve visible held pending evidence rather than silently discarding it");
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_event_log WHERE job=? AND name='fork-pending.xlsx'",[pending],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_skill_backup_root(&restored,&known,&attachment);
+
+    // Genuine fresh enable from the actual routine detail control, then OS
+    // watcher receives one new matching file. Old copied filename never leaves.
+    super::super::bot_routine_view::open(&mut copy,pending);
+    let mut win=rune::Runtime::new(copy,crate::view,(1440.,900.),rune::Env::new(true,1.));
+    for _ in 0..12{win.frame(1./60.);}
+    win.click("routine-switch");
+    for _ in 0..12{win.frame(1./60.);}
+    assert!(win.state.store.reader().unwrap().query_row("SELECT enabled FROM bot_jobs WHERE id=?",[pending],|r|r.get::<_,bool>(0)).unwrap());
+    bot_routine::poll(&mut win.state,&mut rune::Tx::default());
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::write(watched.path().join("fork-fresh.xlsx"),b"new synthetic file").unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    let call=loop{
+        bot_routine::poll(&mut win.state,&mut rune::Tx::default());
+        if let Ok(call)=inbox.try_recv(){break call;}
+        assert!(Instant::now()<until,"fresh authorized event never reached provider");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(call.prompt().contains("fork-fresh.xlsx")&&!call.prompt().contains("fork-pending.xlsx"));
+    call.reply.send("SYNTHETIC_FRESH_AUTHORIZED_REPORT".into()).unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    while bot_routine::busy(){
+        bot_routine::poll(&mut win.state,&mut rune::Tx::default());
+        assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(20));
+    }
+    test_model::nothing(&inbox);
+    let db=win.state.store.reader().unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_runs WHERE body='SYNTHETIC_FRESH_AUTHORIZED_REPORT'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(db.query_row("SELECT count(*) FROM bot_runs WHERE body='SYNTHETIC_COPIED_REPLAY'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert!(!db.query_row("SELECT enabled FROM bot_jobs WHERE id=?",[running],|r|r.get::<_,bool>(0)).unwrap());
+    assert_eq!(oracle(root.path()),original,"target fresh enable/event cannot mutate original source");
+}
+
