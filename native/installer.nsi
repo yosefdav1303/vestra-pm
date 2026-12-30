@@ -88,6 +88,11 @@ Section "Install"
   File "/oname=Vestra.exe" "${BINARY}"
   File "assets\OFL-DMSans.txt"
   File "assets\OFL-Manrope.txt"
+  !ifdef WHATSAPP_BUNDLE
+    SetOutPath "$INSTDIR\whatsapp-sidecar"
+    File /r "${WHATSAPP_BUNDLE}\*.*"
+    SetOutPath "$INSTDIR"
+  !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\Vestra.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Vestra.exe"
@@ -123,6 +128,10 @@ Section "Uninstall"
   Delete "$INSTDIR\OFL-DMSans.txt"
   Delete "$INSTDIR\OFL-Manrope.txt"
   Delete "$INSTDIR\uninstall.exe"
+  ; Only the reserved installer-managed bundle; local encrypted session lives in the workspace.
+  !ifdef WHATSAPP_BUNDLE
+    RMDir /r "$INSTDIR\whatsapp-sidecar"
+  !endif
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP}.lnk"
   ; The sign-in task that Start with Windows registered, and the note that it exists.
