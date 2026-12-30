@@ -464,6 +464,19 @@ fn automatic_review_candidates_are_durable_scoped_and_not_active() {
     assert!(exists,"automatic review needs a durable candidate ledger before activation");
     let rows=|app:&App| app.store.read(|db|db.query_row("SELECT COUNT(*), MIN(bot), MIN(state) FROM bot_skill_review_candidates WHERE target IS NULL",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())).unwrap();
     assert_eq!(rows(&app),(1,app.bot_ui.active,"pending".into()));
+    let evidence=app.store.read(|db|db.query_row(
+        "SELECT COUNT(*), MIN(length(result_digest)), MAX(length(result_digest)), COUNT(DISTINCT turn) FROM bot_skill_review_evidence WHERE bot=?1",
+        [app.bot_ui.active],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?))
+    ).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(evidence,(3,64,64,3));
+    let saved=app.store.read(|db|db.query_row(
+        "SELECT body,source_chat,source_turn,result_digest,correction_ids FROM bot_skill_review_candidates",
+        [],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))
+    ).map_err(|e|e.to_string())).unwrap();
+    assert!(!saved.0.contains("Better 2"),"candidate must not copy the model answer");
+    assert_eq!((Some(saved.1),saved.2 as usize),(app.chat.current,app.chat.thread.len()-1));
+    assert_eq!(saved.3,response_digest("Better 2."));
+    assert_eq!(serde_json::from_str::<Vec<i64>>(&saved.4).unwrap().len(),3);
     let owner=app.bot_ui.active;
     crate::pages::load_chats(&mut app);
     assert_eq!(rows(&app),(1,owner,"pending".into()));
@@ -472,6 +485,21 @@ fn automatic_review_candidates_are_durable_scoped_and_not_active() {
     switch(&mut app,other);
     assert!(kept(&app).is_empty());
     assert_eq!(rows(&app),(1,owner,"pending".into()));
+    assert_eq!(pending(&app),Some(0));
+    switch(&mut app,owner);
+    assert_eq!(pending(&app),Some(1));
+    rounds(&mut app,&inbox,3);
+    assert_eq!(rows(&app),(1,owner,"pending".into()),"identical correction evidence cannot duplicate the pending candidate");
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    let mut rt = rune::Runtime::new(app, crate::view, (1280.0, 1600.0), rune::Env::new(true, 1.0));
+    for _ in 0..4 { drop(rt.frame(1.0 / 60.0)); }
+    assert!(rt.elements().iter().any(|el|el.key.as_deref()==Some("bot-skill-review-pending") && !el.exiting));
+    set_mode(&mut rt.state,Mode::Off);
+    assert_eq!(pending(&rt.state),Some(0));
+    let left=rt.state.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_review_evidence WHERE bot=?1",[owner],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(left,0);
     nothing(&inbox);
 }
 
@@ -491,5 +519,10 @@ fn automatic_revision_ledger_binds_target_and_base_without_replacing_it() {
     let row=app.store.read(|db|db.query_row("SELECT bot,target,base_version,state FROM bot_skill_review_candidates",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).map_err(|e|e.to_string())).unwrap();
     assert_eq!(row,(app.bot_ui.active,id,1,"pending".into()));
     assert_eq!(kept(&app)[0].versions.len(),1);
+    // User changes the target version's activation manually: pending review cannot survive as valid.
+    pause(&mut app,id,true);
+    assert_eq!(pending(&app),Some(0));
+    let state=app.store.read(|db|db.query_row("SELECT state FROM bot_skill_review_candidates WHERE target=?1",[id],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(state,"stale");
     nothing(&inbox);
 }

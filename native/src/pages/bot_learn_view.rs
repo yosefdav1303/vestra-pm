@@ -35,6 +35,13 @@ pub(super) fn mode(s: &App, k: &Kit) -> El {
     section(t("How it learns"), k)
         .child(row().w_full().child(segments(k).children(choices)))
         .child(hint(t(about), k))
+        .children((now == Mode::Auto).then(|| {
+            let message = match learning::pending(s) {
+                Some(n) => t("Pending skill reviews: {0}").replace("{0}", &n.to_string()),
+                None => t("Skill review candidate could not be saved.").to_owned(),
+            };
+            hint(&message, k).key("bot-skill-review-pending")
+        }))
 }
 
 /// Every way of working, each a press away from its steps.

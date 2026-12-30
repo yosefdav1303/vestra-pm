@@ -41,7 +41,10 @@ pub(super) fn set_mode(s: &mut App, mode: Mode) {
     let name = Mode::ALL.iter().find(|(each, _)| *each == mode).map_or("ask", |(_, name)| *name);
     bot_view::change(s, |fleet, db| {
         vestra_core::write_setting(db, &key, name)?;
-        if mode == Mode::Off { fleet.clear_corrections(db, bot) } else { Ok(()) }
+        if mode == Mode::Off {
+            fleet.discard_skill_reviews(db, bot)?;
+            fleet.clear_corrections(db, bot)
+        } else { Ok(()) }
     });
 }
 
@@ -174,7 +177,11 @@ pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
     let Some(said) = correction(s, typed, turn) else { return };
     if let Some(way) = way.filter(|_| learn::lasting(typed)) {
         if mode == Mode::Auto {
-            review_unavailable(s);
+            if let Some(base) = way.in_force() {
+                if let Some(body) = learn::taught(&base.body, &said.words) {
+                    stage(s, turn, Some((way.id, base.number)), &body, &[]);
+                }
+            }
             return;
         }
         if revise(s, &way, &[said], turn) {
@@ -183,13 +190,27 @@ pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
         return;
     }
     let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
-    let noted = bot_view::change(s, |fleet, db| fleet.note_correction(db, bot, project, &said, now));
+    let source_chat = s.chat.current;
+    let result_digest = response_digest(&s.chat.thread[turn].1);
+    let noted = bot_view::change(s, |fleet, db| {
+        let noted = fleet.note_correction(db, bot, project, &said, now)?;
+        if mode == Mode::Auto && let (Some(chat), Some(newest)) = (source_chat, noted.last()) {
+            fleet.bind_skill_review_evidence(db, bot, project, newest.id, chat, turn, &result_digest)?;
+        }
+        Ok(noted)
+    });
     let noted = noted.unwrap_or_default();
     if !learn::repeated(&noted.iter().map(|held| held.said.clone()).collect::<Vec<_>>()) {
         return;
     }
     if mode == Mode::Auto {
-        review_unavailable(s);
+        let said: Vec<_> = noted.iter().map(|held| held.said.clone()).collect();
+        if let Some(body) = learn::plainly(&said) {
+            let ids: Vec<_> = noted.iter().map(|held| held.id).collect();
+            stage(s, turn, None, &body, &ids);
+        } else {
+            review_unavailable(s);
+        }
         return;
     }
     // Pages stand at the end of an answer from the web, and the question would hide them.
@@ -203,6 +224,27 @@ pub(super) fn landed(s: &mut App, turn: usize, typed: Option<&str>) {
         s.chat.thread[turn].1.push_str(&format!("\n\n{question}"));
         save_chats(s);
     }
+}
+
+fn response_digest(answer: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(answer.as_bytes()))
+}
+
+/// Persist an inactive candidate with only local source references. No reviewer is invoked.
+fn stage(s: &mut App, turn: usize, target: Option<(i64, i64)>, body: &crate::bots::Procedure, ids: &[i64]) {
+    let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
+    let origin = Origin { chat: s.chat.current, turn: Some(turn), manual: false };
+    let digest = response_digest(&s.chat.thread[turn].1);
+    if bot_view::change(s, |fleet, db| fleet.stage_skill_review(db, bot, project, target, body, &origin, ids, &digest, now)).is_some() {
+        s.chat.said = Some(t("Skill candidate saved locally for review. No skill was changed.").into());
+    } else {
+        review_unavailable(s);
+    }
+}
+
+pub(super) fn pending(s: &App) -> Option<i64> {
+    s.store.read(|db| s.bot_ui.fleet.pending_skill_reviews(db, s.bot_ui.active)).ok()
 }
 
 /// Successful delivery is not proof of task success or an independent example retest.
