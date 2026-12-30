@@ -35,7 +35,7 @@ assert c.execute("SELECT COUNT(*) FROM bot_control_permissions WHERE enabled=1")
 if phase in ("seed","default"):
     assert grants == []
     assert c.execute("SELECT COUNT(*) FROM bot_local_fixture_audit").fetchone()[0] == 0
-elif phase == "finish":
+elif phase in ("finish","finish-crash-only"):
     assert grants == [(0,0,2)], grants
 else:
     assert grants == [(0,1,1)], grants
@@ -131,6 +131,10 @@ if rest:
         if phase=="interrupted-patch": assert src.read_bytes()==source and not out.exists() and row["decision"]==""
         else: assert row["decision"]=="accept" and row["accepted_at"]
     else: raise AssertionError(phase)
+if phase=="finish-crash-only":
+    rows=[dict(r) for r in c.execute("SELECT * FROM bot_local_fixture_audit ORDER BY id")]
+    assert len(rows)==1 and rows[0]["state"]=="interrupted" and rows[0]["decision"]=="accept" and rows[0]["accepted_at"] and rows[0]["output_sha"]=="",rows
+    evidence["all_audit"]=rows
 if phase=="finish":
     rows=[dict(r) for r in c.execute("SELECT * FROM bot_local_fixture_audit ORDER BY id")]
     symlink=pathlib.Path("fixture-symlink-supported.txt").read_text().strip()=="supported"

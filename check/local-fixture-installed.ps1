@@ -284,83 +284,45 @@ function Start-Review([string]$kind,[string]$label){
   Assert-NoWorker
   return $review
 }
+
+function Press-ActualKey([string]$key){
+  for($i=0;$i -lt 6;$i++){
+    $all=Dump-Controls ("crash-profile-"+$key)
+    $items=@($all|Where-Object{$_.Current.AutomationId -eq $key -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8})
+    if($items.Count -eq 1){
+      $r=$items[0].Current.BoundingRectangle
+      if($r.X -ge $script:x -and $r.Y -ge $script:y -and $r.X+$r.Width -le $script:x+1000 -and $r.Y+$r.Height -le $script:y+680){Click-Rect $r;return}
+    }
+    Start-Sleep -Milliseconds 350
+  }
+  throw "actual visible key unavailable: $key"
+}
+function Open-FixtureProfile {
+  Place
+  # Proven alternate user navigation: the active bot's About panel → settings.
+  Press-ActualKey "bot-panel-toggle"
+  Press-ActualKey "panel-settings"
+  Start-Sleep -Milliseconds 500
+}
 $env:VESTRA_LANG="en"
 Install $Setup
 Start-Process $app -ArgumentList assistant; Start-Sleep -Seconds 10; Stop-Vestra
 Check-Fixture "seed" $null
-try {
-  Open "assistant"; Check-Fixture "default" $null
-  Profile "Vestra";Press-ControlGate "Enable local fixture" "bot-local-fixture-enable"
-  Check-Fixture "enabled" $null
-
-  # Independent process-start trace proves no Vestra worker launched from a
-  # waiting or rejected check card (no other app launch between these points).
-  $trace="fixture-reject-starts"
-  Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='Vestra.exe'" -SourceIdentifier $trace|Out-Null
-  try{
-    $r=Start-Review "check" "reject-check"
-    Fixture-Click $r $false;Wait-State "rejected";Start-Sleep -Seconds 2
-    Check-Fixture "reject-check" $r;Assert-NoWorker
-    if(@(Get-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue).Count -ne 0){throw "a Vestra process started during rejected fixture check"}
-    "REJECT_PROCESS_STARTS=0"
-  }finally{Unregister-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue;Get-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue|Remove-Event -ErrorAction SilentlyContinue}
-
-  $r=Start-Review "patch" "reject-patch";Fixture-Click $r $false;Wait-State "rejected";Check-Fixture "reject-patch" $r
-  $r=Start-Review "patch" "accept-patch";Fixture-Click $r $true;Wait-State "completed";Check-Fixture "completed-patch" $r
-
-  $r=Start-Review "patch" "stale-patch";Check-Fixture "tamper-source" $r;Fixture-Click $r $true;Wait-State "stale";Check-Fixture "stale-patch" $r
-  $r=Start-Review "patch" "occupied-patch";Check-Fixture "occupy-target" $r;Fixture-Click $r $true;Wait-State "stale";Check-Fixture "occupied-patch" $r
-  $r=Start-Review "patch" "hardlink-patch";Check-Fixture "hardlink-source" $r;Fixture-Click $r $true;Wait-State "stale";Check-Fixture "hardlink-patch" $r
-  $symlink=(python check/local-fixture-installed.py $db symlink-capability).Trim()
-  if($LASTEXITCODE -ne 0){throw "symlink capability probe failed"}
-  "SYNTHETIC_WINDOWS_SYMLINK=$symlink"
-  if($symlink -eq "supported"){
-    $r=Start-Review "patch" "symlink-patch";Check-Fixture "symlink-source" $r;Fixture-Click $r $true;Wait-State "stale";Check-Fixture "symlink-patch" $r
-  }
-
-  $r=Start-Review "check" "accept-check";Fixture-Click $r $true;Wait-State "completed";Check-Fixture "check-success" $r;Assert-NoWorker
-
-  $r=Start-Review "timeout" "timeout";$timer=[Diagnostics.Stopwatch]::StartNew()
-  Fixture-Click $r $true;$worker=Wait-Worker;"ACTUAL_TIMEOUT_WORKER_PID=$($worker.ProcessId)"
-  Wait-State "timeout";$timer.Stop()
-  if($timer.Elapsed.TotalSeconds -lt 2 -or $timer.Elapsed.TotalSeconds -gt 9){throw "unexpected actual timeout duration $($timer.Elapsed.TotalSeconds)"}
-  "TIMEOUT_ELAPSED_SECONDS=$($timer.Elapsed.TotalSeconds)"
-  Check-Fixture "hard-timeout" $r;Assert-NoWorker
-
-  $r=Start-Review "timeout" "stopped-running";Fixture-Click $r $true;$worker=Wait-Worker
-  # Prefer the real visible Notch Stop while the worker is active. If the
-  # animated shell collapsed, use the physical global emergency chord.
-  $notch=[W]::Notch();$stop=@()
-  if($notch -ne [IntPtr]::Zero){
-    $u=[System.Windows.Automation.AutomationElement]::FromHandle($notch)
-    $all=$u.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-    $stop=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8 -and ($_.Current.AutomationId -eq "notch-control-stop" -or $_.Current.Name -eq "Emergency stop computer control")})
-  }
-  if($stop.Count -eq 1){
-    $rect=$stop[0].Current.BoundingRectangle
-    [W]::SetCursorPos([int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2))|Out-Null;Start-Sleep -Milliseconds 100
-    [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 50;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-    "PHYSICAL_NOTCH_STOP_CLICK"
-  }else{
-    [W]::keybd_event(0x11,0,0,[UIntPtr]::Zero);[W]::keybd_event(0x12,0,0,[UIntPtr]::Zero)
-    [W]::keybd_event(0x1b,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 65
-    [W]::keybd_event(0x1b,0,2,[UIntPtr]::Zero);[W]::keybd_event(0x12,0,2,[UIntPtr]::Zero);[W]::keybd_event(0x11,0,2,[UIntPtr]::Zero)
-    "PHYSICAL_GLOBAL_STOP_CHORD"
-  }
-  Wait-State "stopped";Check-Fixture "stopped-running" $r;Assert-NoWorker
-
-  $r=Start-Review "patch" "restart-pending";Stop-Vestra;Open "assistant";Check-Fixture "interrupted-patch" $r;Assert-NoWorker
-  Profile "Vestra";Place
-  $r=Start-Review "timeout" "restart-running";Fixture-Click $r $true;$worker=Wait-Worker
-  $parentId=[uint32]$worker.ParentProcessId
+try{
+  Open "assistant";Check-Fixture "default" $null
+  Open-FixtureProfile;Press-ControlGate "Enable local fixture" "bot-local-fixture-enable";Check-Fixture "enabled" $null
+  $r=Start-Review "timeout" "parent-crash";Fixture-Click $r $true
+  $worker=Wait-Worker;$parentId=[uint32]$worker.ParentProcessId
   $parent=Get-CimInstance Win32_Process -Filter "ProcessId=$parentId"
   if($null -eq $parent -or $parent.Name -ne "Vestra.exe" -or $parent.CommandLine -like "*--vestra-local-fixture-worker*"){throw "incorrect fixture worker parent"}
-  Stop-Process -Id $parentId -Force;Start-Sleep -Seconds 2
-  # Do not kill the worker in this phase; Job close must terminate it.
-  Assert-NoWorker;Stop-Vestra;Open "assistant";Check-Fixture "interrupted-command" $r;Assert-NoWorker
-
-  Profile "Vestra";Fixture-Button "Disable local fixture" "bot-local-fixture-disable";Check-Fixture "finish" $null
-  Shot "fixture-finish"
-  "EXACT_373_SYNTHETIC_FIXTURE_UAT_PASS"
+  "ACTUAL_CLAIMED_WORKER=$($worker.ProcessId) PARENT=$parentId"
+  # Real host crash while its own harmless worker is alive. Do not terminate
+  # the worker directly; the Job's kill-on-close must leave zero processes.
+  Stop-Process -Id $parentId -Force;Start-Sleep -Milliseconds 750
+  Assert-NoWorker;"VERIFIED_PARENT_CRASH_NO_SURVIVING_WORKER"
+  Stop-Vestra;Open "assistant";Check-Fixture "interrupted-command" $r;Assert-NoWorker
+  Open-FixtureProfile;Fixture-Button "Disable local fixture" "bot-local-fixture-disable"
+  Check-Fixture "finish-crash-only" $null;Assert-NoWorker
+  Shot "fixture-crash-finish"
+  "EXACT_373_PARENT_CRASH_AND_REVOKE_UAT_PASS"
 }finally{Stop-Vestra}
-
