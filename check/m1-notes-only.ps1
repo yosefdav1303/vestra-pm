@@ -207,10 +207,10 @@ function Click-NoteButton([string]$label,[string]$pattern,[string]$tag){
  throw "Could not find visible note button $label"
 }
 function Visible-Text([string]$name){
- Shot $name
+ Shot $name | Out-Host
  $image=(Resolve-Path ($name+".jpg")).Path
  $ocr=& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $image -Pattern "__ALL__"
- return ($ocr -join " ")
+ return [string]($ocr -join " ")
 }
 function Wait-NoteInserted{
  for($i=0;$i -lt 10;$i++){
@@ -241,8 +241,8 @@ try {
  else{Rest 650 280}
  Click-NoteButton "Calculate" "(?i)(?:Calculate|Hitung)" "note-calculate"
  Click-NoteButton "Preview calculation" "(?i)(?:Preview\s+calculation|Pratinjau\s+hitungan)" "note-preview";Check "note_before"
- $preview=Visible-Text "m1-note-preview-visible";"Preview OCR: "+$preview
- if($preview -notmatch "220"){Scroll-Note 4;$preview=Visible-Text "m1-note-preview-visible-scrolled";"Preview OCR scrolled: "+$preview}
+ $preview=[string](Visible-Text "m1-note-preview-visible");"Preview OCR: "+$preview
+ if($preview -notmatch "220"){Scroll-Note 4;$preview=[string](Visible-Text "m1-note-preview-visible-scrolled");"Preview OCR scrolled: "+$preview}
  if($preview -notmatch "220"){throw "Actual preview result 220 not visible"}
  Click-NoteButton "Calculated by Local Engine: method" "(?i)(?:Dihitung\s+Engine\s+Lokal:?\s+metode|Calculated\s+by\s+Local\s+Engine:?\s+method)" "note-method"
  Click-NoteButton "Accept: insert result into note" "(?i)Accept.*insert\s+result\s+into\s+note" "note-accept"
