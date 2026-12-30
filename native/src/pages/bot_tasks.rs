@@ -518,8 +518,12 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
             .iter()
             .find(|b| b.id == run.bot)
             .map_or("Bot unavailable", |b| b.name.as_str());
-        let stamp = ui::day_of(run.at)
-            .map(|d| d.to_string())
+        // bot_runs.at is milliseconds in both host report writers; core task
+        // deadlines are seconds, so don't feed this receipt to ui::day_of.
+        let stamp = Local
+            .timestamp_millis_opt(run.at)
+            .single()
+            .map(|moment| moment.date_naive().to_string())
             .unwrap_or_default();
         let mut card = col()
             .w_full()
