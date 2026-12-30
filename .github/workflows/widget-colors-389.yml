@@ -1,0 +1,51 @@
+name: Widget frame colors installed Windows UAT
+on:
+  push:
+    branches: ["diag/widget-colors-389"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the exact candidate installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="52649571323"
+          $expectedHead="90ad42f2cb5d421f7fa4b013acb3743e30df4564"
+          for ($i=0; $i -lt 90; $i++) {
+            $run=gh api "repos/$repo/actions/runs/$runId" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead) { throw "Exact candidate mismatch" }
+            if ($run.status -eq "completed") { break }
+            Start-Sleep -Seconds 10
+          }
+          if ($run.conclusion -ne "success") { throw "Candidate build not green" }
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts" | ConvertFrom-Json
+          $match=@($artifacts.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" -and -not $_.expired })
+          if ($match.Count -ne 1) { throw "Installer artifact mismatch" }
+          gh run download $runId --repo $repo --name vestra-rune-windows-x64 --dir candidate
+          if ($LASTEXITCODE -ne 0) { throw "Cannot download exact installer" }
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if ($setup.Count -ne 1) { throw "Installer missing" }
+          "Candidate head $expectedHead artifact $($match[0].id) SHA256 $((Get-FileHash $setup[0].FullName).Hash)"
+      - name: Verify installed Settings, frame, restart and reset
+        shell: pwsh
+        run: |
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          & check/widget-colors.ps1 -NewSetup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: widget-colors-installed-evidence
+          path: |
+            widget-*.png
+            widget-*.jpg
+            uia-failure.txt
+          if-no-files-found: warn
