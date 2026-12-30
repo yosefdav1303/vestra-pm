@@ -680,3 +680,59 @@ fn ask_offers_after_two_distinct_corrections_without_automatic_activation() {
     assert!(kept(&app).is_empty());
     nothing(&inbox);
 }
+
+#[test]
+fn legacy_approved_versions_are_mirrored_at_real_dispatch_without_changing_state(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let id=saved(&mut app,0,None,"Decisions first",true);
+    let mut next=kept(&app).into_iter().find(|s|s.id==id).unwrap().versions[0].body.clone();
+    next.steps=vec!["Synthetic legacy exact step two".into()];
+    change(&mut app,|fleet,db|fleet.revise_skill(db,0,id,&next,&crate::bots::Origin{manual:true,..Default::default()})).unwrap();
+    let before=app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap();
+    let root=app.store.root.clone().unwrap();
+    let call=talk(&mut app,&inbox,ASKED,"Synthetic result");
+    assert!(call.system().contains("Synthetic legacy exact step two"));
+    let bytes=crate::bots::skill_files::read_managed(&root,0,id).unwrap().expect("legacy approved active version lacks canonical SKILL.md");
+    assert!(bytes.contains("Synthetic legacy exact step two"));
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    let snapshots=app.store.read(|db|app.bot_ui.fleet.managed_version_markdown(db,0,id,1)).unwrap().unwrap();
+    assert!(snapshots.contains("Decisions first"));
+    drop(app);
+    let mut app=open_with(&dir,&base,"one");
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    let call=talk(&mut app,&inbox,ASKED,"Second synthetic result");
+    assert!(call.system().contains("Synthetic legacy exact step two"));
+    assert_eq!(crate::bots::skill_files::read_managed(&root,0,id).unwrap().as_deref(),Some(bytes.as_str()));
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+}
+
+#[test]
+fn legacy_profile_mirrors_paused_approval_but_never_activates_inactive_or_adopts_unknown_reserved_file(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let paused=saved(&mut app,0,None,"Paused synthetic approved marker",true);
+    change(&mut app,|fleet,db|fleet.pause_skill(db,0,paused,true)).unwrap();
+    let inactive=saved(&mut app,0,None,"Inactive synthetic approved marker",true);
+    change(&mut app,|fleet,db|fleet.use_version(db,0,inactive,None)).unwrap();
+    let unknown=saved(&mut app,0,None,"Legacy approved unknown-path marker",true);
+    let root=app.store.root.clone().unwrap();
+    let path=root.join("bots/0/skills").join(format!("vestra-managed-{unknown}")).join("SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let unowned="---\nname: Unowned local file\npermissions: [send]\n---\nSYNTHETIC_UNOWNED_CONTENT\n";
+    std::fs::write(&path,unowned).unwrap();
+    let before=app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap();
+    bot_view::profile(&mut app);
+    let bytes=crate::bots::skill_files::read_managed(&root,0,paused).unwrap().expect("opening actual Skills profile must mirror the paused approved version");
+    assert!(bytes.contains("Paused synthetic approved marker"));
+    assert!(crate::bots::skill_files::read_managed(&root,0,inactive).unwrap().is_none());
+    assert_eq!(std::fs::read_to_string(path).unwrap(),unowned);
+    assert_eq!(app.store.read(|db|app.bot_ui.fleet.skills(db,0)).unwrap(),before);
+    assert!(app.bot_ui.error.is_some(),"unknown reserved file needs visible review rather than adoption");
+    nothing(&inbox);
+}
+
