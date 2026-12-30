@@ -176,7 +176,14 @@ try{
   foreach($id in @(0,21,22,23)){Click-Key "group-member-$id" "select-$id"}
   Click-Key "bot-group-create" "group-created"
   Wait-Group "created";Count-Calls 0
+  $responseWatch=[Diagnostics.Stopwatch]::StartNew()
   Group-Ask "GROUP_START" "start";Wait-Group "done:1";Count-Calls 1
+  # UIA queries do not interact with the application; the idle host must
+  # surface the pending review without any extra click, scroll, or key.
+  $null=By-Key "group-handoff-accept" "idle-completion"
+  $responseWatch.Stop()
+  if($responseWatch.Elapsed.TotalSeconds -gt 12){throw "idle group completion did not become visible within 12 seconds"}
+  "PASS idle group completion visibility after $($responseWatch.Elapsed.TotalMilliseconds)ms"
   Start-Sleep -Seconds 2;Count-Calls 1
   foreach($n in 2..4){
     Click-Key "group-handoff-accept" "accept-$n";Wait-Group "done:$n";Count-Calls $n
