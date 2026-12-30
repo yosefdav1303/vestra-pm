@@ -142,6 +142,9 @@ fn setting(id: i64) -> String {
     format!("notes.table-widths.{id}")
 }
 pub(super) fn load(s: &mut App, id: i64) {
+    s.nv.calc=None;
+    s.nv.calc_receipt_open=None;
+    s.nv.calc_receipts=s.store.setting(&calc_setting(id)).and_then(|raw|serde_json::from_str(&raw).ok()).unwrap_or_default();
     s.nv.widths = Widths {
         saved: s
             .store
@@ -675,6 +678,15 @@ pub fn view(s: &App, index: usize, found: &str, k: &Kit) -> El {
     under=under.child(foot(&ui::CHECK,"Calculate",k).key(format!("table-calc-{index}")).on_press(move|s:&mut App|open_calculation(s,start)));
     let mut block=col().w_full().child(line).child(under);
     if s.nv.calc.as_ref().is_some_and(|panel|s.note==Some(panel.note)&&panel.start==start){block=block.child(calc_panel(s,k));}
+    if let Some(receipt)=receipt_for(s,&key(&all,start,end)){
+        let id=receipt.id.clone();
+        block=block.child(foot(&ui::CHECK,"Dihitung Engine Lokal — saved snapshot",k)
+            .key(format!("notes-calc-receipt-{start}"))
+            .on_press(move|s:&mut App|s.nv.calc_receipt_open=if s.nv.calc_receipt_open.as_deref()==Some(id.as_str()){None}else{Some(id.clone())}));
+        if s.nv.calc_receipt_open.as_deref()==Some(receipt.id.as_str()){
+            block=block.child(text(receipt.details.clone()).font(face(12.,400.)).color(k.c.text_muted).wrap().w_full());
+        }
+    }
     block
 }
 
@@ -683,6 +695,12 @@ pub fn view(s: &App, index: usize, found: &str, k: &Kit) -> El {
 /// edits. Insert is explicit and refuses a stale preview. Cancel never changes the note.
 pub(super) struct CalcPanel{
  note:i64,start:usize,end:usize,snapshot:String,input:TextEdit,review:Option<super::calc_engine::Review>,error:Option<String>,method:bool,
+}
+#[derive(Clone,serde::Serialize,serde::Deserialize)]
+pub(super) struct CalcReceipt{id:String,table_key:String,block:String,details:String}
+fn calc_setting(id:i64)->String{format!("notes.calc-receipts.{id}")}
+fn receipt_for<'a>(s:&'a App,table_key:&str)->Option<&'a CalcReceipt>{
+    s.nv.calc_receipts.iter().rev().find(|r|r.table_key==table_key&&s.note_body.text.contains(&r.block)&&!r.block.is_empty())
 }
 fn snapshot(s:&App)->String{format!("{:x}",Sha256::digest(s.note_body.text.as_bytes()))}
 pub(super) fn open_calculation(s:&mut App,start:usize){
@@ -712,8 +730,18 @@ pub(super) fn accept_calculation(s:&mut App){
  let Some(review)=panel.review.as_ref()else{return;};
  let mut all=lines(s);let at=panel.end+1;
  let block=format!("\n### Local calculation snapshot — {}\n{}\n\n{}\n",review.title,review.result,review.details);
+ let table_key=key(&all,panel.start,panel.end);
+ let receipt=CalcReceipt{id:format!("{:x}",Sha256::digest(format!("{table_key}\n{block}").as_bytes())),table_key,block:block.clone(),details:review.details.clone()};
+ let id=panel.note;
  all.splice(at..at,block.split('\n').map(str::to_owned));
  s.nv.calc=None;set_body(s,&all);
+ super::notes::flush_note(s);
+ if s.store.note(id).is_some_and(|note|note.body==s.note_body.text&&note.body.contains(&receipt.block)){
+    s.nv.calc_receipts.retain(|r|r.id!=receipt.id);
+    s.nv.calc_receipts.push(receipt);
+    if s.nv.calc_receipts.len()>16{s.nv.calc_receipts.remove(0);}
+    if let Ok(raw)=serde_json::to_string(&s.nv.calc_receipts){s.store.write(|db|vestra_core::write_setting(db,&calc_setting(id),&raw));}
+ }
 }
 fn calc_panel(s:&App,k:&Kit)->El{
  let panel=s.nv.calc.as_ref().unwrap();let c=&k.c;
@@ -754,5 +782,8 @@ mod calc_tests{
   assert!(s.note_body.text.contains("Original text"));assert!(s.note_body.text.contains("Other edit"));
   super::super::notes::flush_note(&mut s);
   assert!(s.store.note(id).unwrap().body.contains("Total Revenue = 220"));
+  load(&mut s,id);let all=lines(&s);let(start,end)=range(&all,0);assert!(receipt_for(&s,&key(&all,start,end)).is_some());
+  s.note_body=rune::TextEdit::new(s.note_body.text.replace("| 100 | 70 |","| 101 | 70 |"));
+  let all=lines(&s);let(start,end)=range(&all,0);assert!(receipt_for(&s,&key(&all,start,end)).is_none(),"changed source may not show the old result as current");
  }
 }

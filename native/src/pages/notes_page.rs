@@ -104,6 +104,8 @@ pub struct NotesView {
     pub cell: Option<usize>,
     pub(super) widths: super::notes_table::Widths,
     pub(super) calc: Option<super::notes_table::CalcPanel>,
+    pub(super) calc_receipts: Vec<super::notes_table::CalcReceipt>,
+    pub(super) calc_receipt_open: Option<String>,
     export_status: Option<String>,
     pub line: TextEdit,
     pub font: Font,
