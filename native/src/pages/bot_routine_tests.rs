@@ -276,3 +276,56 @@ fn review_regression_actual_event_routines_do_not_overlap_or_disappear() {
     for id in [a,b] { change(&mut app, |fleet, db| fleet.enable_job(db, id, false)).unwrap(); }
     poll(&mut app, &mut Tx::default());
 }
+
+ 
+#[test]
+fn review_regression_event_editor_save_is_real_footer_not_delete_and_cancel_preserves() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let folder=tempfile::tempdir().unwrap();
+    let (base,_inbox)=receiver();
+    let mut app=open_with(&dir,&base,"synthetic");
+    let id=event_job(&mut app,"Event form fixture",false);
+    app.page=crate::Page::Assistant;
+    super::super::bot_routine_view::open(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+    fn settle(rt:&mut rune::Runtime<App>){for _ in 0..20{rt.frame(1./60.);}}
+    fn click(rt:&mut rune::Runtime<App>,key:&str,size:(f32,f32)){
+        let found=rt.elements().into_iter().find(|el|!el.exiting&&el.key.as_deref()==Some(key)).unwrap_or_else(||panic!("missing {key}"));
+        let [x,y,w,h]=found.rect;
+        let (x,y)=(x+w/2.,y+h/2.);
+        assert!(x>=0.&&x<size.0&&y>=0.&&y<size.1,"{key} target outside viewport: {:?}",found.rect);
+        rt.pointer_move(x,y);settle(rt);rt.pointer_down(x,y);rt.pointer_up(x,y);settle(rt);
+    }
+    fn type_field(rt:&mut rune::Runtime<App>,key:&str,words:&str,size:(f32,f32)){
+        click(rt,key,size);
+        for letter in words.chars(){rt.key(rune::KeyEvent{key:rune::Key::Text(letter.to_string()),mods:rune::Mods::default()});}
+        settle(rt);
+    }
+    settle(&mut rt);
+    click(&mut rt,"routine-files-edit",(1000.,680.));
+    assert!(rt.find("routine-files-save").is_some());
+    assert!(!rt.elements().iter().any(|el|!el.exiting&&el.key.as_deref()==Some("routine-delete")),"Delete must not exist in this editor");
+    type_field(&mut rt,"routine-trigger-field-0",&folder.path().display().to_string(),(1000.,680.));
+    type_field(&mut rt,"routine-trigger-field-1","xlsx",(1000.,680.));
+    type_field(&mut rt,"routine-trigger-field-2","1",(1000.,680.));
+    // This is an actual hit-test click, not a keyed callback.
+    click(&mut rt,"routine-files-save",(1000.,680.));
+    let saved=crate::bots::events::trigger_of(rt.state.store.reader().unwrap(),id).expect("Save must write a trigger, not open Delete");
+    assert_eq!(saved.folder,folder.path().display().to_string());
+    assert_eq!(saved.filter.extensions,vec!["xlsx"]);
+    assert_eq!(saved.hourly,Some(1));
+    assert!(rt.state.bot_ui.fleet.jobs.iter().any(|job|job.id==id));
+
+    for size in [(800.,600.),(1000.,680.)] {
+        rt.set_viewport(size,1.);settle(&mut rt);
+        click(&mut rt,"routine-files-edit",size);
+        assert!(!rt.elements().iter().any(|el|!el.exiting&&el.key.as_deref()==Some("routine-delete")));
+        let save=rt.elements().into_iter().find(|el|!el.exiting&&el.key.as_deref()==Some("routine-files-save")).unwrap();
+        let [x,y,w,h]=save.rect;
+        assert!(x>=0.&&x+w<=size.0&&y>=0.&&y+h<=size.1,"Save footer must be visible: {:?}",save.rect);
+        type_field(&mut rt,"routine-trigger-field-1","changed",size);
+        click(&mut rt,"routine-files-cancel",size);
+        assert_eq!(crate::bots::events::trigger_of(rt.state.store.reader().unwrap(),id),Some(saved.clone()));
+    }
+}
