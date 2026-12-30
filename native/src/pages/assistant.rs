@@ -1005,7 +1005,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         around.push(known);
     } else if want != Want::Design && excel_target.is_none() && docs.is_empty() {
         // An explicit current scoped note query is independent of an isolated past.
-        s.chat.used = super::assistant_ctx::find(s, &task);
+        s.chat.used = super::assistant_ctx::find_current(s, &task);
         around.push(super::assistant_ctx::context(&s.chat.used));
     }
     let words = attach::outgoing(&earlier, &docs, &task);

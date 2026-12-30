@@ -265,7 +265,7 @@ fn the_limit_of_a_bot_decides_which_notes_leave() {
     std::mem::drop(db);
     let mut app = open_with(&dir, &base, "one");
     let sent = |app: &mut App| {
-        let all = talk(app, &inbox, "Jelaskan saldo zebra", "ok").all();
+        let all = talk(app, &inbox, "Jelaskan semua catatan berjudul saldo zebra", "ok").all();
         ["NOTE_GENERAL", "NOTE_P1", "NOTE_P2"].map(|tag| all.contains(tag))
     };
     assert_eq!(sent(&mut app), [true, true, true]);

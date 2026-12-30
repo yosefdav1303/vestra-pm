@@ -384,11 +384,24 @@ fn protected_history_does_not_disable_fresh_scoped_note_lookup_or_replay_old_sou
     let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
     let dir=fixture_workspace();let (base,inbox)=receiver();
     let mut app=open_with(&dir,&base,"one");seed_private_legacy(&mut app);
-    app.store.write(|db|vestra_core::create_note(db,"Current zebra saldo".into(),"Inbox".into(),String::new(),"CURRENT_SYNTHETIC_NOTE_ONLY".into(),None,None)).unwrap();
+    app.store.write(|db|vestra_core::create_note(db,"Saldo zebra".into(),"Inbox".into(),String::new(),"CURRENT_SYNTHETIC_NOTE_ONLY".into(),None,None)).unwrap();
     app.store.reload();
+    app.store.write(|db|vestra_core::create_note(db,"Confidential finance decoy".into(),"Inbox".into(),String::new(),"birds in one sentence. LOCAL_DECOY_FINANCE_VALUE_992244".into(),None,None)).unwrap();
+    app.store.reload();
+    let unrelated=talk(&mut app,&inbox,"Tell me about birds in one sentence","Birds have feathers.");
+    assert!(!unrelated.all().contains("LOCAL_DECOY_FINANCE_VALUE_992244")&&!unrelated.all().contains("Confidential finance decoy"));
+    assert_private_not_in(&unrelated);
     let call=talk(&mut app,&inbox,"Jelaskan saldo zebra yang ada di catatan","Current note answer.");
     assert!(call.prompt().contains("CURRENT_SYNTHETIC_NOTE_ONLY"),"fresh current scoped source missing");
     assert_private_not_in(&call);
+    app.store.write(|db|vestra_core::create_note(db,"Saldo zebra".into(),"Inbox".into(),String::new(),"OTHER_DUPLICATE_NOTE_ONLY".into(),None,None)).unwrap();
+    app.store.reload();
+    let ambiguous=talk(&mut app,&inbox,"Jelaskan catatan saldo zebra","Please specify the note ID.");
+    assert!(!ambiguous.all().contains("CURRENT_SYNTHETIC_NOTE_ONLY")&&!ambiguous.all().contains("OTHER_DUPLICATE_NOTE_ONLY"));
+    let id=app.store.notes.iter().find(|n|n.body=="OTHER_DUPLICATE_NOTE_ONLY").unwrap().id;
+    let chosen=talk(&mut app,&inbox,&format!("Jelaskan catatan #{}",id),"One chosen note.");
+    assert!(chosen.all().contains("OTHER_DUPLICATE_NOTE_ONLY")&&!chosen.all().contains("CURRENT_SYNTHETIC_NOTE_ONLY"));
+    assert_private_not_in(&chosen);
     // The original private chat remains locally searchable and readable.
     assert!(app.chat.thread.iter().any(|(_,w)|w.contains(LEGACY_PRIVATE)));
     assert_eq!(app.chat.summary,LEGACY_SUMMARY);

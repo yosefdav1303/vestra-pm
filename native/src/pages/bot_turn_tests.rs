@@ -764,7 +764,7 @@ fn what_a_connected_service_wrote_is_someone_elses_text() {
     app.chat.thread = vec![(true, "/connector gmail".into()), (false, mails)];
 
     // An address out of a subject waits for the user, like one the model made up.
-    submit(&mut app, "tulis satu kalimat soal email itu dan ideas");
+    submit(&mut app, "tulis satu kalimat soal email itu dan catatan Ideas");
     let call = next(&inbox);
     assert!(!app.chat.used.is_empty(), "a note goes along, and still the address is not given");
     assert!(!call.prompt().contains("Rengganis") && call.system().contains("untrusted data") && call.system().contains("Earlier private context"));

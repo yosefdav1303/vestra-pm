@@ -129,7 +129,7 @@ pub(super) fn memory_for_model(s: &App, asked: &str) -> String {
 }
 
 pub(super) const ISOLATED_NOTICE: &str = "Earlier private history and remembered facts were kept local. To use an earlier source with the model, explicitly reattach it or restate the needed information.";
-pub(super) const ISOLATED_RULE: &str = "Earlier private context is intentionally not included. Answer only the current request and any explicitly attached current files. If it depends on prior conversation or a file that is not attached now, ask the user to restate it or reattach the exact source. Do not guess.";
+pub(super) const ISOLATED_RULE: &str = "Earlier private context is intentionally not included. Answer only the current request and any explicitly attached current files. If it depends on prior conversation or a file that is not attached now, ask the user to restate it or reattach the exact source. If a requested current note or task is absent or ambiguous, ask for its exact title or ID. Do not guess.";
 pub(super) fn needs_prior(prompt: &str) -> bool {
     let p=prompt.to_lowercase();
     ["hasil tadi","data tadi","tabel tadi","dokumen tadi","previous workbook",

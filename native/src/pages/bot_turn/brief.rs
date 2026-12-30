@@ -208,7 +208,7 @@ pub(in crate::pages) fn prompt(s: &mut App, asked: &str, docs: &[Doc], now: Date
     let private = super::super::bot_fold::private_history(s);
     let small = assistant_ctx::small(asked);
     // Re-evaluate sources for the current explicit question; never replay a previous used snippet.
-    s.chat.used = if small { Vec::new() } else { assistant_ctx::find(s, asked) };
+    s.chat.used = if small { Vec::new() } else if private { assistant_ctx::find_current(s, asked) } else { assistant_ctx::find(s, asked) };
     let mut parts = vec![assistant_ctx::clock(now)];
     let mut add = |text: String| {
         if !text.is_empty() {

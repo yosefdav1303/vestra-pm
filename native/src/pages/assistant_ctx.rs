@@ -266,6 +266,35 @@ pub fn find(s: &App, question: &str) -> Vec<Source> {
     ranked.into_iter().take(MOST).map(|(_, _, source)| source).collect()
 }
 
+/// When history is isolated, do not let a broad body-keyword search become an
+/// implicit request for a different private note. Only the current exact source
+/// name (or explicitly named single-word note/task) can carry its data now.
+pub fn find_current(s: &App, question: &str) -> Vec<Source> {
+    let tokens = |text: &str| text.to_lowercase().split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let asked=tokens(question);
+    let note=asked.iter().any(|w|matches!(w.as_str(),"note"|"notes"|"catatan"));
+    let task=asked.iter().any(|w|matches!(w.as_str(),"task"|"tasks"|"tugas"));
+    let named_kind=|kind:&str| match kind { "note"=>note,"task"=>task,_=>false };
+    let all=asked.iter().any(|w|matches!(w.as_str(),"all"|"semua"|"seluruh"));
+    let ids:Vec<i64>=question.split_whitespace().filter_map(|w|w.trim_matches(|c:char|!c.is_alphanumeric()&&c!='#').strip_prefix('#')?.parse().ok()).collect();
+    if ids.len()>MOST || !ids.is_empty() && note==task { return Vec::new(); }
+    let names:Vec<(&str,i64,&str)>=s.store.notes.iter().filter(|n|n.deleted_at.is_none()&&readable(s,n.project_id))
+        .map(|n|("note",n.id,n.title.as_str())).chain(s.store.tasks.iter().filter(|t|t.deleted_at.is_none()&&readable(s,t.project_id))
+        .map(|t|("task",t.id,t.title.as_str()))).collect();
+    // ID lookup ranks the exactly named readable source without including any unrelated results.
+    let mut query=question.to_owned();
+    for (kind,id,title) in &names {if !ids.is_empty()&&named_kind(kind)&&ids.contains(id){query.push(' ');query.push_str(title);}}
+    find(s,&query).into_iter().filter(|source| {
+        if !ids.is_empty(){return named_kind(source.kind)&&ids.contains(&source.id);}
+        let title=tokens(&source.title);
+        if title.is_empty() || (title.len()==1&&!named_kind(source.kind))
+            || !asked.windows(title.len()).any(|window|window==title.as_slice())
+            || (note||task)&&!named_kind(source.kind) {return false;}
+        let count=names.iter().filter(|(kind,_,name)|(!(note||task)||named_kind(kind))&&tokens(name)==title).count();
+        count==1 || all&&named_kind(source.kind)
+    }).collect()
+}
+
 /// The part of a long note that holds the words, starting a little before the first of them.
 fn around(body: &str, words: &[String]) -> String {
     if body.chars().count() <= SNIPPET {
