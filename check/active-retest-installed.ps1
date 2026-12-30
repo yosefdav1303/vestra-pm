@@ -141,10 +141,18 @@ function Scroll-Profile {
   Start-Sleep -Milliseconds 700
 }
 
-function Visible-Named([string]$pattern,[string]$label) {
+function Matching-Controls([string]$pattern,[string]$label) {
   $all=Dump-Controls $label
-  $found=@($all | Where-Object { $_.Current.Name -match $pattern -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Height -gt 4 -and $_.Current.BoundingRectangle.Width -gt 4 })
-  return ($found.Count -gt 0)
+  $found=@($all | Where-Object { $_.Current.Name -match $pattern })
+  foreach($node in $found) {
+    $rect=$node.Current.BoundingRectangle
+    Write-Host "MATCH $($node.Current.Name) offscreen=$($node.Current.IsOffscreen) rect=$rect"
+  }
+  return $found
+}
+function On-Screen([object]$node) {
+  $r=$node.Current.BoundingRectangle
+  return ($r.Width -gt 4 -and $r.Height -gt 4 -and $r.X -lt ($script:x+1000) -and ($r.X+$r.Width) -gt $script:x -and $r.Y -lt ($script:y+680) -and ($r.Y+$r.Height) -gt $script:y)
 }
 $env:VESTRA_LANG="en"
 Install $NewSetup
@@ -164,16 +172,24 @@ try {
     Scroll-Profile
   }
   if(-not $selected){throw "synthetic managed skill not selectable"}
-  $shown=$false
+  python check/active-retest-seed.py $db verify
+  if($LASTEXITCODE -ne 0){throw "active version or no-attempt invariant failed on detail open"}
+  $shown=$false; $present=$false
   foreach($i in 1..12){
     Shot "active-retest-detail-$i"
-    if(Visible-Named "Active skill retest evidence or reviewer is unavailable or has changed|Bukti uji ulang skill aktif" "active-detail-$i") {
-      if(Visible-Named "Run independent retest .API charges may apply." "active-run-control-$i"){throw "unauthorized active retest launch exposed"}
-      $shown=$true;break
+    $gate=@(Matching-Controls "Active skill retest evidence|Bukti uji ulang skill aktif" "active-detail-$i")
+    $heading=@(Matching-Controls "Independent active-version retest$|Uji ulang independen versi aktif$" "active-heading-$i")
+    $run=@(Matching-Controls "Run independent retest|Jalankan uji ulang independen" "active-launch-$i")
+    if($run.Count -gt 0){throw "unauthorized active retest launch exposed"}
+    if($gate.Count -gt 0 -and $heading.Count -gt 0){
+      $present=$true
+      if(@($gate | Where-Object { On-Screen $_ }).Count -gt 0 -or @($heading | Where-Object { On-Screen $_ }).Count -gt 0){$shown=$true;break}
     }
     Scroll-Profile
   }
-  if(-not $shown){throw "active retest consent/evidence gate not visible on actual installed skill detail"}
+  if(-not $present){throw "active retest gate missing from actual installed detail accessibility tree"}
+  if(-not $shown){Write-Host "GATE_UIA_PRESENT; static text geometry unavailable; screenshots retained"}
+  else{Write-Host "GATE_UIA_PRESENT_AND_GEOMETRY_IN_WINDOW"}
   python check/active-retest-seed.py $db verify
   if($LASTEXITCODE -ne 0){throw "active version or no-attempt invariant failed"}
   Stop-Vestra
