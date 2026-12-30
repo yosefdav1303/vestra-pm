@@ -466,7 +466,7 @@ fn actual_chat_calculations_use_engine_and_never_send_workbook_values(){
  let path=work.path().join("synthetic.xlsx");
  let mut book=umya_spreadsheet::new_file();let sheet=book.active_sheet_mut();sheet.set_name("Data");
  sheet.cell_mut("A1").set_value_string("Revenue");sheet.cell_mut("B1").set_value_string("Cost");
- sheet.cell_mut("A2").set_value_number(123456789_i64);sheet.cell_mut("A3").set_value_number(77);
+ sheet.cell_mut("A2").set_value_number(123456789_i32);sheet.cell_mut("A3").set_value_number(77);
  sheet.cell_mut("B2").set_value_number(5);sheet.cell_mut("B3").set_value_number(2);
  umya_spreadsheet::writer::xlsx::write(&book,&path).unwrap();
  let original=std::fs::read(&path).unwrap();
@@ -482,8 +482,9 @@ fn actual_chat_calculations_use_engine_and_never_send_workbook_values(){
   let last=app.chat.thread.last().unwrap();assert!(last.1.contains("123456866"),"{} {:?}",last.1,app.chat.error);
   let deed=app.chat.deeds.iter().find(|d|d.turn==app.chat.thread.len()-1).unwrap();
   assert!(matches!(deed.kind,super::super::bot_do::Kind::Calculation));
-  assert!(deed.note.as_deref().unwrap().contains("=SUM(A2:A3)"));
-  assert!(deed.note.as_deref().unwrap().contains("SHA256"));
+  let serialized=serde_json::to_value(deed).unwrap();let details=serialized["note"].as_str().unwrap();
+  assert!(details.contains("=SUM(A2:A3)"));
+  assert!(details.contains("SHA256"));
   assert_eq!(std::fs::read(&path).unwrap(),original);
   assert!(!dir.path().join("Exports").exists());
  }
