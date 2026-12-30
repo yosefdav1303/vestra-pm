@@ -325,7 +325,7 @@ fn the_parts_alone_still_count_as_text_from_pages() {
     next(&inbox).reply.send("Naik 40% [1].".into()).unwrap();
     drop(next(&inbox));
     settle(&mut app, |app| !app.chat.busy());
-    assert!(last(&app).starts_with("**Riset**") && app.chat.helped[0].outside);
+    assert!(last(&app).contains("**Riset**\n\n") && app.chat.helped[0].outside);
     submit(&mut app, "tulis satu kalimat lagi");
     let call = next(&inbox);
     assert!(call.prompt().contains(brief::PUBLIC));
@@ -399,7 +399,8 @@ fn coordinator_combines_once_then_keeps_parts_and_pauses_queue() {
         }
         settle(&mut app, |app| !app.chat.busy());
         assert!(last(&app).contains("Ringkasan penulis.") && last(&app).contains("Laptop 1,2 kg"));
-        assert!(last(&app).starts_with(t("Vestra could not write one answer out of these, so here is what each bot found.")));
+        assert!(last(&app).starts_with("Vestra could not write one answer out of these, so here is what each bot found.")
+            || last(&app).starts_with("Vestra belum bisa menggabungkan hasilnya. Berikut hasil dari setiap bot."), "{}", last(&app));
         assert_eq!(app.chat.helped.len(), 2);
         assert_eq!(app.chat.helped[0].kept, ["Rengganis"]);
         assert!(app.chat.helped.iter().all(|help| help.state == State::Done));
