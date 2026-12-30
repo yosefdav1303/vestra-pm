@@ -89,10 +89,33 @@ function Open([string]$page) {
 }
 
 
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Controls([string]$label){
+ $win=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+ $all=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+ $all|ForEach-Object{"$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle)"}|Set-Content "m1-controls-$label.txt"
+ return $all
+}
+function Composer {
+ $all=Controls "composer"
+ $edit=@($all|Where-Object{$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Height -gt 8 -and $_.Current.BoundingRectangle.Width -gt 40}|Sort-Object{$_.Current.BoundingRectangle.Y} -Descending)
+ if($edit.Count -gt 0){
+  $box=$edit[0].Current.BoundingRectangle
+  Press ([int]($box.X+$box.Width/2-$script:x)) ([int]($box.Y+$box.Height/2-$script:y))
+ }else{Press 600 632}
+}
+function Press-Control([string]$label){
+ $all=Controls "button"
+ $matches=@($all|Where-Object{$_.Current.Name -eq $label -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 5 -and $_.Current.BoundingRectangle.Height -gt 5})
+ if($matches.Count -ne 1){throw "Expected one accessible $label button, got $($matches.Count)"}
+ $box=$matches[0].Current.BoundingRectangle;Press ([int]($box.X+$box.Width/2-$script:x)) ([int]($box.Y+$box.Height/2-$script:y))
+}
 $script:askCount=0
+
 function Ask([string]$words) {
   $script:askCount++
-  Press 600 632
+  Composer
   $env:ACTION_UAT_TEXT=$words
   & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
   if ($LASTEXITCODE -ne 0) { throw "could not set synthetic clipboard" }
@@ -120,7 +143,7 @@ function Wait-Draft([string]$title,[int]$most) {
     if ($found -eq 1) { Start-Sleep -Seconds 3; return }
     Start-Sleep -Seconds 2
   }
-  throw "Timed out waiting for draft $title"
+  Check "inspect"; throw "Timed out waiting for draft $title"
 }
 function Click-Text([string]$pattern,[string]$label) {
   # Screenshot + OS-native OCR, no model or external service. Require an exact visible label.
@@ -137,13 +160,32 @@ function Click-Text([string]$pattern,[string]$label) {
 }
 
 
+
+
+function Click-Approval([string]$label){
+ $pattern="(?i)(?:approve\s+this\s+action|setujui\s+tindakan)"
+ try { Click-Text $pattern $label; return } catch { "Approval not in current viewport; scrolling to the visible card" }
+ [W]::SetCursorPos($script:x+700,$script:y+430)|Out-Null
+ for($i=0;$i -lt 30;$i++){[W]::mouse_event(0x0800,0,0,4294967176,[UIntPtr]::Zero);Start-Sleep -Milliseconds 40}
+ Start-Sleep -Seconds 2
+ Click-Text $pattern $label
+}
 function Attach([string]$name) {
-  Press 600 632
+  Press-Control "Files and tools"
+  Shot "m1-plus-menu"
+  try { Press-Control "From computer"; Shot "m1-after-from-computer" } catch { Click-Text "(?i)From\s+(?:computer|cornputer)" "from-computer" }
+  Start-Sleep -Seconds 3
   $env:M1_ATTACH=(Resolve-Path ("m1-fixtures/"+$name)).Path
-  & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; $paths=New-Object Collections.Specialized.StringCollection; [void]$paths.Add($env:M1_ATTACH); [Windows.Forms.Clipboard]::SetFileDropList($paths)'
-  if($LASTEXITCODE -ne 0){throw "Synthetic attachment clipboard failed"}
-  [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Seconds 2
+  & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:M1_ATTACH)'
+  if($LASTEXITCODE -ne 0){throw "Synthetic attachment path clipboard failed"}
+  [System.Windows.Forms.SendKeys]::SendWait("%n");Start-Sleep -Milliseconds 300
+  [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 300
+  [System.Windows.Forms.SendKeys]::SendWait("{ENTER}");Start-Sleep -Seconds 3
   Shot ("m1-attach-"+$name.Replace(".","-"))
+  $image=(Resolve-Path ("m1-attach-"+$name.Replace(".","-")+".jpg")).Path
+  $all=& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path $image -Pattern "__ALL__"
+  "Attachment screenshot OCR: " + ($all -join " | ")
+  if(($all -join " ") -notmatch [regex]::Escape($name)){throw "Attachment chip not verified for $name"}
 }
 $env:VESTRA_LANG="en"
 Install $Setup
@@ -157,26 +199,30 @@ try {
  $prompt="Update file excel ini. Pada sheet Data, set E5 menjadi =B5-C5, dan F7 menjadi =E7-D7. Tidak perlu memperbaiki sel lain."
  Attach "stock.xlsx";Ask $prompt;Wait-Draft "stock.xlsx" 90
  Shot "m1-stale-review";Check "stalechange"
- Click-Text "(?i)(?:approve\s+this\s+action|setujui\s+tindakan)" "stale-approve";Check "afterstale"
- Attach "stock.xlsx";Ask $prompt;Wait-Draft "stock.xlsx" 90
- Click-Text "(?i)(?:approve\s+this\s+action|setujui\s+tindakan)" "valid-approve";Check "valid"
+ Click-Approval "stale-approve";Check "afterstale"
+ Attach "stock.xlsx";Ask $prompt;Wait-Draft "stock.xlsx" 90;Check "valid_before"
+ Click-Approval "valid-approve";Check "valid"
  Stop-Vestra;Open "assistant";Check "valid"
  Attach "sales.xlsx";Ask "Buatkan presentasi PPTX forecast penjualan dari Excel ini"
  Wait-Draft "Sales forecast" 120;Check "sales_before";Shot "m1-sales-review"
- Click-Text "(?i)(?:approve\s+this\s+action|setujui\s+tindakan)" "sales-approve";Check "sales_after"
+ Click-Approval "sales-approve";Check "sales_after"
  Stop-Vestra;Open "assistant";Check "sales_after"
+ Ask "Buatkan proposal penjualan dalam PPTX";Wait-Draft "Synthetic proposal" 90;Check "generic_before"
+ Click-Text "(?i)(?:Cancel|Batal)" "generic-cancel";Check "generic_cancel"
+ Ask "Buatkan proposal penjualan dalam PPTX";Wait-Draft "Synthetic proposal" 90;Check "generic_before"
+ Click-Approval "generic-approve";Check "generic_after"
  Attach "calc.xlsx";Ask "Hitung total Revenue dari workbook ini";Wait-Turn "123456866" 90;Check "calc"
- Shot "m1-calc-result";Click-Text "(?i)Dihitung\s+Engine\s+Lokal" "calc-method";Shot "m1-calc-method"
+ Shot "m1-calc-result";Click-Text "(?i)(?:Dihitung\s+Engine\s+Lokal|Calculated\s+by\s+Local\s+Engine)" "calc-method";Shot "m1-calc-method"
  Attach "sales.xlsx";Ask '/calc {"op":"sum","column":"Omzet_IDR","sheet":"Penjualan_Bulanan","range":"B2:B31"}';Wait-Turn "8118700000" 90;Check "calc_sales"
  Attach "sales.xlsx";Ask "Update file excel ini. Pada sheet Penjualan_Bulanan, set Z2 menjadi =SUM(B2:B31). Tidak perlu memperbaiki sel lain.";Wait-Draft "sales.xlsx" 90
- Click-Text "(?i)(?:approve\s+this\s+action|setujui\s+tindakan)" "sales-formula-approve";Check "sales_formula"
+ Click-Approval "sales-formula-approve";Check "sales_formula"
  Attach "journal.xlsx";Ask '/calc {"op":"reconcile","column":"Debit","other_column":"Kredit","sheet":"Jurnal_Kas_Q4_2026","range":"E2:E10"}';Wait-Turn "190000000" 90;Check "journal"
  Stop-Vestra;Open "notes";Shot "m1-note-list"
  Click-Text "(?i)Calc\s+UAT" "note-open"
- Rest 650 360
- Click-Text "(?i)\bCalculate\b" "note-calculate"
+ Rest 650 280
+ Click-Text "(?i)(?:Calculate|Hitung)" "note-calculate"
  Click-Text "(?i)Preview\s+calculation" "note-preview";Check "note_before"
- Click-Text "(?i)Dihitung\s+Engine\s+Lokal" "note-method"
+ try { Press-Control "Calculated by Local Engine: method"; Shot "m1-note-method" } catch { Click-Text "(?i)(?:Dihitung\s+Engine\s+Lokal:?\s+metode|Calculated\s+by\s+Local\s+Engine:?\s+method)" "note-method" }
  Click-Text "(?i)Accept.*insert\s+result\s+into\s+note" "note-accept"
  Stop-Vestra;Open "notes";Check "note_after";Shot "m1-note-persisted"
  "INSTALLED_M1_UAT_PASS"

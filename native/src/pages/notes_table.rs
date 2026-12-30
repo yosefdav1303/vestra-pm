@@ -675,12 +675,12 @@ pub fn view(s: &App, index: usize, found: &str, k: &Kit) -> El {
                 .on_press(move |s: &mut App| remove_column(s, index)),
         );
     }
-    under=under.child(foot(&ui::CHECK,"Calculate",k).key(format!("table-calc-{index}")).on_press(move|s:&mut App|open_calculation(s,start)));
+    under=under.child(foot(&ui::CHECK,t("Calculate"),k).key(format!("table-calc-{index}")).on_press(move|s:&mut App|open_calculation(s,start)));
     let mut block=col().w_full().child(line).child(under);
     if s.nv.calc.as_ref().is_some_and(|panel|s.note==Some(panel.note)&&panel.start==start){block=block.child(calc_panel(s,k));}
     if let Some(receipt)=receipt_for(s,&key(&all,start,end)){
         let id=receipt.id.clone();
-        block=block.child(foot(&ui::CHECK,"Dihitung Engine Lokal — saved snapshot",k)
+        block=block.child(foot(&ui::CHECK,t("Calculated by Local Engine: saved snapshot"),k)
             .key(format!("notes-calc-receipt-{start}"))
             .on_press(move|s:&mut App|s.nv.calc_receipt_open=if s.nv.calc_receipt_open.as_deref()==Some(id.as_str()){None}else{Some(id.clone())}));
         if s.nv.calc_receipt_open.as_deref()==Some(receipt.id.as_str()){
@@ -729,7 +729,7 @@ pub(super) fn accept_calculation(s:&mut App){
  if !calc_valid(s,panel){s.nv.calc.as_mut().unwrap().error=Some("Note changed; no result inserted. Open Calculate again.".into());return;}
  let Some(review)=panel.review.as_ref()else{return;};
  let mut all=lines(s);let at=panel.end+1;
- let block=format!("\n### Local calculation snapshot — {}\n{}\n\n{}\n",review.title,review.result,review.details);
+ let block=format!("\n### Local calculation snapshot: {}\n{}\n\n{}\n",review.title,review.result,review.details);
  let table_key=key(&all,panel.start,panel.end);
  let receipt=CalcReceipt{id:format!("{:x}",Sha256::digest(format!("{table_key}\n{block}").as_bytes())),table_key,block:block.clone(),details:review.details.clone()};
  let id=panel.note;
@@ -746,16 +746,16 @@ pub(super) fn accept_calculation(s:&mut App){
 fn calc_panel(s:&App,k:&Kit)->El{
  let panel=s.nv.calc.as_ref().unwrap();let c=&k.c;
  let mut body=col().w_full().px(8.).py(8.).gap(5.).fill(c.layer_02).radius(6.0)
-     .child(text("Local calculation — selected table").font(face(13.,600.)).color(c.text_base))
-     .child(text("Use operation | exact column | optional cell range | optional other/group column. Examples: sum | Revenue; ratio | Profit | B2:B4 | Revenue. JSON also supports season, horizon and window. Row 1 is the table header.").font(face(11.,400.)).color(c.text_muted).wrap().w_full())
+     .child(text(t("Local calculation: selected table")).font(face(13.,600.)).color(c.text_base))
+     .child(text(t("Use operation | exact column | optional cell range | optional other/group column. Examples: sum | Revenue; ratio | Profit | B2:B4 | Revenue. JSON also supports season, horizon and window. Row 1 is the table header.")).font(face(11.,400.)).color(c.text_muted).wrap().w_full())
      .child(TextInput::new(&panel.input).plain().width(None).on_edit(|s:&mut App|&mut s.nv.calc.as_mut().expect("open calculation").input).on_change(|s:&mut App,_|if let Some(panel)=s.nv.calc.as_mut(){panel.review=None;panel.error=None;}).build(k).key("notes-calc-request"))
-     .child(row().gap(6.).child(foot(&ui::CHECK,"Preview calculation",k).key("notes-calc-preview").on_press(preview_calculation)).child(foot(&ui::CLOSE,"Cancel",k).on_press(|s:&mut App|s.nv.calc=None)));
+     .child(row().gap(6.).child(foot(&ui::CHECK,t("Preview calculation"),k).key("notes-calc-preview").on_press(preview_calculation)).child(foot(&ui::CLOSE,t("Cancel"),k).on_press(|s:&mut App|s.nv.calc=None)));
  if let Some(error)=&panel.error{body=body.child(text(error.clone()).font(face(12.,400.)).color(c.danger.fg).wrap().w_full());}
  if let Some(review)=&panel.review{
   body=body.child(text(review.result.clone()).font(face(13.,600.)).color(c.text_base).wrap().w_full())
-     .child(foot(&ui::CHECK,"Dihitung Engine Lokal — method",k).key("notes-calc-method").on_press(|s:&mut App|if let Some(panel)=s.nv.calc.as_mut(){panel.method=!panel.method;}));
+     .child(foot(&ui::CHECK,t("Calculated by Local Engine: method"),k).key("notes-calc-method").on_press(|s:&mut App|if let Some(panel)=s.nv.calc.as_mut(){panel.method=!panel.method;}));
   if panel.method{body=body.child(text(review.details.clone()).font(face(12.,400.)).color(c.text_muted).wrap().w_full());}
-  body=body.child(foot(&ui::PLUS,"Accept — insert result into note",k).key("notes-calc-accept").on_press(accept_calculation));
+  body=body.child(foot(&ui::PLUS,t("Accept: insert result into note"),k).key("notes-calc-accept").on_press(accept_calculation));
  }
  body
 }

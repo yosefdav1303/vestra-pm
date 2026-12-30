@@ -42,12 +42,16 @@ if phase=="seed":
  pathlib.Path("m1-base.json").write_text(json.dumps(snapshot()),encoding="utf8")
  pathlib.Path("m1-stock-sha.txt").write_text(hashfile(fixtures/"stock.xlsx"));pathlib.Path("m1-sales-sha.txt").write_text(hashfile(fixtures/"sales.xlsx"))
  assert not stockcopies() and not saved()
+elif phase=="inspect":
+ print("Chats",raw("native.chats"));print("Provider",provider());
 elif phase=="stalechange":
  assert any(d["state"]=="Waiting" for d in deed("stock.xlsx"));assert not stockcopies()
  unchanged_source();wb=openpyxl.load_workbook(fixtures/"stock.xlsx");wb["Data"]["B2"]=999;wb.save(fixtures/"stock.xlsx")
  pathlib.Path("m1-stock-sha.txt").write_text(hashfile(fixtures/"stock.xlsx"))
 elif phase=="afterstale":
  unchanged_source();assert not stockcopies();assert any(isinstance(d["state"],dict) and "Failed" in d["state"] for d in deed("stock.xlsx")),deed("stock.xlsx")
+elif phase=="valid_before":
+ unchanged_source();assert not stockcopies();assert any(d["state"]=="Waiting" for d in deed("stock.xlsx"))
 elif phase=="valid":
  unchanged_source();out=stockcopies();assert len(out)==1,out
  orig=openpyxl.load_workbook(fixtures/"stock.xlsx");fixed=openpyxl.load_workbook(out[0])
@@ -80,11 +84,25 @@ elif phase=="sales_after":
   forecast=[r[2] for r in rows[-6:]]
   assert all(abs(x-y)/y<=0.001 for x,y in zip(forecast,expected)),forecast
  shutil.copyfile(saved()[0],"m1-forecast.pptx");log({"phase":phase,"history_total":8118700000,"forecast":forecast})
+elif phase=="generic_before":
+ assert len(saved())==1 and any(d["state"]=="Waiting" for d in deed("Synthetic proposal"))
+elif phase=="generic_cancel":
+ assert len(saved())==1 and any(d["state"]=="Kept" for d in deed("Synthetic proposal"))
+elif phase=="generic_after":
+ assert len(saved())==2
+ file=None
+ for candidate in saved():
+  with zipfile.ZipFile(candidate) as z:
+   xml=b"".join(z.read(n) for n in z.namelist() if n.startswith("ppt/slides/slide") and n.endswith(".xml"))
+  if b"Synthetic proposal" in xml:
+   assert b"not independently verified" in xml;file=candidate;break
+ assert file is not None
+ shutil.copyfile(file,"m1-generic-proposal.pptx")
 elif phase=="calc":
  d=current().get("deeds",[]);assert any(x["kind"]=="Calculation" and "=SUM(A2:A3)" in x["note"] and "SHA256" in x["note"] for x in d),d
  assert any(not mine and "123456866" in text for mine,text in current()["turns"])
  assert any(x["kind"]=="calc_plan" and "123456789" not in x["input"] for x in provider())
- assert len(saved())==1 and len(stockcopies())==1
+ assert len(saved())==2 and len(stockcopies())==1
 elif phase=="calc_sales":
  assert any(d["kind"]=="Calculation" and "=SUM(B2:B31)" in d["note"] for d in current()["deeds"])
  assert any(not mine and "8118700000" in text for mine,text in current()["turns"])
@@ -103,8 +121,13 @@ elif phase=="journal":
 elif phase=="note_before":
  body=db.execute("SELECT body FROM notes WHERE title='Calc UAT'").fetchone()[0];assert "Local calculation snapshot" not in body
 elif phase=="note_after":
- body=db.execute("SELECT body FROM notes WHERE title='Calc UAT'").fetchone()[0]
+ row=db.execute("SELECT id,body FROM notes WHERE title='Calc UAT'").fetchone();body=row["body"]
  assert all(x in body for x in ("Total Revenue = 220","=SUM(A2:A3)","Original note content","Local calculation snapshot")),body
+ receipt=json.loads(raw("notes.calc-receipts."+str(row["id"])))
+ assert len(receipt)==1 and receipt[0]["block"] in body and "=SUM(A2:A3)" in receipt[0]["details"],receipt
+ baseline=json.loads(pathlib.Path("m1-base.json").read_text());now=snapshot()
+ for table in ("tasks","projects","bot_jobs"):assert now[table]==baseline[table]
+ assert [n for n in now["notes"] if n["id"]!=row["id"]]==[n for n in baseline["notes"] if n["id"]!=row["id"]]
 else:raise AssertionError(phase)
 if phase!="seed" and phase not in ("note_after",):
  assert snapshot()==json.loads(pathlib.Path("m1-base.json").read_text()),"unexpected workspace task/note/project/job changes"
