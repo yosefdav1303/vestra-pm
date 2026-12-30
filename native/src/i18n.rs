@@ -228,6 +228,14 @@ pub fn t(source: &str) -> &str {
         "Export to Word" => "Ekspor ke Word",
         "Word (.docx)" => "Word (.docx)",
         "Drag to resize column" => "Seret untuk mengubah lebar kolom",
+        "Calculate" => "Hitung",
+        "Calculated by Local Engine" => "Dihitung Engine Lokal",
+        "Calculated by Local Engine: saved snapshot" => "Dihitung Engine Lokal: snapshot tersimpan",
+        "Calculated by Local Engine: method" => "Dihitung Engine Lokal: metode",
+        "Local calculation: selected table" => "Hitungan lokal: tabel terpilih",
+        "Preview calculation" => "Pratinjau hitungan",
+        "Accept: insert result into note" => "Setujui: sisipkan hasil ke catatan",
+        "Use operation | exact column | optional cell range | optional other/group column. Examples: sum | Revenue; ratio | Profit | B2:B4 | Revenue. JSON also supports season, horizon and window. Row 1 is the table header." => "Gunakan operasi | nama kolom persis | rentang sel opsional | kolom pembanding/grup opsional. Contoh: sum | Revenue; ratio | Profit | B2:B4 | Revenue. JSON juga mendukung periode musiman, horizon, dan jendela. Baris 1 adalah judul kolom tabel.",
         "Could not prepare the Word document." => "Gagal menyiapkan dokumen Word.",
         "Images, attachments, internal links and diagrams are included as source or reference text, not embedded media." => "Gambar, lampiran, tautan internal, dan diagram dimasukkan sebagai teks sumber atau referensi, bukan media yang disematkan.",
         "Save as page" => "Simpan jadi halaman",
@@ -2949,8 +2957,15 @@ pub fn t(source: &str) -> &str {
         "Retest evidence became stale." => "Bukti uji ulang sudah tidak valid.",
         "Run independent retest (API charges may apply)" => "Jalankan uji ulang independen (biaya API mungkin berlaku)",
         "This version requires the same previously verified reviewer route." => "Versi ini memerlukan jalur peninjau yang telah diverifikasi sebelumnya.",
+        "Specify one Word chart output and a current workbook. No export saved." => "Tentukan satu keluaran grafik Word dan workbook saat ini. Tidak ada ekspor yang disimpan.",
+        "Forecast chart preview" => "Pratinjau grafik proyeksi",
+        "Chart preview could not be verified. Request a new preview." => "Pratinjau grafik tidak dapat diverifikasi. Minta pratinjau baru.",
+        "Word document with chart" => "Dokumen Word dengan grafik",
+        "The exact reviewed source and chart data appear above. No file saved before approval." => "Sumber dan data grafik yang ditinjau secara persis tampil di atas. File belum disimpan sebelum disetujui.",
+        "Use the reviewed Word chart card; no plain Word copy made." => "Gunakan kartu grafik Word yang ditinjau; salinan Word biasa tidak dibuat.",
         other => crate::i18n_excel::words(other),
     }
 }
+
 
 
