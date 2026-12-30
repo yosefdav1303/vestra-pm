@@ -204,6 +204,15 @@ pub(super) fn poll(s:&mut App)->bool{
     }
     advance(s)
 }
+pub(super) fn tick(s:&mut App,tx:&mut Tx)->bool{
+    let changed=poll(s);
+    // The child may complete while the app is idle. Keep this wake bounded
+    // to active group work; the main poll's changed flag refreshes the view.
+    if s.bot_ui.group.worker.is_some(){
+        tx.wake_after(std::time::Duration::from_millis(50));
+    }
+    changed
+}
 fn approve(s:&mut App,expected:Proposal){
     if !same_root(s)||s.bot_ui.group.locked{return}
     let Some(mut room)=s.bot_ui.group.room.clone()else{return};
@@ -380,7 +389,9 @@ mod tests{
     fn finished(rt:&mut Runtime<App>,count:usize){
         let end=Instant::now()+Duration::from_secs(15);
         loop{
-            poll(&mut rt.state);
+            // Direct state mutation in a test bypasses the real host poll hook.
+            // Mirror its changed signal so the native view is rebuilt before clicking.
+            if tick(&mut rt.state,&mut Tx::default()){rt.invalidate();}
             if rt.state.bot_ui.group.room.as_ref().unwrap().jobs.iter().filter(|j|j.status==Status::Done).count()>=count{break}
             assert!(Instant::now()<end,"group replies did not settle: {:?}",rt.state.bot_ui.group.error);
             std::thread::sleep(Duration::from_millis(15));
@@ -401,9 +412,13 @@ mod tests{
         assert!(first.prompt().contains("Current group request only"));
         assert!(first.system().contains("LEADER_ROLE_818181"));
         for private in ["PRIVATE_PREVIOUS_USER_818181","PRIVATE_PREVIOUS_ANSWER_818181","PRIVATE_MEMORY_818181","PRIVATE_ATTACHMENT_818181","group-private.txt","TWO_ROLE_818181","THREE_ROLE_818181","FOUR_ROLE_818181","GROUP_TWO_RULE","Discussed the launch plan."]{assert!(!first.all().contains(private));}
+        let replied=Instant::now();
         first.reply.send(hand(ids[1],"Summarize a meeting with the vendor")).unwrap();finished(&mut rt,1);
+        assert!(replied.elapsed()<Duration::from_secs(5),"completed response did not become visible promptly");
+        assert!(rt.find("group-handoff-review").is_some());
         test_model::nothing(&inbox);
         for (i,target) in [(1,"two"),(2,"three"),(3,"four")]{
+            assert_eq!(rt.state.bot_ui.group.room.as_ref().unwrap().proposal.as_ref().unwrap().to.id,ids[i]);
             assert!(rt.find("group-handoff-accept").is_some());
             rt.click("group-handoff-accept");frames(&mut rt);
             let call=test_model::next(&inbox);assert_eq!(call.model(),target);
@@ -446,7 +461,8 @@ mod tests{
         ask(&mut rt,"@#999 wrong");assert!(rt.state.bot_ui.group.error.is_some());test_model::nothing(&inbox);
         ask(&mut rt,&format!("@#{} delayed",ids[1]));
         let delayed=test_model::next(&inbox);
-        rt.click("group-stop");frames(&mut rt);
+        let stopped=Instant::now();rt.click("group-stop");frames(&mut rt);
+        assert!(stopped.elapsed()<Duration::from_secs(1),"Stop did not return within one second");
         let _=delayed.reply.send("LATE_PRIVATE_RESPONSE".into());
         std::thread::sleep(Duration::from_millis(100));poll(&mut rt.state);
         assert_eq!(rt.state.bot_ui.group.room.as_ref().unwrap().jobs.last().unwrap().status,Status::Stopped);
