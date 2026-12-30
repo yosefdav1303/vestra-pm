@@ -941,4 +941,51 @@ mod tests {
         );
         assert_eq!(app.store.setting(&setting(0)).unwrap(), "");
     }
+
+    #[test]
+    fn real_native_focus_and_verify_keeps_pending_and_only_actual_edit_invalidates() {
+        use rune::{Key,KeyEvent,Mods};
+        let root=tempfile::tempdir().unwrap();
+        let mut app=crate::test_app(root.path());app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1"));
+        bot_view::load(&mut app);app.page=crate::Page::Assistant;
+        let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();let port=listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let (count_tx,count_rx)=mpsc::channel();
+        let server=std::thread::spawn(move|| {
+            let end=Instant::now()+Duration::from_secs(5);let mut count=0;
+            while count<2 && Instant::now()<end{
+                match listener.accept() {
+                    Ok((mut socket,_))=>{let req=request(&mut socket);respond(&mut socket,&req,if count==0{discovery()}else{listing(false)},false);count+=1;},
+                    Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(Duration::from_millis(10)),
+                    Err(e)=>panic!("fixture listener {e}"),
+                }
+            }
+            let _=count_tx.send(count);
+        });
+        let mut rt=rune::Runtime::new(app,crate::view,(1200.,800.),rune::Env::new(true,1.));
+        for _ in 0..20{rt.frame(1./60.);}
+        rt.click("bot-settings");for _ in 0..20{rt.frame(1./60.);}
+        rt.click("connector-mcp-beta-enable");for _ in 0..20{rt.frame(1./60.);}
+        rt.click("connector-mcp-port");rt.key(KeyEvent{key:Key::Text(port.to_string()),mods:Mods::default()});rt.frame(1./60.);
+        assert_eq!(rt.state.bot_ui.connectors.mcp.port.text,port.to_string());
+        rt.click("connector-mcp-key");rt.key(KeyEvent{key:Key::Text(KEY.into()),mods:Mods::default()});rt.frame(1./60.);
+        assert_eq!(rt.state.bot_ui.connectors.mcp.key.text,KEY);
+        rt.click("connector-mcp-verify");
+        for _ in 0..20{rt.frame(1./60.);}
+        assert!(rt.state.bot_ui.connectors.mcp.pending.is_some(),"Clicking Verify must retain pending operation when the actual key field loses focus");
+        let until=Instant::now()+Duration::from_secs(6);
+        while rt.state.bot_ui.connectors.mcp.pending.is_some()&&Instant::now()<until{
+            rt.update(|s,tx|{poll(s,tx);});rt.frame(1./60.);std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(count_rx.recv_timeout(Duration::from_secs(1)).unwrap(),2);
+        server.join().unwrap();
+        assert!(rt.state.bot_ui.connectors.mcp.verified.is_some());
+        assert!(rt.find("connector-mcp-verified").is_some());
+        let lease=rt.state.bot_ui.connectors.mcp.lease().unwrap();
+        rt.click("connector-mcp-port");rt.frame(1./60.);
+        assert!(lease.permit.check().is_ok(),"focus alone cannot revoke");
+        rt.key(KeyEvent{key:Key::Text("9".into()),mods:Mods::default()});rt.frame(1./60.);
+        assert!(lease.permit.check().is_err(),"actual input edit must invalidate verification and permit");
+        assert!(rt.state.bot_ui.connectors.mcp.verified.is_none());
+    }
 }
