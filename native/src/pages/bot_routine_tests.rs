@@ -820,12 +820,18 @@ fn g19_task_change_uses_only_approved_changed_titles_and_respects_revoked_permis
     assert!(seen.lock().unwrap().is_empty());
     assert_eq!(crate::bots::history::of(app.store.reader().unwrap(),id,1)[0].came,crate::bots::history::Came::Quiet);
     app.store.with_bots(|db|{db.execute("INSERT INTO tasks(title,due_date,created_at,updated_at) VALUES('NEW_TASK_CHANGE_MARKER',NULL,1,1)",[]).unwrap();});
-    poll_at(&mut app,&mut Tx::default(),Local::now()+chrono::Duration::hours(4));
+    let changed=crate::bots::events::look(app.store.reader().unwrap(),&job);
+    assert!(matches!(&changed,crate::bots::events::Look::Changed(words) if words.contains("NEW_TASK_CHANGE_MARKER")&&!words.contains("UNRELATED_BASELINE_MARKER")));
+    // Advance the simulated wall time without leaving the real-time 15s poll throttle armed.
+    app.bot_ui.asked=None;
+    assert!(poll_at(&mut app,&mut Tx::default(),Local::now()+chrono::Duration::hours(4)));
     let until=Instant::now()+Duration::from_secs(20);
     while busy(){poll(&mut app,&mut Tx::default());assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
     assert_eq!(*seen.lock().unwrap(),vec!["synthetic-mini-check-skip"]);
     let checked=trace.lock().unwrap()[0].1.clone();
     assert!(checked.contains("NEW_TASK_CHANGE_MARKER")&&!checked.contains("UNRELATED_BASELINE_MARKER"));
+    assert_eq!(crate::bots::history::of(app.store.reader().unwrap(),id,1)[0].came,crate::bots::history::Came::Quiet);
+    assert!(matches!(crate::bots::events::look(app.store.reader().unwrap(),&job),crate::bots::events::Look::Same));
     let job=app.bot_ui.fleet.jobs.iter().find(|job|job.id==id).unwrap();
     let mut raw=serde_json::to_value(job).unwrap();raw["output"]["Ask"]["reads"]=serde_json::Value::Bool(false);
     let job:Job=serde_json::from_value(raw).unwrap();assert!(!job.ask().unwrap().reads);

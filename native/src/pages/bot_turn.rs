@@ -62,6 +62,9 @@ pub(super) struct Trip {
     images: Vec<AiImageInput>,
     /// The message itself, and everything the user typed in this chat.
     asked: String,
+    /// A document may be offered for review; true requires a real project destination.
+    note_review: Option<bool>,
+    blocked_note: bool,
     typed: String,
     /// Bare words of the names in the workspace that would give something away in a search.
     names: Vec<String>,
@@ -200,6 +203,8 @@ impl Trip {
             prompt,
             images: Vec::new(),
             asked: asked.to_owned(),
+            note_review: document_review_request(s, asked),
+            blocked_note: false,
             typed: typed(s, asked),
             names: super::bot_requests::workspace_names(s).iter().map(|name| web::spelled(name)).collect(),
             web,
@@ -272,17 +277,16 @@ impl Trip {
             if stopped.load(Ordering::Relaxed) {
                 return Err(t("Stopped").to_owned());
             }
+            // Once all delegated parts have returned, make exactly one final coordinator
+            // request. Do not start another search, delegation, or nudge on its response.
+            // Each provider already has a finite request deadline; this bounds the final
+            // phase to one request instead of several full provider timeouts.
+            if !self.helped.is_empty() {
+                return self.combine(stopped, steps);
+            }
             let last = self.round + 1 >= ROUNDS;
             let ask = self.words();
-            let reply = match self.ask(&ask, last, steps) {
-                Ok(reply) => reply,
-                // What the other bots found is worth more than an error.
-                Err(why) => {
-                    let parts = self.parts_alone().filter(|_| !stopped.load(Ordering::Relaxed)).ok_or(why)?;
-                    let note = t("Vestra could not write one answer out of these, so here is what each bot found.").to_owned();
-                    return Ok(Answer { note: Some(note), ..self.carried(parts) });
-                }
-            };
+            let reply = self.ask(&ask, last, steps)?;
             if stopped.load(Ordering::Relaxed) {
                 return Err(t("Stopped").to_owned());
             }
@@ -345,6 +349,51 @@ impl Trip {
             }
             return Ok(self.finished(text));
         }
+    }
+
+    /// One synthesis attempt after the helpers have reached terminal states.
+    fn combine(mut self, stopped: &AtomicBool, steps: &Sender<Step>) -> Result<Answer, String> {
+        if stopped.load(Ordering::Relaxed) {
+            return Err(t("Stopped").to_owned());
+        }
+        steps.send(Step::Combining).ok();
+        self.system.push_str("\n\nAll delegated parts are back. Give one final answer using the results and clearly say if a part could not be completed. Do not request another search, read, or delegation.");
+        let ask = self.words();
+        let reply = self.ask(&ask, true, steps);
+        if stopped.load(Ordering::Relaxed) {
+            return Err(t("Stopped").to_owned());
+        }
+        self.round += 1;
+        let failure = match reply {
+            Ok(reply) => {
+                let (text, more) = self.sort(&reply);
+                // A genuinely new helper may be requested, but never silently after
+                // prior results. The exact new batch requires fresh consent; no search,
+                // read or action from the intermediate reply is executed.
+                if !self.parts.is_empty() && self.round < ROUNDS {
+                    self.searches.clear();
+                    self.looks.clear();
+                    self.orders.clear();
+                    let scope = self.handing();
+                    self.share_allowed = None;
+                    self.asks = true;
+                    let wait = Wait::Hand(scope);
+                    return Ok(self.halted(wait.words(), wait));
+                }
+                if !more && (!text.trim().is_empty() || self.orders.iter().any(|o| matches!(o, Order::ReviewNote { .. }))) {
+                    return Ok(self.finished(text));
+                }
+                // An empty or tool-only final reply is not a successful synthesis.
+                t("The AI sent an empty answer. Try again.").to_owned()
+            }
+            Err(why) => why,
+        };
+        let parts = self.parts_alone().ok_or(failure)?;
+        // The helper answers are results/data, not a new set of instructions to execute.
+        // Do not execute any retained orders or dispatch the user's waiting follow-up.
+        self.orders.clear();
+        let note = t("Vestra could not write one answer out of these, so here is what each bot found.").to_owned();
+        Ok(Answer { partial: true, ..self.carried(format!("{note}\n\n{parts}")) })
     }
 
     /// Whether an answer about a choice still lacks something. What it lacks stands last in
@@ -714,11 +763,19 @@ impl Trip {
     /// Once text from outside was read, an order needs the user's own words behind it.
     fn take(&mut self, mut order: Order) {
         let outside = self.outside();
+        // A document-review intent comes only from the current request or the
+        // explicit preceding user-authored document request captured in Trip::new.
+        if outside && self.note_review.is_none() && matches!(&order, Order::Note { .. }) && !backed(&order, &self.asked) { self.blocked_note = true; }
         if outside {
             self.unlink(&mut order);
         }
         let order = match order {
+            Order::Note { title, body, project } if self.note_review.is_some() => Order::ReviewNote { title, body, project, requires_project: self.note_review.unwrap_or(false) },
+            // No external text can silently save a note. If the user did not request a document,
+            // retain the old refusal instead of prompting to save unrelated material.
+            note @ Order::Note { .. } if outside && !backed(&note, &self.asked) => Order::Barred(note.title()),
             Order::Remember(_) if outside && !backed(&order, &self.asked) => return,
+            order if self.note_review.is_some() || short_document_delegation(&self.asked) => Order::Barred(order.title()),
             order if outside && !backed(&order, &self.asked) => Order::Barred(order.title()),
             order => order,
         };
@@ -733,7 +790,7 @@ impl Trip {
     fn unlink(&self, order: &mut Order) {
         let text = match order {
             Order::Task(task) => &mut task.about,
-            Order::Note { body, .. } => body,
+            Order::Note { body, .. } | Order::ReviewNote { body, .. } => body,
             Order::Project { about, .. } => about,
             Order::Change { to, .. } => match &mut to.about {
                 Some(about) => about,
@@ -798,16 +855,30 @@ impl Trip {
         let text = self.unnumbered(&text);
         let answer = super::assistant_side::listed(&text).text;
         for order in &mut self.orders {
-            if let Order::Note { body, .. } = order {
-                *body = match body.trim() {
-                    "" => answer.clone(),
-                    held => held.replace("{answer}", &answer),
-                };
+            match order {
+                Order::ReviewNote { body, .. } => {
+                    if body.trim().is_empty() || body.contains("{answer}") {
+                        *body = if document_body_available(&answer) && !claims(&answer) {
+                            if body.trim().is_empty() { answer.clone() } else { body.replace("{answer}", &answer) }
+                        } else { String::new() };
+                    }
+                }
+                Order::Note { body, .. } => {
+                    *body = match body.trim() { "" => answer.clone(), held => held.replace("{answer}", &answer) };
+                }
+                _ => {}
             }
         }
         // "Ingat bahwa …" is always kept, also when the model forgets its order.
         if !self.orders.iter().any(|order| matches!(order, Order::Remember(_))) {
             self.orders.extend(super::assistant_side::stated(&self.asked).into_iter().map(Order::Remember));
+        }
+        let mut text = text;
+        let stated_save = claims(&text) || ["sudah disimpan", "sudah gue gabungkan", "sudah saya gabungkan", "already saved", "saved to project", "tersimpan di"].iter().any(|phrase| text.to_lowercase().contains(phrase));
+        if (self.blocked_note || self.note_review.is_some() && !self.orders.iter().any(|order| matches!(order, Order::ReviewNote { .. }))) && stated_save {
+            // A false completion claim is not a document. Keep normal advisory answers when no
+            // save was claimed, rather than replacing unrelated useful research.
+            text = t("No saveable document was returned. Nothing was saved; request the complete draft for review.").to_owned();
         }
         let empty = self.orders.is_empty() && tells(&self.asked) && claims(&text);
         let note = empty.then(|| t("Nothing was saved in Vestra for this message. Say once more what should be made.").to_owned());
@@ -898,6 +969,41 @@ impl Trip {
 pub(super) fn typed(s: &App, asked: &str) -> String {
     let mine = s.chat.thread.iter().skip(s.chat.folded).filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
     mine.chain([asked]).collect::<Vec<_>>().join("\n")
+}
+
+
+/// A document request may lead to a review card, never automatic permission to save.
+/// The only history considered for a short delegation confirmation is a user-authored request
+/// in this same conversation; assistant/helper/web instructions cannot supply this intent.
+fn document_intent(asked: &str) -> Option<bool> {
+    let words = parts(asked);
+    let has = |list: &str| words.iter().any(|word| among(list, word));
+    if has(" jangan tanpa tidak nggak ngga gak no not never without only hanya saran advice rekomendasi recommendation contoh example ") {
+        return None;
+    }
+    let doc = has(" brd dokumen document laporan report proposal requirement requirements ");
+    let write = has(" buat buatkan buatin bikin bikinin susun tulis simpan simpankan catat gabung gabungkan create make write draft save attach prepare compile ");
+    (doc && write).then(|| has(" project projects proyek projek "))
+}
+
+pub(super) fn short_document_delegation(asked: &str) -> bool {
+    let words = parts(asked);
+    words.len() <= 5
+        && words.iter().any(|w| among(" suruh delegasikan delegate ask ", w))
+        && words.iter().all(|w| among(" oke ok okay ya iya yes silakan silahkan tolong please suruh delegasikan delegate ask mereka them bot bots bro dong ", w))
+}
+
+pub(super) fn document_review_request(s: &App, asked: &str) -> Option<bool> {
+    if let Some(project) = document_intent(asked) { return Some(project); }
+    if !short_document_delegation(asked) { return None; }
+    // Most recent user request only; no broad consent from "yes", old history, or queued text.
+    s.chat.thread.iter().rev().find(|(mine, _)| *mine).and_then(|(_, words)| document_intent(words))
+}
+
+fn document_body_available(words: &str) -> bool {
+    // A short status update is not a BRD. A longer substantive response may be the requested
+    // contents when the model uses an empty body/"{answer}". It is still only a draft.
+    words.chars().count() >= 220 && words.lines().any(|line| line.trim_start().starts_with('#') || line.trim_start().starts_with("- "))
 }
 
 /// The addresses in a text that name a site and nothing on it.

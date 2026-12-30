@@ -14,6 +14,8 @@ pub enum Order {
     Project { name: String, about: String },
     Task(Task),
     Note { title: String, body: String, project: Option<String> },
+    /// Internal coordinator document draft. Never parsed as a model command; only an explicit card can save it.
+    ReviewNote { title: String, body: String, project: Option<String>, requires_project: bool },
     Change { task: Pick, to: Change },
     Delete { what: Item, pick: Pick },
     Remind { title: String, at: Option<i64>, project: Option<String> },
@@ -37,7 +39,7 @@ impl Order {
         match self {
             Order::Bot { name, .. } | Order::Project { name, .. } | Order::Hand { bot: name, .. } => name.clone(),
             Order::Task(task) => task.title.clone(),
-            Order::Note { title, .. } | Order::Remind { title, .. } => title.clone(),
+            Order::Note { title, .. } | Order::ReviewNote { title, .. } | Order::Remind { title, .. } => title.clone(),
             Order::Change { task, to } => match task {
                 Pick::Named(name) => name.clone(),
                 Pick::Id(id) => to.title.clone().unwrap_or_else(|| format!("#{id}")),
