@@ -220,6 +220,7 @@ elif phase=="new_owner":
     assert "You are New owner" in text(rows[-1]["messages"])
     fresh=text(bot_history(row[0]));assert "QA NEW OWNER RESPONSE" in fresh and "QA FORMER OWNER RESPONSE" not in fresh
     assert "ORPHAN_OWNER_QA_MARKER" not in text(rows)
-    assert len(rows)==15
+    assert len(rows)==16, f'expected 15 lifecycle calls plus one explicit host-gate call: {len(rows)}'
+    assert sum(m["case"]=="Write a poem about clouds after permission declaration" for m in rows)==1
     print("INSTALLED_BOT_IDENTITY_ISOLATION_PASS old",expected["owner"],"new",row[0],"old files byte-identical; no old marker in new provider payload")
 else: raise AssertionError(phase)

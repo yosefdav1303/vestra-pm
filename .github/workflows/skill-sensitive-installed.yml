@@ -46,18 +46,6 @@ jobs:
           if ($hash -ne "3dfa3b410a973855697170dfe72c16a388bc38f17aa625b785bce6178f202b16") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
           "Verified exact head=a0129491aabd1feda603dac7d52ece40f546bcd0 artifact=18237309669 zip=$hash"
-      - name: Inspect prior synthetic UIA geometry
-        shell: pwsh
-        run: |
-          $ErrorActionPreference="Stop"
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18239436727/zip" --output previous.zip
-          if ($LASTEXITCODE -ne 0) {throw "prior synthetic evidence unavailable"}
-          if ((Get-FileHash previous.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "fd7c607df8c510319f78d368436f80446a4157cf18fb96f228ef172fb6599028") {throw "prior evidence hash changed"}
-          Expand-Archive previous.zip -DestinationPath previous
-          Get-ChildItem previous -Recurse -Filter "skill-controls-*skill-edit*.txt" | ForEach-Object {
-            $_.Name
-            Get-Content $_.FullName | Select-String -Pattern "bot-skill-edit|Edit Markdown|bot-skill-back|Version changes|SKILL.md"
-          }
       - name: Installed native skill lifecycle and exact Notch permission UAT
         shell: pwsh
         run: |
