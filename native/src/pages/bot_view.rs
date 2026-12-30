@@ -302,17 +302,16 @@ pub fn open_chat(s: &mut App, bot: i64) {
     super::assistant::switch_bot(s, bot);
     show_chat(s);
 }
-/// The Notch points at an exact local pending routine source owned by this bot.
+/// The Notch points at an exact local routine source or saved version owned by this bot.
 pub fn open_skill_review(s:&mut App,bot:i64,id:i64){
-    let valid=s.store.read(|db|{
-        if !crate::bots::skill_routine::is_source(db,bot,id)?{return Ok(false)}
-        db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_candidates WHERE bot=?1 AND id=?2 AND state='pending')",rusqlite::params![bot,id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())
-    }).unwrap_or(false);
-    if !valid{return}
+    let found=s.store.read(crate::bots::skill_routine::waiting).ok().and_then(|all|all.into_iter().find(|n|n.bot==bot&&n.candidate==id));
+    let Some(found)=found else{return};
     open_chat(s,bot);
     if s.bot_ui.active!=bot{return}
-    profile(s);
-    super::skill_review::focus_routine(s,bot,id);
+    if let Some((skill,version))=found.activated{
+        super::bot_learn::show(s,skill);
+        if s.bot_ui.learn.open==Some(skill){s.bot_ui.learn.compare=Some(version);}
+    }else{profile(s);super::skill_review::focus_routine(s,bot,id);}
 }
 /// Open the exact sensitive declaration diff from the Notch; viewing is not approval.
 pub fn open_skill_permission(s:&mut App,bot:i64,id:i64){

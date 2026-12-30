@@ -43,6 +43,7 @@ pub(super) fn set_mode(s: &mut App, mode: Mode) {
         vestra_core::write_setting(db, &key, name)?;
         if mode != Mode::Auto {crate::bots::skill_review::disable(db,bot)?;}
         if mode == Mode::Off {
+            db.execute("UPDATE bot_skill_routine_sources SET notice=0 WHERE bot=?1",[bot]).map_err(|e|e.to_string())?;
             fleet.discard_skill_reviews(db, bot)?;
             fleet.clear_corrections(db, bot)
         } else { Ok(()) }

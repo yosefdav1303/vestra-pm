@@ -70,19 +70,48 @@ pub(super) fn migrate(db:&Connection)->Result<(),String> {
     ).map_err(err)
 }
 
-fn last_ten(db:&Connection,bot:i64,skill:i64,version:i64,model:&str)->Result<Option<usize>,String> {
-    let mut stmt=db.prepare("SELECT verified,model_digest FROM bot_skill_uses WHERE bot=?1 AND skill=?2 AND version=?3 AND trial=1 ORDER BY id DESC LIMIT 10").map_err(err)?;
-    let rows=stmt.query_map(params![bot,skill,version],|r|Ok((r.get::<_,Option<bool>>(0)?,r.get::<_,String>(1)?))).map_err(err)?;
-    let rows=rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-    // Use the ten actual most recent observations, not the ten most recent successes or
-    // the ten most recent *known* observations after dropping unknowns.
-    if rows.len()!=10 || rows.iter().any(|(v,m)|v.is_none()||m!=model){return Ok(None)}
-    Ok(Some(rows.into_iter().filter(|(v,_)|*v==Some(true)).count()))
+type Trial=(i64,String,String,String,String,Option<bool>);
+fn trial_window(db:&Connection,bot:i64,skill:i64,version:i64)->Result<Vec<Trial>,String>{
+    let mut stmt=db.prepare("SELECT id,raw_digest,model_digest,request_digest,result_digest,verified FROM bot_skill_uses WHERE bot=?1 AND skill=?2 AND version=?3 AND trial=1 ORDER BY id DESC LIMIT 10").map_err(err)?;
+    let rows=stmt.query_map(params![bot,skill,version],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+/// Bind the exact latest twenty comparable observations, approved version bytes and
+/// reviewed activation. A later trial, changed base, mixed model or unknown result
+/// makes an old pending safety action stale, including after a crash.
+fn performance_seal(db:&Connection,bot:i64,skill:i64,current:i64,base:i64)->Result<Option<String>,String>{
+    use rusqlite::OptionalExtension;
+    let held=owned(db,bot,skill)?;
+    if held.active!=Some(current)||held.paused||!held.version(current).is_some_and(|v|v.approved&&v.base==Some(base))||!held.version(base).is_some_and(|v|v.approved){return Ok(None)}
+    let current_file:Option<(String,String,String)>=db.query_row("SELECT f.raw,f.digest,v.body FROM bot_skill_file_versions f JOIN bot_skill_versions v ON v.skill=f.skill AND v.version=f.version AND v.approved=1 JOIN bot_skill_file_heads h ON h.skill=f.skill AND h.bot=?3 AND h.current_digest=f.digest WHERE f.skill=?1 AND f.version=?2",params![skill,current,bot],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(err)?;
+    let base_file:Option<(String,String)>=db.query_row("SELECT raw,digest FROM bot_skill_file_versions WHERE skill=?1 AND version=?2",params![skill,base],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
+    let (Some((current_text,current_raw,current_body)),Some((base_text,base_raw)))=(current_file,base_file) else{return Ok(None)};
+    if skill_files::digest(&current_text)!=current_raw||skill_files::digest(&base_text)!=base_raw{return Ok(None)}
+    let receipt:Option<(i64,String,String)>=db.query_row("SELECT candidate,body_digest,proof_digest FROM bot_skill_review_activations WHERE bot=?1 AND skill=?2 AND version=?3",params![bot,skill,current],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(err)?;
+    let Some(receipt)=receipt else{return Ok(None)};
+    let hash=|value:&str|value.len()==64&&value.bytes().all(|b|b.is_ascii_hexdigit());
+    if !hash(&receipt.1)||!hash(&receipt.2)||!hash(&current_raw)||!hash(&base_raw)||skill_files::digest(&current_body)!=receipt.1{return Ok(None)}
+    let now=trial_window(db,bot,skill,current)?;
+    let prior=trial_window(db,bot,skill,base)?;
+    let Some(model)=now.first().map(|row|&row.2) else{return Ok(None)};
+    let exact=|rows:&[Trial],raw:&str|rows.len()==10&&rows.iter().all(|row|row.1==raw&&&row.2==model&&row.5.is_some());
+    if model.len()!=64||!model.bytes().all(|b|b.is_ascii_hexdigit())||!exact(&now,&current_raw)||!exact(&prior,&base_raw){return Ok(None)}
+    let successes=|rows:&[Trial]|rows.iter().filter(|row|row.5==Some(true)).count();
+    if successes(&prior)<successes(&now)+2{return Ok(None)}
+    let seal=serde_json::to_string(&("performance-v2",bot,skill,current,base,&current_raw,&base_raw,&receipt,&now,&prior)).map_err(err)?;
+    Ok(Some(skill_files::digest(&seal)))
+}
+pub(super) fn verified_performance(db:&Connection,rollback:&Rollback)->Result<bool,String>{
+    let Some(base)=rollback.previous else{return Ok(false)};
+    let key=if rollback.bot==0{"bot.learns".to_owned()}else{format!("bot.learns.bot.{}",rollback.bot)};
+    if rollback.reason!="performance"||vestra_core::read_setting(db,&key)?.as_deref()!=Some("auto"){return Ok(false)}
+    Ok(performance_seal(db,rollback.bot,rollback.skill,rollback.current,base)?.as_deref()==Some(rollback.evidence_digest.as_str()))
 }
 
 fn schedule(db:&Connection,rollback:&Rollback)->Result<(),String> {
     db.execute("INSERT INTO bot_skill_rollback_pending(skill,bot,current,previous,reason,evidence_digest,created) VALUES(?1,?2,?3,?4,?5,?6,unixepoch()) 
-        ON CONFLICT(skill) DO UPDATE SET current=excluded.current,previous=excluded.previous,reason=excluded.reason,evidence_digest=excluded.evidence_digest,created=excluded.created WHERE bot_skill_rollback_pending.current<>excluded.current",
+        ON CONFLICT(skill) DO UPDATE SET current=excluded.current,previous=excluded.previous,reason=excluded.reason,evidence_digest=excluded.evidence_digest,created=excluded.created WHERE bot_skill_rollback_pending.current<>excluded.current OR (bot_skill_rollback_pending.reason='performance' AND excluded.reason='performance')",
         params![rollback.skill,rollback.bot,rollback.current,rollback.previous,rollback.reason,rollback.evidence_digest]).map_err(err)?;
     Ok(())
 }
@@ -132,7 +161,7 @@ impl Fleet {
     }
 
     pub fn cancel_skill_rollback(&self,db:&Connection,rollback:&Rollback)->Result<(),String> {
-        db.execute("DELETE FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current=?3",params![rollback.bot,rollback.skill,rollback.current]).map_err(err)?;
+        db.execute("DELETE FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current=?3 AND previous IS ?4 AND reason=?5 AND evidence_digest=?6",params![rollback.bot,rollback.skill,rollback.current,rollback.previous,rollback.reason,rollback.evidence_digest]).map_err(err)?;
         Ok(())
     }
 
@@ -156,10 +185,8 @@ impl Fleet {
         let mut decision=None;
         if ticket.performance_trial && allow_auto && reviewed && held.active==Some(ticket.version) && !held.paused {
             if let Some(base)=version.base.filter(|base|held.version(*base).is_some_and(|v|v.approved)) {
-                let now=last_ten(&tx,ticket.bot,ticket.skill,ticket.version,&ticket.model_digest)?;
-                let prior=last_ten(&tx,ticket.bot,ticket.skill,base,&ticket.model_digest)?;
-                if let (Some(now),Some(prior))=(now,prior) {
-                    if prior>=now+2 {decision=Some(Rollback{bot:ticket.bot,skill:ticket.skill,current:ticket.version,previous:Some(base),reason:"performance".into(),evidence_digest:skill_files::digest(result)});}
+                if let Some(evidence_digest)=performance_seal(&tx,ticket.bot,ticket.skill,ticket.version,base)?{
+                    decision=Some(Rollback{bot:ticket.bot,skill:ticket.skill,current:ticket.version,previous:Some(base),reason:"performance".into(),evidence_digest});
                 }
             }
         }
@@ -194,7 +221,8 @@ mod tests{
         assert_eq!(v2,2);
         // This is a backend-only synthetic receipt fixture. Actual App/provider proof and
         // activation are exercised by the separate model-entry integration regression.
-        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(777,0,?1,2,'fixture','fixture',0)",[id]).unwrap();
+        let current_body:String=db.query_row("SELECT body FROM bot_skill_versions WHERE skill=?1 AND version=2",[id],|r|r.get(0)).unwrap();
+        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(777,0,?1,2,?2,?3,0)",params![id,skill_files::digest(&current_body),skill_files::digest("synthetic fixture proof")]).unwrap();
         let second=fleet.approved_skill_markdown(&db,0,id).unwrap().unwrap();
         let current=UseTicket{bot:0,skill:id,version:2,raw_digest:second.1,model_digest:route,name:"Formatting QA".into(),exact_file:true,score_eligible:true,performance_trial:true};
         assert!(fleet.record_managed_use(&mut db,&current,1,10,"Synthetic summary","Unknown result",false,true).unwrap().is_none());

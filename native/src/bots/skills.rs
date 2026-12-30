@@ -338,7 +338,7 @@ impl Fleet {
         }
         let mut skills = read(db, bot)?;
         skills.retain(|skill| {
-            skill.in_force().is_some() && (skill.project.is_none() || skill.project == project)
+            skill.in_force().is_some_and(|version|version.approved) && (skill.project.is_none() || skill.project == project)
         });
         Ok(skills)
     }

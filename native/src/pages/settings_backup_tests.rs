@@ -514,18 +514,13 @@ fn unresolved_publication_journal_is_reported_and_never_replayed_by_export() {
     }).unwrap();
     let mut rt = skill_backup_window(app);
     rt.click("set-backup-export");
-    assert!(
-        rt.state
-            .store
-            .error
-            .as_ref()
-            .is_some_and(|e| e.contains(t("Unresolved bot/skill IDs:")))
-    );
+    assert!(rt.state.store.error.is_none());
+    assert!(rt.state.set.said.as_ref().is_some_and(|words|words.contains(t("Copied authorization records held for fresh review:"))));
     let output = one_new_root(&root.path().join("Exports"), "Workspace-");
     assert_eq!(
         skill_files::read_managed(&output, k.bot, k.id).unwrap(),
-        None,
-        "unresolved journal does not activate, replay or synthesize a file"
+        Some(old.clone()),
+        "copied journal is held, so only the original approved active bytes are reconstructed"
     );
     assert_eq!(
         skill_files::read_managed(&output, known[1].bot, known[1].id)
@@ -534,14 +529,14 @@ fn unresolved_publication_journal_is_reported_and_never_replayed_by_export() {
         Some(known[1].raw.last().unwrap().1.as_str())
     );
     let restored = rusqlite::Connection::open(vestra_core::database_path(&output)).unwrap();
-    let recorded: String = restored
-        .query_row(
-            "SELECT raw FROM bot_skill_file_journal WHERE skill=?1",
-            [k.id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(recorded, next);
+    let archived:String=restored.query_row("SELECT payload FROM bot_skill_fork_holds WHERE source_table='bot_skill_file_journal'",[],|r|r.get(0)).unwrap();
+    let archived:serde_json::Value=serde_json::from_str(&archived).unwrap();
+    assert_eq!(archived["skill"],k.id);
+    assert_eq!(archived["raw"],next);
+    assert_eq!(archived["digest"],skill_files::digest(&next));
+    assert_eq!(restored.query_row("SELECT COUNT(*) FROM bot_skill_file_journal",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    let source_pending=rt.state.store.read(|db|db.query_row("SELECT raw FROM bot_skill_file_journal WHERE skill=?1",[k.id],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(source_pending,next);
     assert_eq!(
         restored
             .query_row("SELECT active FROM bot_skills WHERE id=?1", [k.id], |r| r
@@ -720,7 +715,8 @@ fn fork_snapshot_never_replays_pending_performance_rollback_after_opening_assist
     // Same synthetic historical activation receipt as skill_uses backend scoring
     // test. Actual provider activation is tested separately in reviewer fixture.
     app.store.write(|db| {
-        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(777,0,?1,2,?2,?3,0)",rusqlite::params![id,skill_files::digest("synthetic activation body"),skill_files::digest("synthetic activation proof")]).map_err(|e|e.to_string())?;
+        let current_body:String=db.query_row("SELECT body FROM bot_skill_versions WHERE skill=?1 AND version=2",[id],|r|r.get(0)).map_err(|e|e.to_string())?;
+        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(777,0,?1,2,?2,?3,0)",rusqlite::params![id,skill_files::digest(&current_body),skill_files::digest("synthetic activation proof")]).map_err(|e|e.to_string())?;
         vestra_core::write_setting(db,"native.chats",r#"{"folders":[],"chats":[{"id":1,"title":"Synthetic retained","folder":"","turns":[[true,"old synthetic question"],[false,"old synthetic answer"]]}],"archived":[],"current":1}"#)?;
         Ok(())
     }).unwrap();
@@ -821,9 +817,9 @@ fn incomplete_fresh_copy_cannot_open_native_workspace_before_authority_recovery(
     assert!(marker.is_file(),"fresh core copy must create durable pending marker before native recovery");
     assert!(!root.path().join(".vestra").join("skill-fork.pending").exists());
     let held=crate::store::Store::at(Some(fork.clone()),false);
-    assert!(held.reader().is_none() && held.error.is_some(),"partial fork must not load Bot DB");
+    assert!(held.reader().is_none() && held.root.is_none() && held.error.is_some(),"partial fork must not load Bot DB");
     let notch=crate::store::Store::at(Some(fork.clone()),true);
-    assert!(notch.reader().is_none() && notch.error.is_some(),"partial fork must not load through Notch");
+    assert!(notch.reader().is_none() && notch.root.is_none() && notch.error.is_some(),"partial fork must not load through Notch");
     assert!(crate::store::Store::at(Some(root.path().to_owned()),false).reader().is_some());
     creation.recover(&fork).unwrap();
     assert!(!marker.exists(),"only successful fresh-root recovery clears marker");
@@ -971,6 +967,45 @@ fn restored_pending_reviewer_authority_cannot_autospend_after_fresh_correction()
     assert!(bot_learn::kept(&reopened).is_empty());
     test_model::nothing(&inbox);
     assert_skill_backup_root(&restored,&known,&attachment);
+// GREEN-only insertion in restored_pending_reviewer_authority_cannot_autospend_after_fresh_correction:
+// place AFTER reopen/ordinary/no-paid assertions and assert_skill_backup_root(&restored,...) near
+// the end, BEFORE source_db checks. The intended RED still fails earlier on copied auto-spend.
+    let (fresh,fresh_state)=reopened.store.read(|db|db.query_row(
+        "SELECT id,state FROM bot_skill_review_candidates WHERE bot=? AND id<>? ORDER BY id DESC LIMIT 1",
+        rusqlite::params![pending_bot,pending_candidate],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))
+    ).map_err(|e|e.to_string())).unwrap();
+    assert!(fresh>pending_candidate && fresh_state=="pending","new correction must create a fresh eligible local candidate");
+    let held_config=reopened.store.read(|db|db_review::config(db,pending_bot)).unwrap();
+    assert!(held_config.is_none_or(|c|!c.enabled));
+    // Fresh explicit consent then explicit start; enabling alone does not spend.
+    skill_review::enable(&mut reopened,reviewer.clone());
+    assert!(reopened.store.read(|db|db_review::preview(db,pending_bot,fresh)).is_ok());
+    test_model::nothing(&inbox);
+    assert_eq!(budget(&reopened),1);
+    skill_review::start(&mut reopened,fresh);
+    let call=test_model::next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    assert!(call.prompt().contains("exactly 4"));
+    assert!(!call.all().contains("Summarize planning"));
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug\n- Yellow pencil".into()).unwrap();
+    let until=Instant::now()+Duration::from_secs(20);
+    loop {
+        skill_review::poll(&mut reopened,&mut rune::Tx::default());
+        if reopened.store.read(|db|db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_activations WHERE candidate=?)",[fresh],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap(){break;}
+        assert!(Instant::now()<until,"fresh explicit reviewer did not activate new fork candidate");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let fork_skill=reopened.store.read(|db|db.query_row("SELECT skill FROM bot_skill_review_activations WHERE candidate=? AND bot=?",rusqlite::params![fresh,pending_bot],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(budget(&reopened),2,"exactly one fresh explicit reviewer attempt");
+    let fork_raw=skill_files::read_managed(&restored,pending_bot,fork_skill).unwrap().unwrap();
+    assert!(fork_raw.contains("exactly 4 bullets"));
+    assert!(!fork_raw.contains("exactly 3 bullets"));
+    assert_eq!(reopened.store.read(|db|db.query_row("SELECT state FROM bot_skill_review_candidates WHERE id=?",[pending_candidate],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap(),"stale");
+    assert!(!reopened.store.read(|db|db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_activations WHERE candidate=?)",[pending_candidate],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())).unwrap());
+    test_model::nothing(&inbox);
+    assert_skill_backup_root(&restored,&known,&attachment);
+    // Existing source_db checks below still require original budget=2 and exact original raw.
+
     let source_db=vestra_core::open_database(&vestra_core::database_path(root.path())).unwrap();
     assert_eq!(source_db.query_row("SELECT COUNT(*) FROM bot_skill_review_budget",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(source_db.query_row("SELECT active FROM bot_skills WHERE id=? AND bot=?",rusqlite::params![source_skill,pending_bot],|r|r.get::<_,Option<i64>>(0)).unwrap(),Some(1));

@@ -12,6 +12,7 @@ use std::{
 const UNSAFE: &str =
     "The new workspace path could not be verified. Skill recovery was not performed.";
 const INVALID: &str = "Managed skill backup metadata could not be verified.";
+const MARKER:&[u8]=b"Managed skill authorization recovery pending\n";
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -72,6 +73,20 @@ fn child(parent: &Path, name: &std::ffi::OsStr, directory: bool) -> Result<PathB
         return Err(t(UNSAFE).into());
     }
     Ok(canonical)
+}
+
+fn verify_marker(path:&Path)->Result<(),String>{
+    use std::io::Read;
+    let mut options=fs::OpenOptions::new();options.read(true);
+    #[cfg(windows)]{use std::os::windows::fs::OpenOptionsExt;options.custom_flags(0x00200000);}
+    #[cfg(target_os="linux")]{use std::os::unix::fs::OpenOptionsExt;options.custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK);}
+    let file=options.open(path).map_err(|_|t(UNSAFE).to_owned())?;
+    let meta=file.metadata().map_err(|_|t(UNSAFE).to_owned())?;
+    if linked(&meta)||!meta.is_file()||meta.len()!=MARKER.len() as u64{return Err(t(UNSAFE).into())}
+    let mut bytes=Vec::with_capacity(MARKER.len());
+    file.take(MARKER.len() as u64+1).read_to_end(&mut bytes).map_err(|_|t(UNSAFE).to_owned())?;
+    if bytes.as_slice()!=MARKER{return Err(t(UNSAFE).into())}
+    Ok(())
 }
 
 impl Creation {
@@ -137,7 +152,22 @@ impl Creation {
 
     pub(super) fn recover(self, returned: &Path) -> Result<Report, String> {
         let root = self.destination(returned)?;
-        recover(&root)
+        let vestra=child(&root,std::ffi::OsStr::new(".vestra"),true)?;
+        let marker=child(&vestra,std::ffi::OsStr::new("skill-fork.pending"),false)?;
+        let check=||->Result<(),String>{
+            if !same(&child(&vestra,std::ffi::OsStr::new("skill-fork.pending"),false)?,&marker){return Err(t(UNSAFE).into())}
+            verify_marker(&marker)
+        };
+        check()?;
+        let database=child(&vestra,std::ffi::OsStr::new("workspace.db"),false)?;
+        let held=hold_copied_authority(&database)?;
+        let mut report=recover(&root)?;
+        report.held=held;
+        check()?;
+        fs::remove_file(marker).map_err(|_|t(UNSAFE).to_owned())?;
+        #[cfg(unix)]
+        fs::File::open(&vestra).and_then(|f|f.sync_all()).map_err(|_|t(UNSAFE).to_owned())?;
+        Ok(report)
     }
 }
 
@@ -145,11 +175,12 @@ impl Creation {
 pub(super) struct Report {
     pub recovered: usize,
     pub verified: usize,
+    pub held: usize,
     pub unresolved: BTreeSet<(i64, i64)>,
 }
 impl Report {
     pub(super) fn affected(&self) -> bool {
-        self.recovered > 0 || self.verified > 0 || !self.unresolved.is_empty()
+        self.recovered > 0 || self.verified > 0 || self.held > 0 || !self.unresolved.is_empty()
     }
 }
 
@@ -161,6 +192,78 @@ fn table(db: &Connection, name: &str) -> Result<bool, String> {
     )
     .map_err(|_| t(INVALID).to_owned())
 }
+/// Archive all typed fields of copied live authorization records before clearing
+/// their authority. Only static schema names/predicates are used; no raw data leaves
+/// this new local root. Unknown field representation fails the whole transaction.
+fn archive_rows(db:&Connection,name:&str,predicate:&str)->Result<usize,String>{
+    use rusqlite::types::ValueRef;
+    use serde_json::{Map,Value,Number};
+    let mut stmt=db.prepare(&format!("SELECT * FROM {name} WHERE {predicate}")).map_err(|_|t(INVALID).to_owned())?;
+    let names=stmt.column_names().iter().map(|n|(*n).to_owned()).collect::<Vec<_>>();
+    let mut rows=stmt.query([]).map_err(|_|t(INVALID).to_owned())?;
+    let mut count=0usize;
+    while let Some(row)=rows.next().map_err(|_|t(INVALID).to_owned())?{
+        let mut payload=Map::new();
+        for(i,n)in names.iter().enumerate(){
+            let value=match row.get_ref(i).map_err(|_|t(INVALID).to_owned())?{
+                ValueRef::Null=>Value::Null,
+                ValueRef::Integer(n)=>Value::Number(n.into()),
+                ValueRef::Real(x)=>Value::Number(Number::from_f64(x).ok_or_else(||t(INVALID).to_owned())?),
+                ValueRef::Text(v)=>Value::String(std::str::from_utf8(v).map_err(|_|t(INVALID).to_owned())?.to_owned()),
+                ValueRef::Blob(_)=>return Err(t(INVALID).into()),
+            };
+            payload.insert(n.clone(),value);
+        }
+        db.execute("INSERT INTO bot_skill_fork_holds(source_table,payload,reason,at) VALUES(?1,?2,'fresh-root-authority-held',unixepoch())",rusqlite::params![name,Value::Object(payload).to_string()]).map_err(|_|t(INVALID).to_owned())?;
+        count+=1;
+    }
+    Ok(count)
+}
+
+/// Only called after Creation has verified the fresh destination and durable marker.
+/// Committed approvals, versions, receipts, budget and chat history remain intact.
+fn hold_copied_authority(database:&Path)->Result<usize,String>{
+    let mut db=Connection::open_with_flags(database,OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_|t(INVALID).to_owned())?;
+    let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_|t(INVALID).to_owned())?;
+    let mut held=0usize;
+    let tables=[
+        ("bot_skill_file_journal","1","DELETE FROM bot_skill_file_journal"),
+        ("bot_skill_rollback_pending","1","DELETE FROM bot_skill_rollback_pending"),
+        ("bot_skill_permission_claims","1","DELETE FROM bot_skill_permission_claims"),
+        ("bot_skill_permission_candidates","state IN('pending','accepted')","UPDATE bot_skill_permission_candidates SET state='stale' WHERE state IN('pending','accepted')"),
+        // Archive original unconsumed retest state before changing config (its trigger invalidates).
+        ("bot_skill_active_retests","consumed=0 AND invalidated=0","UPDATE bot_skill_active_retests SET invalidated=1 WHERE consumed=0 AND invalidated=0"),
+        ("bot_skill_reviewer_config","1","UPDATE bot_skill_reviewer_config SET enabled=0,epoch=epoch+1"),
+        ("bot_skill_routine_sources","notice=1","UPDATE bot_skill_routine_sources SET notice=0 WHERE notice=1"),
+    ];
+    let mut any=false;
+    for (name,_,_) in tables{any|=table(&tx,name)?;}
+    any|=table(&tx,"bot_skill_review_candidates")?;
+    if !any{return Ok(0)}
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS bot_skill_fork_holds(id INTEGER PRIMARY KEY AUTOINCREMENT,source_table TEXT NOT NULL,payload TEXT NOT NULL,reason TEXT NOT NULL,at INTEGER NOT NULL)").map_err(|_|t(INVALID).to_owned())?;
+    if table(&tx,"bot_skill_reviewer_config")?{
+        let bad:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_reviewer_config WHERE typeof(epoch)<>'integer' OR epoch<0 OR epoch>=9223372036854775807)",[],|r|r.get(0)).map_err(|_|t(INVALID).to_owned())?;
+        if bad{return Err(t(INVALID).into())}
+    }
+    for(name,predicate,action)in tables{
+        if table(&tx,name)?{
+            held+=archive_rows(&tx,name,predicate)?;
+            tx.execute(action,[]).map_err(|_|t(INVALID).to_owned())?;
+        }
+    }
+    // Copied pending review sources cannot be automatically launched/activated; retain
+    // candidate, result, source references and consumed activation history locally.
+    if table(&tx,"bot_skill_review_candidates")?{
+        let predicate=if table(&tx,"bot_skill_review_activations")?{
+            "state='pending' AND NOT EXISTS(SELECT 1 FROM bot_skill_review_activations a WHERE a.candidate=bot_skill_review_candidates.id)"
+        }else{"state='pending'"};
+        held+=archive_rows(&tx,"bot_skill_review_candidates",predicate)?;
+        tx.execute(&format!("UPDATE bot_skill_review_candidates SET state='stale' WHERE {predicate}"),[]).map_err(|_|t(INVALID).to_owned())?;
+    }
+    tx.commit().map_err(|_|t(INVALID).to_owned())?;
+    Ok(held)
+}
+
 fn generation(db: &Connection) -> Result<i64, String> {
     db.query_row("PRAGMA data_version", [], |r| r.get(0))
         .map_err(|_| t(INVALID).to_owned())
@@ -169,6 +272,7 @@ fn generation(db: &Connection) -> Result<i64, String> {
 struct Approved {
     bot: i64,
     skill: i64,
+    version: i64,
     raw: String,
     digest: String,
 }
@@ -270,7 +374,6 @@ fn recover(root: &Path) -> Result<Report, String> {
                 || was_approved != Some(1)
                 || digest != head
                 || skill_files::digest(&raw) != digest
-                || skill_files::managed_instructions(&raw).is_err()
             {
                 report.unresolved.insert((bot, skill));
                 continue;
@@ -278,6 +381,7 @@ fn recover(root: &Path) -> Result<Report, String> {
             approved.push(Approved {
                 bot,
                 skill,
+                version,
                 raw,
                 digest,
             });
@@ -305,16 +409,7 @@ fn recover(root: &Path) -> Result<Report, String> {
         if generation(&db)? != initial {
             return Err(t(INVALID).into());
         }
-        let outcome = match skill_files::read_managed(root, file.bot, file.skill) {
-            Ok(Some(existing))
-                if skill_files::digest(&existing) == file.digest && existing == file.raw =>
-            {
-                Ok(false)
-            }
-            Ok(None) => skill_files::publish_managed(root, file.bot, file.skill, None, &file.raw)
-                .map(|_| true),
-            _ => Err(t(INVALID).to_owned()), // Never replace unknown/edited/version-mismatched files.
-        };
+        let outcome=skill_files::restore_approved_managed_file(&db,root,file.bot,file.skill,file.version,&file.raw,&file.digest);
         match outcome {
             Ok(made) => {
                 if generation(&db)? != initial

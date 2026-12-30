@@ -84,7 +84,7 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
         }))
         .chain(skills.into_iter().map(|skill|Alert{
             what:What::SkillRoutine(skill.bot,skill.candidate),
-            words:t("Verified routine skill suggestion").into(),
+            words:if let Some((_,version))=skill.activated{format!("{} · v{version}",t(if skill.active{"Verified routine skill activated"}else{"Verified routine skill version saved"}))}else{t("Verified routine skill suggestion").into()},
             from:Some(skill.name),at:skill.at,more:0,
         }))
         .chain(permissions.into_iter().filter_map(|notice|{

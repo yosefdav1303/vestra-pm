@@ -131,10 +131,13 @@ pub(super) fn verify(db:&Connection,bot:i64,id:i64,project:Option<i64>,result:&s
     Ok((task,rule,proof))
 }
 
-pub struct Notice {pub candidate:i64,pub bot:i64,pub name:String,pub at:i64}
+pub struct Notice {pub candidate:i64,pub bot:i64,pub name:String,pub at:i64,pub activated:Option<(i64,i64)>,pub active:bool}
 pub fn waiting(db:&Connection)->Result<Vec<Notice>,String>{
-    let mut stmt=db.prepare("SELECT s.candidate,s.bot,b.name,s.at FROM bot_skill_routine_sources s JOIN bot_skill_review_candidates c ON c.id=s.candidate AND c.bot=s.bot JOIN bots b ON b.id=s.bot WHERE s.notice=1 AND c.state='pending' AND b.archived=0 ORDER BY s.at DESC,s.candidate DESC").map_err(err)?;
-    let rows=stmt.query_map([],|r|Ok(Notice{candidate:r.get(0)?,bot:r.get(1)?,name:r.get(2)?,at:r.get(3)?})).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    let mut stmt=db.prepare("SELECT s.candidate,s.bot,b.name,s.at,a.skill,a.version,CASE WHEN sk.active=a.version AND sk.paused=0 THEN 1 ELSE 0 END FROM bot_skill_routine_sources s JOIN bot_skill_review_candidates c ON c.id=s.candidate AND c.bot=s.bot JOIN bots b ON b.id=s.bot LEFT JOIN bot_skill_review_activations a ON a.candidate=c.id AND a.bot=c.bot LEFT JOIN bot_skills sk ON sk.id=a.skill AND sk.bot=a.bot LEFT JOIN bot_skill_versions av ON av.skill=a.skill AND av.version=a.version WHERE s.notice=1 AND (c.state='pending' OR (a.candidate IS NOT NULL AND av.approved=1)) AND b.archived=0 ORDER BY s.at DESC,s.candidate DESC").map_err(err)?;
+    let rows=stmt.query_map([],|r|{
+        let skill:Option<i64>=r.get(4)?;let version:Option<i64>=r.get(5)?;
+        Ok(Notice{candidate:r.get(0)?,bot:r.get(1)?,name:r.get(2)?,at:r.get(3)?,activated:skill.zip(version),active:r.get(6)?})
+    }).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     let mut out=Vec::new();
     for n in rows{if on(db,n.bot)?{out.push(n)}}
     Ok(out)

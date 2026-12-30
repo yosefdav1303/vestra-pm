@@ -551,3 +551,17 @@ pub(crate) fn copy_verified(verified: Verified, target: &Path) -> Result<(), Str
     }
     Ok(())
 }
+
+/// A fresh core copy is never launchable until the native authorization recovery
+/// finalizes it. The marker is durable before the target database can be written.
+pub(crate) fn mark_skill_fork_pending(root:&Path)->Result<(),String>{
+    let root=fresh_root(root)?;
+    let vestra=child(&root,std::ffi::OsStr::new(".vestra"),true)?;
+    let marker=vestra.join("skill-fork.pending");
+    let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&marker).map_err(|e|e.to_string())?;
+    file.write_all(b"Managed skill authorization recovery pending\n").map_err(|e|e.to_string())?;
+    file.sync_all().map_err(|e|e.to_string())?;
+    #[cfg(unix)]
+    fs::File::open(&vestra).and_then(|dir|dir.sync_all()).map_err(|e|e.to_string())?;
+    Ok(())
+}

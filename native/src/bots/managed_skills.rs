@@ -155,7 +155,7 @@ fn prepare_switch(db:&mut Connection,bot:i64,id:i64,version:i64,rollback:Option<
             super::skill_active_retest::verified_active_failure(&tx,bot,id,rollback.current,&rollback.evidence_digest)?;
             let actual=held.in_force().and_then(|v|v.base).filter(|base|held.version(*base).is_some_and(|v|v.approved));
             if actual!=rollback.previous{return Err(RECOVERY.into())}
-        }
+        }else if !super::skill_uses::verified_performance(&tx,rollback)?{return Err(RECOVERY.into())}
     }
     if !held.version(version).is_some_and(|v|v.approved) { return Err(RECOVERY.into()) }
     let next:i64=tx.query_row("SELECT next FROM bot_skills WHERE id=?",[id],|r|r.get(0)).map_err(err)?;
@@ -259,6 +259,9 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
             let actual=held.in_force().and_then(|v|v.base).filter(|base|held.version(*base).is_some_and(|v|v.approved));
             if actual!=Some(j.version){return Err(RECOVERY.into())}
             super::skill_active_retest::consume_active_failure(&tx,j.bot,j.skill,current,j.rollback_evidence.as_deref().ok_or(RECOVERY)?)?;
+        }else{
+            let rollback=super::skill_uses::Rollback{bot:j.bot,skill:j.skill,current:j.base.ok_or(RECOVERY)?,previous:Some(j.version),reason:reason.to_owned(),evidence_digest:j.rollback_evidence.clone().ok_or(RECOVERY)?};
+            if !super::skill_uses::verified_performance(&tx,&rollback)?{return Err(RECOVERY.into())}
         }
     }
     match j.operation.as_str() {
@@ -564,7 +567,12 @@ impl Fleet {
     }
 
     pub fn apply_managed_rollback(&mut self,db:&mut Connection,root:&Path,rollback:&super::skill_uses::Rollback)->Result<bool,String>{
-        if rollback.reason=="retest"{return Err(RECOVERY.into())}
+        if rollback.reason!="performance"{return Err(RECOVERY.into())}
+        if !super::skill_uses::verified_performance(db,rollback)?{
+            // Keep actual trial history; the exact stale pending claim is no longer actionable.
+            self.cancel_skill_rollback(db,rollback)?;
+            return Ok(false)
+        }
         self.apply_rollback_inner(db,root,rollback)
     }
     /// The caller has rechecked the actual canonical file and reviewer route; the exact
@@ -620,7 +628,7 @@ impl Fleet {
         if super::skill_active_retest::verified_active_failure(db,e.bot,e.skill,e.version,&proof.digest)?!=*proof{return Err(RECOVERY.into())}
         let j=journal_rows(db,e.bot)?.into_iter().find(|j|j.skill==e.skill&&j.base==Some(e.version)&&j.rollback_reason.as_deref()==Some("retest")&&j.rollback_evidence.as_deref()==Some(proof.digest.as_str())).ok_or(RECOVERY)?;
         let seen=files::read_managed(root,e.bot,e.skill)?.as_deref().map(files::digest);
-        if seen==j.expected_digest{files::publish_managed(root,e.bot,e.skill,j.expected_digest.as_deref(),&j.raw)?;}
+        if seen==j.expected_digest{publish_switch(db,root,&j)?;}
         else if seen.as_deref()!=Some(j.digest.as_str()){return Err(RECOVERY.into())}
         finish(db,root,&j)
     }
@@ -628,7 +636,7 @@ impl Fleet {
     #[cfg(test)]
     pub fn prepare_retest_swap_for_test(&self,db:&mut Connection,root:&Path,rollback:&super::skill_uses::Rollback)->Result<(),String>{
         let j=prepare_switch(db,rollback.bot,rollback.skill,rollback.previous.ok_or(RECOVERY)?,Some(rollback))?;
-        files::publish_managed(root,rollback.bot,rollback.skill,j.expected_digest.as_deref(),&j.raw)
+        publish_switch(db,root,&j)
     }
 
     /// A user-selected older approved version uses the same file journal as a revision.
@@ -796,7 +804,8 @@ mod tests {
         let v2=files::read_managed(root.path(),0,id).unwrap().unwrap();
         // Backend synthetic historical activation fixture; actual reviewed activation and
         // exact model dispatch are independently covered by real App Runtime tests.
-        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(997,0,?1,2,'fixture','fixture',1)",[id]).unwrap();
+        let current_body:String=db.query_row("SELECT body FROM bot_skill_versions WHERE skill=?1 AND version=2",[id],|r|r.get(0)).unwrap();
+        db.execute("INSERT INTO bot_skill_review_activations(candidate,bot,skill,version,body_digest,proof_digest,at) VALUES(997,0,?1,2,?2,?3,1)",params![id,files::digest(&current_body),files::digest("synthetic fixture proof")]).unwrap();
         let mut pending=None;
         for turn in 10..20{
             pending=fleet.record_managed_use(&mut db,&ticket(2,&v2),1,turn,"synthetic summary","- A",true,true).unwrap().or(pending);

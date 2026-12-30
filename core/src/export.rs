@@ -137,6 +137,7 @@ pub fn export_workspace_copy(root: &Path) -> Result<String, String> {
     let base_name = format!("Workspace-{}", now_unix());
     let copy_root = crate::backup::restore_files::new_workspace_dir(&export_dir, &base_name)?;
     ensure_layout(&copy_root)?;
+    crate::backup::restore_files::mark_skill_fork_pending(&copy_root)?;
     let (target_db, reserved) = crate::backup::restore_files::reserve_database(&copy_root)?;
     drop(reserved);
     let mut target = match Connection::open(&target_db) {

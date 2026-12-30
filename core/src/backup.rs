@@ -715,6 +715,7 @@ pub(crate) fn restore_workspace_database(root: &Path, source: &Path) -> Result<S
     let base_name = format!("Restored-{stamp}");
     let restore_root = restore_files::new_workspace_dir(root, &base_name)?;
     ensure_layout(&restore_root)?;
+    restore_files::mark_skill_fork_pending(&restore_root)?;
     let database = database_path(&restore_root);
     if let Err(error) = restore_files::copy_database(source, &restore_root) {
         let _ = fs::remove_dir_all(&restore_root);

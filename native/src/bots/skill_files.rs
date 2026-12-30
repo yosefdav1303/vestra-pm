@@ -329,6 +329,35 @@ pub fn publish_managed(root:&Path,bot:i64,id:i64,old:Option<&str>,raw:&str)->Res
 pub(super) fn publish_sensitive_managed(root:&Path,bot:i64,id:i64,old:Option<&str>,raw:&str,permission:super::skill_permission::Permission)->Result<(),String>{
     publish_managed_for(root,bot,id,old,raw,Some(permission))
 }
+/// Reconstruct only an already committed exact active version in a verified fresh-root
+/// recovery. Never treat a declaration as an action grant or import arbitrary raw text.
+pub fn restore_approved_managed_file(db:&rusqlite::Connection,root:&Path,bot:i64,id:i64,version:i64,raw:&str,expected:&str)->Result<bool,String>{
+    use rusqlite::{OptionalExtension,params};
+    const INVALID:&str="Managed skill backup metadata could not be verified.";
+    // The marker is written before the copied database and removed only after the new
+    // root has been disarmed. This helper must never modify an ordinary live workspace.
+    let marked=std::fs::symlink_metadata(root.join(".vestra").join("skill-fork.pending")).map_err(|_|INVALID.to_owned())?;
+    if linked(&marked)||!marked.is_file(){return Err(INVALID.into())}
+    if digest(raw)!=expected{return Err(INVALID.into())}
+    let exact:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_file_heads h JOIN bot_skills s ON s.id=h.skill AND s.bot=h.bot JOIN bots b ON b.id=s.bot JOIN bot_skill_versions v ON v.skill=s.id AND v.version=s.active JOIN bot_skill_file_versions f ON f.skill=s.id AND f.version=s.active WHERE h.bot=?1 AND h.skill=?2 AND s.active=?3 AND v.approved=1 AND h.current_digest=?4 AND f.digest=?4 AND f.raw=?5)",params![bot,id,version,expected,raw],|r|r.get(0)).map_err(|_|INVALID.to_owned())?;
+    if !exact{return Err(INVALID.into())}
+    let permission=if validate_approved_raw(raw,None).is_ok(){None}else{
+        let p=super::skill_permission::accepted(db,bot,id,version,expected)?.ok_or(INVALID)?;
+        // The consumed receipt must still tie the exact one-token change to the original
+        // approved base. Missing/damaged prior data never upgrades to a grant.
+        let prior:Option<(String,String,String,String)>=db.query_row("SELECT old.raw,old.digest,oldv.body,newv.body FROM bot_skill_permission_versions pv JOIN bot_skill_permission_candidates c ON c.id=pv.candidate AND c.bot=?1 AND c.skill=pv.skill AND c.state='consumed' AND c.digest=pv.digest AND c.permission=pv.permission JOIN bot_skill_file_versions old ON old.skill=pv.skill AND old.version=c.base AND old.digest=c.base_digest JOIN bot_skill_versions oldv ON oldv.skill=old.skill AND oldv.version=old.version AND oldv.approved=1 JOIN bot_skill_versions newv ON newv.skill=pv.skill AND newv.version=pv.version AND newv.approved=1 WHERE pv.skill=?2 AND pv.version=?3 AND pv.digest=?4 AND c.base<pv.version",params![bot,id,version,expected],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|_|INVALID.to_owned())?;
+        let (old,old_digest,old_body,new_body)=prior.ok_or(INVALID)?;
+        if digest(&old)!=old_digest||old_body!=new_body||permission_change(&old,raw)!=Some(p){return Err(INVALID.into())}
+        Some(p)
+    };
+    validate_approved_raw(raw,permission)?;
+    match read_managed(root,bot,id)?{
+        Some(existing) if existing==raw&&digest(&existing)==expected=>Ok(false),
+        Some(_)=>Err(INVALID.into()),
+        None=>{publish_managed_for(root,bot,id,None,raw,permission)?;Ok(true)}
+    }
+}
+
 fn publish_managed_for(root:&Path,bot:i64,id:i64,old:Option<&str>,raw:&str,permission:Option<super::skill_permission::Permission>)->Result<(),String>{
     use std::io::Write;
     const CHANGED: &str = "The skill file changed before it could be saved.";
