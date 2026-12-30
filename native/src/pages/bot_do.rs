@@ -170,10 +170,14 @@ fn write_requests(typed: &str) -> Vec<String> {
         typed
     };
     // Only explicit, leading action clauses count; a noun buried in an explanation does not.
-    clauses.split([',', ';', '\n']).flat_map(|clause| {
+    let mut intents: Vec<String> = clauses.split([',', ';', '\n']).flat_map(|clause| {
         let words: Vec<String> = clause.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
         words.split(|w| matches!(w.as_str(), "dan" | "sama" | "terus" | "lalu" | "kemudian" | "and" | "then")).filter_map(write_clause).collect::<Vec<_>>()
-    }).collect()
+    }).collect();
+    if super::assistant_excel::wants_edit(typed, true) {
+        intents.push("excel".to_owned());
+    }
+    intents
 }
 
 fn write_clause(words: &[String]) -> Option<String> {
@@ -227,6 +231,7 @@ fn order_kind(order: &Order) -> Option<&'static str> {
         Order::Routine(_) => "change:routine",
         Order::Remember(_) => "remember",
         Order::Forget(_) => "forget",
+        Order::EditExcel { .. } => "excel",
         _ => return None,
     })
 }
@@ -303,7 +308,8 @@ fn literal_memory(typed: &str, order: &Order) -> bool {
 fn order_ability(order: &Order) -> Option<Builtin> {
     match order {
         Order::Task(_) | Order::Note { .. } | Order::Project { .. } | Order::Change { .. }
-        | Order::Delete { what: Item::Task | Item::Note | Item::Project, .. } => Some(Builtin::Workspace),
+        | Order::Delete { what: Item::Task | Item::Note | Item::Project, .. }
+        | Order::EditExcel { .. } => Some(Builtin::Workspace),
         Order::Routine(_) | Order::Remind { .. } | Order::Delete { what: Item::Routine, .. } => Some(Builtin::Schedules),
         _ => None,
     }
@@ -456,6 +462,16 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
                     .ok_or_else(|| t("Nothing like this is remembered.").to_owned()),
             },
             Order::Delete { what, pick } => doomed(s, what, &pick).map(|(title, what)| (title, Kind::Delete(what), None)),
+            Order::EditExcel { source, plan_json, .. } => {
+                if !allows(s, Builtin::Workspace) {
+                    Err(asks::off_words(Builtin::Workspace))
+                } else if shut {
+                    Err(t("The project of this bot is archived. Restore it in Archive & Trash first.").to_owned())
+                } else {
+                    super::assistant_excel::accept_order(&source, &plan_json)
+                        .map(|output| (title.clone(), Kind::None, Some(output.display().to_string())))
+                }
+            }
             order => {
                 if !allows(s, Builtin::Workspace) {
                     Err(asks::off_words(Builtin::Workspace))
@@ -1236,6 +1252,11 @@ fn proposal_details(s: &App, order: &Order, destination: Option<i64>) -> String 
         Order::Search(words) => add(l, "Search", words.join(", ")),
         Order::Look(_) => {}
         Order::Unread(words) | Order::Barred(words) => add(l, "Contents", words),
+        Order::EditExcel { source, summary, .. } => {
+            add(l, "Type", "Edit Excel");
+            add(l, "File", std::path::Path::new(source).file_name().and_then(|n| n.to_str()).unwrap_or(source));
+            add(l, "Summary", summary);
+        }
     }
 
     let named = match order {

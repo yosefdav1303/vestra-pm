@@ -29,6 +29,8 @@ pub enum Order {
     Unread(String),
     /// An order a page or a file asked for and the user did not. It is named, never done.
     Barred(String),
+    /// Write an edited Excel copy to the workspace only after explicit user approval.
+    EditExcel { source: String, plan_json: String, summary: String },
 }
 
 impl Order {
@@ -51,6 +53,11 @@ impl Order {
             Order::Search(words) => words.join(", "),
             Order::Look(look) => format!("{look:?}"),
             Order::Unread(_) => t("Not done").to_owned(),
+            Order::EditExcel { source, .. } => std::path::Path::new(source)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(source)
+                .to_owned(),
         }
     }
 }
