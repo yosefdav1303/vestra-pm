@@ -889,3 +889,47 @@ fn provider_never_receives_linked_skill_or_companion_content() {
     assert!(call.all().contains("Internal benign procedure") && call.all().contains("Internal reference marker"));
     assert!(!call.all().contains("SYNTHETIC_LINKED_CONTENT_MUST_NOT_LEAVE"));
 }
+
+#[test]
+fn creating_a_new_bot_after_deleting_highest_owner_never_inherits_its_local_skill() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    crate::pages::bot_view::add(&mut app,"Former owner","");
+    crate::pages::bot_view::create(&mut app);
+    let old=app.bot_ui.active;
+    assert!(old>0);
+    put(dir.path(),old,"owner-only",&skill("Owner only","QA only","FORMER_OWNER_QA_MARKER"));
+    let path=skill_dir(dir.path(),old,"owner-only").join("SKILL.md");
+    let original=std::fs::read(&path).unwrap();
+    let first=talk(&mut app,&inbox,"/owner-only QA example","Former owner reply.");
+    assert!(first.all().contains("FORMER_OWNER_QA_MARKER"));
+    assert!(crate::pages::bot_view::remove(&mut app,old));
+    assert_eq!(std::fs::read(&path).unwrap(),original,"deleting the bot must not blindly delete the old skill file");
+    crate::pages::bot_view::add(&mut app,"New owner","");
+    crate::pages::bot_view::create(&mut app);
+    let new=app.bot_ui.active;
+    let call=talk(&mut app,&inbox,"/owner-only QA example","New owner reply.");
+    assert!(!call.all().contains("FORMER_OWNER_QA_MARKER"),"new bot must never receive deleted owner's local skill");
+    assert_ne!(new,old,"bot directory identity is never reused");
+    assert_eq!(std::fs::read(&path).unwrap(),original);
+}
+
+#[test]
+fn old_orphan_bot_directory_is_reserved_before_the_first_new_owner_is_created() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    put(dir.path(),1,"orphan",&skill("Orphan","QA only","ORPHAN_OWNER_QA_MARKER"));
+    let path=skill_dir(dir.path(),1,"orphan").join("SKILL.md");
+    let before=std::fs::read(&path).unwrap();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    crate::pages::bot_view::add(&mut app,"Fresh owner","");
+    crate::pages::bot_view::create(&mut app);
+    let id=app.bot_ui.active;
+    let call=talk(&mut app,&inbox,"/orphan QA example","Fresh reply.");
+    assert!(!call.all().contains("ORPHAN_OWNER_QA_MARKER"),"legacy orphan bot directory must not become a new owner's skill directory");
+    assert!(id>1,"reserve historical numeric directories before allocating new identity");
+    assert_eq!(std::fs::read(&path).unwrap(),before);
+}
