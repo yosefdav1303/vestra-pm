@@ -526,3 +526,67 @@ fn automatic_revision_ledger_binds_target_and_base_without_replacing_it() {
     assert_eq!(state,"stale");
     nothing(&inbox);
 }
+
+#[test]
+fn explicit_skill_accept_publishes_canonical_local_markdown_without_losing_history() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,3);
+    assert!(kept(&app).is_empty());
+    assert!(last(&app).ends_with(ASKS));
+    submit(&mut app,"yes please");
+    let skill=kept(&app).pop().unwrap();
+    let path=dir.path().join("bots").join(app.bot_ui.active.to_string()).join("skills")
+        .join(format!("vestra-managed-{}",skill.id)).join("SKILL.md");
+    assert!(path.is_file(),"explicit skill approval must create the per-bot canonical SKILL.md");
+    let first=std::fs::read_to_string(&path).unwrap();
+    assert!(first.contains("never rhymes"),"approved user words must be in canonical file");
+    assert!(crate::bots::skill_files::validate(&first,"managed").is_ok());
+    let before=app.chat.thread.clone();
+    crate::pages::load_chats(&mut app);
+    assert_eq!(app.chat.thread,before,"canonical skill publication must not replace chat history");
+    let next=talk(&mut app,&inbox,"Write a poem about trees","QA");
+    assert!(next.system().contains("never rhymes"),"canonical approved skill applies to actual model dispatch");
+    nothing(&inbox);
+}
+
+#[test]
+fn direct_local_markdown_edit_is_used_next_turn_and_older_version_restores_exact_bytes() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,3);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots").join(app.bot_ui.active.to_string()).join("skills")
+        .join(format!("vestra-managed-{id}")).join("SKILL.md");
+    assert!(path.is_file(),"approved skill must have a canonical editable local Markdown file");
+    let first=std::fs::read_to_string(&path).unwrap();
+    let second=first.replace("never rhymes","use blank verse instead");
+    assert_ne!(second,first);
+    std::fs::write(&path,&second).unwrap();
+    let call=talk(&mut app,&inbox,"Write a poem about trees","Tree.");
+    assert!(call.system().contains("use blank verse instead")&&!call.system().contains("never rhymes"),"the ordinary direct edit must reach the next actual model prompt");
+    assert_eq!(kept(&app)[0].active,Some(2));
+    assert_eq!(kept(&app)[0].versions.len(),2);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),second);
+    let bad=second.replace("permissions: []","permissions: [send]")+"\nUNAPPROVED_QA_PERMISSION_MARKER\n";
+    std::fs::write(&path,&bad).unwrap();
+    let call=talk(&mut app,&inbox,"Write a poem about hills","Hills.");
+    assert!(!call.all().contains("UNAPPROVED_QA_PERMISSION_MARKER")&&call.system().contains("use blank verse instead"),"unapproved sensitive file changes cannot expand authority or replace the prior approved version");
+    assert_eq!(kept(&app)[0].active,Some(2));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),bad,"unknown local bytes must not be overwritten");
+    // The user restores their approved local file, then chooses Version 1 in the same profile.
+    std::fs::write(&path,&second).unwrap();
+    switch_version(&mut app,id,1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),first,"version rollback restores the exact prior file");
+    let call=talk(&mut app,&inbox,"Write a poem about stones","Stones.");
+    assert!(call.system().contains("never rhymes")&&!call.system().contains("use blank verse instead"));
+    assert_eq!(kept(&app)[0].versions.len(),2);
+    nothing(&inbox);
+}
