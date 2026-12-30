@@ -53,6 +53,7 @@ pub enum Kind {
     /// A model proposal, never executed until the exact card is pressed.
     Proposed(Box<Order>, Option<i64>, Option<i64>, Option<i64>),
     ExcelCopy(String),
+    PresentationCopy(String),
     /// A coordinator document is only a draft until its own review card is pressed.
     DocumentDraft(Box<DocumentDraft>),
     None,
@@ -192,6 +193,7 @@ fn write_requests(typed: &str) -> Vec<String> {
     if excel {
         intents.push("excel".to_owned());
     }
+    if super::bot_pptx::presentation_output(typed){intents.push("pptx".to_owned());}
     intents
 }
 
@@ -247,6 +249,7 @@ fn order_kind(order: &Order) -> Option<&'static str> {
         Order::Remember(_) => "remember",
         Order::Forget(_) => "forget",
         Order::EditExcel { .. } => "excel",
+        Order::ExportPptx { .. } => "pptx",
         _ => return None,
     })
 }
@@ -324,7 +327,7 @@ fn order_ability(order: &Order) -> Option<Builtin> {
     match order {
         Order::Task(_) | Order::Note { .. } | Order::Project { .. } | Order::Change { .. }
         | Order::Delete { what: Item::Task | Item::Note | Item::Project, .. }
-        | Order::EditExcel { .. } => Some(Builtin::Workspace),
+        | Order::EditExcel { .. } | Order::ExportPptx { .. } => Some(Builtin::Workspace),
         Order::Routine(_) | Order::Remind { .. } | Order::Delete { what: Item::Routine, .. } => Some(Builtin::Schedules),
         _ => None,
     }
@@ -636,6 +639,13 @@ pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
                     .ok_or_else(|| t("Nothing like this is remembered.").to_owned()),
             },
             Order::Delete { what, pick } => doomed(s, what, &pick).map(|(title, what)| (title, Kind::Delete(what), None)),
+            order @ Order::ExportPptx { .. } => {
+                if !allows(s, Builtin::Workspace) {Err(asks::off_words(Builtin::Workspace))}
+                else if shut {Err(t("The project of this bot is archived. Restore it in Archive & Trash first.").to_owned())}
+                else if let Some(root)=s.store.root.as_deref(){
+                    super::bot_pptx::accept_order(root,&order).map(|output|(title.clone(),Kind::PresentationCopy(output.display().to_string()),Some(output.display().to_string())))
+                }else{Err("Workspace unavailable; no presentation saved.".into())}
+            }
             Order::EditExcel { source, plan_json, source_sha256, review_sha256, .. } => {
                 if !allows(s, Builtin::Workspace) {
                     Err(asks::off_words(Builtin::Workspace))
@@ -1040,7 +1050,7 @@ fn decide(s: &mut App, turn: usize, go: bool) {
 fn reversible(deed: &Deed) -> bool {
     deed.state == State::Done
         && match &deed.kind {
-            Kind::None | Kind::ExcelCopy(_) | Kind::Proposed(..) | Kind::DocumentDraft(_) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
+            Kind::None | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::Proposed(..) | Kind::DocumentDraft(_) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
             _ => true,
         }
 }
@@ -1104,7 +1114,7 @@ pub(super) fn undo(s: &mut App, turn: usize) {
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
             Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
-            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::ExcelCopy(_) | Kind::DocumentDraft(_) | Kind::None => false,
+            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::PresentationCopy(_) | Kind::ExcelCopy(_) | Kind::DocumentDraft(_) | Kind::None => false,
         };
         if done {
             s.chat.deeds[at].state = State::Undone;
@@ -1138,6 +1148,7 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Skill { .. } => "way of working kept".to_owned(),
                 Kind::Proposed(..) => "workspace proposal".to_owned(),
                 Kind::ExcelCopy(_) => "Excel copy saved".to_owned(),
+                Kind::PresentationCopy(_) => "presentation saved".to_owned(),
                 Kind::DocumentDraft(_) => "document draft".to_owned(),
                 Kind::None => "request".to_owned(),
             };
@@ -1172,6 +1183,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Skill { .. } => ("Skill updated", &ui::BOOK),
         Kind::Proposed(..) => ("Workspace proposal (not executed)", &ui::TASKS),
         Kind::ExcelCopy(_) => ("Excel copy", &ui::NOTES),
+        Kind::PresentationCopy(_) => ("PowerPoint presentation", &ui::NOTES),
         Kind::DocumentDraft(_) => ("Document draft", &ui::NOTES),
         Kind::None => ("Not done", &ui::CLOSE),
     }
@@ -1287,7 +1299,7 @@ fn open(s: &mut App, kind: &Kind) {
         Kind::Canvas(id, ..) => super::flow_canvas::open(s, *id),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
         Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
-        Kind::ExcelCopy(path) => {if let Err(error)=vestra_core::open_in_os(std::path::Path::new(path)){s.chat.error=Some(error);}},
+        Kind::ExcelCopy(path) | Kind::PresentationCopy(path) => {if let Err(error)=vestra_core::open_in_os(std::path::Path::new(path)){s.chat.error=Some(error);}},
         Kind::Delete(_) | Kind::Reminder(_) | Kind::Proposed(..) | Kind::DocumentDraft(_) | Kind::None => {}
     }
 }
@@ -1432,6 +1444,13 @@ fn proposal_details(s: &App, order: &Order, destination: Option<i64>) -> String 
         Order::Search(words) => add(l, "Search", words.join(", ")),
         Order::Look(_) => {}
         Order::Unread(words) | Order::Barred(words) => add(l, "Contents", words),
+        Order::ExportPptx { title, source, .. } => {
+            add(l, "Type", "PowerPoint presentation (.pptx)");
+            add(l, "Name", title);
+            if let Some(source)=source{add(l,"File",std::path::Path::new(source).file_name().and_then(|w|w.to_str()).unwrap_or(source));}
+            add(l,"Destination","Local Exports folder, new file only");
+            add(l,"Contents","The full reviewed slides and chart data appear above. No file saved before approval.");
+        }
         Order::EditExcel { source, summary, .. } => {
             add(l, "Type", "Edit Excel");
             add(l, "File", std::path::Path::new(source).file_name().and_then(|n| n.to_str()).unwrap_or(source));
@@ -1644,3 +1663,5 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
 #[cfg(test)]
 #[path = "bot_do_tests.rs"]
 mod tests;
+
+pub(super) fn presentation_turn(s:&App,turn:usize)->bool{s.chat.deeds.iter().any(|d|d.turn==turn&&(matches!(d.kind,Kind::PresentationCopy(_))||matches!(&d.kind,Kind::Proposed(order,..) if matches!(order.as_ref(),Order::ExportPptx{..}))))}

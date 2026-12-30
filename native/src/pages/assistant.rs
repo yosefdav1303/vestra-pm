@@ -590,8 +590,9 @@ pub(super) fn ask(s: &mut App, design: bool) {
     }
     if let Some(error)=attach::workbook_budget_error(&s.chat.docs){s.chat.error=Some(error);return;}
     (s.chat.said, s.chat.error, s.chat.connect) = (None, None, false);
+    if !design && super::bot_pptx::presentation_output(&prompt) && sales_presentation(s,&prompt){return;}
     if !design && excel_intent(s,&prompt)==super::assistant_excel::EditIntent::Ambiguous {s.chat.error=Some("Excel edit restrictions are unclear. Specify exact cells or sheets in a copy; nothing was changed.".into());return;}
-    let bare = !design && s.chat.docs.is_empty() && !excel_edit(s,&prompt);
+    let bare = !design && s.chat.docs.is_empty() && !excel_edit(s,&prompt) && !super::bot_pptx::presentation_output(&prompt);
     if bare && super::bot_connectors::ask(s, &prompt) { return; }
     if bare && super::bot_documents::follow_up(s, &prompt) {
         return;
@@ -639,7 +640,37 @@ fn excel_edit(s: &App, prompt: &str) -> bool {
     excel_intent(s, prompt) == super::assistant_excel::EditIntent::Edit
 }
 
+
+fn sales_presentation(s:&mut App,prompt:&str)->bool{
+    let docs=s.chat.docs.clone();
+    let sheets:Vec<_>=docs.iter().filter(|d|super::assistant_excel::is_excel(&d.name)).collect();
+    let history=s.chat.attachments.iter().any(|d|super::assistant_excel::is_excel(&d.name));
+    if sheets.is_empty(){
+        if history&&super::bot_pptx::forecast_requested(prompt){s.chat.error=Some("Attach the exact current sales workbook for a local calculated forecast. No presentation saved.".into());return true;}
+        return false;
+    }
+    if sheets.len()!=1||docs.len()!=1||!super::bot_pptx::forecast_requested(prompt){s.chat.error=Some("Local sales forecast accepts exactly one current Excel attachment and an explicit forecast/chart request. No presentation saved.".into());return true;}
+    let Some(doc)=DocRef::of(sheets[0])else{s.chat.error=Some("Reattach the workbook; no presentation saved.".into());return true;};
+    if !doc.path.is_file(){s.chat.error=Some("Workbook unavailable. No presentation saved.".into());return true;}
+    let path=doc.path;
+    s.chat.halt=None;s.chat.used.clear();
+    let known=begin(s,prompt.to_owned(),docs,false);
+    let (work,_steps)=Work::start(known);s.chat.work=Some(work);s.chat.counted=None;
+    let stopped=Arc::new(AtomicBool::new(false));s.chat.stopped=Some(stopped.clone());
+    let (reply,inbox)=channel();
+    let worker=move||{
+        let result=super::bot_pptx::prepare_sales(&path).map(|(text,order)|{let mut answer=Answer::plain(text);answer.orders=vec![order];answer});
+        if !stopped.load(Ordering::Relaxed){reply.send(result).ok();super::focus::wake_windows();}
+    };
+    match std::thread::Builder::new().name("local-sales-pptx".into()).spawn(worker){
+        Ok(_)=>s.chat.waiting=Some((inbox,Want::Document)),
+        Err(error)=>{s.chat.work=None;s.chat.error=Some(error.to_string());}
+    }
+    true
+}
+
 fn shaped(s: &App, prompt: &str) -> bool {
+    if super::bot_pptx::presentation_output(prompt){return true;}
     // A bounded attached-workbook edit is native file work, not a generic workspace action.
     match excel_intent(s, prompt) {
         super::assistant_excel::EditIntent::Edit => return true,
@@ -664,6 +695,7 @@ fn shaped(s: &App, prompt: &str) -> bool {
 
 /// Without an AI Vestra does what it understands by itself, and says what the rest needs.
 fn without_model(s: &mut App, prompt: &str) {
+    if super::bot_pptx::presentation_output(prompt){s.chat.error=Some("Connect a model to prepare a presentation draft. No file saved.".into());return;}
     if excel_edit(s,prompt){s.chat.error=Some("Connect a model to prepare an Excel review. Nothing was changed.".into());return;}
     let facts = super::assistant_side::stated(prompt);
     if s.chat.docs.is_empty() && !facts.is_empty() {
@@ -786,7 +818,9 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         true => (Want::Design, asked.as_str()),
         false => super::assistant_make::wanted(&asked),
     };
-    let explicit_edit = !design && excel_edit(s, &asked);
+    let presentation=!design&&super::bot_pptx::presentation_output(&asked);
+    if presentation{want=Want::Document;}
+    let explicit_edit = !design && !presentation && excel_edit(s, &asked);
     let excel_target = if explicit_edit {
         // Never substitute a historical/workspace file when the current attachment is missing
         // or ambiguous; never silently send this request to the generic model route.
@@ -795,7 +829,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             return;
         };
         Some(target)
-    } else if !design && want != Want::Diagram && attached.is_empty()
+    } else if !design && !presentation && want != Want::Diagram && attached.is_empty()
         && super::assistant_excel::wants_edit(&asked, true) && anywhere {
         super::assistant_excel::workspace_target(s)
     } else { None };
@@ -809,7 +843,8 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
         None if want == Want::Design => design_prompt(design_preset(&s.preset)),
         None => bot_turn::told(s, &asked),
     };
-    if want == Want::Document
+    if presentation {system=super::bot_pptx::DRAFT_PROMPT.to_owned();}
+    if want == Want::Document && !presentation
         && let Some(rule) = bot_learn::rule(s, &asked)
     {
         system = format!("{system}\n\n{rule}");
@@ -891,7 +926,10 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             return;
         }
         let answer = answer.and_then(|mut answer| {
-            if let Some(target) = excel_target.as_ref() {
+            if presentation {
+                let (review,order)=super::bot_pptx::prepare_draft(&answer.text,super::bot_pptx::forecast_requested(&edit_request))?;
+                answer.text=review;answer.orders=vec![order];
+            }else if let Some(target) = excel_target.as_ref() {
                 let (diff, order) = super::assistant_excel::prepare_proposal_for(target, &answer.text, Some(&edit_request), planning_digest.as_deref())?;
                 answer.text = diff;
                 answer.orders.push(order);
@@ -1156,7 +1194,7 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
             s.chat.thread.push((false, text));
             s.chat.said = answer.note;
             hand::landed(s, turn, answer.helped);
-            if want == Want::Document && super::bot_documents::word_output(&asked) {
+            if want == Want::Document && !typed.as_deref().is_some_and(super::bot_pptx::presentation_output) && super::bot_documents::word_output(&asked) {
                 super::bot_documents::deliver(s, turn);
             }
             halt = answer.halt;
