@@ -1649,6 +1649,7 @@ pub enum NotchJump {
     /// The chat of this bot.
     Chat(i64),
     SkillReview(i64,i64),
+    SkillPermission(i64,i64),
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1686,6 +1687,7 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
         NotchJump::Report(id) => pages::bot_remind::open_report(s, id),
         NotchJump::Chat(bot) => pages::bot_view::open_chat(s, bot),
         NotchJump::SkillReview(bot,id)=>pages::bot_view::open_skill_review(s,bot,id),
+        NotchJump::SkillPermission(bot,id)=>pages::bot_view::open_skill_permission(s,bot,id),
     }
 }
 

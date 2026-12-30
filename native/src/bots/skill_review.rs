@@ -466,6 +466,8 @@ fn evidence(db: &Connection, bot: i64, id: i64) -> Result<Evidence, String> {
             .in_force()
             .filter(|v| Some(v.number) == base_version && v.approved)
             .ok_or_else(invalid)?;
+        let sensitive:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_permission_versions WHERE skill=?1 AND version=?2)",params![held.id,base.number],|r|r.get(0)).map_err(err)?;
+        if sensitive{return Err(invalid())}
         if Some(digest(&serde_json::to_string(&base.body).map_err(err)?)) != base_digest
             || replacement_for_explicit_rule(&base.body, &said.last().ok_or_else(invalid)?.words)
                 .as_ref()

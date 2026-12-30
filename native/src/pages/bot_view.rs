@@ -312,6 +312,13 @@ pub fn open_skill_review(s:&mut App,bot:i64,id:i64){
     profile(s);
     super::skill_review::focus_routine(s,bot,id);
 }
+/// Open the exact sensitive declaration diff from the Notch; viewing is not approval.
+pub fn open_skill_permission(s:&mut App,bot:i64,id:i64){
+    let found=s.store.read(crate::bots::skill_permission::waiting).ok().and_then(|all|all.into_iter().find(|n|n.candidate.bot==bot&&n.candidate.id==id));
+    let Some(found)=found else{return};
+    open_chat(s,bot);
+    if s.bot_ui.active==bot{super::bot_learn::show(s,found.candidate.skill);}
+}
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.connectors.close();

@@ -142,8 +142,11 @@ pub(super) fn bound_rule(s:&App,asked:&str)->Option<BoundRule> {
     let current=crate::bots::skill_files::read_managed(root,skill.bot,skill.id).ok()??;
     let exact=crate::bots::skill_files::digest(&current)==digest;
     let raw=if exact{current}else{approved};
-    let text=crate::bots::skill_files::managed_instructions(&raw).ok()?;
-    Some(BoundRule{text,ticket:Some(crate::bots::UseTicket{bot:skill.bot,skill:skill.id,version:version.number,raw_digest:digest,model_digest:String::new(),name:version.body.name.clone(),exact_file:exact,score_eligible:true,performance_trial:!learn::corrects(asked)&&learn::agreed(asked).is_none()})})
+    let permission=s.store.read(|db|crate::bots::skill_permission::accepted(db,skill.bot,skill.id,version.number,&digest)).ok()?;
+    let text=if let Some(permission)=permission{
+        crate::bots::skill_files::managed_instructions_for_permission(&raw,permission).ok()?
+    }else{crate::bots::skill_files::managed_instructions(&raw).ok()?};
+    Some(BoundRule{text,ticket:Some(crate::bots::UseTicket{bot:skill.bot,skill:skill.id,version:version.number,raw_digest:digest,model_digest:String::new(),name:version.body.name.clone(),exact_file:exact,score_eligible:permission.is_none(),performance_trial:!learn::corrects(asked)&&learn::agreed(asked).is_none()})})
 }
 
 pub(super) fn rule(s:&App,asked:&str)->Option<String> {
@@ -576,10 +579,24 @@ pub(super) fn open_managed_folder(s:&mut App,id:i64) {
     }
 }
 
+pub(super) fn permission_proposal(s:&App,id:i64)->Option<crate::bots::skill_permission::Candidate>{
+    let bot=s.bot_ui.active;
+    s.store.read(crate::bots::skill_permission::waiting).ok()?.into_iter().find(|n|n.candidate.bot==bot&&n.candidate.skill==id).map(|n|n.candidate)
+}
 pub(super) fn save_markdown(s:&mut App) {
     let (Some(id),Some(root),Some(raw))=(s.bot_ui.learn.open,s.store.root.clone(),s.bot_ui.learn.markdown.as_ref().map(|e|e.text.clone())) else{return};
     if markdown(s,id).as_deref()==Some(raw.as_str()) {s.bot_ui.learn.markdown=None;return}
     let bot=s.bot_ui.active;
+    match bot_view::change(s,|fleet,db|fleet.stage_sensitive_permission(db,&root,bot,id,&raw)){
+        Some(Some(_))=>{
+            s.bot_ui.learn.markdown=None;
+            s.bot_ui.error=Some(t("Review the exact sensitive permission declaration in Notch. The approved skill is unchanged.").into());
+            super::focus::wake_windows();
+            return
+        }
+        Some(None)=>{},
+        None=>return,
+    }
     if bot_view::change(s,|fleet,db|fleet.edit_managed_markdown(db,&root,bot,id,&raw)).is_some() {s.bot_ui.learn.markdown=None;}
 }
 

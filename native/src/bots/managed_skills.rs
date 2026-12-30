@@ -188,6 +188,37 @@ fn prepare_legacy_mirror(db:&mut Connection,bot:i64,id:i64)->Result<Journal,Stri
     Ok(j)
 }
 
+
+fn prepare_permission(db:&mut Connection,root:&Path,bot:i64,id:i64,digest:&str)->Result<(Journal,super::skill_permission::Permission),String>{
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    let c=super::skill_permission::get(&tx,bot,id)?;
+    if c.state!="pending"||c.digest!=digest{return Err(RECOVERY.into())}
+    let held=owned(&tx,bot,c.skill)?;
+    let prior=held.active.and_then(|v|held.version(v)).filter(|v|v.approved).ok_or(RECOVERY)?;
+    let (old,old_digest)=file_version(&tx,c.skill,prior.number)?.ok_or(RECOVERY)?;
+    if prior.number!=c.base||old_digest!=c.base_digest||files::digest(&old)!=old_digest
+        ||head(&tx,bot,c.skill)?.as_deref()!=Some(old_digest.as_str())
+        ||files::read_managed(root,bot,c.skill)?.as_deref().map(files::digest).as_deref()!=Some(old_digest.as_str())
+        ||files::permission_change(&old,&c.raw)!=Some(c.permission){return Err(RECOVERY.into())}
+    let next:i64=tx.query_row("SELECT next FROM bot_skills WHERE id=?",[c.skill],|r|r.get(0)).map_err(err)?;
+    if next<=0||next==i64::MAX{return Err(RECOVERY.into())}
+    let origin=Origin{manual:true,..Default::default()};
+    let j=Journal{skill:c.skill,bot,base:held.active,expected_next:next,expected_digest:Some(old_digest),version:next,
+        raw:c.raw.clone(),digest:c.digest.clone(),body:Some(serde_json::to_string(&prior.body).map_err(err)?),
+        origin:Some(serde_json::to_string(&origin).map_err(err)?),lesson:None,operation:"markdown-edit".into(),
+        review_candidate:None,review_body_digest:None,review_seal:None,rollback_reason:None,rollback_evidence:None};
+    insert_journal(&tx,&j)?;
+    super::skill_permission::claim(&tx,&c)?;
+    tx.commit().map_err(err)?;
+    Ok((j,c.permission))
+}
+
+fn publish_switch(db:&Connection,root:&Path,j:&Journal)->Result<(),String>{
+    let permission=super::skill_permission::accepted(db,j.bot,j.skill,j.version,&j.digest)?;
+    if let Some(p)=permission{ files::publish_sensitive_managed(root,j.bot,j.skill,j.expected_digest.as_deref(),&j.raw,p) }
+    else{files::publish_managed(root,j.bot,j.skill,j.expected_digest.as_deref(),&j.raw)}
+}
+
 fn already_activated(db:&Connection,candidate:i64)->Result<bool,String>{
     db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_activations WHERE candidate=?)",[candidate],|r|r.get(0)).map_err(err)
 }
@@ -213,6 +244,7 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
         return Err(RECOVERY.into())
     }
     check_review_seal(&tx,j)?;
+    let permission=super::skill_permission::claimed(&tx,j.bot,j.skill,&j.digest)?;
     if let Some(reason)=j.rollback_reason.as_deref(){
         let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current IS ?3 AND previous=?4 AND reason=?5 AND evidence_digest=?6)",
             params![j.bot,j.skill,j.base,j.version,reason,j.rollback_evidence],|r|r.get(0)).map_err(err)?;
@@ -222,7 +254,14 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
         "publish" | "markdown-edit" => {
             let body:Procedure=serde_json::from_str(j.body.as_deref().ok_or(RECOVERY)?).map_err(err)?;
             let origin:Origin=serde_json::from_str(j.origin.as_deref().ok_or(RECOVERY)?).map_err(err)?;
-            let exact=if j.operation=="publish" {
+            let exact=if let Some(c)=permission.as_ref(){
+                let prior=held.active.and_then(|v|held.version(v)).ok_or(RECOVERY)?;
+                let (old,old_digest)=file_version(&tx,j.skill,prior.number)?.ok_or(RECOVERY)?;
+                j.operation=="markdown-edit" && origin.manual && j.review_candidate.is_none() && j.rollback_reason.is_none()
+                && c.base==prior.number && Some(c.base_digest.as_str())==j.expected_digest.as_deref()
+                && old_digest==c.base_digest && files::digest(&old)==old_digest && c.raw==j.raw && c.digest==j.digest
+                && body==prior.body && files::permission_change(&old,&j.raw)==Some(c.permission)
+            }else if j.operation=="publish" {
                 files::render_managed(&body,j.version)?==j.raw
             } else {
                 let prior=held.active.and_then(|v|held.version(v)).ok_or(RECOVERY)?;
@@ -231,6 +270,7 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
             if !exact || j.version!=next { return Err(RECOVERY.into()) }
             write_version(&tx,j.skill,j.version,&body,&origin,j.base)?;
             tx.execute("INSERT INTO bot_skill_file_versions(skill,version,raw,digest) VALUES(?1,?2,?3,?4)",params![j.skill,j.version,j.raw,j.digest]).map_err(err)?;
+            if let Some(c)=permission.as_ref(){super::skill_permission::complete(&tx,c,j.version)?;}
             tx.execute("UPDATE bot_skills SET active=?1,next=?1+1 WHERE id=?2",params![j.version,j.skill]).map_err(err)?;
         },
         "switch" => {
@@ -242,6 +282,9 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
                     if files::edited_procedure(&raw,&version.body)?!=version.body || file_version(&tx,j.skill,version.number)?!=Some((raw.clone(),files::digest(&raw))){return Err(RECOVERY.into())}
                 }
             }
+            if permission.is_some(){return Err(RECOVERY.into())}
+            let approved=super::skill_permission::accepted(&tx,j.bot,j.skill,j.version,&j.digest)?;
+            files::validate_approved_raw(&j.raw,approved)?;
             tx.execute("UPDATE bot_skills SET active=?1 WHERE id=?2",params![j.version,j.skill]).map_err(err)?;
         },
         _ => return Err(RECOVERY.into())
@@ -278,7 +321,7 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
     }else if let Some(reason)=j.rollback_reason.as_deref(){
         tx.execute("DELETE FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current IS ?3",params![j.bot,j.skill,j.base]).map_err(err)?;
         format!("rollback-{reason}")
-    }else if j.operation=="switch"&&j.expected_digest.is_none(){ "legacy-mirror".to_owned() }else{j.operation.clone()};
+    }else if permission.is_some(){"permission-accepted".to_owned()}else if j.operation=="switch"&&j.expected_digest.is_none(){"legacy-mirror".to_owned()}else{j.operation.clone()};
     tx.execute("INSERT INTO bot_skill_changelog(skill,version,base,operation,at) VALUES(?1,?2,?3,?4,unixepoch())",params![j.skill,j.version,j.base,operation]).map_err(err)?;
     tx.execute("DELETE FROM bot_skill_file_journal WHERE skill=?1 AND bot=?2",params![j.skill,j.bot]).map_err(err)?;
     tx.commit().map_err(err)
@@ -289,6 +332,9 @@ fn cancel_unwritten(db:&mut Connection,j:&Journal)->Result<(),String> {
     let held=owned(&tx,j.bot,j.skill)?;
     // Only the exact uncommitted journal can disappear; never remove an active old version.
     if held.active!=j.base || !journal_rows(&tx,j.bot)?.iter().any(|row|row==j) { return Err(RECOVERY.into()) }
+    if let Some(c)=super::skill_permission::claimed(&tx,j.bot,j.skill,&j.digest)?{
+        super::skill_permission::cancel_claim(&tx,&c)?;
+    }
     tx.execute("DELETE FROM bot_skill_file_journal WHERE skill=?1 AND bot=?2 AND digest=?3",params![j.skill,j.bot,j.digest]).map_err(err)?;
     if held.active.is_none() && held.versions.is_empty() && head(&tx,j.bot,j.skill)?.is_none() {
         tx.execute("DELETE FROM bot_skills WHERE id=? AND active IS NULL",[j.skill]).map_err(err)?;
@@ -403,6 +449,35 @@ impl Fleet {
         blocked.map_or(Ok(()),Err)
     }
 
+
+    /// A user explicitly saved the full Markdown in the editor. Only a single exact
+    /// permission declaration on the otherwise identical approved raw is staged here.
+    pub fn stage_sensitive_permission(&self,db:&mut Connection,root:&Path,bot:i64,id:i64,raw:&str)->Result<Option<i64>,String>{
+        self.recover_managed_skills(db,root,bot)?;
+        let held=owned(db,bot,id)?;
+        let prior=held.active.and_then(|v|held.version(v)).filter(|v|v.approved).ok_or(RECOVERY)?;
+        let Some((old,old_digest))=file_version(db,id,prior.number)? else{return Ok(None)};
+        let Some(permission)=files::permission_change(&old,raw) else{return Ok(None)};
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let fresh=owned(&tx,bot,id)?;
+        if fresh.active!=held.active||head(&tx,bot,id)?.as_deref()!=Some(old_digest.as_str())
+            ||file_version(&tx,id,prior.number)?!=Some((old.clone(),old_digest.clone()))
+            ||files::digest(&old)!=old_digest||files::read_managed(root,bot,id)?.as_deref().map(files::digest).as_deref()!=Some(old_digest.as_str()){
+            return Err(RECOVERY.into())
+        }
+        let candidate=super::skill_permission::stage(&tx,bot,id,prior.number,&old_digest,raw,permission)?;
+        tx.commit().map_err(err)?;
+        Ok(Some(candidate))
+    }
+
+    /// Called exclusively by the exact Notch Accept control; not by a model or chat message.
+    pub fn accept_sensitive_permission(&self,db:&mut Connection,root:&Path,bot:i64,id:i64,digest:&str)->Result<(),String>{
+        self.recover_managed_skills(db,root,bot)?;
+        let(j,permission)=prepare_permission(db,root,bot,id,digest)?;
+        files::publish_sensitive_managed(root,bot,j.skill,j.expected_digest.as_deref(),&j.raw,permission)?;
+        finish(db,root,&j)
+    }
+
     pub fn managed_needs_sync(&self,db:&Connection,root:&Path,bot:i64)->Result<bool,String> {
         if !journal_rows(db,bot)?.is_empty() { return Ok(true) }
         let mut stmt=db.prepare("SELECT h.skill,h.current_digest FROM bot_skill_file_heads h JOIN bot_skills s ON s.id=h.skill WHERE h.bot=?1 AND s.active IS NOT NULL").map_err(err)?;
@@ -489,7 +564,7 @@ impl Fleet {
         if !valid{return Ok(false)}
         if let Some(previous)=rollback.previous {
             let j=prepare_switch(db,rollback.bot,rollback.skill,previous,Some(rollback))?;
-            files::publish_managed(root,rollback.bot,j.skill,j.expected_digest.as_deref(),&j.raw)?;
+            publish_switch(db,root,&j)?;
             finish(db,root,&j)?;
         }else{
             let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
@@ -508,7 +583,7 @@ impl Fleet {
         self.recover_managed_skills(db,root,bot)?;
         if head(db,bot,id)?.is_none() || version.is_none() { return self.use_version(db,bot,id,version) }
         let j=prepare_switch(db,bot,id,version.unwrap(),None)?;
-        files::publish_managed(root,bot,j.skill,j.expected_digest.as_deref(),&j.raw)?;
+        publish_switch(db,root,&j)?;
         finish(db,root,&j)
     }
 }
@@ -612,5 +687,43 @@ mod tests {
         assert_eq!(fleet.managed_changelog(&db,0,id).unwrap()[0].2,"legacy-mirror");
         assert_eq!(fleet.managed_version_markdown(&db,0,id,1).unwrap().unwrap(),files::render_managed(&old.versions[0].body,1).unwrap());
         assert!(!fleet.legacy_needs_mirror(&db,0).unwrap());
+    }
+
+    #[test]
+    fn exact_sensitive_manual_journal_recovers_without_replaying_consent_or_losing_previous_version(){
+        let(root,mut db,mut fleet)=start();
+        let origin=Origin{manual:true,..Default::default()};
+        let(id,_)=fleet.publish_manual_skill(&mut db,root.path(),0,None,None,&body("Existing approved step"),&origin,None).unwrap();
+        let old=files::read_managed(root.path(),0,id).unwrap().unwrap();
+        let raw=old.replace("permissions: []","permissions: [send]");
+        let candidate=fleet.stage_sensitive_permission(&mut db,root.path(),0,id,&raw).unwrap().unwrap();
+        let digest=files::digest(&raw);
+        let wrong=files::digest("different declaration");
+        assert!(fleet.accept_sensitive_permission(&mut db,root.path(),0,candidate,&wrong).is_err());
+        assert!(!super::super::skill_permission::reject(&db,0,candidate,&wrong).unwrap());
+        assert_eq!(files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(old.as_str()));
+        let(j,_)=prepare_permission(&mut db,root.path(),0,candidate,&digest).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap().active,Some(1));
+        assert_eq!(files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(old.as_str()));
+        // Crash before file publication cancels the prepared claim. A fresh explicit Notch
+        // decision is required; the old approved file/active version are unchanged.
+        fleet.recover_managed_skills(&mut db,root.path(),0).unwrap();
+        assert_eq!(super::super::skill_permission::get(&db,0,candidate).unwrap().state,"pending");
+        let(next,permission)=prepare_permission(&mut db,root.path(),0,candidate,&digest).unwrap();
+        assert_eq!(next.raw,j.raw);
+        files::publish_sensitive_managed(root.path(),0,id,next.expected_digest.as_deref(),&next.raw,permission).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap().active,Some(1));
+        // Crash after exact file persistence finishes the already recorded acceptance once.
+        fleet.recover_managed_skills(&mut db,root.path(),0).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap().active,Some(2));
+        assert_eq!(super::super::skill_permission::get(&db,0,candidate).unwrap().state,"consumed");
+        assert_eq!(super::super::skill_permission::accepted(&db,0,id,2,&digest).unwrap(),Some(permission));
+        assert!(fleet.accept_sensitive_permission(&mut db,root.path(),0,candidate,&digest).is_err(),"consumed Notch approval cannot replay");
+        assert_eq!(fleet.managed_version_markdown(&db,0,id,1).unwrap().as_deref(),Some(old.as_str()));
+        fleet.switch_managed_skill(&mut db,root.path(),0,id,Some(1)).unwrap();
+        assert_eq!(files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(old.as_str()));
+        fleet.switch_managed_skill(&mut db,root.path(),0,id,Some(2)).unwrap();
+        assert_eq!(files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(raw.as_str()));
+        assert_eq!(owned(&db,0,id).unwrap().versions.len(),2);
     }
 }

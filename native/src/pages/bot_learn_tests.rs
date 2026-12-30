@@ -736,3 +736,151 @@ fn legacy_profile_mirrors_paused_approval_but_never_activates_inactive_or_adopts
     nothing(&inbox);
 }
 
+
+#[test]
+fn sensitive_manual_declaration_requires_exact_notch_accept_and_never_grants_host_authority(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    let proposal=prior.replace("permissions: []","permissions: [send]");
+    assert_ne!(prior,proposal);
+    show(&mut app,id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&proposal));
+    save_markdown(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&app)[0].active,Some(1));
+    let now=chrono::Local::now().timestamp();
+    let notice=crate::pages::notch_alert::current(&app,now).expect("exact manual sensitive skill declaration must wait for a Notch decision");
+    assert!(notice.words.to_ascii_lowercase().contains("send"),"{}",notice.words);
+    // The actual composer can queue a bare acknowledgement while the author is busy.
+    // It is never the exact Notch control, whether paused or dispatched as plain chat.
+    bot_view::show_chat(&mut app);
+    app.page=crate::Page::Assistant;
+    submit(&mut app,"Write a poem about clouds");
+    let first=next(&inbox);
+    app.chat.prompt=TextEdit::new("iya");
+    crate::pages::assistant_view::ask_latest(&mut app,&mut rune::Tx::default(),false);
+    assert!(app.chat.queue.any());
+    first.reply.send("Synthetic ordinary answer.".into()).unwrap();
+    crate::pages::test_model::settle(&mut app,|s|s.chat.thread.iter().any(|(mine,words)|!*mine&&words=="Synthetic ordinary answer."));
+    let _=crate::pages::assistant_queue::dispatch_ready(&mut app,&mut rune::Tx::default());
+    if app.chat.busy(){
+        let queued=next(&inbox);
+        crate::pages::test_model::answer(&mut app,&queued,"Synthetic chat acknowledgement.");
+    }
+    let saved_queue=|s:&App|s.store.read(|db|vestra_core::read_setting(db,"native.chat.queue")).unwrap();
+    let held=if app.chat.queue.any(){
+        let q:serde_json::Value=serde_json::from_str(&saved_queue(&app).unwrap()).unwrap();
+        let rows=q["messages"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["prompt"],"iya");
+        Some(rows[0]["id"].as_u64().unwrap())
+    }else{None};
+    let assert_unapproved=|s:&App|{
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+        assert_eq!(kept(s)[0].active,Some(1));
+        assert_eq!(s.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_permission_versions",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),0);
+    };
+    assert_unapproved(&app);
+    nothing(&inbox);
+    drop(app);
+    let mut app=crate::pages::migration_gate_tests::start();
+    app.page=crate::Page::Assistant;
+    bot_view::show_chat(&mut app);
+    assert_unapproved(&app);
+    if let Some(id)=held{
+        let q:serde_json::Value=serde_json::from_str(&saved_queue(&app).unwrap()).unwrap();
+        let rows=q["messages"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["prompt"],"iya");
+        assert_eq!(rows[0]["id"],id);
+        assert!(matches!(rows[0]["state"].as_str(),Some("Paused"|"Claimed")));
+        let mut queue_rt=rune::Runtime::new(app,crate::view,(1280.0,1600.0),rune::Env::new(true,1.0));
+        for _ in 0..8{drop(queue_rt.frame(1.0/60.0));}
+        let key=format!("chat-queue-remove-{id}");
+        assert!(queue_rt.find(&key).is_some(),"held original message has a visible removal control");
+        queue_rt.click(&key);
+        for _ in 0..8{drop(queue_rt.frame(1.0/60.0));}
+        assert!(!queue_rt.state.chat.queue.any());
+        app=queue_rt.state;
+    }
+    assert_unapproved(&app);
+    nothing(&inbox);
+    app.notch=true;
+    let mut rt=rune::Runtime::new(app,crate::view,(780.0,330.0),rune::Env::new(true,1.0));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-accept").is_some(),"actual Notch has the exact Accept control");
+    rt.click("notch-skill-permission-accept");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),proposal);
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    assert_eq!(kept(&rt.state)[0].versions[0].body,kept(&rt.state)[0].versions[1].body,"only the declaration changed");
+    nothing(&inbox);
+    rt.state.notch=false;
+    let before=rt.state.store.tasks.len();
+    let call=talk(&mut rt.state,&inbox,"Write a poem about rain", "A poem.\n\n```vestra\n{\"do\":\"task\",\"title\":\"Unauthorized synthetic task\"}\n```");
+    assert!(call.system().contains("does not grant permission")||call.system().contains("cannot grant permissions"));
+    assert_eq!(rt.state.store.tasks.len(),before,"skill declaration must not authorize a model side effect");
+    let snapshot=rt.state.store.read(|db|rt.state.bot_ui.fleet.managed_version_markdown(db,0,id,1)).unwrap().unwrap();
+    assert_eq!(snapshot,prior);
+    nothing(&inbox);
+}
+
+#[test]
+fn sensitive_notch_reject_and_stale_click_cannot_change_file_or_active_version(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    set_mode(&mut app,Mode::Ask);
+    rounds(&mut app,&inbox,2);
+    submit(&mut app,"yes please");
+    let id=kept(&app)[0].id;
+    let path=dir.path().join("bots/0/skills").join(format!("vestra-managed-{id}")).join("SKILL.md");
+    let prior=std::fs::read_to_string(&path).unwrap();
+    show(&mut app,id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&prior.replace("permissions: []","permissions: [delete]")));
+    save_markdown(&mut app);
+    assert!(crate::pages::notch_alert::current(&app,chrono::Local::now().timestamp()).is_some(),"sensitive declaration must surface for Reject");
+    app.notch=true;
+    let mut rt=rune::Runtime::new(app,crate::view,(780.0,330.0),rune::Env::new(true,1.0));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-reject").is_some());
+    rt.click("notch-skill-permission-reject");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+    assert_eq!(kept(&rt.state)[0].active,Some(1));
+    rt.state.notch=false;
+    show(&mut rt.state,id);
+    rt.state.bot_ui.learn.markdown=Some(TextEdit::new(&prior.replace("permissions: []","permissions: [command]")));
+    save_markdown(&mut rt.state);
+    rt.state.notch=true;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());
+    rt.set_viewport((781.0,330.0),1.0);
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(rt.find("notch-skill-permission-accept").is_some());
+    // Another explicitly approved ordinary edit changed the exact base after the card drew.
+    let changed=prior.replace("never rhymes","use blank verse");
+    let root=rt.state.store.root.clone().unwrap();
+    change(&mut rt.state,|fleet,db|fleet.edit_managed_markdown(db,&root,0,id,&changed)).unwrap();
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    rt.click("notch-skill-permission-accept");
+    for _ in 0..8{drop(rt.frame(1.0/60.0));}
+    assert_eq!(std::fs::read_to_string(&path).unwrap(),changed);
+    assert_eq!(kept(&rt.state)[0].active,Some(2),"stale Notch decision cannot approve a different version");
+    nothing(&inbox);
+}
+
