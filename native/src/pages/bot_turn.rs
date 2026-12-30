@@ -319,6 +319,7 @@ impl Trip {
             return Err(t("Stopped").to_owned());
         }
         steps.send(Step::Combining).ok();
+        self.system.push_str("\n\nAll delegated parts are back. Give one final answer using the results and clearly say if a part could not be completed. Do not request another search, read, or delegation.");
         let ask = self.words();
         let reply = self.ask(&ask, true, steps);
         if stopped.load(Ordering::Relaxed) {
