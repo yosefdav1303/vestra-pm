@@ -1347,6 +1347,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed |= pages::tick_skills(s);
         changed |= pages::tick_usage(s);
         changed |= pages::tick_models(s, tx);
+        changed |= pages::tick_phone_capture(s, tx);
         pages::notch_bot::share(s);
     }
     pages::tick_backup(s, tx);
