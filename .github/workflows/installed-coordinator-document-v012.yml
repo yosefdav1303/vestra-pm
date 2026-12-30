@@ -28,8 +28,8 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="52694089518"
-          $expectedHead="73a8ac7288fe58211869ec8c8b9edd5c18b4277e"
+          $runId="52695298533"
+          $expectedHead="0ee5fbea67f941ef84362baacdc3b3aed205401e"
           for ($i=0; $i -lt 90; $i++) {
             $run=gh api "repos/$repo/actions/runs/$runId" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead) { throw "Exact candidate head mismatch" }
