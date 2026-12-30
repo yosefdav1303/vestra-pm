@@ -144,6 +144,7 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
                     "disk-edit"=>"Edited on disk",
                     "markdown-edit"=>"Edited in Markdown",
                     "switch"=>"Selected version",
+                    "legacy-mirror"=>"Existing approved version mirrored",
                     "rollback-performance"=>"Automatic rollback after measured decline",
                     "rollback-inactive"=>"Disabled after failed retest",
                     _=>"Saved skill version",

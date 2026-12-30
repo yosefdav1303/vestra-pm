@@ -163,6 +163,31 @@ fn prepare_switch(db:&mut Connection,bot:i64,id:i64,version:i64,rollback:Option<
     Ok(j)
 }
 
+
+fn prepare_legacy_mirror(db:&mut Connection,bot:i64,id:i64)->Result<Journal,String>{
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    let held=owned(&tx,bot,id)?;
+    if head(&tx,bot,id)?.is_some(){return Err(RECOVERY.into())}
+    let active=held.active.and_then(|v|held.version(v)).filter(|v|v.approved).ok_or(RECOVERY)?;
+    let next:i64=tx.query_row("SELECT next FROM bot_skills WHERE id=?",[id],|r|r.get(0)).map_err(err)?;
+    for version in held.versions.iter().filter(|v|v.approved){
+        let raw=files::render_managed(&version.body,version.number)?;
+        // Never publish a textual approximation of an existing approved procedure.
+        if files::edited_procedure(&raw,&version.body)?!=version.body{return Err(RECOVERY.into())}
+        let digest=files::digest(&raw);
+        match file_version(&tx,id,version.number)? {
+            Some((old,hash)) if old==raw&&hash==digest=>{},
+            Some(_)=>return Err(RECOVERY.into()),
+            None=>{tx.execute("INSERT INTO bot_skill_file_versions(skill,version,raw,digest) VALUES(?1,?2,?3,?4)",params![id,version.number,raw,digest]).map_err(err)?;}
+        }
+    }
+    let(raw,digest)=file_version(&tx,id,active.number)?.ok_or(RECOVERY)?;
+    let j=Journal{skill:id,bot,base:held.active,expected_next:next,expected_digest:None,version:active.number,raw,digest,body:None,origin:None,lesson:None,operation:"switch".into(),review_candidate:None,review_body_digest:None,review_seal:None,rollback_reason:None,rollback_evidence:None};
+    insert_journal(&tx,&j)?;
+    tx.commit().map_err(err)?;
+    Ok(j)
+}
+
 fn already_activated(db:&Connection,candidate:i64)->Result<bool,String>{
     db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_review_activations WHERE candidate=?)",[candidate],|r|r.get(0)).map_err(err)
 }
@@ -210,6 +235,13 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
         },
         "switch" => {
             if !held.version(j.version).is_some_and(|v|v.approved) || file_version(&tx,j.skill,j.version)?!=Some((j.raw.clone(),j.digest.clone())) { return Err(RECOVERY.into()) }
+            if j.expected_digest.is_none(){
+                if j.base!=Some(j.version) || j.review_candidate.is_some() || j.rollback_reason.is_some(){return Err(RECOVERY.into())}
+                for version in held.versions.iter().filter(|v|v.approved){
+                    let raw=files::render_managed(&version.body,version.number)?;
+                    if files::edited_procedure(&raw,&version.body)?!=version.body || file_version(&tx,j.skill,version.number)?!=Some((raw.clone(),files::digest(&raw))){return Err(RECOVERY.into())}
+                }
+            }
             tx.execute("UPDATE bot_skills SET active=?1 WHERE id=?2",params![j.version,j.skill]).map_err(err)?;
         },
         _ => return Err(RECOVERY.into())
@@ -238,7 +270,7 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
     }else if let Some(reason)=j.rollback_reason.as_deref(){
         tx.execute("DELETE FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current IS ?3",params![j.bot,j.skill,j.base]).map_err(err)?;
         format!("rollback-{reason}")
-    }else{j.operation.clone()};
+    }else if j.operation=="switch"&&j.expected_digest.is_none(){ "legacy-mirror".to_owned() }else{j.operation.clone()};
     tx.execute("INSERT INTO bot_skill_changelog(skill,version,base,operation,at) VALUES(?1,?2,?3,?4,unixepoch())",params![j.skill,j.version,j.base,operation]).map_err(err)?;
     tx.execute("DELETE FROM bot_skill_file_journal WHERE skill=?1 AND bot=?2",params![j.skill,j.bot]).map_err(err)?;
     tx.commit().map_err(err)
@@ -325,6 +357,38 @@ impl Fleet {
         files::publish_managed(root,bot,id,j.expected_digest.as_deref(),&j.raw)?;
         finish(db,root,&j)?;
         Ok(j.version)
+    }
+
+    pub fn legacy_needs_mirror(&self,db:&Connection,bot:i64)->Result<bool,String>{
+        live(db,bot)?;
+        db.query_row("SELECT EXISTS(SELECT 1 FROM bot_skills s LEFT JOIN bot_skill_file_heads h ON h.skill=s.id WHERE s.bot=?1 AND s.active IS NOT NULL AND h.skill IS NULL)",[bot],|r|r.get(0)).map_err(err)
+    }
+
+    /// Mirror existing approved SQLite versions without creating a new version, altering
+    /// the active pointer/paused flag or origin, or adopting an unowned reserved file.
+    pub fn mirror_legacy_skills(&self,db:&mut Connection,root:&Path,bot:i64)->Result<(),String>{
+        self.recover_managed_skills(db,root,bot)?;
+        let ids:Vec<i64>={
+            let mut stmt=db.prepare("SELECT s.id FROM bot_skills s LEFT JOIN bot_skill_file_heads h ON h.skill=s.id WHERE s.bot=?1 AND s.active IS NOT NULL AND h.skill IS NULL ORDER BY s.id").map_err(err)?;
+            let rows=stmt.query_map([bot],|r|r.get(0)).map_err(err)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+        };
+        let mut blocked=None;
+        for id in ids{
+            let outcome=(||->Result<(),String>{
+                if files::read_managed(root,bot,id)?.is_some(){return Err(CHANGED.into())}
+                let j=prepare_legacy_mirror(db,bot,id)?;
+                files::publish_managed(root,bot,id,None,&j.raw)?;
+                finish(db,root,&j)
+            })();
+            if let Err(e)=outcome{
+                // Preserve this old approved database procedure and any unknown local bytes.
+                // Do not proceed through an unresolved prepared journal.
+                blocked=Some(e);
+                if !journal_rows(db,bot)?.is_empty(){break}
+            }
+        }
+        blocked.map_or(Ok(()),Err)
     }
 
     pub fn managed_needs_sync(&self,db:&Connection,root:&Path,bot:i64)->Result<bool,String> {
@@ -510,5 +574,31 @@ mod tests {
         let events:i64=db.query_row("SELECT COUNT(*) FROM bot_skill_changelog WHERE skill=?",[id],|r|r.get(0)).unwrap();
         assert_eq!(events,7);
         assert_eq!(fleet.skills(&db,0).unwrap()[0].versions.len(),6);
+    }
+
+    #[test]
+    fn legacy_journal_recovery_mirrors_exact_prior_version_without_new_approval_or_state_change(){
+        let(root,mut db,mut fleet)=start();
+        let origin=Origin{chat:Some(17),turn:Some(3),manual:false};
+        let id=fleet.add_skill(&mut db,0,None,&body("First exact step"),&origin).unwrap();
+        fleet.revise_skill(&mut db,0,id,&body("Second exact step"),&Origin{manual:true,..Default::default()}).unwrap();
+        fleet.pause_skill(&mut db,0,id,true).unwrap();
+        let old=owned(&db,0,id).unwrap();
+        let j=prepare_legacy_mirror(&mut db,0,id).unwrap();
+        assert_eq!(j.base,Some(2));
+        assert_eq!(j.version,2);
+        assert!(j.expected_digest.is_none());
+        fleet.recover_managed_skills(&mut db,root.path(),0).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap(),old);
+        assert!(files::read_managed(root.path(),0,id).unwrap().is_none());
+        let j=prepare_legacy_mirror(&mut db,0,id).unwrap();
+        files::publish_managed(root.path(),0,id,None,&j.raw).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap(),old);
+        fleet.recover_managed_skills(&mut db,root.path(),0).unwrap();
+        assert_eq!(owned(&db,0,id).unwrap(),old);
+        assert_eq!(files::read_managed(root.path(),0,id).unwrap().as_deref(),Some(j.raw.as_str()));
+        assert_eq!(fleet.managed_changelog(&db,0,id).unwrap()[0].2,"legacy-mirror");
+        assert_eq!(fleet.managed_version_markdown(&db,0,id,1).unwrap().unwrap(),files::render_managed(&old.versions[0].body,1).unwrap());
+        assert!(!fleet.legacy_needs_mirror(&db,0).unwrap());
     }
 }

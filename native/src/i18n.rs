@@ -2903,6 +2903,7 @@ pub fn t(source: &str) -> &str {
         "Edited on disk" => "Diedit di disk",
         "Edited in Markdown" => "Diedit di Markdown",
         "Selected version" => "Versi dipilih",
+        "Existing approved version mirrored" => "Versi yang disetujui sebelumnya disalin",
         "Automatic rollback after measured decline" => "Rollback otomatis setelah penurunan terukur",
         "Disabled after failed retest" => "Dinonaktifkan setelah uji ulang gagal",
         "Skill changelog" => "Riwayat perubahan skill",
