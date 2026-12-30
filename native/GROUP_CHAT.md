@@ -44,7 +44,17 @@ Do not release before the final M1 privacy integration and exact M2 QA.
   on restart or duplicate callback. Task/Note records are actual workspace
   items; group provenance remains the group job receipt, not an invented
   ordinary chat deed. #363's optional cross-surface source link needs an
-  explicit typed group-origin adapter during integration. Reject, Stop and interrupted pending cards
+  explicit typed group-origin adapter during integration. New bound proposals
+  record a hash of the canonical workspace/actual SQLite path plus physical
+  filesystem identifiers (not the raw paths) and a stable logical room ID.
+  The exact accepted item receipt adds its identifier, creation time and accepted
+  timestamp to the action fingerprint. Current physical root/DB pin is checked
+  at offer and again inside the atomic Accept. A copied/moved/replaced database
+  cannot link the historical receipt or replay the pending action. Legacy unbound
+  receipts remain unchanged readable audit, never backfilled; a legacy room
+  gets an identity only when a genuinely new action is offered. Read-only
+  typed Task origin lookup verifies exact root, room, job, receipt and live
+  stable item/project identity, never returns raw chat or profile content. Reject, Stop and interrupted pending cards
   retain the audit proposal but confer no future authority.
 * The model can place one exact `group-handoff` JSON proposal at the end. The
   host displays the exact task, recipient, captured model, and explicit Accept /

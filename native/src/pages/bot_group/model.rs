@@ -43,6 +43,8 @@ pub(super) struct Proposal{
 #[serde(deny_unknown_fields)]
 pub(super) struct Room{
     pub schema:u32,pub members:Vec<Member>,pub leader:i64,pub next:u64,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub identity:Option<String>,
     pub jobs:Vec<Job>,pub proposal:Option<Proposal>,pub paused:bool,
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -53,14 +55,14 @@ fn valid_task(s:&str)->bool{!s.trim().is_empty()&&s.len()<=MAX_TASK}
 impl Room{
     pub fn create(members:Vec<Member>)->Option<Self>{
         let leader=members.first()?.id;
-        let room=Self{schema:1,members,leader,next:1,jobs:vec![],proposal:None,paused:false};
+        let room=Self{schema:1,members,leader,next:1,identity:None,jobs:vec![],proposal:None,paused:false};
         room.valid().then_some(room)
     }
     pub fn member(&self,id:i64)->Option<&Member>{self.members.iter().find(|m|m.id==id)}
     pub fn valid(&self)->bool{
         use std::collections::BTreeSet;
         let ids=self.members.iter().map(|m|m.id).collect::<BTreeSet<_>>();
-        if self.schema!=1||!(2..=4).contains(&self.members.len())||ids.len()!=self.members.len()||
+        if self.schema!=1||self.identity.as_ref().is_some_and(|id|!valid_stamp(id))||!(2..=4).contains(&self.members.len())||ids.len()!=self.members.len()||
             !ids.contains(&self.leader)||!self.members.iter().all(valid_member)||self.next==0||self.jobs.len()>MAX_ROWS{return false}
         let mut last=0;let mut running=0;let mut pending_actions=0;
         let mut receipts=BTreeSet::new();
@@ -90,7 +92,7 @@ impl Room{
                 if j.decision==Some(Decision::Pending)&&self.proposal.as_ref()!=Some(p){return false}
             }
             if let Some(action)=&j.action{
-                if j.status!=Status::Done||j.proposed.is_some()||!action.valid_for(j){return false}
+                if j.status!=Status::Done||j.proposed.is_some()||!action.valid_for(j,self.identity.as_deref()){return false}
                 match action.state{
                     ActionState::Pending=>pending_actions+=1,
                     ActionState::Accepted{id,..}=>if !receipts.insert((action.request.kind(),id)){return false},

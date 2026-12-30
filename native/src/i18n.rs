@@ -2984,6 +2984,7 @@ pub fn t(source: &str) -> &str {
         "The exact reviewed source and chart data appear above. No file saved before approval." => "Sumber dan data grafik yang ditinjau secara persis tampil di atas. File belum disimpan sebelum disetujui.",
         "Use the reviewed Word chart card; no plain Word copy made." => "Gunakan kartu grafik Word yang ditinjau; salinan Word biasa tidak dibuat.",
         "Group workspace is unavailable." => "Workspace grup tidak tersedia.",
+        "Group workspace identity could not be verified. No creation or source link." => "Identitas workspace grup tidak dapat diverifikasi. Tidak ada pembuatan atau tautan sumber.",
         "Group history could not be verified. Nothing was changed." => "Riwayat grup tidak dapat diverifikasi. Tidak ada yang diubah.",
         "Group history changed; reopen the workspace." => "Riwayat grup berubah; buka ulang workspace.",
         "Choose 2 to 4 Bots. The first chosen Bot leads." => "Pilih 2 sampai 4 Bot. Bot pertama yang dipilih menjadi ketua.",
