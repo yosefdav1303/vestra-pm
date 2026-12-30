@@ -1,0 +1,53 @@
+name: Explicit routine deletion installed Windows UAT
+on:
+  push:
+    branches: ["diag/routine-delete-installed"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download exact successful candidate installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="52727761542"
+          $expectedHead="3615cfc4ba5f2a50bed195557677c602c38929f4"
+          for ($i=0; $i -lt 280; $i++) {
+            $run=gh api "repos/$repo/actions/runs/$runId" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead) { throw "Exact candidate mismatch" }
+            if ($run.status -eq "completed") { break }
+            Start-Sleep -Seconds 10
+          }
+          if ($run.conclusion -ne "success") { throw "Candidate build not green" }
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts" | ConvertFrom-Json
+          $match=@($artifacts.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" -and -not $_.expired })
+          if ($match.Count -ne 1) { throw "Installer artifact mismatch" }
+          gh run download $runId --repo $repo --name vestra-rune-windows-x64 --dir candidate
+          if ($LASTEXITCODE -ne 0) { throw "Could not download exact installer" }
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if ($setup.Count -ne 1) { throw "Installer missing" }
+          "Candidate head $expectedHead artifact $($match[0].id) SHA256 $((Get-FileHash $setup[0].FullName).Hash)"
+      - name: Installed native explicit deletion, late worker and restart UAT
+        shell: pwsh
+        run: |
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          & check/routine-delete-uat.ps1 -NewSetup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: event-delete-uat-synthetic-evidence
+          path: |
+            event-*.jpg
+            upgrade-*.jpg
+            event-model.txt
+            event-modelerr.txt
+            event-uia.txt
+          if-no-files-found: warn
