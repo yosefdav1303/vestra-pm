@@ -23,17 +23,17 @@ pub trait Clock {
 }
 
 /// The monotonic clock of this process.
-pub struct SystemClock(std::time::Instant);
+pub struct SystemClock(std::time::Instant, u64);
 
 impl Default for SystemClock {
     fn default() -> Self {
-        Self(std::time::Instant::now())
+        Self(std::time::Instant::now(), chrono::Local::now().timestamp_millis().max(0) as u64)
     }
 }
 
 impl Clock for SystemClock {
     fn now_ms(&self) -> u64 {
-        self.0.elapsed().as_millis() as u64
+        self.1.saturating_add(self.0.elapsed().as_millis() as u64)
     }
 }
 
@@ -59,7 +59,7 @@ pub struct Filter {
 }
 
 /// A routine that runs when files change in one folder the user chose.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Watch {
     pub job: i64,
     pub folder: String,
@@ -118,6 +118,19 @@ pub(super) fn migrate(db: &Connection) -> Result<(), String> {
             kind TEXT NOT NULL, name TEXT NOT NULL DEFAULT ''
          );
          CREATE INDEX IF NOT EXISTS bot_event_log_jobs ON bot_event_log(job, id);
+         CREATE TABLE IF NOT EXISTS bot_event_pending (
+            job INTEGER PRIMARY KEY REFERENCES bot_jobs(id) ON DELETE CASCADE,
+            watch TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, files TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS bot_event_note_pending (
+            job INTEGER NOT NULL REFERENCES bot_jobs(id) ON DELETE CASCADE, note INTEGER NOT NULL,
+            PRIMARY KEY(job,note)
+         );
+         CREATE TABLE IF NOT EXISTS bot_event_costs (
+            execution INTEGER PRIMARY KEY, job INTEGER NOT NULL,
+            calls INTEGER NOT NULL, tokens INTEGER
+         );
+         CREATE INDEX IF NOT EXISTS bot_event_cost_jobs ON bot_event_costs(job);
          CREATE TABLE IF NOT EXISTS bot_task_seen (
             job INTEGER NOT NULL REFERENCES bot_jobs(id) ON DELETE CASCADE,
             task INTEGER NOT NULL, title TEXT NOT NULL, due INTEGER,
@@ -325,29 +338,47 @@ pub fn matches(filter: &Filter, name: &str, content: Option<&str>) -> bool {
 
 // ---------- storage ----------
 
+#[cfg(test)]
 pub fn save_watch(db: &Connection, watch: &Watch) -> Result<(), String> {
-    let folder = watch.folder.trim();
-    if folder.is_empty() || !std::path::Path::new(folder).is_absolute() {
-        return Err(t("Choose a folder with its full path.").into());
-    }
-    let filter = serde_json::to_string(&watch.filter).map_err(err)?;
-    db.execute(
-        "INSERT INTO bot_event_watches(job,folder,filter,hourly,budget) VALUES(?1,?2,?3,?4,?5)
-         ON CONFLICT(job) DO UPDATE SET folder=?2,filter=?3,hourly=?4,budget=?5",
-        params![watch.job, folder, filter, watch.hourly, watch.budget.map(|b| b as i64)],
-    )
-    .map(|_| ())
-    .map_err(err)
+    let tag = note_tag(db, watch.job).unwrap_or_default();
+    save_trigger(db, watch, &tag)
 }
 
+pub fn save_trigger(db: &Connection, watch: &Watch, tag: &str) -> Result<(), String> {
+    let folder = watch.folder.trim();
+    let tag = tag.trim();
+    if folder.is_empty() && tag.is_empty() {
+        return Err(t("Choose a folder with its full path or enter a note tag.").into());
+    }
+    if !folder.is_empty() {
+        if !std::path::Path::new(folder).is_absolute() { return Err(t("Choose a folder with its full path.").into()); }
+        if !std::path::Path::new(folder).is_dir() { return Err(t("Choose a folder that exists.").into()); }
+    }
+    if !tag.is_empty() && !Job::read(db)?.into_iter().find(|job| job.id == watch.job).is_some_and(|job| may_read(db, &job)) {
+        return Err(t("A note trigger requires workspace read permission.").into());
+    }
+    if watch.hourly == Some(0) || watch.budget.is_some_and(|n| n == 0 || n > i64::MAX as u64) {
+        return Err(t("Enter a positive limit or leave it empty.").into());
+    }
+    if watch.filter.regex.as_deref().is_some_and(|pattern| Regex::parse(pattern).is_none()) {
+        return Err(t("Enter a supported regular expression.").into());
+    }
+    let filter = serde_json::to_string(&watch.filter).map_err(err)?;
+    let tx = db.unchecked_transaction().map_err(err)?;
+    tx.execute(
+        "INSERT INTO bot_event_watches(job,folder,filter,hourly,budget,note_tag) VALUES(?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(job) DO UPDATE SET folder=?2,filter=?3,hourly=?4,budget=?5,note_tag=?6",
+        params![watch.job, folder, filter, watch.hourly, watch.budget.map(|b| b as i64), tag],
+    ).map_err(err)?;
+    clear_pending(&tx, watch.job)?;
+    clear_note_pending(&tx, watch.job)?;
+    tx.commit().map_err(err)
+}
+
+#[cfg(test)]
 pub fn watch_note(db: &Connection, job: i64, tag: &str) -> Result<(), String> {
-    db.execute(
-        "INSERT INTO bot_event_watches(job,note_tag) VALUES(?1,?2)
-         ON CONFLICT(job) DO UPDATE SET note_tag=?2",
-        params![job, tag.trim()],
-    )
-    .map(|_| ())
-    .map_err(err)
+    let watch = trigger_of(db, job).unwrap_or(Watch { job, ..Default::default() });
+    save_trigger(db, &watch, tag)
 }
 
 fn watch_row(r: &rusqlite::Row) -> rusqlite::Result<Watch> {
@@ -366,7 +397,7 @@ pub fn watches(db: &Connection) -> Vec<Watch> {
     let on: Vec<i64> = Job::read(db)
         .unwrap_or_default()
         .into_iter()
-        .filter(|job| job.enabled && job.ask().is_some())
+        .filter(|job| job_on(db, job.id).is_some())
         .map(|job| job.id)
         .collect();
     db.prepare("SELECT job,folder,filter,hourly,budget FROM bot_event_watches WHERE folder<>'' ORDER BY job")
@@ -377,13 +408,21 @@ pub fn watches(db: &Connection) -> Vec<Watch> {
         .collect()
 }
 
-pub fn remove_watch(db: &Connection, job: i64) {
-    let _ = db.execute("UPDATE bot_event_watches SET folder='' WHERE job=?", [job]);
+pub fn remove_watch(db: &Connection, job: i64) -> Result<(), String> {
+    let tx = db.unchecked_transaction().map_err(err)?;
+    tx.execute("DELETE FROM bot_event_watches WHERE job=?", [job]).map_err(err)?;
+    clear_pending(&tx, job)?;
+    clear_note_pending(&tx, job)?;
+    tx.commit().map_err(err)
 }
 
 pub fn watch_of(db: &Connection, job: i64) -> Option<Watch> {
+    trigger_of(db, job).filter(|w| !w.folder.is_empty())
+}
+
+pub fn trigger_of(db: &Connection, job: i64) -> Option<Watch> {
     db.query_row(
-        "SELECT job,folder,filter,hourly,budget FROM bot_event_watches WHERE job=? AND folder<>''",
+        "SELECT job,folder,filter,hourly,budget FROM bot_event_watches WHERE job=?",
         [job],
         watch_row,
     )
@@ -393,7 +432,9 @@ pub fn watch_of(db: &Connection, job: i64) -> Option<Watch> {
 }
 
 fn job_on(db: &Connection, job: i64) -> Option<Job> {
-    Job::read(db).ok()?.into_iter().find(|j| j.id == job && j.enabled && j.ask().is_some())
+    let bots = Fleet::bots(db).ok()?;
+    Job::read(db).ok()?.into_iter().find(|j| j.id == job && j.enabled && j.ask().is_some()
+        && bots.iter().any(|bot| bot.id == j.bot) && super::scheduled(&bots, j))
 }
 
 // ---------- debounce ----------
@@ -402,6 +443,7 @@ struct Pending {
     first: u64,
     last: u64,
     files: Vec<String>,
+    watch: Watch,
 }
 
 impl Pending {
@@ -410,71 +452,126 @@ impl Pending {
     }
 }
 
-/// Collects file events and decides when a batch is due.
+/// SQLite files identify workspaces; memory databases are distinct test fixtures.
+pub(super) fn clear_pending(db: &Connection, job: i64) -> Result<(), String> {
+    db.execute("DELETE FROM bot_event_pending WHERE job=?", [job]).map(|_| ()).map_err(err)
+}
+
+fn workspace(db: &Connection) -> String {
+    db.path().filter(|path| !path.is_empty()).map(str::to_owned)
+        .unwrap_or_else(|| format!("memory:{db:p}"))
+}
+
+pub(super) fn hourly_full(db: &Connection, job: i64, now_ms: u64) -> bool {
+    let Some(limit) = trigger_of(db, job).and_then(|w| w.hourly) else { return false };
+    db.query_row("SELECT count(*) FROM bot_event_log WHERE job=?1 AND kind='run' AND at>?2",
+        params![job, now_ms.saturating_sub(HOUR_MS) as i64],
+        |r| r.get::<_, u64>(0)).map_or(true, |n| n >= u64::from(limit))
+}
+
+pub(crate) fn record_rejected(db: &Connection, job: i64, now_ms: u64, files: &[String]) -> Result<(), String> {
+    log(db, job, now_ms, "limited", &files.join(", "))
+}
+
+pub(super) fn log_claim(db: &Connection, job: i64, now_ms: u64, files: &[String]) -> Result<(), String> {
+    log(db, job, now_ms, "run", &files.join(", "))
+}
+
+/// Collects file events for one workspace. Only one due batch is taken per call.
 #[derive(Default)]
 pub struct Engine {
     pending: HashMap<i64, Pending>,
-    /// Runs started by events, per routine, on the same clock.
-    ran: HashMap<i64, Vec<u64>>,
+    scope: Option<String>,
 }
 
 impl Engine {
+    fn scope(&mut self, db: &Connection) -> Result<(), String> {
+        let scope = workspace(db);
+        if self.scope.as_ref() != Some(&scope) {
+            self.pending.clear();
+            self.scope = Some(scope);
+        }
+        let rows: Vec<(i64, String, u64, u64, String)> = db.prepare("SELECT job,watch,first,last,files FROM bot_event_pending")
+            .and_then(|mut stmt| stmt.query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?.collect()).map_err(err)?;
+        self.pending.clear();
+        for (id, raw_watch, first, last, raw_files) in rows {
+            let watch = serde_json::from_str::<Watch>(&raw_watch).map_err(err)?;
+            let files = serde_json::from_str::<Vec<String>>(&raw_files).map_err(err)?;
+            if job_on(db, id).is_some() && watch_of(db, id).as_ref() == Some(&watch) {
+                self.pending.insert(id, Pending { first, last, files, watch });
+            } else {
+                clear_pending(db, id)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn restore(&mut self, db: &Connection) -> Result<(), String> {
+        self.scope(db)
+    }
+
     pub fn file(&mut self, db: &Connection, event: &FileEvent, now_ms: u64) -> Result<(), String> {
-        let Some(watch) = watch_of(db, event.job) else {
+        self.scope(db)?;
+        let Some(watch) = watch_of(db, event.job).filter(|_| job_on(db, event.job).is_some()) else {
             return Ok(());
         };
-        let path = std::path::Path::new(&watch.folder).join(&event.name);
+        let name = std::path::Path::new(&event.name);
+        if name.components().count() != 1 || !matches!(name.components().next(), Some(std::path::Component::Normal(_))) {
+            return Ok(());
+        }
+        let path = std::path::Path::new(&watch.folder).join(name);
+        // Do not read a symlink/reparse point or a file outside the chosen directory.
         let content = if watch.filter.keywords.is_empty() {
             None
         } else {
-            std::fs::metadata(&path)
-                .ok()
-                .filter(|m| m.len() <= CONTENT_LIMIT)
-                .and_then(|_| std::fs::read_to_string(&path).ok())
+            let root = std::fs::canonicalize(&watch.folder).ok();
+            let absolute = std::fs::canonicalize(&path).ok();
+            if absolute.as_deref().and_then(std::path::Path::parent) == root.as_deref() && root.is_some() {
+                std::fs::symlink_metadata(&path).ok()
+                    .filter(|m| m.is_file() && !m.file_type().is_symlink() && m.len() <= CONTENT_LIMIT)
+                    .and_then(|_| std::fs::read_to_string(&path).ok())
+            } else { None }
         };
+        if content.is_none() && !watch.filter.keywords.is_empty() && !matches(&watch.filter, &event.name, None) {
+            log(db, event.job, now_ms, "unreadable", &event.name)?;
+            return Ok(());
+        }
         if !matches(&watch.filter, &event.name, content.as_deref()) {
             log(db, event.job, now_ms, "skipped", &event.name)?;
             return Ok(());
         }
         log(db, event.job, now_ms, "matched", &event.name)?;
-        let batch = self.pending.entry(event.job).or_insert(Pending { first: now_ms, last: now_ms, files: Vec::new() });
+        let batch = self.pending.entry(event.job).or_insert(Pending {
+            first: now_ms, last: now_ms, files: Vec::new(), watch,
+        });
         batch.last = batch.last.max(now_ms);
         if !batch.files.contains(&event.name) {
             batch.files.push(event.name.clone());
         }
+        db.execute("INSERT INTO bot_event_pending(job,watch,first,last,files) VALUES(?,?,?,?,?)
+             ON CONFLICT(job) DO UPDATE SET watch=excluded.watch,first=excluded.first,last=excluded.last,files=excluded.files",
+            params![event.job, serde_json::to_string(&batch.watch).map_err(err)?, batch.first, batch.last, serde_json::to_string(&batch.files).map_err(err)?]).map_err(err)?;
         Ok(())
     }
 
+    /// Return at most one ready batch. Only an actual successful database claim logs a run.
     pub fn due(&mut self, db: &Connection, now_ms: u64) -> Result<Vec<(i64, Batch)>, String> {
-        let ready: Vec<i64> = self
-            .pending
-            .iter()
+        self.scope(db)?;
+        let ready = self.pending.iter()
             .filter(|(_, p)| now_ms >= p.fire_at())
-            .map(|(job, _)| *job)
-            .collect();
-        let mut out = Vec::new();
-        for job in ready {
-            let Some(batch) = self.pending.remove(&job) else { continue };
-            if job_on(db, job).is_none() {
-                continue;
-            }
-            let limit = watch_of(db, job).and_then(|w| w.hourly);
-            let ran = self.ran.entry(job).or_default();
-            ran.retain(|at| now_ms.saturating_sub(*at) < HOUR_MS);
-            let held = limit.is_some_and(|limit| ran.len() as u32 >= limit) || over_budget(db, job);
-            if held {
-                for file in &batch.files {
-                    log(db, job, now_ms, "limited", file)?;
-                }
-                out.push((job, Batch::Limited(batch.files)));
-            } else {
-                ran.push(now_ms);
-                log(db, job, now_ms, "run", &batch.files.join(", "))?;
-                out.push((job, Batch::Run(batch.files)));
-            }
+            .min_by_key(|(job, p)| (p.fire_at(), **job))
+            .map(|(job, _)| *job);
+        let Some(job) = ready else { return Ok(Vec::new()) };
+        let Some(batch) = self.pending.get(&job) else { return Ok(Vec::new()) };
+        if hourly_full(db, job, now_ms) || over_budget(db, job) {
+            let files = batch.files.clone();
+            for file in &files { log(db, job, now_ms, "limited", file)?; }
+            clear_pending(db, job)?;
+            self.pending.remove(&job);
+            Ok(vec![(job, Batch::Limited(files))])
+        } else {
+            Ok(vec![(job, Batch::Run(batch.files.clone()))])
         }
-        out.sort_by_key(|(job, _)| *job);
-        Ok(out)
     }
 
     pub fn next_wake(&self) -> Option<u64> {
@@ -487,6 +584,10 @@ impl Engine {
 }
 
 // ---------- metrics and estimates ----------
+
+pub(crate) fn held_events(db: &Connection, job: i64) -> u64 {
+    db.query_row("SELECT count(*) FROM bot_event_log WHERE job=? AND kind IN ('limited','unreadable')", [job], |r| r.get(0)).unwrap_or(0)
+}
 
 pub fn metrics(db: &Connection, job: i64) -> Metrics {
     let count = |kinds: &str| -> u64 {
@@ -537,24 +638,30 @@ pub fn estimate_words(db: &Connection, job: &Job) -> String {
         .replace("{1}", &week)
 }
 
-/// Tokens the provider reported for this routine. `None` when any call did not say.
+/// Cost ledger is independent of the trimmed user-visible history. Unknown stays unknown.
+pub(super) fn record_cost(db: &Connection, job: i64, execution: i64, cost: history::Cost) -> Result<(), String> {
+    db.execute("INSERT INTO bot_event_costs(execution,job,calls,tokens) VALUES(?,?,?,?) ON CONFLICT(execution) DO UPDATE SET calls=excluded.calls,tokens=excluded.tokens",
+        params![execution, job, cost.calls, cost.tokens.and_then(|n| i64::try_from(n).ok())])
+        .map(|_| ()).map_err(err)
+}
+
+fn cost_totals(db: &Connection, job: i64) -> rusqlite::Result<(u64, u64, u64)> {
+    db.query_row("SELECT count(*),coalesce(sum(tokens),0),coalesce(sum(tokens IS NULL),0) FROM bot_event_costs WHERE job=? AND calls>0",
+        [job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+}
+
 pub fn used_tokens(db: &Connection, job: i64) -> Option<u64> {
-    let runs: Vec<_> = history::of(db, job, 500).into_iter().filter(|e| e.cost.is_some_and(|c| c.calls > 0)).collect();
-    if runs.is_empty() {
-        return None;
-    }
-    runs.iter().try_fold(0, |sum, e| Some(sum + e.cost?.tokens?))
+    let (calls, used, unknown) = cost_totals(db, job).ok()?;
+    (calls > 0 && unknown == 0).then_some(used)
 }
 
 pub fn over_budget(db: &Connection, job: i64) -> bool {
-    let budget: Option<i64> = db
-        .query_row("SELECT budget FROM bot_event_watches WHERE job=?", [job], |r| r.get(0))
-        .optional()
-        .ok()
-        .flatten();
-    match (budget, used_tokens(db, job)) {
-        (Some(budget), Some(used)) => used >= budget as u64,
-        _ => false,
+    let budget = db.query_row("SELECT budget FROM bot_event_watches WHERE job=?", [job], |r| r.get::<_, Option<i64>>(0)).optional();
+    match budget {
+        Ok(Some(Some(budget))) if budget > 0 => cost_totals(db, job)
+            .map_or(true, |(_, used, unknown)| unknown > 0 || used >= budget as u64),
+        Ok(Some(None) | None) => false,
+        _ => true,
     }
 }
 
@@ -565,7 +672,7 @@ pub fn untrusted(payload: &str) -> String {
 
 // ---------- app events ----------
 
-fn note_tag(db: &Connection, job: i64) -> Option<String> {
+pub(crate) fn note_tag(db: &Connection, job: i64) -> Option<String> {
     db.query_row("SELECT note_tag FROM bot_event_watches WHERE job=?", [job], |r| r.get::<_, Option<String>>(0))
         .optional()
         .ok()
@@ -574,9 +681,13 @@ fn note_tag(db: &Connection, job: i64) -> Option<String> {
         .filter(|tag| !tag.trim().is_empty())
 }
 
+pub(crate) fn has_trigger(db: &Connection, job: i64) -> bool {
+    watch_of(db, job).is_some() || note_tag(db, job).is_some()
+}
+
 /// Notes with an id above the given one, oldest first, with their tags.
 pub fn notes_after(db: &Connection, after: i64) -> Vec<(i64, String)> {
-    db.prepare("SELECT id,tags FROM notes WHERE id>? ORDER BY id")
+    db.prepare("SELECT id,tags FROM notes WHERE id>? AND deleted_at IS NULL ORDER BY id")
         .and_then(|mut s| s.query_map([after], |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))?.collect())
         .unwrap_or_default()
 }
@@ -592,7 +703,7 @@ pub fn wants_notes(db: &Connection) -> bool {
 }
 
 /// Routines that wait for this app event. `kind` is "note" with the note's tags.
-pub fn app_event(db: &Connection, kind: &str, tags: &str, now_ms: u64) -> Vec<i64> {
+pub fn app_event(db: &Connection, kind: &str, tags: &str, _now_ms: u64) -> Vec<i64> {
     if kind != "note" {
         return Vec::new();
     }
@@ -605,8 +716,7 @@ pub fn app_event(db: &Connection, kind: &str, tags: &str, now_ms: u64) -> Vec<i6
         })
         .unwrap_or_default();
     for (job, tag) in rows {
-        if tags.contains(&tag.trim().to_lowercase()) && job_on(db, job).is_some() {
-            let _ = log(db, job, now_ms, "run", "note");
+        if tags.contains(&tag.trim().to_lowercase()) && job_on(db, job).is_some_and(|job| may_read(db, &job)) {
             out.push(job);
         }
     }
@@ -630,7 +740,7 @@ pub fn watches_changes(what: &str) -> bool {
     tells && asks_if && about
 }
 
-type Seen = Vec<(i64, String, Option<i64>)>;
+pub(super) type Seen = Vec<(i64, String, Option<i64>)>;
 
 fn tasks_now(db: &Connection, job: &Job) -> Result<Seen, String> {
     let ask = job.ask();
@@ -659,31 +769,45 @@ fn day(due: Option<i64>) -> String {
     due.map_or_else(|| t("no deadline").to_owned(), |d| d.to_string())
 }
 
+pub(super) fn may_read(db: &Connection, job: &Job) -> bool {
+    job.ask().is_some_and(|ask| ask.reads)
+        && Fleet::bots(db).ok().is_some_and(|bots| bots.iter().any(|bot| bot.id == job.bot
+            && !bot.off.contains(&super::Builtin::Workspace)))
+}
+
+fn may_compare(db: &Connection, job: &Job) -> bool {
+    may_read(db, job) && job.ask().is_some_and(|ask| watches_changes(&ask.what))
+}
+
+pub(super) fn snapshot(db: &Connection, job: &Job) -> Result<Option<Seen>, String> {
+    if !may_compare(db, job) { return Ok(None); }
+    tasks_now(db, job).map(Some)
+}
+
 pub fn look(db: &Connection, job: &Job) -> Look {
-    let Some(ask) = job.ask().filter(|ask| watches_changes(&ask.what)) else {
-        return Look::Plain;
+    match snapshot(db, job) {
+        Ok(Some(now)) => compare(db, job, &now),
+        Ok(None) => Look::Plain,
+        Err(why) => Look::Unreadable(why),
+    }
+}
+
+pub(super) fn compare(db: &Connection, job: &Job, now: &Seen) -> Look {
+    let known: bool = match db.query_row("SELECT EXISTS(SELECT 1 FROM bot_task_seen_jobs WHERE job=?)", [job.id], |r| r.get(0)) {
+        Ok(value) => value,
+        Err(error) => return Look::Unreadable(err(error)),
     };
-    let _ = ask;
-    let now = match tasks_now(db, job) {
-        Ok(now) => now,
+    if !known { return Look::First; }
+    let before = match tasks_seen(db, job.id) {
+        Ok(before) => before,
         Err(why) => return Look::Unreadable(why),
     };
-    let known: bool = db
-        .query_row("SELECT EXISTS(SELECT 1 FROM bot_task_seen_jobs WHERE job=?)", [job.id], |r| r.get(0))
-        .unwrap_or(false);
-    if !known {
-        return Look::First;
-    }
-    let before = tasks_seen(db, job.id).unwrap_or_default();
     let mut lines = Vec::new();
-    for (id, title, due) in &now {
+    for (id, title, due) in now {
         match before.iter().find(|(old, _, _)| old == id) {
             None => lines.push(format!("- {}: {title}", t("New task"))),
             Some((_, _, old)) if old != due => lines.push(format!(
-                "- {}: {title}: {} → {}",
-                t("Deadline changed"),
-                day(*old),
-                day(*due)
+                "- {}: {title}: {} → {}", t("Deadline changed"), day(*old), day(*due)
             )),
             _ => {}
         }
@@ -691,25 +815,30 @@ pub fn look(db: &Connection, job: &Job) -> Look {
     if lines.is_empty() { Look::Same } else { Look::Changed(lines.join("\n")) }
 }
 
-/// Stores the tasks as they are now, as the base for the next comparison.
-pub fn remember(db: &Connection, job: i64) -> Result<(), String> {
-    let Some(held) = Job::read(db)?.into_iter().find(|j| j.id == job) else {
-        return Ok(());
-    };
-    if !held.ask().is_some_and(|ask| watches_changes(&ask.what)) {
-        return Ok(());
-    }
-    let now = tasks_now(db, &held)?;
+pub(super) fn clear_seen(db: &Connection, job: i64) -> Result<(), String> {
     db.execute("DELETE FROM bot_task_seen WHERE job=?", [job]).map_err(err)?;
-    for (id, title, due) in now {
-        db.execute(
-            "INSERT INTO bot_task_seen(job,task,title,due) VALUES(?1,?2,?3,?4)",
-            params![job, id, title, due],
-        )
-        .map_err(err)?;
-    }
-    db.execute("INSERT OR IGNORE INTO bot_task_seen_jobs(job) VALUES(?)", [job]).map_err(err)?;
+    db.execute("DELETE FROM bot_task_seen_jobs WHERE job=?", [job]).map_err(err)?;
     Ok(())
+}
+
+pub(super) fn remember_snapshot(db: &Connection, job: &Job, now: &Seen) -> Result<(), String> {
+    if !may_compare(db, job) { return clear_seen(db, job.id); }
+    clear_seen(db, job.id)?;
+    for (id, title, due) in now {
+        db.execute("INSERT INTO bot_task_seen(job,task,title,due) VALUES(?1,?2,?3,?4)",
+            params![job.id, id, title, due]).map_err(err)?;
+    }
+    db.execute("INSERT OR IGNORE INTO bot_task_seen_jobs(job) VALUES(?)", [job.id]).map_err(err)?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn remember(db: &Connection, job: i64) -> Result<(), String> {
+    let Some(held) = Job::read(db)?.into_iter().find(|j| j.id == job) else { return Ok(()) };
+    match snapshot(db, &held)? {
+        Some(now) => remember_snapshot(db, &held, &now),
+        None => clear_seen(db, job),
+    }
 }
 
 /// Writes a scheduled run that did not call the model.
@@ -748,31 +877,6 @@ fn came_name(came: Came) -> &'static str {
 
 // ---------- batches on their way to the model ----------
 
-static BATCHES: Mutex<Option<HashMap<i64, String>>> = Mutex::new(None);
-
-pub fn batch_text(job: i64) -> Option<String> {
-    BATCHES.lock().ok()?.as_ref()?.get(&job).cloned()
-}
-
-fn keep_batch(job: i64, text: Option<String>) {
-    if let Ok(mut slot) = BATCHES.lock() {
-        let map = slot.get_or_insert_with(HashMap::new);
-        match text {
-            Some(text) => {
-                map.insert(job, text);
-            }
-            None => {
-                map.remove(&job);
-            }
-        }
-    }
-}
-
-pub fn forget_batch(job: i64) {
-    keep_batch(job, None);
-}
-
-/// Starts one run for a batch of files. `None` when the routine is off or over its budget.
 pub fn claim_batch(
     fleet: &mut Fleet,
     db: &mut Connection,
@@ -780,16 +884,43 @@ pub fn claim_batch(
     files: &[String],
     now: chrono::DateTime<chrono::Local>,
 ) -> Result<Option<super::routine::Claim>, String> {
-    if job_on(db, job).is_none() || over_budget(db, job) {
-        return Ok(None);
+    fleet.claim_event(db, job, files, None, now)
+}
+
+pub(crate) fn queue_note(db: &Connection, job: i64, note: i64) -> Result<(), String> {
+    db.execute("INSERT OR IGNORE INTO bot_event_note_pending(job,note) VALUES(?,?)", [job,note]).map(|_| ()).map_err(err)
+}
+
+pub(crate) fn next_note(db: &Connection) -> Result<Option<(i64,i64)>, String> {
+    db.query_row("SELECT job,note FROM bot_event_note_pending ORDER BY note,job LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?)))
+        .optional().map_err(err)
+}
+
+pub(crate) fn discard_note(db: &Connection, job: i64, note: i64) -> Result<(), String> {
+    db.execute("DELETE FROM bot_event_note_pending WHERE job=? AND note=?", [job,note]).map(|_| ()).map_err(err)
+}
+
+pub(super) fn clear_note_pending(db: &Connection, job: i64) -> Result<(), String> {
+    db.execute("DELETE FROM bot_event_note_pending WHERE job=?", [job]).map(|_| ()).map_err(err)
+}
+
+pub fn claim_note(
+    fleet: &mut Fleet, db: &mut Connection, job: i64, note: i64, now: chrono::DateTime<chrono::Local>,
+) -> Result<Option<super::routine::Claim>, String> {
+    fleet.claim_event(db, job, &[format!("note {note}")], Some(note), now)
+}
+
+pub(crate) fn discard_pending(db: &Connection, job: i64, files: &[String]) -> Result<(), String> {
+    if pending_matches(db, job, files)? { clear_pending(db, job)?; }
+    Ok(())
+}
+
+pub(super) fn pending_matches(db: &Connection, job: i64, files: &[String]) -> Result<bool, String> {
+    let saved = db.query_row("SELECT files FROM bot_event_pending WHERE job=?", [job], |r| r.get::<_, String>(0)).optional().map_err(err)?;
+    match saved {
+        Some(raw) => Ok(serde_json::from_str::<Vec<String>>(&raw).map_err(err)? == files),
+        None => Ok(true),
     }
-    let Some(claim) = fleet.claim_event(db, job, now)? else {
-        return Ok(None);
-    };
-    let list: Vec<String> = files.iter().map(|f| format!("- {f}")).collect();
-    let text = untrusted(&format!("{}\n{}", t("Files that changed:"), list.join("\n")));
-    keep_batch(job, Some(text));
-    Ok(Some(claim))
 }
 
 // ---------- OS watchers ----------
@@ -800,7 +931,8 @@ mod os;
 /// Starts and stops the OS watchers of the enabled file routines.
 #[derive(Default)]
 pub struct Watchers {
-    held: HashMap<i64, (String, os::Watcher)>,
+    held: HashMap<i64, (Watch, os::Watcher)>,
+    scope: Option<String>,
     failed: Vec<i64>,
     queue: std::sync::Arc<Mutex<Vec<FileEvent>>>,
 }
@@ -808,14 +940,24 @@ pub struct Watchers {
 impl Watchers {
     /// Follows the saved routines: starts new watchers, stops those of paused or deleted ones.
     pub fn sync(&mut self, db: &Connection) {
+        let scope = workspace(db);
+        if self.scope.as_ref() != Some(&scope) {
+            for (_, watcher) in self.held.values_mut() { watcher.stop(); }
+            self.held.clear();
+            self.take();
+            self.scope = Some(scope);
+        }
         let want = watches(db);
-        self.held.retain(|job, (folder, watcher)| {
-            let keep = want.iter().any(|w| w.job == *job && w.folder == *folder);
+        let mut removed = Vec::new();
+        self.held.retain(|job, (old, watcher)| {
+            let keep = want.iter().any(|w| *w == *old) && watcher.alive();
+            if !keep { removed.push(*job); }
             if !keep {
                 watcher.stop();
             }
             keep
         });
+        if let Ok(mut queue) = self.queue.lock() { queue.retain(|event| !removed.contains(&event.job)); }
         self.failed.clear();
         for w in want {
             if self.held.contains_key(&w.job) {
@@ -823,7 +965,7 @@ impl Watchers {
             }
             match os::Watcher::start(w.job, &w.folder, self.queue.clone()) {
                 Ok(watcher) => {
-                    self.held.insert(w.job, (w.folder, watcher));
+                    self.held.insert(w.job, (w, watcher));
                 }
                 Err(()) => self.failed.push(w.job),
             }

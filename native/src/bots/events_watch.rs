@@ -15,6 +15,8 @@ pub struct Watcher {
     wake: isize,
     #[cfg(target_os = "linux")]
     pipe: i32,
+    #[cfg(target_os = "linux")]
+    read_end: i32,
 }
 
 fn push(queue: &Queue, job: i64, name: String, change: Change) {
@@ -54,13 +56,14 @@ mod imp {
                 .name("routine-watch".into())
                 .spawn(move || {
                     let mut buf = [0u8; 4096];
-                    loop {
+                    'watch: loop {
                         let mut poll = [
                             libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
                             libc::pollfd { fd: read_end, events: libc::POLLIN, revents: 0 },
                         ];
                         if libc::poll(poll.as_mut_ptr(), 2, -1) < 0 {
-                            continue;
+                            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted { continue; }
+                            break;
                         }
                         if poll[1].revents != 0 || flag.load(Ordering::Relaxed) {
                             break;
@@ -76,6 +79,7 @@ mod imp {
                         let n = n as usize;
                         while at + 16 <= n {
                             let mask = u32::from_ne_bytes(buf[at + 4..at + 8].try_into().unwrap());
+                            if mask & (libc::IN_IGNORED | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_Q_OVERFLOW) != 0 { break 'watch; }
                             let len = u32::from_ne_bytes(buf[at + 12..at + 16].try_into().unwrap()) as usize;
                             let name_bytes = &buf[at + 16..(at + 16 + len).min(n)];
                             let end = name_bytes.iter().position(|b| *b == 0).unwrap_or(name_bytes.len());
@@ -95,10 +99,12 @@ mod imp {
                         }
                     }
                     libc::close(fd);
-                    libc::close(read_end);
+                    crate::pages::wake_windows();
                 })
-                .map_err(|_| ())?;
-            Ok(Watcher { stop, thread: Some(thread), pipe: fds[1] })
+                .map_err(|_| {
+                    libc::close(fd); libc::close(fds[0]); libc::close(fds[1]);
+                })?;
+            Ok(Watcher { stop, thread: Some(thread), pipe: fds[1], read_end })
         }
     }
 
@@ -112,6 +118,7 @@ mod imp {
         }
         unsafe {
             libc::close(w.pipe);
+            libc::close(w.read_end);
         }
     }
 }
@@ -126,7 +133,7 @@ mod imp {
         FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-    use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
+    use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects, INFINITE};
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -153,6 +160,8 @@ mod imp {
             let stop_event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
             if changed.is_null() || stop_event.is_null() {
                 CloseHandle(dir);
+                if !changed.is_null() { CloseHandle(changed); }
+                if !stop_event.is_null() { CloseHandle(stop_event); }
                 return Err(());
             }
             let stop = Arc::new(AtomicBool::new(false));
@@ -165,6 +174,7 @@ mod imp {
                     let stop_event = stop_raw as HANDLE;
                     let mut buf = vec![0u8; 16 * 1024];
                     loop {
+                        if stop_event.is_null() || ResetEvent(changed) == 0 { break; }
                         let mut ov: OVERLAPPED = std::mem::zeroed();
                         ov.hEvent = changed;
                         let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
@@ -180,7 +190,7 @@ mod imp {
                             break;
                         }
                         let mut n = 0u32;
-                        if GetOverlappedResult(dir, &ov, &mut n, 0) == 0 {
+                        if GetOverlappedResult(dir, &ov, &mut n, 0) == 0 || n == 0 {
                             break;
                         }
                         let mut at = 0usize;
@@ -216,9 +226,9 @@ mod imp {
                     }
                     CloseHandle(dir);
                     CloseHandle(changed);
-                    CloseHandle(stop_event);
+                    crate::pages::wake_windows();
                 })
-                .map_err(|_| ())?;
+                .map_err(|_| { CloseHandle(dir); CloseHandle(changed); CloseHandle(stop_event); })?;
             Ok(Watcher { stop, thread: Some(thread), wake: stop_raw })
         }
     }
@@ -231,6 +241,7 @@ mod imp {
         if let Some(thread) = w.thread.take() {
             let _ = thread.join();
         }
+        unsafe { CloseHandle(w.wake as HANDLE); }
     }
 }
 
@@ -248,6 +259,10 @@ mod imp {
 impl Watcher {
     pub fn start(job: i64, folder: &str, queue: Queue) -> Result<Self, ()> {
         imp::start(job, folder, queue)
+    }
+
+    pub fn alive(&self) -> bool {
+        self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
     }
 
     pub fn stop(&mut self) {

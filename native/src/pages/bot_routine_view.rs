@@ -21,7 +21,7 @@ pub struct State {
     deleting: bool,
     wish: Option<Wish>,
     /// Folder, extensions and hourly limit of a file trigger, while they are edited.
-    files: Option<[TextEdit; 3]>,
+    files: Option<[TextEdit; 8]>,
 }
 
 /// A change in the user's own words, and what it comes to once they looked.
@@ -290,9 +290,11 @@ fn times(s: &App, job: &Job, k: &Kit) -> El {
         Some(one) => format!("{} · {}", job.told(one.at, now), super::bot_panel::outcome(s, &one, k).0),
         None => job.last.map_or_else(|| t("Not yet").to_owned(), |at| job.told(at, now)),
     };
+    let triggered = s.store.reader().is_some_and(|db| crate::bots::events::has_trigger(db, id));
     let next = match job.upcoming(now) {
         _ if job.completed_once() => t("Completed").to_owned(),
         _ if !on => t("Paused").to_owned(),
+        _ if triggered => t("On matching event").to_owned(),
         Some(next) => next,
         None => job.plan(now),
     };
@@ -301,16 +303,17 @@ fn times(s: &App, job: &Job, k: &Kit) -> El {
     });
     frame(k)
         .children((!job.completed_once()).then(|| line(t("Active"), switch, false, k)))
-        .child(line(t("Runs"), said(&job.plan(now), k), false, k))
+        .child(line(t("Runs"), said(&if triggered { t("On matching event").to_owned() } else { job.plan(now) }, k), false, k))
         .child(line(t("Next run"), said(&next, k), false, k))
         .child(line(t("Last run"), said(&last, k), true, k))
         .children(s.store.reader().map(|db| {
-            let events = crate::bots::events::watch_of(db, id).is_some();
+            let events = crate::bots::events::trigger_of(db, id).is_some();
             let mut rows = vec![line(t("Token estimate"), said(&crate::bots::events::estimate_words(db, job), k), false, k)];
             if let Some(used) = crate::bots::events::used_tokens(db, id) {
                 rows.push(line(t("Tokens used"), said(&used.to_string(), k), false, k));
             }
             if events {
+                rows.push(line(t("Checks held"), said(&crate::bots::events::held_events(db, id).to_string(), k), false, k));
                 rows.push(line(t("Events"), said(&crate::bots::events::badge(&crate::bots::events::metrics(db, id)), k), false, k));
             }
             rows
@@ -389,23 +392,32 @@ fn way(key: &str, words: &str, glyph: &'static rune::Icon, k: &Kit) -> El {
 
 /// File/folder trigger of one routine: the folder the user chose, extensions, runs per hour.
 fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
-    let saved = s.store.reader().and_then(|db| crate::bots::events::watch_of(db, id));
-    let mut body = col().w_full().gap(6.).child(label(t("File trigger"), k));
-    if let Some(w) = &saved {
-        body = body.child(hint(&t("Watches {0}").replace("{0}", &w.folder), k));
+    let saved = s.store.reader().and_then(|db| crate::bots::events::trigger_of(db, id));
+    let mut body = col().w_full().gap(6.).child(label(t("Event trigger"), k));
+    if let Some(w) = saved.as_ref().filter(|w| !w.folder.is_empty()) {
+        body = body.child(hint(&t("Watches {0}").replace("{0}", &w.folder), k))
+            .child(hint(t("This replaces the scheduled run. Matching filenames are sent to the configured model; keyword checks read matching file contents locally."), k));
+    }
+    if let Some(tag) = s.store.reader().and_then(|db| crate::bots::events::note_tag(db, id)) {
+        body = body.child(hint(&t("Watches note tag {0}").replace("{0}", &tag), k));
     }
     let Some(edits) = &state.files else {
         return body.child(
-            btn(None, t(if saved.is_some() { "Change file trigger" } else { "Add file trigger" }), Look::Outline, false, k)
+            btn(None, t(if saved.is_some() { "Change event trigger" } else { "Add event trigger" }), Look::Outline, false, k)
                 .key("routine-files-edit")
                 .on_press(move |s: &mut App| {
-                    let saved = s.store.reader().and_then(|db| crate::bots::events::watch_of(db, id));
-                    let mut edits: [TextEdit; 3] = Default::default();
+                    let saved = s.store.reader().and_then(|db| crate::bots::events::trigger_of(db, id));
+                    let mut edits: [TextEdit; 8] = Default::default();
                     if let Some(w) = saved {
                         edits[0] = TextEdit::new(&w.folder);
                         edits[1] = TextEdit::new(&w.filter.extensions.join(", "));
                         edits[2] = TextEdit::new(&w.hourly.map(|h| h.to_string()).unwrap_or_default());
+                        edits[3] = TextEdit::new(&w.filter.patterns.join(", "));
+                        edits[4] = TextEdit::new(&w.filter.keywords.join(", "));
+                        edits[5] = TextEdit::new(w.filter.regex.as_deref().unwrap_or_default());
+                        edits[6] = TextEdit::new(&w.budget.map(|n| n.to_string()).unwrap_or_default());
                     }
+                    edits[7] = TextEdit::new(&s.store.reader().and_then(|db| crate::bots::events::note_tag(db, id)).unwrap_or_default());
                     with(s, |state| state.files = Some(edits));
                 }),
         );
@@ -424,15 +436,39 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
     body.child(field(0, "Full path of the folder to watch"))
         .child(field(1, "Extensions, for example xlsx, csv"))
         .child(field(2, "Most runs per hour, empty for no limit"))
+        .child(field(3, "Filename patterns, for example report-*.csv"))
+        .child(field(4, "Keywords in filename or file content"))
+        .child(field(5, "Regular expression, optional"))
+        .child(field(6, "Token budget, empty for no limit"))
+        .child(field(7, "Note tag, optional"))
         .child(
             row()
                 .gap(8.)
-                .child(btn(None, t("Save file trigger"), Look::Primary, false, k).key("routine-files-save").on_press(move |s: &mut App| {
+                .child(btn(None, t("Save event trigger"), Look::Primary, false, k).key("routine-files-save").on_press(move |s: &mut App| {
                     let Some(edits) = s.bot_ui.panel.detail.as_ref().and_then(|st| st.files.clone()) else { return };
-                    let extensions = edits[1].text.split(',').map(|e| e.trim().trim_start_matches('.').to_owned()).filter(|e| !e.is_empty()).collect();
-                    let hourly = edits[2].text.trim().parse::<u32>().ok().filter(|n| *n > 0);
-                    let watch = crate::bots::events::Watch { job: id, folder: edits[0].text.trim().to_owned(), filter: crate::bots::events::Filter { extensions, ..Default::default() }, hourly, budget: None };
-                    let result = s.store.with_bots(|db| crate::bots::events::save_watch(db, &watch));
+                    let values = |at: usize| edits[at].text.split(',').map(|e| e.trim().to_owned()).filter(|e| !e.is_empty()).collect::<Vec<_>>();
+                    let extensions = values(1).into_iter().map(|e| e.trim_start_matches('.').to_owned()).filter(|e| !e.is_empty()).collect();
+                    let positive = |at: usize| -> Result<Option<u64>, ()> {
+                        let raw = edits[at].text.trim();
+                        if raw.is_empty() { Ok(None) } else {
+                            raw.parse::<u64>().ok().filter(|n| *n > 0 && *n <= i64::MAX as u64).map(Some).ok_or(())
+                        }
+                    };
+                    let (Ok(hourly), Ok(budget)) = (positive(2), positive(6)) else {
+                        s.bot_ui.error = Some(t("Enter a positive limit or leave it empty.").into());
+                        return;
+                    };
+                    if hourly.is_some_and(|n| n > u32::MAX as u64) {
+                        s.bot_ui.error = Some(t("Enter a positive limit or leave it empty.").into());
+                        return;
+                    }
+                    let regex = edits[5].text.trim();
+                    let watch = crate::bots::events::Watch {
+                        job: id, folder: edits[0].text.trim().to_owned(),
+                        filter: crate::bots::events::Filter { extensions, patterns: values(3), keywords: values(4), regex: (!regex.is_empty()).then(|| regex.to_owned()) },
+                        hourly: hourly.map(|n| n as u32), budget,
+                    };
+                    let result = s.store.with_bots(|db| crate::bots::events::save_trigger(db, &watch, &edits[7].text));
                     match result {
                         Some(Ok(())) => with(s, |state| state.files = None),
                         Some(Err(error)) => s.bot_ui.error = Some(error),
@@ -440,9 +476,12 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
                     }
                 }))
                 .children(saved.is_some().then(|| {
-                    btn(None, t("Remove file trigger"), Look::Danger, false, k).key("routine-files-remove").on_press(move |s: &mut App| {
-                        s.store.with_bots(|db| crate::bots::events::remove_watch(db, id));
-                        with(s, |state| state.files = None);
+                    btn(None, t("Remove event trigger"), Look::Danger, false, k).key("routine-files-remove").on_press(move |s: &mut App| {
+                        match s.store.with_bots(|db| crate::bots::events::remove_watch(db, id)) {
+                            Some(Ok(())) => with(s, |state| state.files = None),
+                            Some(Err(error)) => s.bot_ui.error = Some(error),
+                            None => {}
+                        }
                     })
                 }))
                 .child(btn(None, t("Cancel"), Look::Ghost, false, k).key("routine-files-cancel").on_press(|s: &mut App| with(s, |state| state.files = None))),
