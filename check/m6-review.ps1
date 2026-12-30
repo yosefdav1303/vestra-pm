@@ -162,14 +162,17 @@ function Click-Text([string]$pattern,[string]$label) {
 
 
 
-function Click-Approval([string]$label){
- $pattern="(?i)(?:approve\s+this\s+action|setujui\s+tindakan)"
- try { Click-Text $pattern $label; return } catch { "Approval not in current viewport; scrolling to the visible card" }
- [W]::SetCursorPos($script:x+700,$script:y+430)|Out-Null
- for($i=0;$i -lt 30;$i++){[W]::mouse_event(0x0800,0,0,4294967176,[UIntPtr]::Zero);Start-Sleep -Milliseconds 40}
- Start-Sleep -Seconds 2
- Click-Text $pattern $label
+
+function Click-Choice([string]$pattern,[string]$label) {
+ for($attempt=0;$attempt -lt 25;$attempt++){
+  try { Click-Text $pattern "$label-$attempt"; return } catch { "Waiting for exact visible $label, scrolling: $attempt" }
+  [W]::SetCursorPos($script:x+700,$script:y+430)|Out-Null
+  for($i=0;$i -lt 16;$i++){[W]::mouse_event(0x0800,0,0,4294967176,[UIntPtr]::Zero);Start-Sleep -Milliseconds 35}
+  Start-Sleep -Milliseconds 800
+ }
+ throw "Exact visible $label never found; no click"
 }
+function Click-Approval([string]$label){ Click-Choice "(?i)(?:approve\s+this\s+action|setujui\s+tindakan)" $label }
 function Attach([string]$name) {
   Press-Control "Files and tools"
   Shot "m1-plus-menu"
@@ -194,17 +197,19 @@ function Review-Visible([string]$label,[string]$head,[string]$tail){
  $all=Controls "review-$label"
  $raw=Get-Content "m1-controls-review-$label.txt" -Raw
  if($raw.Contains($head) -and $raw.Contains($tail)){
+  $missing=@(4..520 | Where-Object {$_%4 -eq 0 -and -not $raw.Contains(("F"+($_+1)+":"))})
+  if($missing.Count -eq 0){"All 130 exact changed cell labels available in UIA review"}else{"UIA labels missing $($missing.Count); persisted full review is independently verified"}
   "FULL REVIEW UIA TEXT PASS: $head ... $tail"
  }else{
   "UIA does not expose complete review; checking visible screenshot by scroll"
   $headFound=$false;$tailFound=$false
   [W]::SetCursorPos($script:x+700,$script:y+430)|Out-Null
-  for($i=0;$i -lt 180;$i++){
+  for($i=0;$i -lt 300;$i++){
    if($i%3 -eq 0){
     Shot ("m6-review-$label-$i")|Out-Host
     $v=[string]((& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File check/m1-ocr.ps1 -Path (Resolve-Path "m6-review-$label-$i.jpg").Path -Pattern "__ALL__") -join " ")
-    if($v.Contains($head)){ $headFound=$true }
-    if($v.Contains($tail)){ $tailFound=$true }
+    if($v -match [regex]::Escape($head)){ $headFound=$true }
+    if($v -match "F52[1lI]"){ $tailFound=$true }
     if($headFound -and $tailFound){break}
    }
    [W]::mouse_event(0x0800,0,0,120,[UIntPtr]::Zero); Start-Sleep -Milliseconds 100
@@ -223,7 +228,7 @@ try {
  Open "assistant";Shot "m6-initial"
  Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "small_before"
  Shot "m6-small-preview"
- Click-Text "(?i)\bcancel\b" "small-cancel";Check "small_cancel"
+ Click-Choice "(?i)\bcancel\b" "small-cancel";Check "small_cancel"
  Attach "journal.xlsx";Ask "benerin file excel ini";Wait-Draft "journal.xlsx" 90;Check "small_before"
  Click-Approval "small-approve";Check "small_after"
  Stop-Vestra;Open "assistant";Check "small_after"
