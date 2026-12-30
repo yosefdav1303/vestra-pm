@@ -938,6 +938,9 @@ fn delegated_brd_with_web_is_a_reviewable_exact_project_note_not_a_saved_claim()
     assert!(last(&app).contains("Synthetic BRD") && !last(&app).contains("75"));
     bot_do::document_decide(&mut app, turn, 0, chat, bot, &draft, true);
     assert_eq!(app.store.notes.len(), notes+1);
+    assistant::load_chats(&mut app);
+    assert_eq!(app.store.notes.len(), notes+1);
+    assert!(bot_do::reviewed_document(&app, turn).unwrap().unwrap().contains("R-01 Catat pesanan"));
     assert!(crate::pages::bot_documents::deliver(&mut app, turn));
     let export = app.store.root.as_ref().unwrap().join("Exports").join(&app.chat.documents[&turn]);
     let exported = crate::pages::assistant_docs::docx(std::fs::read(export).unwrap()).unwrap();

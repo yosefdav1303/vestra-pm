@@ -380,7 +380,7 @@ impl Trip {
                     let wait = Wait::Hand(scope);
                     return Ok(self.halted(wait.words(), wait));
                 }
-                if !more && !text.trim().is_empty() {
+                if !more && (!text.trim().is_empty() || self.orders.iter().any(|o| matches!(o, Order::ReviewNote { .. }))) {
                     return Ok(self.finished(text));
                 }
                 // An empty or tool-only final reply is not a successful synthesis.
@@ -763,12 +763,8 @@ impl Trip {
     /// Once text from outside was read, an order needs the user's own words behind it.
     fn take(&mut self, mut order: Order) {
         let outside = self.outside();
-        // "oke suruh" authorizes coordination, not a save. Only after helpers actually
-        // returned may their proposed document be shown for an independent review.
-        if self.note_review.is_none() && short_document_delegation(&self.asked) && !self.helped.is_empty()
-            && matches!(&order, Order::Note { .. }) {
-            self.note_review = Some(false);
-        }
+        // A document-review intent comes only from the current request or the
+        // explicit preceding user-authored document request captured in Trip::new.
         if outside && self.note_review.is_none() && matches!(&order, Order::Note { .. }) && !backed(&order, &self.asked) { self.blocked_note = true; }
         if outside {
             self.unlink(&mut order);
