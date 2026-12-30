@@ -56,6 +56,7 @@ pub enum Detail {
     CaptureTime,
     Tray,
     MorningBrief,
+    PhoneCaptureApproval(i64,[u8;64]),
 }
 
 /// What one Notch window shows, apart from the workspace it shares with the main window.
@@ -2795,6 +2796,7 @@ fn panel(s: &App, k: &Kit) -> El {
     let body = match s.island.detail {
         Some(Detail::Tray) => super::notch_tray::view(s, k),
         Some(Detail::MorningBrief) => super::morning_brief::panel(s),
+        Some(Detail::PhoneCaptureApproval(id,hash))=>super::phone_capture::panel(s,super::phone_capture::Ticket{id,hash}),
         Some(Detail::Search) => search(s, k),
         Some(Detail::Weather) => notch_desk::weather(s, k),
         Some(Detail::Tasks) => row()

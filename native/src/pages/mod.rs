@@ -186,6 +186,8 @@ mod scrum;
 mod scrum_drag;
 #[cfg(test)]
 mod scrum_drag_tests;
+mod phone_capture;
+mod phone_capture_wire;
 mod settings;
 mod settings_ai;
 mod settings_backup;
@@ -265,3 +267,5 @@ pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String
 #[cfg(test)]
 mod assistant_tables_tests;
 
+
+pub(crate) use phone_capture::poll as tick_phone_capture;
