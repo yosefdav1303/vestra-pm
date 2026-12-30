@@ -733,4 +733,29 @@ mod tests{
         assert_eq!(count,0);poll(&mut app);test_model::nothing(&inbox);
     }
 
+    #[test]
+    fn actual_group_new_action_binds_root_room_and_exact_accepted_item(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,ids)=setup(&base,&root);
+        ask(&mut rt,&format!("@#{} Propose a fictional source-bound task",ids[1]));
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","ROOTPIN exact task",None)).unwrap();finished(&mut rt,1);
+        assert_eq!(task_count(&rt,"ROOTPIN exact task"),0);
+        assert!(rt.find("group-workspace-accept").is_some());
+        let before:serde_json::Value=serde_json::from_str(&rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap()).unwrap();
+        let action=&before["jobs"][0]["action"];
+        assert!(action["origin"]["root"].as_str().is_some_and(|s|s.len()==64),"new actual group action is missing a durable canonical root pin");
+        assert_eq!(action["origin"]["room"],before["identity"]);
+        assert!(action["receipt"].is_null());
+        rt.click("group-workspace-accept");frames(&mut rt);
+        assert_eq!(task_count(&rt,"ROOTPIN exact task"),1);
+        let after:serde_json::Value=serde_json::from_str(&rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap()).unwrap();
+        let accepted=&after["jobs"][0]["action"];
+        assert_eq!(accepted["origin"],action["origin"]);
+        assert_eq!(accepted["fingerprint"],action["fingerprint"]);
+        assert!(accepted["receipt"]["digest"].as_str().is_some_and(|s|s.len()==64));
+        assert!(!after.to_string().contains(&root.path().to_string_lossy().to_string()));
+        test_model::nothing(&inbox);
+    }
+
 }
