@@ -17,6 +17,12 @@ private delegate bool InspectWindow(IntPtr hwnd,IntPtr data);
 [StructLayout(LayoutKind.Sequential)] private struct Point {public int x,y;}
 [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
 public static uint PidAt(int x,int y){uint pid;GetWindowThreadProcessId(WindowFromPoint(new Point{x=x,y=y}),out pid);return pid;}
+public static IntPtr Notch(uint pid,int center){
+  IntPtr main=Main(pid),found=IntPtr.Zero;
+  EnumWindows((w,d)=>{uint actual;GetWindowThreadProcessId(w,out actual);Rect r;
+    if(w!=main&&actual==pid&&IsWindowVisible(w)&&GetWindowRect(w,out r)&&r.top==0&&r.bottom>0&&r.left<=center&&center<r.right){found=w;return false;}
+    return true;},IntPtr.Zero);return found;
+}
 public static IntPtr Main(uint pid){
   IntPtr found=IntPtr.Zero;long largest=0;
   EnumWindows((w,d)=>{uint actual;GetWindowThreadProcessId(w,out actual);Rect r;
@@ -86,6 +92,29 @@ function Shot([string]$name) {
   $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$bmp=[System.Drawing.Bitmap]::new($screen.Width,$screen.Height);$g=[System.Drawing.Graphics]::FromImage($bmp)
   try{$g.CopyFromScreen($screen.Location,[System.Drawing.Point]::Empty,$screen.Size);$bmp.Save((Join-Path 'shots' "$name.png"))}finally{$g.Dispose();$bmp.Dispose()}
 }
+function Find-NotchNamed([string]$name) {
+  $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $handle=[WaPointer]::Notch([uint32]$script:proc.Id,[int]($screen.X+$screen.Width/2))
+  if($handle -eq [IntPtr]::Zero){return @()}
+  $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+  $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+  @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 1 -and $_.Current.BoundingRectangle.Height -gt 1})
+}
+function Wait-NotchNamed([string]$name) {
+  $until=(Get-Date).AddSeconds(20)
+  do { $found=@(Find-NotchNamed $name);if($found.Count){return $found};Start-Sleep -Milliseconds 250 } while((Get-Date) -lt $until)
+  @()
+}
+function Snapshot-Notch([string]$name) {
+  Shot $name
+  $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $handle=[WaPointer]::Notch([uint32]$script:proc.Id,[int]($screen.X+$screen.Width/2))
+  if($handle -eq [IntPtr]::Zero){throw 'Visible Notch HWND missing'}
+  $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+  $nodes=@($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|ForEach-Object{try{[ordered]@{name=$_.Current.Name;type=$_.Current.ControlType.ProgrammaticName;offscreen=$_.Current.IsOffscreen;rectangle=$_.Current.BoundingRectangle.ToString()}}catch{}})
+  [ordered]@{pid=$script:proc.Id;window=$window.Current.BoundingRectangle.ToString();nodes=$nodes}|ConvertTo-Json -Depth 5|Set-Content (Join-Path shots "${name}-ui.json") -Encoding utf8
+  $nodes
+}
 function Enabled-Value {
   $read=@'
 import sqlite3,sys
@@ -132,4 +161,82 @@ c.commit(); print('Synthetic installed workspace schema/onboarding marker verifi
   Click-Element $switch;if((Enabled-Value) -ne 'false'){throw 'Actual toggle off failed'}
   Stop-Vestra;Start-Vestra 'settings';if((Enabled-Value) -ne 'false'){throw 'Opt-out was not retained'};Open-WhatsAppSettings 'restart';if(@(Find-Named 'Pair').Count -ne 0){throw 'Pair unexpectedly visible after opted-out restart'};Snapshot-UI 'whatsapp-beta-after-restart'
   "Installed bundle SHA $((Get-FileHash (Join-Path $bundle 'bundle.sha256.json')).Hash); $($manifest.Count) exact files verified; default OFF, explicit opt-in mode, no account pairing or sidecar until Pair, persisted opt-out PASS"|Tee-Object -FilePath shots\whatsapp-beta-uat.txt
+  # The actual installed application and original bundle have already passed strict hashes.
+  # Copy the installation to a separate disposable fixture. Never mutate the installer/stage,
+  # and never run Pair with the original network-capable bridge.
+  Stop-Vestra
+  $originalBridge=Join-Path $bundle 'bridge.mjs'
+  $originalBridgeHash=(Get-FileHash $originalBridge -Algorithm SHA256).Hash
+  $testInstall=Join-Path $base 'owner-synthetic-app'
+  Copy-Item $installed $testInstall -Recurse
+  $installed=$testInstall
+  $fixture=Join-Path $PWD 'native\whatsapp-sidecar\owner-uat-fixture.mjs'
+  $fixtureBridge=Join-Path $installed 'whatsapp-sidecar\bridge.mjs'
+  Copy-Item $fixture $fixtureBridge -Force
+  if((Get-FileHash $fixtureBridge).Hash -ne (Get-FileHash $fixture).Hash -or (Get-FileHash (Join-Path $installed 'Vestra.exe')).Hash -ne (Get-FileHash $built).Hash){throw 'Unexpected synthetic test copy'}
+  if((Get-FileHash $originalBridge).Hash -ne $originalBridgeHash -or (Get-FileHash $fixtureBridge).Hash -eq $originalBridgeHash -or (Test-Path (Join-Path $stage 'owner-uat-fixture.mjs'))){throw 'Synthetic fixture must not modify or enter staged installer'}
+  "Original installed bridge SHA $originalBridgeHash; isolated test-only bridge SHA $((Get-FileHash $fixtureBridge).Hash); exact installed executable SHA $((Get-FileHash (Join-Path $installed 'Vestra.exe')).Hash). Synthetic bridge imports local fs/readline only, no network; production installer unmodified."|Tee-Object -FilePath shots\whatsapp-owner-bundle.txt
+  $root=Join-Path $base ('vestra-wa-owner-'+[guid]::NewGuid().ToString('N'));$env:VESTRA_WORKSPACE_ROOT=$root
+  foreach($folder in @('Notes','Projects','Files','Exports','.vestra')){New-Item -ItemType Directory -Path (Join-Path $root $folder) -Force|Out-Null}
+  $db=Join-Path $root '.vestra\workspace.db';python -c "import sqlite3,sys; sqlite3.connect(sys.argv[1]).close()" $db
+  Start-Vestra '--autostart';Stop-Vestra
+  $seedOwner=@'
+import sqlite3,sys,json
+c=sqlite3.connect(sys.argv[1]); assert c.execute('select max(version) from schema_migrations').fetchone()[0]>0
+for k,v in [('native.onboarded','1'),('native.name','Synthetic Owner UAT'),('native.language','en'),('notch.hidden','false'),('native.morning-brief.config',json.dumps(dict(enabled=False,minute=0,catchup_end=1439,quiet_start=0,quiet_end=0,weekdays=False)))]: c.execute('insert into settings(key,value,updated_at) values(?,?,0) on conflict(key) do update set value=excluded.value',(k,v))
+id=c.execute("INSERT INTO notes(title,folder,tags,body,updated_at) VALUES('Synthetic exact owner title','','','Original owner review body',1)").lastrowid
+c.execute("INSERT INTO note_versions(note_id,title,folder,tags,body,created_at) VALUES(?,'Prior title','','','Prior owner history',1)",(id,));c.commit();print(id)
+'@
+  $noteId=python -c $seedOwner $db;if($LASTEXITCODE -ne 0 -or $noteId -notmatch '^\d+$'){throw 'Synthetic note fixture failed'}
+  New-Item -ItemType File (Join-Path $root '.vestra\synthetic-owner-uat.ok')|Out-Null
+  Start-Vestra 'settings';Open-WhatsAppSettings 'owner'
+  $switch=$null;foreach($candidate in @(Find-Named 'WhatsApp Beta')){try{$null=$candidate.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern);$switch=$candidate;break}catch{}}
+  Click-Element $switch
+  $mode=@(Wait-Named 'Self-chat');if(!$mode.Count){throw 'Self-chat mode missing'};Click-Element $mode[0]
+  $pair=@(Wait-Named 'Pair');if(!$pair.Count){throw 'Synthetic Pair action missing'}
+  if((Get-FileHash $fixtureBridge).Hash -ne (Get-FileHash $fixture).Hash){throw 'Refuse Pair without exact offline fixture'}
+  Click-Element $pair[0];if(!@(Wait-Named 'WhatsApp connected').Count){throw 'Synthetic linked session failed'}
+  $signal=Join-Path $root '.vestra\synthetic-owner-incoming.json';$out=Join-Path $root '.vestra\synthetic-owner-outbound.jsonl'
+  function Send-Owner([string]$id,[string]$body){$tmp=$signal+'.new';[IO.File]::WriteAllText($tmp,(@{id=$id;text=$body}|ConvertTo-Json -Compress));Move-Item $tmp $signal}
+  function Owner-State {
+    $read=@'
+import sqlite3,sys,json
+c=sqlite3.connect(sys.argv[1]); nid=int(sys.argv[2]); rec=c.execute("select 1 from sqlite_master where name='whatsapp_owner_note_receipts'").fetchone()
+print(json.dumps(dict(body=c.execute('select body from notes where id=?',(nid,)).fetchone()[0],history=[r[0] for r in c.execute('select body from note_versions where note_id=? order by id',(nid,))],receipts=[list(r) for r in c.execute('select note,length(action),length(session),length(before_digest),length(after_digest) from whatsapp_owner_note_receipts')] if rec else [])))
+'@
+    $value=python -c $read $db $noteId;if($LASTEXITCODE -ne 0){throw 'Owner state check failed'};return ($value|ConvertFrom-Json)
+  }
+  Send-Owner 'owner-uat-1' "/note edit $noteId | Replacement owner review body"
+  $review=@(Wait-NotchNamed 'Review owner request');if(!$review.Count){Shot 'whatsapp-owner-review-missing';throw 'Physical Notch review card missing'}
+  if(@(Find-NotchNamed 'Accept').Count -ne 0){throw 'Collapsed review exposed Accept'}
+  $state=Owner-State;if($state.body -ne 'Original owner review body' -or $state.receipts.Count -ne 0 -or $state.history.Count -ne 1){throw 'Mutation before desktop review'}
+  $null=Snapshot-Notch 'whatsapp-owner-collapsed'
+  Click-Element $review[0]
+  $accept=@(Wait-NotchNamed 'Accept');if(!$accept.Count){Shot 'whatsapp-owner-accept-missing';throw 'Expanded physical Notch Accept missing'}
+  Start-Sleep -Seconds 1
+  $nodes=@(Snapshot-Notch 'whatsapp-owner-expanded-review');$visible=(@($nodes|Where-Object{-not $_.offscreen -and $_.rectangle -ne ''}|ForEach-Object{$_.name}) -join '|')
+  foreach($text in @('Original owner review body','Replacement owner review body','Synthetic exact owner title','62000000001@s.whatsapp.net')){if(!$visible.Contains($text)){throw "Full exact local review missing: $text"}}
+  $state=Owner-State;if($state.body -ne 'Original owner review body' -or $state.receipts.Count -ne 0){throw 'Review itself changed Note'}
+  Click-Element $accept[0]
+  $until=(Get-Date).AddSeconds(15);do{$state=Owner-State;if($state.body -eq 'Replacement owner review body'){break};Start-Sleep -Milliseconds 250}while((Get-Date)-lt $until)
+  if($state.body -ne 'Replacement owner review body' -or $state.receipts.Count -ne 1 -or $state.history.Count -ne 2 -or $state.history[0] -ne 'Prior owner history' -or $state.history[1] -ne 'Original owner review body'){throw 'Exact Note/history/receipt not committed after physical Accept'}
+  $state|ConvertTo-Json -Depth 5|Set-Content shots\whatsapp-owner-state-after-accept.json
+  $null=Snapshot-Notch 'whatsapp-owner-accepted'
+  if(!(Test-Path $out)){throw 'No scoped pending acknowledgement'}
+  $outbound=@(Get-Content $out|ForEach-Object{$_|ConvertFrom-Json});if($outbound.Count -ne 1 -or $outbound[0].jid -ne '62000000001@s.whatsapp.net' -or $outbound[0].text -ne 'Menunggu Accept di desktop Windows'){throw 'Unexpected outbound or sensitive data disclosure'}
+  Copy-Item $out shots\whatsapp-owner-outbound.jsonl
+  # Replay on the same session must neither offer/commit again nor send a second ACK.
+  Start-Sleep -Seconds 3;Send-Owner 'owner-uat-1' "/note edit $noteId | Replacement owner review body";Start-Sleep -Seconds 2
+  $state=Owner-State;if($state.receipts.Count -ne 1 -or $state.history.Count -ne 2 -or @(Get-Content $out).Count -ne 1){throw 'Duplicate request replay'}
+  $unlink=@(Wait-Named 'Unlink');if(!$unlink.Count){throw 'Synthetic Unlink action missing'};Click-Element $unlink[0]
+  if(!@(Wait-Named 'Local keys removed; unlink on your phone too').Count){throw 'Synthetic local key cleanup not verified'}
+  Stop-Vestra;Start-Vestra 'settings';$state=Owner-State;if($state.body -ne 'Replacement owner review body' -or $state.receipts.Count -ne 1 -or $state.history.Count -ne 2){throw 'Owner receipt/version changed on restart'}
+  Open-WhatsAppSettings 'owner-restart'
+  $mode=@(Wait-Named 'Self-chat');if(!$mode.Count){throw 'Synthetic restart mode missing'};Click-Element $mode[0]
+  $pair=@(Wait-Named 'Pair');if(!$pair.Count -or (Get-FileHash $fixtureBridge).Hash -ne (Get-FileHash $fixture).Hash){throw 'Refuse restart Pair before fixture verified'};Click-Element $pair[0]
+  if(!@(Wait-Named 'WhatsApp connected').Count){throw 'Synthetic restart session not connected'}
+  Send-Owner 'owner-uat-1' "/note edit $noteId | Replacement owner review body";Start-Sleep -Seconds 3
+  $state=Owner-State;if($state.receipts.Count -ne 1 -or $state.history.Count -ne 2 -or @(Get-Content $out).Count -ne 1 -or @(Find-NotchNamed 'Review owner request').Count -ne 0){throw 'Committed replay after restart was not silent/inert'}
+  $unlink=@(Wait-Named 'Unlink');if(!$unlink.Count){throw 'Restart synthetic Unlink missing'};Click-Element $unlink[0];if(!@(Wait-Named 'Local keys removed; unlink on your phone too').Count){throw 'Restart synthetic local key cleanup unverified'}
+  "Actual installed exact executable, separately substituted no-network fixture, physical Notch Review then Accept, full source/replacement visible before commit, one transaction receipt, prior history preserved, one scoped ACK, same-message replay and restart stable PASS"|Tee-Object -FilePath shots\whatsapp-owner-uat.txt
 }finally{Stop-Vestra;$env:VESTRA_WORKSPACE_ROOT=$old}

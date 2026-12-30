@@ -29,6 +29,7 @@ pub(super) enum What {
     SkillPermission(i64,i64,i64,[u8;64]), // owner, candidate, base, exact SHA-256 hex
     Brief,
     WhatsApp(i64),
+    WhatsAppApproval(i64,[u8;32]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +103,9 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
     if let Some((id,at,words))=super::bot_whatsapp::notice(s){
         found.push(Alert{what:What::WhatsApp(id),words,from:Some(t("WhatsApp Beta").into()),at,more:0});
     }
+    if let Some((ticket,at))=super::bot_whatsapp_approval::alert(s){
+        found.push(Alert{what:What::WhatsAppApproval(ticket.id,ticket.digest),words:t("WhatsApp owner note review").into(),from:Some(t("WhatsApp Beta").into()),at,more:0});
+    }
     // A convenience brief must never displace an existing reminder/report,
     // active Bot status (including consent), or a running Focus session. It
     // remains accessible from Today and resumes its card when these clear.
@@ -112,7 +116,7 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
     }
     let more = found.len().saturating_sub(1);
     // Preserve the existing newest-first ordering, then the lower priority brief.
-    found.sort_by_key(|alert| (match alert.what{What::Brief=>2,What::WhatsApp(_)=>1,_=>0},std::cmp::Reverse(alert.at)));
+    found.sort_by_key(|alert| (match alert.what{What::Brief=>2,What::WhatsApp(_)|What::WhatsAppApproval(..)=>1,_=>0},std::cmp::Reverse(alert.at)));
     found.into_iter().next().map(|alert| Alert { more, ..alert })
 }
 
@@ -159,6 +163,7 @@ pub(super) fn close(s: &mut App, what: What) {
         What::SkillPermission(bot,id,_,hash)=>_ = s.store.write(|db|bots::skill_permission::reject(db,bot,id,String::from_utf8_lossy(&hash).as_ref())),
         What::Brief => super::morning_brief::dismiss(s),
         What::WhatsApp(id)=>super::bot_whatsapp::dismiss(s,id),
+        What::WhatsAppApproval(id,digest)=>super::bot_whatsapp_approval::reject(s,super::bot_whatsapp_approval::Ticket{id,digest}),
     }
 }
 
@@ -180,7 +185,7 @@ fn when(at: i64) -> String {
 fn about(alert: &Alert) -> String {
     let mut words=match (alert.what,&alert.from){
         (What::Brief,_)=>t("Source: Local").to_owned(),
-        (What::WhatsApp(_),_)=>t("WhatsApp Beta").to_owned(),
+        (What::WhatsApp(_) | What::WhatsAppApproval(..),_)=>t("WhatsApp Beta").to_owned(),
         (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
         (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
         (_,Some(bot))=>format!("{bot} · {} · {}",t("New report"),when(alert.at)),
@@ -209,6 +214,7 @@ fn buttons(alert: &Alert) -> El {
             )
             .child(close(true)),
         What::WhatsApp(_)=>line.child(close(true)),
+        What::WhatsAppApproval(id,digest)=>line.child(close(false)).child(button(None,t("Review owner request"),true).key("wa-approval-review").on_press_tx(move|s:&mut App,tx|super::bot_whatsapp_approval::open(s,tx,super::bot_whatsapp_approval::Ticket{id,digest}))),
         What::Brief => line.child(close(false)).child(
             button(None,t("Open"),true).key("notch-brief-open")
                 .on_press_tx(super::morning_brief::open),
@@ -251,7 +257,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::SkillRoutine(_,id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
         What::SkillPermission(_,id,..)=>(&ui::BELL,BELL,id),
         What::Brief => (&ui::ASSISTANT, notch::ASK_TILE, 0),
-        What::WhatsApp(id)=>(&ui::BELL,BELL,id),
+        What::WhatsApp(id)|What::WhatsAppApproval(id,_)=>(&ui::BELL,BELL,id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -280,6 +286,7 @@ fn told(alert: &Alert, lines: usize) -> El {
             What::SkillPermission(bot,id,_,_)=>crate::open_in_main(NotchJump::SkillPermission(bot,id),tx),
             What::Brief => super::morning_brief::open(s,tx),
             What::WhatsApp(_)=>{},
+            What::WhatsAppApproval(id,digest)=>super::bot_whatsapp_approval::open(s,tx,super::bot_whatsapp_approval::Ticket{id,digest}),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })
@@ -304,7 +311,11 @@ pub(super) fn card(s: &App, alert: &Alert) -> El {
 /// continue to wait in their existing strip.
 pub(super) fn panel_alert(s: &App) -> Option<&Alert> {
     s.island.card.alert().filter(|a| {
-        a.what != What::Brief || s.island.detail != Some(notch::Detail::MorningBrief)
+        match a.what {
+            What::Brief=>s.island.detail!=Some(notch::Detail::MorningBrief),
+            What::WhatsAppApproval(id,digest)=>s.island.detail!=Some(notch::Detail::WhatsAppApproval(id,digest)),
+            _=>true,
+        }
     })
 }
 
