@@ -283,6 +283,14 @@ impl DryRun {
         }
         true
     }
+    /// The host only needs a wake while the local test is active. Schedule the
+    /// earlier of the next visual step and the global deadline, never a busy loop.
+    pub fn next_wake(&self, now: Instant) -> Option<Duration> {
+        if self.done { return None; }
+        let step = Duration::from_millis(150).saturating_sub(now.saturating_duration_since(self.node_started));
+        let deadline = Duration::from_millis(self.definition.timeout_ms).saturating_sub(now.saturating_duration_since(self.started));
+        Some(step.min(deadline).max(Duration::from_millis(1)))
+    }
     pub fn stop(&mut self, now: Instant) {
         if !self.done {self.fail("Stopped by user".into(),now);}
     }

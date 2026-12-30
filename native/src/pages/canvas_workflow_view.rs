@@ -2,9 +2,11 @@
 use super::canvas_workflow::{self as model, Action, Definition, DryRun, Edge, Kind, Node, Route, Saved, Status, Transform, Trigger, MAX_NODES};
 use super::parts::{btn, face, Look};
 use crate::{App, Page};
-use rune::{col, el, row, text, El, TextEdit};
+use rune::{col, el, row, text, El, TextEdit, Tx, WakeKey};
 use rune_kit::{Kit, TextInput};
 use std::{path::PathBuf,time::Instant};
+
+const DRY_RUN_WAKE: WakeKey = WakeKey::new(0x57464c4f);
 
 struct Form {
     label: TextEdit,
@@ -110,9 +112,10 @@ fn load_here(s:&mut App){
     }
     s.board.workflow=w;
 }
-pub(super) fn toggle(s:&mut App){
+pub(super) fn toggle(s:&mut App,tx:&mut Tx){
     if s.board.workflow.active{
         if let Some(r)=&mut s.board.workflow.run {r.stop(Instant::now());}
+        tx.cancel_wake(DRY_RUN_WAKE);
         s.board.workflow.active=false;
         return;
     }
@@ -121,15 +124,18 @@ pub(super) fn toggle(s:&mut App){
     s.board.tools.fly=None;
     if !current(s){load_here(s)}else{s.board.workflow.active=true;}
 }
-pub(crate) fn tick(s:&mut App)->bool{
+pub(crate) fn tick(s:&mut App,tx:&mut Tx)->bool{
     if s.board.workflow.scope.is_some() && s.board.workflow.scope!=scope(s){
-        s.board.workflow=WorkflowView::default();return true;
+        tx.cancel_wake(DRY_RUN_WAKE);s.board.workflow=WorkflowView::default();return true;
     }
     let w=&mut s.board.workflow;
     let Some(run)=&mut w.run else{return false;};
     if run.done{return false;}
-    if s.page!=Page::Canvas || !w.active {run.stop(Instant::now());return true;}
-    run.tick(Instant::now())
+    if s.page!=Page::Canvas || !w.active {run.stop(Instant::now());tx.cancel_wake(DRY_RUN_WAKE);return true;}
+    let now=Instant::now();
+    let changed=run.tick(now);
+    if let Some(delay)=run.next_wake(now){tx.wake_after_key(DRY_RUN_WAKE,delay);}else{tx.cancel_wake(DRY_RUN_WAKE);}
+    changed
 }
 fn apply_form(w:&mut WorkflowView)->Result<(),String>{
     if let Some(i)=w.draft.nodes.iter().position(|n| Some(n.id)==w.pick){
@@ -237,16 +243,17 @@ fn save(s:&mut App){
     if let Some(revision)=saved{w.saved=Saved{revision,definition};w.message="Workflow saved locally".into();}
     else {w.message="Save failed. Reload if the definition changed elsewhere.".into();}
 }
-fn test(s:&mut App){
+fn test(s:&mut App,tx:&mut Tx){
     if !editable(s){return;}
     let w=&mut s.board.workflow;
     if !apply(w){return;}
-    match DryRun::start(&w.draft,&w.input.text,Instant::now()){
-        Ok(run)=>{w.run=Some(run);w.connect=None;w.message="Dry run started using typed example input only.".into();}
+    let now=Instant::now();
+    match DryRun::start(&w.draft,&w.input.text,now){
+        Ok(run)=>{if let Some(delay)=run.next_wake(now){tx.wake_after_key(DRY_RUN_WAKE,delay);}w.run=Some(run);w.connect=None;w.message="Dry run started using typed example input only.".into();}
         Err(e)=>{w.run=None;w.message=e;}
     }
 }
-fn stop(s:&mut App){if let Some(r)=&mut s.board.workflow.run{r.stop(Instant::now());}}
+fn stop(s:&mut App,tx:&mut Tx){if let Some(r)=&mut s.board.workflow.run{r.stop(Instant::now());}tx.cancel_wake(DRY_RUN_WAKE);}
 fn discard(s:&mut App){if !running(&s.board.workflow){load_here(s);}}
 
 fn line(words:impl Into<String>,k:&Kit)->El{text(words.into()).font(face(12.0,450.0).lh(16.0)).color(k.c.text_muted).wrap()}
@@ -332,7 +339,7 @@ fn edges(route:Route,k:&Kit)->El{
 }
 fn inspector(s:&App,k:&Kit)->El{
     let w=&s.board.workflow;
-    let mut pane=col().w_full().gap(8.0).padding(10.0).child(title("Inspector",k));
+    let mut pane=col().w_full().gap(8.0).padding(10.0);
     if !editable(s){return pane.child(line("Editing disabled while Test is in progress.",k));}
     pane=pane.child(title("Add node",k)).child(buttons(s,k));
     if let Some(n)=selected(w){
@@ -382,7 +389,7 @@ fn inspector(s:&App,k:&Kit)->El{
         }else{
             pane=pane.child(field(param,"workflow-param",&w.form.first,|s|&mut s.board.workflow.form.first,k));
         }
-        if !change.is_empty(){pane=pane.child(btn(None,change,Look::Outline,true,k).key("workflow-kind").on_press(change_kind));}
+        if !change.is_empty() && !matches!(&n.kind,Kind::BotStep{..}){pane=pane.child(btn(None,change,Look::Outline,true,k).key("workflow-kind").on_press(change_kind));}
         pane=match &n.kind{
             Kind::Condition{..}=>pane.child(edges(Route::Yes,k)).child(edges(Route::No,k)),
             Kind::Action{..}=>pane.child(line("Action ends this branch. Preview only; execution requires Accept.",k)),
@@ -401,22 +408,32 @@ pub(super) fn view(s:&App,k:&Kit)->El{
     if current(s)&&!running(w){
         footer=footer.child(field("Example data / filename","workflow-input",&w.input,|s|&mut s.board.workflow.input,k));
         footer=footer.child(row().w_full().gap(6.0)
-            .child(btn(None,"Test",Look::Primary,true,k).key("workflow-test").on_press(test))
+            .child(btn(None,"Test",Look::Primary,true,k).key("workflow-test").on_press_tx(test))
             .child(btn(None,"Save",Look::Outline,true,k).key("workflow-save").on_press(save))
             .child(btn(None,"Discard / reload",Look::Ghost,true,k).key("workflow-discard").on_press(discard)));
-    }else if running(w){footer=footer.child(btn(None,"Stop test",Look::Danger,true,k).key("workflow-stop").on_press(stop));}
+    }else if running(w){footer=footer.child(btn(None,"Stop test",Look::Danger,true,k).key("workflow-stop").on_press_tx(stop));}
     if !w.message.is_empty(){footer=footer.child(line(w.message.clone(),k));}
     if let Some(r)=&w.run{footer=footer.child(title(r.summary.clone(),k));}
     if !current(s){return col().w_full().h_full().pt(54.0).child(footer).child(btn(None,"Reload workflow",Look::Outline,true,k).on_press(discard));}
     let left=col().key("workflow-graph").grow(1.0).w(0.0).h_full()
         .child(title("Workflow · local Test only",k))
         .child(line("Sample inputs only. No model requests, files, Notes or external messages.",k))
-        .child(el().grow(1.0).h(0.0).w_full().child(graph(s,k)).scroll(rune::ScrollSpec::default()));
+        .child(col().key("workflow-graph-scroll").grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec::default()).child(graph(s,k)));
     let width=(s.board.workflow_width()*0.42).clamp(156.0,260.0);
-    let right=el().key("workflow-inspector").w(width).h_full().fill(k.c.layer_01)
-        .child(inspector(s,k)).scroll(rune::ScrollSpec::default());
+    // Keep the synthetic failure toggle reachable while the longer node form scrolls.
+    let mut header=col().w_full().padding(8.0).gap(4.0).child(title("Inspector",k));
+    if editable(s){
+        if let Some(Node{kind:Kind::BotStep{fail_sample,..},..})=selected(w){
+            header=header.child(btn(None,if *fail_sample{"Simulate success"}else{"Simulate failure"},Look::Outline,true,k)
+                .key("workflow-kind").w_full().on_press(change_kind));
+        }
+    }
+    let right=col().key("workflow-inspector").w(width).h_full().min_h(0.0).fill(k.c.layer_01)
+        .child(header)
+        .child(col().key("workflow-inspector-scroll").w_full().grow(1.0).min_h(0.0)
+            .scroll(rune::ScrollSpec::default()).child(inspector(s,k)));
     col().key("workflow-root").w_full().h_full().pt(54.0).px(12.0).pb(8.0).gap(8.0)
-        .child(row().w_full().grow(1.0).h(0.0).gap(8.0).child(left).child(right))
+        .child(row().w_full().grow(1.0).min_h(0.0).gap(8.0).child(left).child(right))
         .child(footer)
 }
 
@@ -443,6 +460,7 @@ mod tests {
         press(&mut rt,"workflow-save");
         assert_eq!(rt.state.store.read(|db|model::load(db,id)).unwrap().definition.nodes.len(),3);
         press(&mut rt,"workflow-test");
+        assert!(rt.wake_deadline().is_some(),"Test schedules an actual runtime wake");
         let now=Instant::now();
         let run=rt.state.board.workflow.run.as_mut().expect("Test started");
         for i in 1..=8{run.tick(now+std::time::Duration::from_millis(i*200));}
@@ -453,6 +471,33 @@ mod tests {
         assert!(!rt.state.board.workflow.active);
         press(&mut rt,"workflow-mode");
         assert_eq!(rt.state.board.workflow.draft.nodes.len(),3);
+        rt.set_viewport((1000.0,680.0),1.0);
+        press(&mut rt,"workflow-node-2");
+        let rect=|rt:&rune::Runtime<App>,key:&str|rt.elements().iter().find(|e|e.key.as_deref()==Some(key)).map(|e|e.rect);
+        let panel=rect(&rt,"workflow-inspector-scroll").expect("inspector scroll viewport");
+        let critical=rect(&rt,"workflow-kind").expect("pinned failure toggle");
+        let within=|r:[f32;4],p:[f32;4]| r[1]>=p[1]-1.0 && r[1]+r[3]<=p[1]+p[3]+1.0;
+        assert!(!rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)),"test must start with limits below physical viewport");
+        rt.pointer_move(panel[0]+panel[2]/2.0,panel[1]+panel[3]/2.0);
+        for _ in 0..12{
+            rt.wheel(panel[0]+panel[2]/2.0,panel[1]+panel[3]/2.0,400.0);
+            for _ in 0..30{rt.frame(1.0/60.0);}
+            if rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)){break;}
+        }
+        assert!(rect(&rt,"workflow-hops").is_some_and(|r|within(r,panel)),"physical wheel must expose bottom limits");
+        assert!((rect(&rt,"workflow-kind").unwrap()[1]-critical[1]).abs()<1.0,"critical toggle stays pinned");
+        press(&mut rt,"workflow-hops");
+        assert!(rt.state.board.workflow.hops.focused,"physical wheel exposed a usable field");
+        press(&mut rt,"workflow-kind");
+        assert!(matches!(&rt.state.board.workflow.draft.nodes[1].kind,Kind::BotStep{fail_sample:true,..}));
+        press(&mut rt,"workflow-test");
+        let now=Instant::now();let run=rt.state.board.workflow.run.as_mut().unwrap();
+        for i in 1..=6{run.tick(now+std::time::Duration::from_millis(i*200));}
+        assert_eq!(run.steps.iter().map(|step|step.status.clone()).collect::<Vec<_>>(),vec![Status::Success,Status::Error,Status::Idle]);
+        press(&mut rt,"workflow-kind");
+        press(&mut rt,"workflow-test");press(&mut rt,"workflow-stop");
+        let run=rt.state.board.workflow.run.as_ref().unwrap();
+        assert!(run.done && run.summary=="Stopped by user" && run.next_wake(Instant::now()).is_none());
         for (w,h) in [(800.0,600.0),(1440.0,900.0)]{
             rt.set_viewport((w,h),1.0);for _ in 0..4{rt.frame(1.0/60.0);}
             let all=rt.elements();

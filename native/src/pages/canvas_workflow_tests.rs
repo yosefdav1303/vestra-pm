@@ -142,3 +142,21 @@ fn corrupt_or_unrecognized_definition_is_not_executed_or_silently_replaced() {
     let persisted:String=db.query_row("SELECT definition FROM canvas_workflows WHERE canvas_id=?",[id],|r|r.get(0)).unwrap();
     assert_eq!(persisted,raw);
 }
+
+#[test]
+fn local_test_requests_only_bounded_wakes_until_completion_stop_or_timeout() {
+    let now=Instant::now();
+    let mut run=DryRun::start(&sample(),"sample.xlsx",now).unwrap();
+    assert_eq!(run.next_wake(now),Some(Duration::from_millis(150)));
+    assert_eq!(run.next_wake(now+Duration::from_millis(100)),Some(Duration::from_millis(50)));
+    run.tick(now+Duration::from_millis(150));
+    assert_eq!(status(&run,2),Some(Status::Running));
+    assert_eq!(run.next_wake(now+Duration::from_millis(150)),Some(Duration::from_millis(150)));
+    run.stop(now+Duration::from_millis(160));
+    assert_eq!(run.next_wake(now+Duration::from_millis(160)),None);
+    let mut deadline=sample();deadline.timeout_ms=10;
+    let mut run=DryRun::start(&deadline,"sample.xlsx",now).unwrap();
+    assert_eq!(run.next_wake(now),Some(Duration::from_millis(10)));
+    run.tick(now+Duration::from_millis(10));
+    assert_eq!(run.next_wake(now+Duration::from_millis(10)),None);
+}

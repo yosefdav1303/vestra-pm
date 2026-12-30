@@ -1338,7 +1338,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
             refresh_main(s, Some(jump));
             changed = true;
         }
-        changed |= pages::canvas_workflow_view::tick(s);
+        changed |= pages::canvas_workflow_view::tick(s, tx);
         changed |= pages::pdf_tools::tick(s, tx);
         changed |= pages::tick_zoom(s);
         if s.page == Page::Settings && s.set.section == 1 {

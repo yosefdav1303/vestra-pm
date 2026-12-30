@@ -1649,7 +1649,7 @@ fn workflow_toggle(s: &App, k: &Kit) -> El {
     row().absolute(0.0, 12.0).w_full().pr(14.0)
         .child(el().grow(1.0))
         .child(btn(None, if s.board.workflow.active {"Diagram"} else {"Workflow"}, Look::Outline, true, k)
-            .key("workflow-mode").on_press(super::canvas_workflow_view::toggle))
+            .key("workflow-mode").on_press_tx(super::canvas_workflow_view::toggle))
 }
 pub fn canvas(s: &App, k: &Kit) -> El {
     if s.board.workflow.active {
