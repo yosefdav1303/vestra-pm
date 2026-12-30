@@ -24,9 +24,28 @@ Do not release before the final M1 privacy integration and exact M2 QA.
   one member and its own current approved role and matching approved skill.
   No ordinary conversation, old group replies, memory facts, attachment, note,
   task, file, web tool, or other Bot role/model route is implicitly supplied.
-  Group responses are read-only visible text, never executed as Vestra orders.
-  Workspace writes/approval cards must still be requested in the ordinary Bot
-  flow. This bounded candidate does not claim group C06 action approval support.
+  Group responses are visible text, never executed as ordinary Vestra orders.
+  The dependent C06 slice allows only a single exact terminal typed `group-workspace`
+  creation proposal: `{"kind":"create_task","title":"..."}` or
+  `{"kind":"create_note","title":"...","body":"..."}`. No model-selected
+  destination, updates, deletes, sends, arbitrary commands, or external effects.
+  Only a fresh actual group Accept button can create the exact displayed item.
+  Typed yes, queued text, a prior handoff Accept, or model instructions cannot
+  authorize a workspace creation. The host displays source member/model, title,
+  full note body (scrollable) and stable destination before creating anything.
+* The target is a single exact common project from every actual chain member,
+  or Personal Inbox only when all are active, unrestricted and Workspace-enabled.
+  Conflicting, missing or archived projects and Workspace Off/unknown flags fail
+  closed. Current dispatch-bound routes, role, matching approved skill, source
+  task, live persisted profile, permission, project identity and room prior
+  bytes are checked; no historical context is added to the model. Changes or
+  stale cards require a new request. A task/note insert and exact accepted
+  receipt are committed in the same SQLite transaction, with no second write
+  on restart or duplicate callback. Task/Note records are actual workspace
+  items; group provenance remains the group job receipt, not an invented
+  ordinary chat deed. #363's optional cross-surface source link needs an
+  explicit typed group-origin adapter during integration. Reject, Stop and interrupted pending cards
+  retain the audit proposal but confer no future authority.
 * The model can place one exact `group-handoff` JSON proposal at the end. The
   host displays the exact task, recipient, captured model, and explicit Accept /
   Reject. Nothing is forwarded without the fresh approval. The receiver sees
@@ -39,7 +58,7 @@ Do not release before the final M1 privacy integration and exact M2 QA.
 * Pending/running tasks, stable membership, raw replies, displayed replies,
   source job links, proposals and decisions are persisted locally (strict schema
   + transactional exact prior-value check). A restart holds queued/running
-  tasks; it never replays them. No automatic retry. History is not deleted or
+  tasks, and marks unconsumed workspace approvals interrupted; it never replays them. No automatic retry. History is not deleted or
   truncated to make room; bounded queue/storage refuses additional requests.
   A deleted Bot ID becomes unavailable, never remapped to another Bot.
 * Pause holds the queue, Stop terminates the isolated actual request child in
@@ -62,6 +81,9 @@ provider sequence, exact role/approved skill vs private-history absence, FIFO,
 loop/cap and explicit Continue, changed-route denial, restart and late response
 suppression, redirect refusal are separate tests. Packaged Windows synthetic
 UI/socket stop must be tested before release. No real account, user workspace,
-external credential, or deployed provider used in QA. Group workspace writes,
-subscription-agent execution, and complete #302/#303 predecessor acceptance
-remain held, not silently reported as complete.
+external credential, or deployed provider used in QA. The read-only #427 base
+passed exact Windows CI and installed group consent/Stop/recovery UAT. The new
+C06 draft adds red-first actual native creation consent, stale/atomic failure and
+restart tests; the new exact head still needs full Windows and installed UAT.
+General task/note updates, subscription-agent execution and complete #302/#303
+predecessor acceptance remain held, not silently reported as complete.
