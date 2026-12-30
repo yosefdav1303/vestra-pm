@@ -706,6 +706,7 @@ fn sensitive_manual_declaration_requires_exact_notch_accept_and_never_grants_hos
     // The actual composer can queue a bare acknowledgement while the author is busy.
     // It is never the exact Notch control, whether paused or dispatched as plain chat.
     bot_view::show_chat(&mut app);
+    app.page=crate::Page::Assistant;
     submit(&mut app,"Write a poem about clouds");
     let first=next(&inbox);
     app.chat.prompt=TextEdit::new("iya");
@@ -718,9 +719,44 @@ fn sensitive_manual_declaration_requires_exact_notch_accept_and_never_grants_hos
         let queued=next(&inbox);
         crate::pages::test_model::answer(&mut app,&queued,"Synthetic chat acknowledgement.");
     }
-    assert!(!app.chat.queue.any(),"ordinary queued chat acknowledgement is drained without permission effect");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
-    assert_eq!(kept(&app)[0].active,Some(1));
+    let saved_queue=|s:&App|s.store.read(|db|vestra_core::read_setting(db,"native.chat.queue")).unwrap();
+    let held=if app.chat.queue.any(){
+        let q:serde_json::Value=serde_json::from_str(&saved_queue(&app).unwrap()).unwrap();
+        let rows=q["messages"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["prompt"],"iya");
+        Some(rows[0]["id"].as_u64().unwrap())
+    }else{None};
+    let assert_unapproved=|s:&App|{
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),prior);
+        assert_eq!(kept(s)[0].active,Some(1));
+        assert_eq!(s.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_skill_permission_versions",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),0);
+    };
+    assert_unapproved(&app);
+    nothing(&inbox);
+    drop(app);
+    let mut app=crate::pages::migration_gate_tests::start();
+    app.page=crate::Page::Assistant;
+    bot_view::show_chat(&mut app);
+    assert_unapproved(&app);
+    if let Some(id)=held{
+        let q:serde_json::Value=serde_json::from_str(&saved_queue(&app).unwrap()).unwrap();
+        let rows=q["messages"].as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["prompt"],"iya");
+        assert_eq!(rows[0]["id"],id);
+        assert!(matches!(rows[0]["state"].as_str(),Some("Paused"|"Claimed")));
+        let mut queue_rt=rune::Runtime::new(app,crate::view,(1280.0,1600.0),rune::Env::new(true,1.0));
+        for _ in 0..8{drop(queue_rt.frame(1.0/60.0));}
+        let key=format!("chat-queue-remove-{id}");
+        assert!(queue_rt.find(&key).is_some(),"held original message has a visible removal control");
+        queue_rt.click(&key);
+        for _ in 0..8{drop(queue_rt.frame(1.0/60.0));}
+        assert!(!queue_rt.state.chat.queue.any());
+        app=queue_rt.state;
+    }
+    assert_unapproved(&app);
+    nothing(&inbox);
     app.notch=true;
     let mut rt=rune::Runtime::new(app,crate::view,(780.0,330.0),rune::Env::new(true,1.0));
     crate::pages::notch_alert::tick(&mut rt.state,&mut rune::Tx::default());

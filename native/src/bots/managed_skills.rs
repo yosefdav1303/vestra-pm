@@ -507,7 +507,7 @@ impl Fleet {
         self.recover_managed_skills(db,root,bot)?;
         if head(db,bot,id)?.is_none() || version.is_none() { return self.use_version(db,bot,id,version) }
         let j=prepare_switch(db,bot,id,version.unwrap(),None)?;
-        files::publish_managed(root,bot,j.skill,j.expected_digest.as_deref(),&j.raw)?;
+        publish_switch(db,root,&j)?;
         finish(db,root,&j)
     }
 }
