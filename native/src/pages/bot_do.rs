@@ -199,7 +199,7 @@ pub(super) fn document_waits(s: &App, turn: usize) -> bool {
 fn document_status(s: &mut App, turn: usize) {
     let pending = document_waits(s, turn);
     let saved: Vec<_> = s.chat.deeds.iter().filter_map(|deed| match (&deed.kind, &deed.state) {
-        (Kind::Note(id), State::Done) if deed.turn == turn => s.store.note(*id).filter(|n| n.deleted_at.is_none()).map(|n| format!("{} — {}", n.title, s.store.project_name(n.project_id).unwrap_or_else(|| t("Notes / Inbox")))),
+        (Kind::Note(id), State::Done) if deed.turn == turn => s.store.note(*id).filter(|n| n.deleted_at.is_none()).map(|n| format!("{} ({})", n.title, s.store.project_name(n.project_id).unwrap_or_else(|| t("Notes / Inbox")))),
         _ => None,
     }).collect();
     let message = if pending && saved.is_empty() {
@@ -1036,7 +1036,7 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
         if let Kind::DocumentDraft(draft) = &deed.kind {
             let destination = draft.project_name.clone().unwrap_or_else(|| t("Notes / Inbox").to_owned());
             words = words.child(faint(format!("{}: {destination}", t("Save to"))).wrap().w_full())
-                .child(faint(t("Draft content — review before saving").to_owned()).wrap().w_full())
+                .child(faint(t("Draft content (review before saving)").to_owned()).wrap().w_full())
                 .child(col().key(format!("doc-draft-body-{turn}-{at}")).w_full().max_h(280.).px(10.).py(8.)
                     .border_sides([1., 1., 1., 1.], c.border_muted).radius(6.).scroll(ScrollSpec::default())
                     .child(super::assistant_view::article(&draft.body, k)));

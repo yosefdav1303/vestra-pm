@@ -713,7 +713,7 @@ pub fn t(source: &str) -> &str {
         "Document draft" => "Draft dokumen",
         "Notes / Inbox" => "Notes / Inbox",
         "Save to" => "Simpan ke",
-        "Draft content — review before saving" => "Isi draft — review sebelum menyimpan",
+        "Draft content (review before saving)" => "Isi draft (review sebelum menyimpan)",
         "Approve and save" => "Setujui dan simpan",
         "No saveable document was returned. Nothing was saved; request the complete draft for review." => "Belum ada isi dokumen yang dapat disimpan. Tidak ada yang disimpan; minta draft lengkap untuk direview.",
         "Needs approval" => "Perlu persetujuan",
