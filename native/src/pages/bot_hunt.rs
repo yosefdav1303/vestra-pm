@@ -4,6 +4,7 @@
 
 use super::assistant_web::{scan, without_links};
 use super::bot_model::Line;
+use crate::bots::routine_models::{Attempt,TokenUsage};
 use super::bot_requests;
 use crate::App;
 #[cfg(test)]
@@ -36,6 +37,8 @@ pub(super) struct Errand {
     plan: scan::Plan,
     /// The user's AI, when the bot has one and today's limit has room.
     line: Option<Line>,
+    fallback: Option<Line>,
+    guard: Option<crate::bots::routine_models::Guard>,
     reasoning: String,
     persona: String,
     spoken: Option<bool>,
@@ -47,6 +50,7 @@ pub(super) struct Brought {
     pub hunted: Hunted,
     pub cost: Cost,
     pub tokens: Option<Option<u64>>,
+    pub attempts: Vec<Attempt>,
 }
 
 /// Prepares a run. The error is what the user reads when there is nothing it may search for.
@@ -83,6 +87,8 @@ pub(super) fn prepare(s: &App, claim: &Claim, line: Option<Line>, now: DateTime<
         memory,
         plan,
         line,
+        fallback:None,
+        guard:None,
         reasoning: s.store.setting(super::assistant::REASONING).unwrap_or_else(|| "off".into()),
         persona: owner.map(|bot| bot.instructions.clone()).unwrap_or_default(),
         spoken: spoken(&claim.job.request).or_else(|| spoken(&ask.what)),
@@ -91,6 +97,7 @@ pub(super) fn prepare(s: &App, claim: &Claim, line: Option<Line>, now: DateTime<
 }
 
 impl Errand {
+    pub fn with_fallback(mut self,fallback:Option<Line>,guard:Option<crate::bots::routine_models::Guard>)->Self{self.fallback=fallback;self.guard=guard;self}
     /// `None` when it was stopped. Nothing is written down then, so nothing is lost either.
     pub fn run(self, stopped: &AtomicBool) -> Option<Brought> {
         // What a page is said to say stands in the language of the message.
@@ -109,24 +116,42 @@ impl Errand {
         let nothing = !read && (haul.offline || silent);
         let compared = hunt::compare(self.held.clone(), &haul.checks, &self.hunt, first, before, now);
         let missing = silent || !haul.left.is_empty();
-        let mut cost = Cost::NONE;
-        let mut tokens = None;
-        let notes = match (&self.line, compared.events.is_empty()) {
-            (Some(line), false) => match self.ask(line, &compared) {
-                Some(Ok((notes, taken))) => {
-                    cost = Cost::call(taken);
-                    tokens = Some(taken);
-                    notes
+        let mut cost=Cost::NONE;
+        let mut tokens=None;
+        let mut attempts=Vec::new();
+        let mut notes=HashMap::new();
+        if let Some(line)=self.line.as_ref().filter(|_|!compared.events.is_empty()) {
+            if let Some(result)=self.ask(line,&compared) {
+                match result {
+                    Ok((found,usage))=>{
+                        cost=Cost::call(usage.total);
+                        tokens=Some(usage.total);
+                        attempts.push(Attempt::new(line.to.clone(),usage,"Answered",true));
+                        notes=found;
+                    }
+                    Err(error)=>{
+                        cost=Cost::call(None);
+                        attempts.push(Attempt::new(line.to.clone(),TokenUsage::default(),"Connection unavailable",true));
+                        if !stopped.load(Ordering::Relaxed) && self.guard.as_ref().is_some_and(|guard|guard.allows()) && super::bot_routine::eligible_fallback(&error)
+                            && let Some(fallback)=self.fallback.as_ref()
+                            && let Some(result)=self.ask(fallback,&compared) {
+                            match result {
+                                Ok((found,usage))=>{
+                                    cost=cost.plus(Cost::call(usage.total));
+                                    tokens=Some(usage.total);
+                                    attempts.push(Attempt::new(fallback.to.clone(),usage,"Answered",true));
+                                    notes=found;
+                                }
+                                Err(_)=>{
+                                    cost=cost.plus(Cost::call(None));
+                                    attempts.push(Attempt::new(fallback.to.clone(),TokenUsage::default(),"Connection unavailable",true));
+                                }
+                            }
+                        }
+                    }
                 }
-                // The facts are worth sending without its view.
-                Some(Err(())) => {
-                    cost = Cost::call(None);
-                    HashMap::new()
-                }
-                None => HashMap::new(),
-            },
-            _ => HashMap::new(),
-        };
+            }
+        }
         let hunted = speaking(self.spoken, || {
             let body = match first {
                 true if self.hunt.greet && read && !missing => Some(welcome(&compared.finds, &self.hunt, now)),
@@ -154,12 +179,12 @@ impl Errand {
                 finds: compared.finds,
             }
         });
-        Some(Brought { hunted, cost, tokens })
+        Some(Brought { hunted, cost, tokens, attempts })
     }
 
     /// Asks the model about what is new. Only those facts leave, never the whole list. `None`
     /// when there is nothing to ask, and an error when it was asked in vain.
-    fn ask(&self, line: &Line, compared: &Compared) -> Option<Result<(Notes, Option<u64>), ()>> {
+    fn ask(&self, line: &Line, compared: &Compared) -> Option<Result<(Notes, TokenUsage), String>> {
         let about: Vec<&Event> = compared.events.iter().filter(|event| event.kind != Kind::Closed).take(ASKED).collect();
         if about.is_empty() {
             return None;
@@ -187,14 +212,14 @@ impl Errand {
             true => RULES.to_owned(),
             false => format!("{RULES}\n\nBot instructions:\n{}", self.persona),
         };
-        let Ok(answer) = line.ask(&system, &prompt, &[], &self.reasoning, None) else { return Some(Err(())) };
+        let (answer,usage)=match line.routine_ask(&system,&prompt,&self.reasoning){Ok(answer)=>answer,Err(error)=>return Some(Err(error))};
         let mut notes = HashMap::new();
         for (number, fit, next) in advice(&answer.text) {
             if let Some(event) = number.checked_sub(1).and_then(|at| about.get(at)) {
                 notes.insert(event.find, (fit, next));
             }
         }
-        Some(Ok((notes, answer.tokens)))
+        Some(Ok((notes, usage)))
     }
 }
 

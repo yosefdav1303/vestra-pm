@@ -33,6 +33,18 @@ fn frame(title: &str, k: &Kit) -> El {
 }
 
 fn model(s: &App, job: &Job) -> String {
+    if job.id!=0{
+        match super::routine_model::policy(s,job.id){
+            Ok(policy)=>{if let Some(to)=policy.primary{
+                let primary=super::assistant_view::maker_and_model(s,&to);
+                return match policy.fallback{
+                    Some(fallback)=>format!("{primary} · {}: {}",t("Fallback model"),super::assistant_view::maker_and_model(s,&fallback)),
+                    None=>primary,
+                }
+            }},
+            Err(_)=>return t("Routine model settings could not be read. Reset to follow chat before running.").into(),
+        }
+    }
     match bot_model::line(s, job.bot) {
         Ok(line) => line.to.model,
         Err(_) if job.hunt().is_some() => t("None connected. It works without one, only without the bot’s advice.").into(),

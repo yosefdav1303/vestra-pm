@@ -91,6 +91,7 @@ pub struct Claim {
     event_note: Option<String>,
     seen: Option<super::events::Seen>,
     pub changes: Option<String>,
+    pub attempts: Vec<super::routine_models::Attempt>,
 }
 
 impl Claim {
@@ -122,6 +123,8 @@ pub struct Hunted {
 
 pub enum Ended {
     Answer { body: String, tasks: Vec<i64> },
+    /// The configured cloud connection cannot answer; no unapproved model takes over.
+    Deferred { words: String },
     /// The model was never asked, so the run does not count.
     Shut { words: String, fix: Fix },
     Failed { words: String, connection: bool },
@@ -496,6 +499,7 @@ fn start(
         event_note: None,
         seen,
         changes,
+        attempts: Vec::new(),
     })
 }
 
@@ -717,6 +721,7 @@ impl Fleet {
             history::end(&tx, claim.log, &End { came, words, run, cost: claim.cost, next, now })
         };
         super::events::record_cost(&tx, id, claim.log, claim.cost)?;
+        super::routine_models::record(&tx, claim.log, id, &claim.attempts)?;
         let own = held(&tx, id)?.lease == claim.lease;
         if !own || !wanted(&tx, &claim)? {
             if own {
@@ -759,6 +764,7 @@ impl Fleet {
             Ended::Answer { body, tasks } => {
                 claim.job.tell(&tx, now, body, tasks, &Extra::Answer)?
             }
+            Ended::Deferred { words } => claim.job.tell(&tx, now, words, &[], &Extra::Failed(Fix::Deferred))?,
             Ended::Shut { words, fix } => {
                 claim.job.tell(&tx, now, words, &[], &Extra::Failed(*fix))?
             }
@@ -776,15 +782,21 @@ impl Fleet {
         match &ended {
             Ended::Answer { .. } => over(Came::Sent, "", Some(run), None)?,
             Ended::Hunted(_) => {}
+            Ended::Deferred { words } => over(Came::Deferred, words, Some(run), None)?,
             Ended::Shut { words, .. } | Ended::Failed { words, .. } => over(Came::Failed, words, Some(run), None)?,
         }
-        close(&tx, &claim.job, period, at)?;
+        if matches!(ended, Ended::Deferred { .. }) && matches!(claim.job.trigger, Trigger::Once(..)) && !claim.event {
+            close(&tx, &claim.job, None, at)?;
+            tx.execute("UPDATE bot_jobs SET enabled=0 WHERE id=?", [id]).map_err(err)?;
+        } else {
+            close(&tx, &claim.job, period, at)?;
+        }
         if !matches!(ended, Ended::Answer { .. }) {
             // Nothing came of it, so Try again must not wait for the gap.
             tx.execute("UPDATE bot_asks SET started=0 WHERE job=?", [id])
                 .map_err(err)?;
         }
-        if matches!(ended, Ended::Shut { .. }) {
+        if matches!(ended, Ended::Shut { .. } | Ended::Deferred { .. }) && claim.cost.calls == 0 {
             tx.execute(
                 "UPDATE bot_ask_days SET runs=max(0,runs-1) WHERE day=?",
                 [now.date_naive().to_string()],

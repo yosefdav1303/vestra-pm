@@ -115,6 +115,7 @@ fn save(s: &mut App) {
 }
 
 fn close(s: &mut App) {
+    s.open=None;
     s.bot_ui.panel.detail = None;
 }
 
@@ -239,6 +240,7 @@ fn runs(s: &App, job: &Job, k: &Kit) -> El {
         let day = job.told(one.at, now);
         let day = day.rsplit_once(", ").map_or(day.as_str(), |(day, _)| day).to_owned();
         let (more, facts) = (about(job, &one), facts(job, &one));
+        let attempts=s.store.reader().map(|db|crate::bots::routine_models::attempts(db,one.id)).unwrap_or_default();
         let mut item = row()
             .w_full()
             .py(12.)
@@ -257,7 +259,8 @@ fn runs(s: &App, job: &Job, k: &Kit) -> El {
                             .w_full(),
                     )
                     .children((!more.is_empty()).then(|| said(&more, k).w_full()))
-                    .children((!facts.is_empty()).then(|| faint(facts))),
+                    .children((!facts.is_empty()).then(|| faint(facts)))
+                    .children(attempts.iter().map(|attempt|faint(crate::bots::routine_models::labels(attempt)))),
             );
         if at + 1 < count {
             item = item.border_sides([0., 0., 1., 0.], k.c.border_muted);
@@ -602,7 +605,7 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
         foot = event_footer(s,id,k);
     } else {
         if words {
-            body = body.child(file_trigger(s, id, state, k));
+            body = body.child(super::routine_model::view(s,job,k)).child(file_trigger(s, id, state, k));
         }
         body = body
             .child(times(s, job, k))

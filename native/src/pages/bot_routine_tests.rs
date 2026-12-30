@@ -278,6 +278,333 @@ fn review_regression_actual_event_routines_do_not_overlap_or_disappear() {
 }
 
  
+// M1-4 contract: fake provider endpoints only. The old routing ignores routine settings.
+fn m14_choice(app: &mut App, id: i64, primary: crate::bots::ModelRef, fallback: Option<crate::bots::ModelRef>) {
+    let json = serde_json::json!({"primary": primary, "fallback": fallback}).to_string();
+    crate::pages::test_model::write(app, &format!("routine.model.{id}"), &json);
+}
+
+fn m14_cloud(provider: &str, model: &str) -> crate::bots::ModelRef {
+    crate::bots::ModelRef { provider: provider.into(), via: "key".into(), model: model.into(), base: None }
+}
+
+#[test]
+fn m14_red_routine_override_and_main_chat_use_independent_models() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "synthetic-flagship");
+    let id = event_job(&mut app, "Synthetic cloud routine", false);
+    let economy = m14_cloud("chatgpt", "synthetic-economy");
+    crate::pages::routine_model::test_route(economy.clone(), base.clone());
+    m14_choice(&mut app, id, economy.clone(), None);
+    run_now(&mut app, id);
+    let call = next(&inbox);
+    let actual = call.model().to_owned();
+    call.reply.send("Synthetic routine answer".into()).unwrap();
+    report(&mut app, id);
+    let main = crate::pages::test_model::talk(&mut app, &inbox, "Synthetic chat question", "Synthetic main answer");
+    crate::pages::routine_model::clear_test_routes();
+    assert_eq!(main.model(), "synthetic-flagship");
+    assert_eq!(actual, economy.model, "routine must invoke the explicitly selected cloud model");
+}
+
+#[test]
+fn m14_red_disconnected_override_defers_without_invoking_flagship() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "synthetic-flagship");
+    let id = event_job(&mut app, "Synthetic disconnected cloud routine", false);
+    m14_choice(&mut app, id, m14_cloud("claude", "synthetic-disconnected"), None);
+    run_now(&mut app, id);
+    let called = inbox.recv_timeout(Duration::from_secs(3)).ok();
+    if let Some(call) = called.as_ref() {
+        call.reply.send("Synthetic unintended default response".into()).unwrap();
+    }
+    let run = report(&mut app, id);
+    assert!(called.is_none(), "routine fell through to the main chat model when its own provider was unavailable");
+    assert!(matches!(run.extra, Extra::Failed(_)));
+    let lower = run.body.to_lowercase();
+    assert!(lower.contains("defer") || lower.contains("tertunda"), "{lower}");
+}
+
+#[test]
+fn m14_red_explicit_choices_never_include_local_ollama() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, _inbox) = receiver();
+    let app = open_with(&dir, &base, "local-only");
+    let choices = crate::pages::routine_model::options(&app);
+    assert!(choices.iter().all(|(id, _, _)| !id.contains("custom")), "local models must not be routine override options: {choices:?}");
+}
+
+ 
+// Local HTTP server with real HTTP 429/401 paths; never a real credential or external request.
+fn m14_status_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    m14_status_server_with_gate(None)
+}
+fn m14_status_server_with_gate(gate:Option<std::sync::mpsc::Receiver<()>>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    m14_status_server_traced(gate,None)
+}
+type Trace=std::sync::Arc<std::sync::Mutex<Vec<(String,String)>>>;
+fn m14_status_server_traced(gate:Option<std::sync::mpsc::Receiver<()>>,trace:Option<Trace>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead,BufReader,Read,Write};
+    let server=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base=format!("http://{}",server.local_addr().unwrap());
+    let called=std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen=called.clone();
+    std::thread::spawn(move||{
+        for stream in server.incoming().flatten(){
+            let mut reader=BufReader::new(stream.try_clone().unwrap());
+            let mut length=0;
+            let mut header=String::new();
+            while reader.read_line(&mut header).unwrap()>2{
+                if let Some(value)=header.to_lowercase().strip_prefix("content-length:"){length=value.trim().parse::<usize>().unwrap();}
+                header.clear();
+            }
+            let mut raw=vec![0;length];
+            if reader.read_exact(&mut raw).is_err(){continue;}
+            let data:serde_json::Value=serde_json::from_slice(&raw).unwrap();
+            let model=data["model"].as_str().unwrap().to_owned();
+            seen.lock().unwrap().push(model.clone());
+            if let Some(trace)=trace.as_ref(){trace.lock().unwrap().push((model.clone(),data["messages"][1]["content"].as_str().unwrap_or_default().to_owned()));}
+            if model.contains("hold429") && let Some(gate)=gate.as_ref(){let _=gate.recv_timeout(Duration::from_secs(15));}
+            let (status,body)=if model.contains("429") || model=="gpt-6-luna"{
+                ("429 Too Many Requests",serde_json::json!({"error":{"message":"Rate limit"}}))
+            }else if model.contains("401"){
+                ("401 Unauthorized",serde_json::json!({"error":{"message":"Invalid API key"}}))
+            }else{
+                ("200 OK",serde_json::json!({"choices":[{"message":{"content":"Synthetic answer"}}],"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20}}))
+            };
+            let body=body.to_string();
+            let mut stream=stream;
+            let _=write!(stream,"HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",body.len());
+        }
+    });
+    (base,called)
+}
+
+#[test]
+fn m14_429_and_401_defer_visible_without_implicit_fallback() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let (base,seen)=m14_status_server();
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let mut ids=Vec::new();
+    for (model,what) in [("synthetic-429","Rate limit routine"),("synthetic-401","Invalid key routine")]{
+        let id=event_job(&mut app,what,false);
+        ids.push(id);
+        let to=m14_cloud("chatgpt",model);
+        crate::pages::routine_model::test_route(to.clone(),base.clone());
+        m14_choice(&mut app,id,to,None);
+        run_now(&mut app,id);
+        let run=report(&mut app,id);
+        assert_eq!(run.extra,Extra::Failed(Fix::Deferred));
+        let one=crate::bots::history::of(app.store.reader().unwrap(),id,1).remove(0);
+        assert_eq!(one.came,crate::bots::history::Came::Deferred);
+        let attempts=crate::bots::routine_models::attempts(app.store.reader().unwrap(),one.id);
+        assert_eq!(attempts.len(),1);
+        assert_eq!(attempts[0].to.model,model);
+        assert!(attempts[0].estimate_micros.is_none());
+    }
+    let ui=&mut app.bot_ui;
+    let notice=app.store.with_bots(|db|ui.fleet.news(db,false)).unwrap().unwrap();
+    assert!(notice.is_some());
+    assert!(crate::bots::waiting(app.store.reader().unwrap()).iter().any(|card|card.title.to_lowercase().contains("defer")||card.title.to_lowercase().contains("tertunda")));
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-429","synthetic-401"]);
+    crate::pages::routine_model::clear_test_routes();
+}
+
+#[test]
+fn m14_explicit_fallback_only_once_and_execution_log_has_provider_and_split_tokens() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let (base,seen)=m14_status_server();
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let id=event_job(&mut app,"Authorized fallback routine",false);
+    let primary=m14_cloud("chatgpt","synthetic-429");
+    let fallback=m14_cloud("claude","synthetic-fallback");
+    crate::pages::routine_model::test_route(primary.clone(),base.clone());
+    crate::pages::routine_model::test_route(fallback.clone(),base.clone());
+    m14_choice(&mut app,id,primary.clone(),Some(fallback.clone()));
+    run_now(&mut app,id);
+    assert_eq!(report(&mut app,id).extra,Extra::Answer);
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-429","synthetic-fallback"]);
+    let one=crate::bots::history::of(app.store.reader().unwrap(),id,1).remove(0);
+    assert_eq!(one.cost.unwrap().calls,2);
+    let attempts=crate::bots::routine_models::attempts(app.store.reader().unwrap(),one.id);
+    assert_eq!(attempts.len(),2);
+    assert_eq!(attempts[0].to,primary);
+    assert_eq!(attempts[1].to,fallback);
+    assert_eq!(attempts[1].usage.input,Some(13));
+    assert_eq!(attempts[1].usage.output,Some(7));
+    assert_eq!(attempts[1].usage.total,Some(20));
+    assert_eq!(attempts[0].usage.total,None);
+    crate::pages::routine_model::clear_test_routes();
+}
+
+#[test]
+fn m14_fallback_consent_revoked_while_primary_waits_never_transfers() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let (release,gate)=std::sync::mpsc::channel();
+    let (base,seen)=m14_status_server_with_gate(Some(gate));
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let id=event_job(&mut app,"Revoke fallback routine",false);
+    let primary=m14_cloud("chatgpt","synthetic-hold429");
+    let fallback=m14_cloud("claude","synthetic-revoked");
+    crate::pages::routine_model::test_route(primary.clone(),base.clone());
+    crate::pages::routine_model::test_route(fallback.clone(),base.clone());
+    m14_choice(&mut app,id,primary.clone(),Some(fallback));
+    run_now(&mut app,id);
+    let until=Instant::now()+Duration::from_secs(15);
+    while seen.lock().unwrap().is_empty(){
+        assert!(Instant::now()<until,"primary never called");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    m14_choice(&mut app,id,primary,None);
+    release.send(()).unwrap();
+    assert_eq!(report(&mut app,id).extra,Extra::Failed(Fix::Deferred));
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-hold429"]);
+    crate::pages::routine_model::clear_test_routes();
+}
+
+#[test]
+fn m14_real_routine_picker_offers_cloud_only_and_persists_explicit_fallback() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let (base,_inbox)=receiver();
+    let mut app=open_with(&dir,&base,"local-only");
+    let id=event_job(&mut app,"Choose a routine model",false);
+    let account=super::super::settings_sub::account(&mut app,0);
+    account.seen.installed=true;
+    account.sign=super::super::settings_sub::Sign::In;
+    account.models=vec![crate::acp::AiModel{id:"synthetic-economy".into(),name:"Economy".into()},crate::acp::AiModel{id:"synthetic-strong".into(),name:"Strong".into()}];
+    app.page=crate::Page::Assistant;
+    super::super::bot_routine_view::open(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1440.,900.),rune::Env::new(true,1.));
+    let settle=|rt:&mut rune::Runtime<App>|{for _ in 0..12{rt.frame(1./60.);}};
+    settle(&mut rt);
+    rt.click("routine-model-picker");settle(&mut rt);
+    assert!(rt.find("routine-model-picker-chatgpt|subscription|synthetic-economy").is_some());
+    assert!(!rt.find("routine-model-picker-custom|custom|local-only").is_some());
+    rt.click("routine-model-picker-chatgpt|subscription|synthetic-economy");settle(&mut rt);
+    rt.click("routine-fallback-picker");settle(&mut rt);
+    rt.click("routine-fallback-picker-chatgpt|subscription|synthetic-strong");settle(&mut rt);
+    let stored=crate::pages::routine_model::policy(&rt.state,id).unwrap();
+    assert_eq!(stored.primary.as_ref().unwrap().model,"synthetic-economy");
+    assert_eq!(stored.fallback.as_ref().unwrap().model,"synthetic-strong");
+    drop(rt);
+    let restarted=start();
+    assert_eq!(crate::pages::routine_model::policy(&restarted,id).unwrap(),stored);
+}
+
+ 
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn m14_actual_scheduler_event_economy_backup_budget_and_main_remain_separate() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let a=tempfile::tempdir().unwrap();
+    let b=tempfile::tempdir().unwrap();
+    let c=tempfile::tempdir().unwrap();
+    let trace:Trace=Default::default();
+    let (base,seen)=m14_status_server_traced(None,Some(trace.clone()));
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let economy=m14_cloud("chatgpt","gpt-6-luna");
+    let backup=m14_cloud("claude","claude-sonnet-5-6");
+    for to in [&economy,&backup]{crate::pages::routine_model::test_route(to.clone(),base.clone());}
+
+    let unchanged=event_job(&mut app,"Notify me if a new task or deadline changes",true);
+    m14_choice(&mut app,unchanged,economy.clone(),None);
+    app.store.with_bots(|db|crate::bots::events::remember(db,unchanged)).unwrap().unwrap();
+    // The actual scheduled path should make no AI call for a deterministic unchanged comparison.
+    app.bot_ui.asked=None;
+    poll_at(&mut app,&mut Tx::default(),Local::now()+chrono::Duration::hours(2));
+    assert!(seen.lock().unwrap().is_empty());
+    let own=crate::bots::history::of(app.store.reader().unwrap(),unchanged,1).remove(0);
+    assert_eq!(own.came,crate::bots::history::Came::Quiet);
+    assert_eq!(own.cost.unwrap().calls,0);
+    change(&mut app,|fleet,db|fleet.enable_job(db,unchanged,false)).unwrap();
+
+    let first=event_job(&mut app,"Economy no backup",false);
+    let second=event_job(&mut app,"Economy explicit backup",false);
+    let third=event_job(&mut app,"Economy budget protected",false);
+    m14_choice(&mut app,first,economy.clone(),None);
+    m14_choice(&mut app,second,economy.clone(),Some(backup.clone()));
+    m14_choice(&mut app,third,economy.clone(),Some(backup.clone()));
+    app.store.with_bots(|db|{
+        for (job,folder,budget) in [(first,a.path(),None),(second,b.path(),None),(third,c.path(),Some(100))]{
+            crate::bots::events::save_trigger(db,&crate::bots::events::Watch{
+                job,folder:folder.display().to_string(),filter:crate::bots::events::Filter{extensions:vec!["xlsx".into()],..Default::default()},hourly:Some(5),budget
+            },"").unwrap();
+        }
+    });
+    poll(&mut app,&mut Tx::default());
+    std::thread::sleep(Duration::from_millis(250));
+    std::fs::write(a.path().join("not-matching.txt"),b"synthetic").unwrap();
+    let until=Instant::now()+Duration::from_millis(2400);
+    while Instant::now()<until{
+        poll(&mut app,&mut Tx::default());std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(seen.lock().unwrap().is_empty(),"pre-filtered extension made a paid call");
+
+    for (job,folder,expected) in [(first,a.path(),Extra::Failed(Fix::Deferred)),(second,b.path(),Extra::Answer),(third,c.path(),Extra::Failed(Fix::Deferred))]{
+        std::fs::write(folder.join("batch-one.xlsx"),b"synthetic").unwrap();
+        std::fs::write(folder.join("batch-two.xlsx"),b"synthetic").unwrap();
+        assert_eq!(report(&mut app,job).extra,expected);
+    }
+    assert_eq!(*seen.lock().unwrap(),vec!["gpt-6-luna","gpt-6-luna","claude-sonnet-5-6","gpt-6-luna"]);
+    assert!(trace.lock().unwrap().iter().all(|(_,prompt)|prompt.contains("batch-one.xlsx")&&prompt.contains("batch-two.xlsx")));
+    let db=app.store.reader().unwrap();
+    let one=crate::bots::history::of(db,second,1).remove(0);
+    let attempts=crate::bots::routine_models::attempts(db,one.id);
+    assert_eq!(attempts.len(),2);
+    assert_eq!(attempts[0].to,economy);
+    assert_eq!(attempts[0].usage.total,None);
+    assert_eq!(attempts[1].to,backup);
+    assert_eq!((attempts[1].usage.input,attempts[1].usage.output,attempts[1].usage.total),(Some(13),Some(7),Some(20)));
+    assert_eq!(attempts[1].estimate_micros,Some(96));
+    assert!(attempts[1].price_source.as_deref().unwrap().contains("2026-12-30"));
+    assert!(crate::bots::events::over_budget(db,third),"unknown paid attempt must block budgeted fallback and more runs");
+    for id in [first,second,third]{change(&mut app,|fleet,db|fleet.enable_job(db,id,false)).unwrap();}
+    poll(&mut app,&mut Tx::default());
+    crate::pages::test_model::submit(&mut app,"Synthetic chat after event tests");
+    crate::pages::test_model::settle(&mut app,|app|!app.chat.busy());
+    assert_eq!(seen.lock().unwrap().last().map(String::as_str),Some("synthetic-flagship"));
+    crate::pages::routine_model::clear_test_routes();
+}
+
+#[test]
+fn m14_trigger_scope_revoked_while_primary_waits_never_sends_to_backup() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let folder=tempfile::tempdir().unwrap();
+    let (release,gate)=std::sync::mpsc::channel();
+    let (base,seen)=m14_status_server_with_gate(Some(gate));
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let id=event_job(&mut app,"Revoke watch context",false);
+    let primary=m14_cloud("chatgpt","synthetic-hold429");
+    let fallback=m14_cloud("claude","synthetic-revoked");
+    crate::pages::routine_model::test_route(primary.clone(),base.clone());
+    crate::pages::routine_model::test_route(fallback.clone(),base.clone());
+    m14_choice(&mut app,id,primary,Some(fallback));
+    let watch=crate::bots::events::Watch{job:id,folder:folder.path().display().to_string(),..Default::default()};
+    app.store.with_bots(|db|crate::bots::events::save_trigger(db,&watch,"")).unwrap().unwrap();
+    run_now(&mut app,id);
+    let until=Instant::now()+Duration::from_secs(15);
+    while seen.lock().unwrap().is_empty(){assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
+    app.store.with_bots(|db|crate::bots::events::remove_watch(db,id)).unwrap().unwrap();
+    release.send(()).unwrap();
+    // The exact route was revoked. No additional provider can receive the old context.
+    let until=Instant::now()+Duration::from_secs(20);
+    while busy(){poll(&mut app,&mut Tx::default());assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-hold429"]);
+    crate::pages::routine_model::clear_test_routes();
+}
+
+ 
 #[test]
 fn review_regression_event_editor_save_is_real_footer_not_delete_and_cancel_preserves() {
     let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
