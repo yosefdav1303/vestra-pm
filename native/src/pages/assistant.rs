@@ -1346,4 +1346,28 @@ mod tests {
         assert_eq!(app.store.tasks.len(), 2);
     }
 
+    fn assert_advisory_task_request_is_blocked(typed: &str, title: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        let literal = serde_json::json!({"do":"task","title":title}).to_string();
+        let detailed = serde_json::json!({"do":"task","title":title,"priority":"high"}).to_string();
+        for body in [literal, detailed] {
+            let turn = mock_order_reply(&mut app, typed, vec![], &body);
+            assert!(app.store.tasks.is_empty(), "{typed}: {body}");
+            assert!(!bot_do::proposal_waits(&app, turn), "{typed}: {body}");
+            let deeds: Vec<_> = app.chat.deeds.iter().filter(|deed| deed.turn == turn).collect();
+            assert_eq!(deeds.len(), 1, "{typed}: {body}");
+            assert!(matches!(deeds[0].state, bot_do::State::Failed(_)), "{typed}: {body}");
+        }
+    }
+
+    #[test]
+    fn negated_question_that_starts_with_create_task_writes_nothing() {
+        assert_advisory_task_request_is_blocked("Buat task? Jangan, kasih saran aja", "Follow up");
+    }
+
+    #[test]
+    fn fictional_example_that_starts_with_create_task_writes_nothing() {
+        assert_advisory_task_request_is_blocked("buat task contoh fiktif", "contoh fiktif");
+    }
 }
