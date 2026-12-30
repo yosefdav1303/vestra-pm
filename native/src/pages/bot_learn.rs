@@ -41,6 +41,7 @@ pub(super) fn set_mode(s: &mut App, mode: Mode) {
     let name = Mode::ALL.iter().find(|(each, _)| *each == mode).map_or("ask", |(_, name)| *name);
     bot_view::change(s, |fleet, db| {
         vestra_core::write_setting(db, &key, name)?;
+        if mode != Mode::Auto {crate::bots::skill_review::disable(db,bot)?;}
         if mode == Mode::Off {
             fleet.discard_skill_reviews(db, bot)?;
             fleet.clear_corrections(db, bot)
@@ -62,7 +63,7 @@ pub(super) struct Learning {
 
 impl Learning {
     pub(super) fn busy(&self) -> bool {
-        false // No external review worker until independent, proven retest is implemented.
+        false // Independent review has its own durable worker and never blocks normal chat.
     }
 }
 
@@ -261,13 +262,14 @@ fn response_digest(answer: &str) -> String {
     format!("{:x}", Sha256::digest(answer.as_bytes()))
 }
 
-/// Persist an inactive candidate with only local source references. No reviewer is invoked.
+/// Persist an inactive candidate, then review only under the separate explicit consent.
 fn stage(s: &mut App, turn: usize, target: Option<(i64, i64)>, body: &crate::bots::Procedure, ids: &[i64]) {
     let (bot, project, now) = (s.bot_ui.active, bot_view::scope(s), chrono::Local::now().timestamp());
     let origin = Origin { chat: s.chat.current, turn: Some(turn), manual: false };
     let digest = response_digest(&s.chat.thread[turn].1);
-    if bot_view::change(s, |fleet, db| fleet.stage_skill_review(db, bot, project, target, body, &origin, ids, &digest, now)).is_some() {
+    if let Some(id) = bot_view::change(s, |fleet, db| fleet.stage_skill_review(db, bot, project, target, body, &origin, ids, &digest, now)) {
         s.chat.said = Some(t("Skill candidate saved locally for review. No skill was changed.").into());
+        super::skill_review::on_staged(s,id);
     } else {
         review_unavailable(s);
     }
@@ -277,10 +279,9 @@ pub(super) fn pending(s: &App) -> Option<i64> {
     s.store.read(|db| s.bot_ui.fleet.pending_skill_reviews(db, s.bot_ui.active)).ok()
 }
 
-/// Successful delivery is not proof of task success or an independent example retest.
-/// Until the actual review exists, automatic activation must remain closed.
+/// Ambiguous or unavailable evidence never becomes an active skill.
 fn review_unavailable(s: &mut App) {
-    s.chat.said = Some(t("Automatic skill review is not available yet. No skill was changed. Use Ask first to review manually.").into());
+    s.chat.said = Some(t("This correction needs manual review. No skill was changed. Use Ask first.").into());
 }
 
 /// One plain question with the user's own words in it, and no buttons.

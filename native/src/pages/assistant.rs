@@ -40,6 +40,7 @@ pub struct Answer {
     /// What other bots did for it, and what their models used by provider.
     pub(super) helped: Vec<Help>,
     pub(super) spent: Vec<(&'static str, u64)>,
+    pub(super) skill_review_plain: bool,
 }
 
 impl Answer {
@@ -57,6 +58,7 @@ struct Sent {
     prompt: String,
     docs: Vec<super::assistant_attach::Doc>,
     design: bool,
+    author: Option<crate::bots::ModelRef>,
 }
 
 pub struct Chat {
@@ -701,7 +703,7 @@ fn begin(s: &mut App, prompt: String, docs: Vec<Doc>, design: bool) -> Vec<Step>
         known.push(Step::Sources(s.chat.used.iter().map(|used| used.title.clone()).collect()));
     }
     let (chat, turns) = (s.chat.current, s.chat.thread.len());
-    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design });
+    s.chat.sent = Some(Sent { chat, turns, prompt, docs, design, author: None });
     known
 }
 
@@ -722,9 +724,11 @@ fn converse(s: &mut App, line: Line, prompt: String) {
         system = format!("{system}\n\n{skill}");
     }
     let words = bot_turn::prompt(s, &prompt, &docs, chrono::Local::now());
+    let author = (!line.account()).then(||line.to.clone());
     let trip = bot_turn::Trip::new(s, line, system, words, &prompt).with_files(&docs).with_skill_context(has_file_skill);
     let trip = trip.with_seats(hand::seats(s, &prompt, &docs), hand::mode(s));
     let known = begin(s, prompt, docs, false);
+    if let Some(sent)=&mut s.chat.sent {sent.author=author;}
     bot_turn::launch(s, trip, known);
 }
 
@@ -1079,6 +1083,7 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
     let attached = sent.is_none_or(|sent| !sent.docs.is_empty());
     let requested_draw = sent.is_some_and(|sent| sent.design) || bot_do::can_draw(typed.as_deref());
     let mut halt = None;
+    let mut review_author = None;
     let mut success = reply.is_ok();
     match reply {
         Ok(answer) if matches!(want, Want::Diagram | Want::Design) && !requested_draw => {
@@ -1098,6 +1103,7 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
                 true => crate::bots::orders::split(&answer.text),
                 false => (answer.text, answer.orders),
             };
+            if answer.skill_review_plain && answer.halt.is_none() && orders.is_empty() && want==Want::Chat && !attached && !quotes {review_author=sent.and_then(|sent|sent.author.clone());}
             let asked = s.chat.thread.last().map(|(_, words)| words.clone()).unwrap_or_default();
             let turn = s.chat.thread.len();
             s.chat.thread.push((false, text));
@@ -1128,12 +1134,18 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
         sent.chat = s.chat.current;
     }
     if let Some(mut held) = halt {
+        if let Some(sent)=&mut s.chat.sent {sent.author=None;}
         held.place(s.chat.thread.len() - 1, s.chat.current);
         s.chat.halt = Some(held);
     } else if s.chat.error.is_none() {
         // A file that came along may hold the words of someone else.
         let typed = s.chat.sent.take().filter(|sent| matches!(want, Want::Chat | Want::Document) && sent.docs.is_empty());
         let turn = s.chat.thread.len() - 1;
+        if bot_learn::mode(s)==bot_learn::Mode::Auto && let (Some(author),Some(chat))=(review_author,s.chat.current) {
+            let (bot,project)=(s.bot_ui.active,bot_view::scope(s));
+            let answer=s.chat.thread[turn].1.clone();
+            let _=s.store.write(|db|Ok(crate::bots::skill_review::record(db,bot,project,chat,turn,&answer,&author)));
+        }
         bot_learn::landed(s, turn, typed.map(|sent| sent.prompt).as_deref());
         bot_fold::start(s);
     }
@@ -1194,6 +1206,7 @@ mod tests {
             prompt: "BRO".to_owned(),
             docs: Vec::new(),
             design: false,
+            author: None,
         });
         assert!(chat.can_retry());
         chat.current = Some(4);

@@ -29,7 +29,7 @@ pub(super) fn mode(s: &App, k: &Kit) -> El {
     });
     let about = match now {
         Mode::Ask => "It notes what you correct in chat, and asks once before a repeated way of working becomes a skill.",
-        Mode::Auto => "Automatic skill review is not available yet. No skill was changed. Use Ask first to review manually.",
+        Mode::Auto => "Automatic review requires independent evidence and explicit reviewer consent.",
         Mode::Off => "It only keeps what you tell it to remember.",
     };
     section(t("How it learns"), k)
@@ -42,6 +42,7 @@ pub(super) fn mode(s: &App, k: &Kit) -> El {
             };
             hint(&message, k).key("bot-skill-review-pending")
         }))
+        .children((now == Mode::Auto).then(|| super::skill_review::reviewer_panel(s,k)))
 }
 
 /// Every way of working, each a press away from its steps.

@@ -36,6 +36,12 @@ impl Call {
 
 /// Hands each request to the test and answers only when the test says so.
 pub(super) fn receiver() -> (String, Receiver<Call>) {
+    receiver_inner(false)
+}
+
+pub(super) fn receiver_with_usage() -> (String, Receiver<Call>) { receiver_inner(true) }
+
+fn receiver_inner(usage:bool) -> (String, Receiver<Call>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (calls, inbox) = channel();
@@ -55,12 +61,13 @@ pub(super) fn receiver() -> (String, Receiver<Call>) {
                 let mut body = vec![0; size];
                 reader.read_exact(&mut body).unwrap();
                 let (reply, words) = channel::<String>();
-                let body = serde_json::from_slice(&body).unwrap();
+                let body:serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let model=body["model"].clone();
                 if calls.send(Call { body, reply }).is_err() {
                     return;
                 }
                 let Ok(words) = words.recv() else { return };
-                let data = serde_json::json!({"choices":[{"message":{"content":words}}]}).to_string();
+                let data = if usage {serde_json::json!({"model":model,"prompt_eval_count":60,"eval_count":20,"choices":[{"message":{"content":words},"finish_reason":"stop"}]})}else{serde_json::json!({"choices":[{"message":{"content":words}}]})}.to_string();
                 let mut stream = stream;
                 write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{data}", data.len()).ok();
             });

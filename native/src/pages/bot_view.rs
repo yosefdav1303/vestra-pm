@@ -20,6 +20,7 @@ enum Mode {
 
 pub struct BotUi {
     pub(super) connectors: super::bot_connectors::State,
+    pub(super) skill_review: super::skill_review::State,
     pub fleet: Fleet,
     pub active: i64,
     pub parked: HashMap<i64, super::assistant::Chat>,
@@ -91,6 +92,7 @@ impl Default for BotUi {
     fn default() -> Self {
         BotUi {
             connectors: Default::default(),
+            skill_review: Default::default(),
             fleet: Fleet::default(),
             active: 0,
             parked: HashMap::new(),
@@ -235,7 +237,7 @@ pub fn load(s: &mut App) {
 
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
-    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx);
+    let changed = poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx);
     let changed = super::bot_hunt_view::deliver(s) | changed;
     super::bot_remind::announce(s);
     changed || moved

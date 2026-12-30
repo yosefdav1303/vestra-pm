@@ -24,6 +24,7 @@ mod routine_words;
 mod skills;
 mod managed_skills;
 pub mod skill_files;
+pub mod skill_review;
 mod timing;
 mod web;
 pub use edits::Impact;
@@ -158,6 +159,7 @@ impl Fleet {
         skills::migrate(db)?;
         lessons::migrate(db)?;
         managed_skills::migrate(db)?;
+        skill_review::migrate(db)?;
         let migrated: bool = db
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='sources')",
