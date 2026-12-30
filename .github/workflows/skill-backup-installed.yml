@@ -39,6 +39,18 @@ jobs:
           if ($hash -ne "fcb2d026a24844b83bdc8be5079f422d1bdb7d3a76af3a7cc1da99d95a3ea09b") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
           "Verified exact head=1a89ac0a747112ad7e20857d8bed8f5a3fe03612 artifact=18233823135 zip=$hash"
+      - name: Inspect previous isolated synthetic dispatch trace
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18236211772/zip" --output prior.zip
+          if($LASTEXITCODE -ne 0){throw "synthetic prior diagnostic artifact inaccessible"}
+          Expand-Archive prior.zip -DestinationPath prior
+          Get-ChildItem prior -File | Select-Object Name,Length
+          foreach($name in @("backup-controls-active-reopened-before.txt","backup-controls-active-reopened-send.txt","backup-model.jsonl","backup-model-errors.txt")) {
+            $path=Join-Path prior $name
+            if(Test-Path $path){"Prior synthetic $name";Get-Content -LiteralPath $path}
+          }
       - name: Installed Settings pointer, restore and reopened skill dispatch UAT
         shell: pwsh
         run: |
@@ -47,6 +59,13 @@ jobs:
           if ($setup.Count -ne 1) {throw "wrong installer basename"}
           Get-FileHash $setup[0].FullName -Algorithm SHA256
           & check/backup-installed.ps1 -Setup $setup[0].FullName
+      - name: Report isolated synthetic dispatch trace
+        if: always()
+        shell: pwsh
+        run: |
+          foreach($name in @("backup-controls-active-reopened-sent.txt","backup-controls-reply-timeout.txt","backup-model.jsonl","backup-model-errors.txt")) {
+            if(Test-Path $name){"Synthetic $name";Get-Content -LiteralPath $name}
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

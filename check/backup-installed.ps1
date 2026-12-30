@@ -147,9 +147,12 @@ function Ask([string]$words,[string]$label){
   $all=Controls "$label-before"
   $edit=@($all|Where-Object{(Visible $_)-and($_.Current.AutomationId -eq "chat-input" -or $_.Current.Name -like "Ask a follow-up*" -or $_.Current.Name -like "Write work for*")})
   if($edit.Count -eq 0){
-    $edit=@($all|Where-Object{(Visible $_)-and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Edit" -and $_.Current.BoundingRectangle.Width -gt 100}|Sort-Object{$_.Current.BoundingRectangle.Width} -Descending)
+    $edit=@($all|Where-Object{(Visible $_)-and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Edit" -and $_.Current.BoundingRectangle.Width -gt 100}|Sort-Object{$_.Current.BoundingRectangle.Y} -Descending)
   }
-  if($edit.Count -gt 0){Pointer $edit[0].Current.BoundingRectangle}
+  if($edit.Count -gt 0){
+    "Composer edit name=$($edit[0].Current.Name) id=$($edit[0].Current.AutomationId) rect=$($edit[0].Current.BoundingRectangle)"
+    Pointer $edit[0].Current.BoundingRectangle
+  }
   else {
     # Same pointer fallback used by prior installed native Composer QA:
     # the real editable message area is immediately left of visible Send.
@@ -160,7 +163,14 @@ function Ask([string]$words,[string]$label){
     Start-Sleep -Milliseconds 300;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
   }
   [System.Windows.Forms.SendKeys]::SendWait($words);Start-Sleep -Milliseconds 600
-  Press-Control "chat-send" "Send" "$label-send"
+  Shot "$label-typed"
+  [System.Windows.Forms.SendKeys]::SendWait("{ENTER}");Start-Sleep -Seconds 3
+  Shot "$label-sent"
+  $null=Controls "$label-sent"
+  # Verify the actual native composer persisted the user message before waiting for provider.
+  $db=Join-Path $script:root ".vestra\workspace.db"
+  $asked=python -c "import sqlite3,json,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone(); print(int(r is not None and any(mine and sys.argv[2] == words for c in json.loads(r[0]).get('chats',[]) for mine,words in c['turns'])))" $db $words
+  if($LASTEXITCODE -ne 0 -or [int]$asked -ne 1){throw "native composer did not persist exact synthetic user message"}
 }
 function Wait-Reply([string]$root,[string]$marker){
   $db=Join-Path $root ".vestra\workspace.db"
@@ -170,7 +180,9 @@ function Wait-Reply([string]$root,[string]$marker){
     if([int]$found -eq 1){Start-Sleep -Seconds 3;return}
     Start-Sleep -Seconds 2
   }
-  Shot "reply-timeout";throw "missing synthetic reply $marker"
+  Shot "reply-timeout";$null=Controls "reply-timeout"
+  python -c "import sqlite3,json,sys; r=sqlite3.connect(sys.argv[1]).execute('SELECT value FROM settings WHERE key=?',('native.chats',)).fetchone(); print(json.dumps(json.loads(r[0])['chats'][0]['turns']))" $db
+  throw "missing synthetic reply $marker"
 }
 try{
   Py "init" $source
