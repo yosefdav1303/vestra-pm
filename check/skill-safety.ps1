@@ -1,4 +1,4 @@
-param([string]$Setup)
+param([string]$OldSetup,[string]$NewSetup)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -183,75 +183,25 @@ function Create-Bot([string]$name) {
   Start-Sleep -Seconds 3
 }
 
+
 $env:VESTRA_LANG="en"
-Install $Setup
+Install $OldSetup
 Start-Process $app; Start-Sleep -Seconds 12; Stop-Vestra
 Check "seed"
 $model=Start-Process python -ArgumentList "check/skill-model.py" -PassThru -RedirectStandardOutput skill-model.txt -RedirectStandardError skill-model-errors.txt -WindowStyle Hidden
 try {
   Start-Sleep -Seconds 2
-  Open "assistant"; Shot "skill-start"
-  Talk "/valid qa" "QA VALID RESPONSE"
-  Talk "/bad qa" "QA BAD RESPONSE"
-  Talk "/alias qa" "QA ALIAS RESPONSE"
-  Check "paths"; Shot "skill-paths"
-  Talk "Summarize vendor meeting" "QA EXPLICIT DRAFT"
-  Talk "always use exactly 3 bullets" "QA EXPLICIT FIX C"
-  Check "explicit_pending"; Shot "skill-explicit-pending"
-  function Click-Named([string]$pattern) {
-    $all=Dump-Controls ("click-"+($pattern -replace '[^a-zA-Z0-9]','-'))
-    $found=@($all | Where-Object { $_.Current.Name -match $pattern -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Height -gt 8 })
-    if($found.Count -eq 0) { return $false }
-    Click-Rect $found[0].Current.BoundingRectangle
-    return $true
-  }
-  if(-not (Click-Named "^(Bot settings|Pengaturan bot)$")){
-    if(-not (Click-Named "^(About Vestra|Tentang Vestra|About this bot|Tentang bot ini|Show bot panel|Hide bot panel)$")){ throw "About this bot panel button not found" }
-    if(-not (Click-Named "^(Bot settings|Pengaturan bot)$")){throw "Bot settings button not found"}
-  }
-  $shown=$false
-  foreach($i in 1..8){
-    $all=Dump-Controls "reviewer-profile-$i"
-    Shot "skill-reviewer-profile-$i"
-    if(Select-String -Path "skill-controls-reviewer-profile-$i.txt" -Pattern "Independent skill reviewer|Peninjau skill independen" -Quiet) {
-      if(Select-String -Path "skill-controls-reviewer-profile-$i.txt" -Pattern "Choose a distinct authorized reviewer before testing|Pilih model peninjau berbeda yang diizinkan sebelum menguji" -Quiet){$shown=$true;break}
-    }
-    [W]::SetCursorPos($script:x+840,$script:y+500) | Out-Null
-    [W]::mouse_event(0x800,0,0,[uint32]4294966936,[UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 700
-  }
-  if(-not $shown){throw "reviewer consent gate not visible in actual profile UI"}
-  Stop-Vestra; Open "assistant"; Check "explicit_restart"
-  Stop-Vestra; Check "manual"; Open "assistant"
-  Talk "Write a poem about rain" "QA AUTO DRAFT A"
-  Talk "use short lines instead" "QA AUTO FIX A"
-  Talk "Write a poem about the sea" "QA AUTO DRAFT B"
-  Talk "use plain words, never rhymes" "QA AUTO FIX B"
-  Check "ask_wait"; Shot "skill-ask-two"
-  Ask "yes please"; Start-Sleep -Seconds 8; Check "ask_approved"; Shot "skill-approved"
-  Check "canonical_initial"; Shot "skill-canonical-initial"
-  Check "disk_edit"
-  Talk "Write a poem about rain after disk edit" "QA CANONICAL DISK EDIT RESPONSE"
-  Check "disk_verify"; Shot "skill-canonical-edit"
-  Check "sensitive_edit"
-  Talk "Write a poem about the sea after sensitive edit" "QA CANONICAL SENSITIVE RESPONSE"
-  Check "sensitive_verify"; Shot "skill-canonical-rejected"
-  Check "restore_approved"
-  Stop-Vestra; Open "assistant"; Check "canonical_restart"
-  Talk "Write a poem about winter after restart" "QA CANONICAL RESTART RESPONSE"
-  Check "canonical_final"; Shot "skill-canonical-restart"
-  Create-Bot "Former owner"; Check "former_created"; Shot "skill-former"
-  Talk "/orphan qa former" "QA FORMER ORPHAN RESPONSE"
-  Talk "/owner-only qa former" "QA FORMER OWNER RESPONSE"
-  Check "former_read"
-  Right-Name "Former owner"
-  Press-Name "Delete bot"
-  Press-Name "Delete bot"
-  Start-Sleep -Seconds 3; Check "former_deleted"; Shot "skill-deleted"
-  Create-Bot "New owner"; Shot "skill-new-owner"
-  Talk "/owner-only qa fresh" "QA NEW OWNER RESPONSE"
-  Check "new_owner"; Shot "skill-identity"
-  Write-Host "INSTALLED_REVIEWED_SKILL_UAT_PASS"
+  Open "assistant"; Shot "skill-legacy-before"
+  Talk "Summarize vendor meeting before upgrade" "QA LEGACY BEFORE"
+  Stop-Vestra; Check "snapshot"
+  Install $NewSetup
+  Open "assistant"; Shot "skill-legacy-upgrade"
+  Talk "Summarize vendor meeting after upgrade" "QA LEGACY AFTER"
+  Check "mirror"; Shot "skill-legacy-mirror"
+  Stop-Vestra; Open "assistant"
+  Talk "Summarize vendor meeting after restart" "QA LEGACY RESTART"
+  Check "restart"; Shot "skill-legacy-restart"
+  Write-Host "INSTALLED_LEGACY_CANONICAL_UPGRADE_PASS"
 } finally {
   Stop-Vestra
   if (!$model.HasExited) { Stop-Process -Id $model.Id -Force }

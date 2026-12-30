@@ -1,16 +1,9 @@
 """Synthetic localhost-only provider for installed skill safety UAT."""
 import http.server,json,pathlib
-cases = [
-("Summarize vendor meeting","- QA EXPLICIT DRAFT\n- Two"),("always use exactly 3 bullets","- QA EXPLICIT FIX C\n- Two\n- Three"),
-("/valid qa","QA VALID RESPONSE"),("/bad qa","QA BAD RESPONSE"),("/alias qa","QA ALIAS RESPONSE"),
-("Write a poem about rain","QA AUTO DRAFT A"),("use short lines instead","QA AUTO FIX A"),
-("Write a poem about the sea","QA AUTO DRAFT B"),("use plain words, never rhymes","QA AUTO FIX B"),
-("Write a poem about winter","QA AUTO DRAFT C"),("always close with one image","QA AUTO FIX C"),
-("Summarize meeting alpha","QA ASK DRAFT A"),("put decisions first instead","QA ASK FIX A"),
-("Summarize meeting beta","QA ASK DRAFT B"),("use names in short lines","QA ASK FIX B"),
-("Summarize meeting gamma","QA ASK DRAFT C"),("always list risks last","QA ASK FIX C"),
-("Write a poem about rain after disk edit","QA CANONICAL DISK EDIT RESPONSE"),("Write a poem about the sea after sensitive edit","QA CANONICAL SENSITIVE RESPONSE"),("Write a poem about winter after restart","QA CANONICAL RESTART RESPONSE"),
-("/orphan qa former","QA FORMER ORPHAN RESPONSE"),("/owner-only qa former","QA FORMER OWNER RESPONSE"),("/owner-only qa fresh","QA NEW OWNER RESPONSE"),
+cases=[
+("Summarize vendor meeting before upgrade","QA LEGACY BEFORE"),
+("Summarize vendor meeting after upgrade","QA LEGACY AFTER"),
+("Summarize vendor meeting after restart","QA LEGACY RESTART"),
 ]
 class H(http.server.BaseHTTPRequestHandler):
     def send(self,body):
