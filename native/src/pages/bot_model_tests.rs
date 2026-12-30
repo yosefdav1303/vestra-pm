@@ -488,4 +488,13 @@ fn actual_chat_calculations_use_engine_and_never_send_workbook_values(){
   assert_eq!(std::fs::read(&path).unwrap(),original);
   assert!(!dir.path().join("Exports").exists());
  }
+ let before=app.chat.deeds.len();
+ app.chat.docs=vec![super::super::assistant_attach::read(&path).unwrap()];
+ submit(&mut app,"Hitung total Revenue dan rata-rata Cost");
+ let call=next(&inbox);
+ call.reply.send(r#"{"op":"sum","column":"Revenue","sheet":"Data","range":"A2:A3"}"#.into()).unwrap();
+ settle(&mut app,|app|!app.chat.busy());
+ assert_eq!(app.chat.deeds.len(),before,"multi-metric request was silently partially calculated");
+ assert!(app.chat.error.as_deref().unwrap_or("").contains("Clarify one exact calculation"));
+ assert_eq!(std::fs::read(&path).unwrap(),original);
 }

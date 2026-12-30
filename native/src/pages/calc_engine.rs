@@ -942,9 +942,70 @@ pub(super) fn workbook(path:&std::path::Path)->Result<Workbook,String>{
  let source=format!("{name} • SHA256 {:x}",Sha256::digest(&bytes));
  Ok(Workbook{sheets,source})
 }
+
+fn named_in(prompt:&str,name:&str)->Option<usize>{
+ if name.trim().is_empty(){return None;}
+ let lower=prompt.to_lowercase();let needle=name.to_lowercase();
+ let edge=|c:Option<char>|c.is_none_or(|c|!c.is_alphanumeric()&&c!='_');
+ lower.match_indices(&needle).find_map(|(at,_)|{
+  (edge(lower[..at].chars().next_back())&&edge(lower[at+needle.len()..].chars().next())).then_some(at)
+ })
+}
+/// The model can choose a structured calculation only for an explicit single metric and
+/// exact reference in the user's current request. Ambiguous or multiple metrics need a
+/// fresh exact /calc instruction, never a guessed result.
+pub(super) fn natural_scope(prompt:&str,table:&Table,plan:&Plan)->Result<(),String>{
+ let lower=prompt.to_lowercase();
+ let words:Vec<_>=lower.split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty()).collect();
+ let has=|list:&[&str]|words.iter().any(|w|list.contains(w));
+ let mut operations=Vec::new();
+ if has(&["total","sum","jumlah"]){operations.push("sum");}
+ if has(&["subtotal"]){operations.push("subtotal");}
+ let moving=lower.contains("moving average")||lower.contains("rata-rata bergerak");
+ if moving{operations.push("moving_average");}else if has(&["average","avg","rata"]){operations.push("avg");}
+ if has(&["median"]){operations.push("median");}
+ if has(&["min","minimum","terendah"]){operations.push("min");}
+ if has(&["max","maximum","tertinggi"]){operations.push("max");}
+ if has(&["ratio","rasio","margin"]){operations.push("ratio");}
+ if has(&["mom"])||lower.contains("month over month"){operations.push("growth_mom");}
+ if has(&["yoy"])||lower.contains("year over year"){operations.push("growth_yoy");}
+ if has(&["regresi","regression"]){operations.push("linear_regression");}
+ if has(&["forecast","forecasting","proyeksi","holt"]){operations.push("holt_winters");}
+ if has(&["reconcile","rekonsiliasi","selisih"]){operations.push("reconcile");}
+ if operations.len()!=1||operations[0]!=plan.op{return Err("Clarify one exact calculation (operation and column); multiple or ambiguous metrics are not calculated. Use /calc for an explicit plan.".into());}
+ let mut named:Vec<_>=table.headers.iter().filter_map(|col|named_in(prompt,col).map(|at|(at,col.as_str()))).collect();
+ named.sort_by_key(|(at,_)|*at);
+ let mut selected=vec![plan.column.as_str()];
+ if let Some(other)=plan.other_column.as_deref(){selected.push(other);}
+ if let Some(group)=plan.group_column.as_deref(){selected.push(group);}
+ if named.len()!=selected.len()||named.iter().any(|(_,col)|!selected.contains(col))||selected.iter().any(|col|!named.iter().any(|(_,n)|n==col)){
+  return Err("Clarify the exact column name(s) in the current request. The model cannot choose unmentioned data.".into());
+ }
+ if matches!(plan.op.as_str(),"ratio"|"reconcile")&&named.first().is_none_or(|(_,name)|*name!=plan.column){return Err("Clarify numerator/denominator or minuend/subtrahend order with /calc.".into());}
+ let references:Vec<_>=prompt.split_whitespace().map(|w|w.trim_matches(|c:char|!(c.is_ascii_alphanumeric()||c==':')).to_ascii_uppercase()).filter(|word|parse_range(word).is_some()).collect();
+ let idx=column_index(table,&plan.column)?;
+ if let Some(range)=plan.range.as_deref(){
+  let(from,to)=bounds(table,idx,Some(range))?;
+  if references.is_empty()&&(from!=0||to!=table.rows.len())||!references.is_empty()&&(references.len()!=1||references[0]!=range){return Err("Clarify the exact data range; a model-selected partial range is not calculated.".into());}
+ }else if !references.is_empty(){return Err("The requested range was not present in the calculation plan.".into());}
+ if matches!(plan.op.as_str(),"growth_mom"|"growth_yoy"|"linear_regression"|"moving_average"|"holt_winters")&&
+  (plan.window.is_some_and(|n|n!=3)||plan.horizon.is_some_and(|n|n!=12)||plan.season.is_some_and(|n|n!=12)||
+   words.iter().any(|w|w.bytes().all(|b|b.is_ascii_digit()))){
+   return Err("Use /calc with explicit series window, horizon, season and range. No guessed forecast parameters.".into());
+ }
+ Ok(())
+}
+
 impl Workbook{
  pub fn metadata(&self)->String{
   self.sheets.iter().map(|(sheet,t)|format!("Sheet {:?}, {} data rows, headers {:?}",sheet,t.rows.len(),t.headers)).collect::<Vec<_>>().join("\n")
+ }
+ pub fn validate_model_plan(&self,prompt:&str,plan:&Plan)->Result<(),String>{
+  let candidates:Vec<_>=self.sheets.iter().filter(|(name,_)|plan.sheet.as_ref().is_none_or(|sheet|sheet==name)).collect();
+  if candidates.len()!=1{return Err("Clarify exactly one worksheet.".into());}
+  let(name,table)=candidates[0];
+  if self.sheets.len()>1&&named_in(prompt,name).is_none(){return Err("Clarify the exact worksheet name; the model cannot choose an unmentioned sheet.".into());}
+  natural_scope(prompt,table,plan)
  }
  pub fn calculate(&self,plan:&Plan)->Result<Review,String>{
   let candidates:Vec<_>=self.sheets.iter().filter(|(name,_)|plan.sheet.as_ref().is_none_or(|sheet|sheet==name)).collect();

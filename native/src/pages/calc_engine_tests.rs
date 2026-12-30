@@ -541,3 +541,16 @@ fn strict_workbook_calculation_refuses_formula_and_typed_decimal_totals(){
   }
  }
 }
+
+#[test]
+fn natural_planner_cannot_choose_unmentioned_column_partial_range_or_multiple_metrics(){
+ let t=Table{headers:vec!["Revenue".into(),"Cost".into()],rows:vec![vec!["100".into(),"70".into()],vec!["120".into(),"80".into()]]};
+ let plan=super::calc_engine::plan(r#"{"op":"sum","column":"Revenue","range":"A2:A3"}"#).unwrap();
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue dari workbook ini",&t,&plan).is_ok());
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue dan rata-rata Cost",&t,&plan).is_err());
+ assert!(super::calc_engine::natural_scope("Hitung total Cost",&t,&plan).is_err());
+ assert!(super::calc_engine::natural_scope("Hitung data workbook ini",&t,&plan).is_err());
+ let partial=super::calc_engine::plan(r#"{"op":"sum","column":"Revenue","range":"A2:A2"}"#).unwrap();
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue dari workbook ini",&t,&partial).is_err());
+ assert!(super::calc_engine::natural_scope("Hitung total Revenue pada A2:A2",&t,&partial).is_ok());
+}
