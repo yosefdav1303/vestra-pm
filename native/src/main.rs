@@ -1651,6 +1651,7 @@ pub enum NotchJump {
     Chat(i64),
     SkillReview(i64,i64),
     SkillPermission(i64,i64),
+    WorkflowLaunch(i64,[u8;64]),
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1689,6 +1690,7 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
         NotchJump::Chat(bot) => pages::bot_view::open_chat(s, bot),
         NotchJump::SkillReview(bot,id)=>pages::bot_view::open_skill_review(s,bot,id),
         NotchJump::SkillPermission(bot,id)=>pages::bot_view::open_skill_permission(s,bot,id),
+        NotchJump::WorkflowLaunch(id,hash)=>pages::canvas_workflow_view::open_trigger_launch(s,pages::canvas_workflow_triggers::LaunchRef{id,digest:String::from_utf8_lossy(&hash).into_owned()}),
     }
 }
 

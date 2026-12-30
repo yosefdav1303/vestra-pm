@@ -174,7 +174,7 @@ fn graph_now(db:&Connection,r:&Run)->Result<Definition,String>{
     supported(&g.definition)?;
     Ok(g.definition)
 }
-fn permits(d:&Definition,b:&Bind)->Result<(),String>{
+pub(super) fn permits(d:&Definition,b:&Bind)->Result<(),String>{
     for n in &d.nodes{
         match &n.kind{
             Kind::BotStep{bot_id,skill,cloud_model,..} if *bot_id!=b.bot||skill!=&b.skill_ref()||cloud_model!=&b.model_ref()=>return Err(STALE.into()),
@@ -244,9 +244,13 @@ pub fn latest(db:&Connection,ctx:&Context,canvas:i64)->Result<Option<Run>,String
     Ok(rows(db,false)?.into_iter().find(|r|r.root==ctx.root&&r.canvas==canvas))
 }
 pub fn start(db:&Connection,ctx:&Context,canvas:i64,revision:i64,d:&Definition,bind:&Bind,input:&str)->Result<Run,String>{
+    vestra_core::immediate_write(db,|db|start_in_transaction(db,ctx,canvas,revision,d,bind,input))
+}
+/// Caller holds the IMMEDIATE transaction; an exact launch intent may share the
+/// transaction with this durable Run birth without nested transactions.
+pub(super) fn start_in_transaction(db:&Connection,ctx:&Context,canvas:i64,revision:i64,d:&Definition,bind:&Bind,input:&str)->Result<Run,String>{
     supported(d)?;
     if input.len()>graph::MAX_INPUT||input.trim().is_empty()||ctx.root.is_empty()||ctx.session.is_empty(){return Err("Enter the explicit current input.".into());}
-    vestra_core::immediate_write(db,|db|{
         db.execute_batch(TABLE).map_err(err)?;
         recover_inner(db,ctx)?;
         if active(db,ctx)?.is_some(){return Err("Another live workflow is active. Stop it first.".into());}
@@ -260,8 +264,8 @@ pub fn start(db:&Connection,ctx:&Context,canvas:i64,revision:i64,d:&Definition,b
         let r=Run{id:db.last_insert_rowid(),canvas,revision,graph_digest:definition_digest(d)?,binding:bind.clone(),root:ctx.root.clone(),session:ctx.session.clone(),deadline,input_digest:digest(input),
             phase:Phase::Running,current,words:"Live workflow started from explicit current input.".into(),attempt:None,pending:None,receipt:None,notice:None};
         save(db,&r)?;Ok(r)
-    })
 }
+
 fn current(db:&Connection,ctx:&Context,id:i64,route:&str,expected:Phase)->Result<(Run,Definition),String>{
     let r=get(db,id)?.ok_or(STALE)?;
     if !held(&r,ctx)||r.phase!=expected||r.binding.route_digest!=route{return Err(STALE.into());}

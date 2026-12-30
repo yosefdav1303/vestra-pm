@@ -160,10 +160,11 @@ impl Creation {
         };
         check()?;
         let database=child(&vestra,std::ffi::OsStr::new("workspace.db"),false)?;
-        let (held,held_routines)=hold_copied_authority(&database)?;
+        let (held,held_routines,held_workflows)=hold_copied_authority(&database)?;
         let mut report=recover(&root)?;
         report.held=held;
         report.held_routines=held_routines;
+        report.held_workflows=held_workflows;
         check()?;
         fs::remove_file(marker).map_err(|_|t(UNSAFE).to_owned())?;
         #[cfg(unix)]
@@ -178,11 +179,12 @@ pub(super) struct Report {
     pub verified: usize,
     pub held: usize,
     pub held_routines: usize,
+    pub held_workflows: usize,
     pub unresolved: BTreeSet<(i64, i64)>,
 }
 impl Report {
     pub(super) fn affected(&self) -> bool {
-        self.recovered > 0 || self.verified > 0 || self.held > 0 || self.held_routines > 0 || !self.unresolved.is_empty()
+        self.recovered > 0 || self.verified > 0 || self.held > 0 || self.held_routines > 0 || self.held_workflows > 0 || !self.unresolved.is_empty()
     }
 }
 
@@ -224,10 +226,11 @@ fn archive_rows(db:&Connection,name:&str,predicate:&str)->Result<usize,String>{
 
 /// Only called after Creation has verified the fresh destination and durable marker.
 /// Committed approvals, versions, receipts, budget and chat history remain intact.
-fn hold_copied_authority(database:&Path)->Result<(usize,usize),String>{
+fn hold_copied_authority(database:&Path)->Result<(usize,usize,usize),String>{
     let mut db=Connection::open_with_flags(database,OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_|t(INVALID).to_owned())?;
     let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_|t(INVALID).to_owned())?;
     let held_routines=hold_copied_routines(&tx)?;
+    let held_workflows=crate::pages::canvas_workflow_triggers::hold_copied(&tx,chrono::Local::now().timestamp_millis().max(0) as u64)?;
     let mut held=0usize;
     let tables=[
         ("bot_skill_file_journal","1","DELETE FROM bot_skill_file_journal"),
@@ -244,7 +247,7 @@ fn hold_copied_authority(database:&Path)->Result<(usize,usize),String>{
     any|=table(&tx,"bot_skill_review_candidates")?;
     if !any{
         tx.commit().map_err(|_|t(INVALID).to_owned())?;
-        return Ok((0,held_routines));
+        return Ok((0,held_routines,held_workflows));
     }
     tx.execute_batch("CREATE TABLE IF NOT EXISTS bot_skill_fork_holds(id INTEGER PRIMARY KEY AUTOINCREMENT,source_table TEXT NOT NULL,payload TEXT NOT NULL,reason TEXT NOT NULL,at INTEGER NOT NULL)").map_err(|_|t(INVALID).to_owned())?;
     if table(&tx,"bot_skill_reviewer_config")?{
@@ -267,7 +270,7 @@ fn hold_copied_authority(database:&Path)->Result<(usize,usize),String>{
         tx.execute(&format!("UPDATE bot_skill_review_candidates SET state='stale' WHERE {predicate}"),[]).map_err(|_|t(INVALID).to_owned())?;
     }
     tx.commit().map_err(|_|t(INVALID).to_owned())?;
-    Ok((held,held_routines))
+    Ok((held,held_routines,held_workflows))
 }
 
 fn hold_copied_routines(db:&rusqlite::Connection)->Result<usize,String>{

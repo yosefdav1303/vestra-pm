@@ -1,6 +1,6 @@
 use super::history::{self, Begin, Came};
 use super::{err, t};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
@@ -136,6 +136,56 @@ pub(crate) fn day_names(days: u8) -> String {
             t("Every {0}").replace("{0}", &names.join(", "))
         }
     }
+}
+
+fn period_due_inner(trigger:&Trigger,start:&str,asks:bool,now:DateTime<Local>,opened:NaiveDate,local:NaiveDateTime)->Option<String>{
+        let today = local.date();
+        let minute = local.hour() * 60 + local.minute();
+        match trigger {
+            Trigger::Once(day, at) => (today.to_string() > *day
+                || (today.to_string() == *day && minute >= *at))
+                .then(|| day.clone()),
+            Trigger::Regular(days, at) => {
+                if at.is_none() && opened != now.date_naive() {
+                    return None;
+                }
+                let far = days.count_ones() < 5 || asks;
+                let length = if far { 8 } else { 1 };
+                for delta in 0..length {
+                    let date = today - Duration::days(delta);
+                    if date.to_string().as_str() < start {
+                        return None;
+                    }
+                    if delta == 0 && at.is_some_and(|at| minute < at) {
+                        continue;
+                    }
+                    if days & (1 << date.weekday().num_days_from_monday()) != 0 {
+                        return Some(date.to_string());
+                    }
+                }
+                None
+            }
+            Trigger::Interval(minutes) => {
+                if *minutes == 0 {
+                    return None;
+                }
+                let start = start.parse::<i64>().ok()?;
+                let slot = (now.timestamp_millis() - start) / (i64::from(*minutes) * 60000);
+                (slot > 0).then(|| format!("{slot:016}"))
+            }
+            _ => None,
+        }
+}
+/// Use the same actual period calculation for a dedicated local workflow launch.
+pub(crate) fn workflow_period(every:Option<u32>,daily:Option<u32>,armed:u64,now:DateTime<Local>)->Option<String>{
+    let armed_local=chrono::DateTime::from_timestamp_millis(i64::try_from(armed).ok()?)?.with_timezone(&Local);
+    if now<armed_local{return None;}
+    let (trigger,start)=match(every,daily){
+        (Some(minutes),None) if (30..=1440).contains(&minutes)=>(Trigger::Interval(minutes),armed.to_string()),
+        (None,Some(minute)) if minute<1440=>(Trigger::Regular(DAILY,Some(minute)),armed_local.date_naive().to_string()),
+        _=>return None,
+    };
+    period_due_inner(&trigger,&start,false,now,now.date_naive(),now.naive_local())
 }
 
 impl Job {
@@ -593,43 +643,7 @@ impl Job {
     }
 
     pub(super) fn period_due(&self, now: DateTime<Local>, opened: NaiveDate) -> Option<String> {
-        let local = self.local(now);
-        let today = local.date();
-        let minute = local.hour() * 60 + local.minute();
-        match &self.trigger {
-            Trigger::Once(day, at) => (today.to_string() > *day
-                || (today.to_string() == *day && minute >= *at))
-                .then(|| day.clone()),
-            Trigger::Regular(days, at) => {
-                if at.is_none() && opened != now.date_naive() {
-                    return None;
-                }
-                let far = days.count_ones() < 5 || self.ask().is_some();
-                let length = if far { 8 } else { 1 };
-                for delta in 0..length {
-                    let date = today - Duration::days(delta);
-                    if date.to_string() < self.start {
-                        return None;
-                    }
-                    if delta == 0 && at.is_some_and(|at| minute < at) {
-                        continue;
-                    }
-                    if days & (1 << date.weekday().num_days_from_monday()) != 0 {
-                        return Some(date.to_string());
-                    }
-                }
-                None
-            }
-            Trigger::Interval(minutes) => {
-                if *minutes == 0 {
-                    return None;
-                }
-                let start = self.start.parse::<i64>().ok()?;
-                let slot = (now.timestamp_millis() - start) / (i64::from(*minutes) * 60000);
-                (slot > 0).then(|| format!("{slot:016}"))
-            }
-            _ => None,
-        }
+        period_due_inner(&self.trigger,&self.start,self.ask().is_some(),now,opened,self.local(now))
     }
 
     /// How the history names a period. The slots of an interval start over when it is changed.

@@ -10,6 +10,7 @@ pub mod hunt_words;
 mod gather;
 pub mod history;
 mod jobs;
+pub(crate) use jobs::workflow_period;
 mod language;
 pub mod learn;
 pub mod left_behind;

@@ -24,7 +24,7 @@ fn enable(f:&Fixture,mode:Mode)->Config{
     let r=arm(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,mode,T);assert!(r.is_ok(),"explicit opt-in must work: {r:?}");r.unwrap()
 }
 fn file_mode(f:&Fixture,hourly:u32)->Mode{Mode::File{folder:f.folder.path().canonicalize().unwrap().display().to_string(),extension:".xlsx".into(),hourly}}
-fn event(c:&Config,name:&str)->FileEvent{FileEvent{job:c.id,name:name.into(),change:Change::Modified}}
+fn event(c:&Config,name:&str)->FileEvent{FileEvent{job:watch_id(c).unwrap(),name:name.into(),change:Change::Modified}}
 fn notes(f:&Fixture)->i64{f.db.query_row("SELECT count(*) FROM notes",[],|r|r.get(0)).unwrap()}
 fn no_legacy_jobs(f:&Fixture){
     let count:i64=f.db.query_row("SELECT count(*) FROM bot_jobs",[],|r|r.get(0)).unwrap();assert_eq!(count,0);
@@ -86,7 +86,7 @@ fn restart_restore_hold_and_explicit_reenable_only_new_event(){
     assert!(consume(&f.db,&reboot,&fresh.reference(),&f.def,&f.bind,"never",T+12003).is_err());
     assert!(!observe(&f.db,&reboot,&event(&c,"disabled.xlsx"),T+12004).unwrap());
     let rearmed=arm(&f.db,&reboot,f.canvas,f.revision,&f.def,&f.bind,file_mode(&f,4),T+12005).unwrap();
-    assert!(rearmed.epoch>c.epoch);assert_eq!(stage_due(&f.db,&reboot,T+12006).unwrap(),0);
+    assert!(rearmed.epoch>c.epoch);assert_ne!(watch_id(&rearmed).unwrap(),watch_id(&c).unwrap());assert!(!observe(&f.db,&reboot,&event(&c,"stale-watcher.xlsx"),T+12006).unwrap());assert_eq!(stage_due(&f.db,&reboot,T+12006).unwrap(),0);
     assert!(observe(&f.db,&reboot,&event(&rearmed,"newly-enabled.xlsx"),T+12007).unwrap());
     assert_eq!(stage_due(&f.db,&reboot,T+14007).unwrap(),1);
     assert_eq!(pending(&f.db,&reboot,T+14007).unwrap().pop().unwrap().files,vec!["newly-enabled.xlsx"]);assert_eq!(notes(&f),0);no_legacy_jobs(&f);
@@ -111,4 +111,35 @@ fn exact_scope_edit_permission_model_root_and_expiry_block_launch(){
         assert!(consume(&f.db,&ctx,&p.reference(),&f.def,&f.bind,"explicit current data",time).is_err(),"{reason}");
         assert_eq!(notes(&f),0,"{reason}");assert!(live::active(&f.db,&f.ctx).unwrap().is_none(),"{reason}");no_legacy_jobs(&f);
     }
+}
+
+#[test]
+fn shared_daily_period_skips_past_enable_slot_and_claims_future_day_once(){
+    use chrono::{Local,TimeZone};
+    let f=fixture(Trigger::Schedule);
+    let arm_time=Local.with_ymd_and_hms(2026,12,27,10,30,0).single().unwrap().timestamp_millis() as u64;
+    let before=Local.with_ymd_and_hms(2026,12,28,9,59,59).single().unwrap().timestamp_millis() as u64;
+    let due=Local.with_ymd_and_hms(2026,12,28,10,0,0).single().unwrap().timestamp_millis() as u64;
+    let c=arm(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,Mode::Daily{minute:600},arm_time).unwrap();
+    assert_eq!(c.last_period.as_deref(),Some("2026-12-27"));
+    assert_eq!(stage_due(&f.db,&f.ctx,arm_time).unwrap(),0);
+    assert_eq!(stage_due(&f.db,&f.ctx,before).unwrap(),0);
+    assert_eq!(stage_due(&f.db,&f.ctx,due).unwrap(),1);
+    assert_eq!(stage_due(&f.db,&f.ctx,due+1).unwrap(),0);
+    assert_eq!(pending(&f.db,&f.ctx,due).unwrap().pop().unwrap().period.as_deref(),Some("2026-12-28"));
+    assert!(live::active(&f.db,&f.ctx).unwrap().is_none());no_legacy_jobs(&f);
+}
+#[test]
+fn monotonic_debounce_does_not_fire_early_on_wall_clock_jump_and_failed_claim_is_atomic(){
+    let f=fixture(Trigger::File);let c=enable(&f,file_mode(&f,4));
+    observe(&f.db,&f.ctx,&event(&c,"clock.xlsx"),T+1).unwrap();
+    assert_eq!(stage_due_at(&f.db,&f.ctx,T+2000,T+100_000).unwrap(),0);
+    assert_eq!(stage_due_at(&f.db,&f.ctx,T+2001,T+100_001).unwrap(),1);
+    let p=pending(&f.db,&f.ctx,T+100_001).unwrap().pop().unwrap();
+    let existing=live::start(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,"manual only").unwrap();
+    assert!(consume(&f.db,&f.ctx,&p.reference(),&f.def,&f.bind,"fresh input",T+100_002).is_err());
+    assert_eq!(get(&f.db,p.id).unwrap().unwrap().phase,Phase::Pending);assert!(get(&f.db,p.id).unwrap().unwrap().run.is_none());
+    live::stop(&f.db,&f.ctx,existing.id,"manual stop").unwrap();
+    assert!(consume(&f.db,&f.ctx,&p.reference(),&f.def,&f.bind,"fresh input",T+100_003).is_ok());
+    assert_eq!(notes(&f),0);no_legacy_jobs(&f);
 }
