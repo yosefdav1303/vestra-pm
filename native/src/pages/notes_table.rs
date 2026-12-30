@@ -786,4 +786,21 @@ mod calc_tests{
   s.note_body=rune::TextEdit::new(s.note_body.text.replace("| 100 | 70 |","| 101 | 70 |"));
   let all=lines(&s);let(start,end)=range(&all,0);assert!(receipt_for(&s,&key(&all,start,end)).is_none(),"changed source may not show the old result as current");
  }
+
+ #[test]
+ fn note_uses_same_30_month_sales_oracle_as_workbook_and_native_chart(){
+  let dir=tempfile::tempdir().unwrap();let mut s=crate::test_app(dir.path());
+  let table=super::super::bot_pptx::read_sales(include_bytes!("fixtures/company_sales_30m_forecast.xlsx")).unwrap();
+  let col=table.headers.iter().position(|h|h=="Omzet_IDR").unwrap();
+  let rows=table.rows.iter().map(|r|format!("| {} |",r[col])).collect::<Vec<_>>().join("\n");
+  let source=format!("| Omzet_IDR |\n| --- |\n{rows}");
+  crate::pages::new_note(&mut s,"Synthetic 30-month sales","","",&source);
+  open_calculation(&mut s,0);preview_calculation(&mut s);
+  let panel=s.nv.calc.as_ref().unwrap();
+  assert!(panel.review.as_ref().unwrap().result.contains("8118700000"));
+  assert!(panel.review.as_ref().unwrap().details.contains("=SUM(A2:A31)"));
+  let id=s.note.unwrap();assert!(!s.store.note(id).unwrap().body.contains("Local calculation snapshot"));
+  accept_calculation(&mut s);
+  assert!(s.store.note(id).unwrap().body.contains("Total Omzet_IDR = 8118700000"));
+ }
 }
