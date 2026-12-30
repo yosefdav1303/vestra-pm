@@ -1051,7 +1051,9 @@ fn restored_verified_active_retest_failure_never_rolls_back_snapshot_version() {
     assert_eq!(budget(&app),3);
     // This is exactly Settings > Back up now's core action. Capture before
     // running a UI frame because normal same-root recovery would consume it.
-    vestra_core::backup_workspace_now(root.path()).unwrap();
+    let snapshot=vestra_core::backup_workspace_now(root.path()).unwrap();
+    assert!(std::path::Path::new(&snapshot).is_file());
+    assert_eq!(vestra_core::list_workspace_snapshots(root.path()).unwrap().len(),1);
     active_ui::poll_recovery(&mut app,&mut rune::Tx::default());
     assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
     assert_eq!(skill_files::read_managed(root.path(),bot,skill).unwrap().as_deref(),Some(first.as_str()));
@@ -1059,6 +1061,9 @@ fn restored_verified_active_retest_failure_never_rolls_back_snapshot_version() {
     app.page=crate::Page::Settings;
     settings::load_settings(&mut app);
     settings::select_settings(&mut app,5);
+    // The direct core backup intentionally captured the worker/consumer crash seam;
+    // refresh the real Settings safety list instead of reading its pre-backup cache.
+    super::refresh(&mut app);
     app.set.advanced=true;
     let mut rt=skill_backup_window(app);
     assert_eq!(rt.state.set.safety.points.len(),1);
@@ -1166,7 +1171,9 @@ fn restored_first_version_failure_never_pauses_snapshot_skill() {
     assert_eq!(budget(&app),2);
     // This is exactly Settings > Back up now's core action. Capture before
     // running a UI frame because normal same-root recovery would consume it.
-    vestra_core::backup_workspace_now(root.path()).unwrap();
+    let snapshot=vestra_core::backup_workspace_now(root.path()).unwrap();
+    assert!(std::path::Path::new(&snapshot).is_file());
+    assert_eq!(vestra_core::list_workspace_snapshots(root.path()).unwrap().len(),1);
     active_ui::poll_recovery(&mut app,&mut rune::Tx::default());
     assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
     assert!(bot_learn::kept(&app)[0].paused,"source first version must be paused by genuine failed retest");
@@ -1175,6 +1182,9 @@ fn restored_first_version_failure_never_pauses_snapshot_skill() {
     app.page=crate::Page::Settings;
     settings::load_settings(&mut app);
     settings::select_settings(&mut app,5);
+    // The direct core backup intentionally captured the worker/consumer crash seam;
+    // refresh the real Settings safety list instead of reading its pre-backup cache.
+    super::refresh(&mut app);
     app.set.advanced=true;
     let mut rt=skill_backup_window(app);
     assert_eq!(rt.state.set.safety.points.len(),1);
