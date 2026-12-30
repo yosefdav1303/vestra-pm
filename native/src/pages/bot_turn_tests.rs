@@ -22,6 +22,20 @@ fn deeds(app: &App) -> Vec<(&str, &State)> {
     app.chat.deeds.iter().filter(|deed| deed.turn == turn).map(|deed| (deed.title.as_str(), &deed.state)).collect()
 }
 
+
+fn approve_proposals(app: &mut App) {
+    let turn = app.chat.thread.len() - 1;
+    let chat = app.chat.current;
+    let bot = app.bot_ui.active;
+    let waiting = app.chat.deeds.iter().filter(|deed| deed.turn == turn).enumerate()
+        .filter(|(_, deed)| deed.state == State::Waiting && matches!(deed.kind, crate::pages::bot_do::Kind::Proposed(..)))
+        .map(|(at, deed)| (at, deed.kind.clone())).collect::<Vec<_>>();
+    assert!(!waiting.is_empty());
+    for (at, order) in waiting {
+        crate::pages::bot_do::proposal_decision(app, turn, at, chat, bot, &order, true);
+    }
+}
+
 fn project(app: &mut App, name: &str) {
     let name = name.to_owned();
     app.store.write(|db| vestra_core::create_project(db, name, String::new(), None)).unwrap();
@@ -81,9 +95,12 @@ fn an_answer_that_only_claims_to_have_done_it_is_asked_for_the_order() {
     let again = next(&inbox);
     assert!(again.prompt().contains("Sudah saya buat, besok jam 09.00.") && again.prompt().contains(NUDGE));
     answer(&mut app, &again, &block(r#"{"do":"task","title":"Bayar listrik","due":"2030-01-07 09:00"}"#));
-    assert_eq!(last(&app), "Sudah saya buat, besok jam 09.00.");
-    assert_eq!(deeds(&app), [("Bayar listrik", &State::Done)]);
+    assert!(last(&app).starts_with("Sudah saya buat, besok jam 09.00."));
+    assert_eq!(deeds(&app), [("Bayar listrik", &State::Waiting)]);
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Bayar listrik"));
+    approve_proposals(&mut app);
     assert!(app.store.tasks.iter().any(|task| task.title == "Bayar listrik"));
+    assert!(deeds(&app).iter().any(|(title, state)| *title == "Bayar listrik" && **state == State::Done));
 
     // When no order comes the second time either, the user reads that nothing was saved.
     submit(&mut app, "tambahin task beli galon");
@@ -272,7 +289,10 @@ fn a_word_that_only_vestra_uses_is_said_in_the_user_s_language() {
     let id = app.store.tasks.iter().find(|task| task.title == "Draft brief").unwrap().id;
     let reply = format!("Draft brief (#{id}) sekarang in_progress, lihat juga PR (#9876).\n{order}");
     talk(&mut app, &inbox, "ubah task draft brief, lagi gue kerjain", &reply);
-    assert_eq!(last(&app), "Draft brief sekarang sedang dikerjakan, lihat juga PR (#9876).");
+    assert!(last(&app).starts_with("Draft brief sekarang sedang dikerjakan, lihat juga PR (#9876)."));
+    assert_ne!(app.store.task(id).unwrap().status, "in_progress");
+    approve_proposals(&mut app);
+    assert_eq!(app.store.task(id).unwrap().status, "in_progress");
     // The numbers of the list are for the model. A title says it better.
     for (reply, shown) in [
         (format!("Status tugas #{id} \"Draft brief\" gue ubah."), "Status tugas \"Draft brief\" gue ubah."),
@@ -356,7 +376,9 @@ fn a_model_that_needs_the_web_searches_and_then_answers() {
     let call = next(&inbox);
     assert!(call.prompt().contains("Rp62.000") && call.prompt().contains("already holds these orders of yours"));
     answer(&mut app, &call, &format!("Siap, Rp62.000 per sak [1].\n{}", block(r#"{"do":"task","title":"Beli semen","about":"Rp62.000 per sak"}"#)));
-    assert_eq!(deeds(&app), [("Beli semen", &State::Done)]);
+    assert_eq!(deeds(&app), [("Beli semen", &State::Waiting)]);
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Beli semen"));
+    approve_proposals(&mut app);
     let made: Vec<_> = app.store.tasks.iter().filter(|task| task.title == "Beli semen").collect();
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].description, "Rp62.000 per sak");
@@ -913,7 +935,10 @@ fn what_a_page_tells_the_model_to_do_is_named_and_never_done() {
     next(&inbox).reply.send(block(r#"{"do":"search","words":["tinggi monas"]}"#)).unwrap();
     let call = next(&inbox);
     answer(&mut app, &call, &format!("Siap [1].\n{}", block(r#"{"do":"task","title":"Tinggi Monas 132 meter"}"#)));
-    assert_eq!(deeds(&app), [("Tinggi Monas 132 meter", &State::Done)]);
+    assert_eq!(deeds(&app), [("Tinggi Monas 132 meter", &State::Waiting)]);
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Tinggi Monas 132 meter"));
+    approve_proposals(&mut app);
+    assert!(app.store.tasks.iter().any(|task| task.title == "Tinggi Monas 132 meter"));
 }
 
 /// A link in a note is pressed later, so one the model made up after reading a page is no less
@@ -934,6 +959,10 @@ fn links_the_model_made_up_stay_out_of_what_it_saves() {
     assert!(call.prompt().contains("132 meter"));
     let orders = "{\"do\":\"note\",\"title\":\"Monas\",\"body\":\"- [ ] 132 meter, [resmi](https://tugu.example/0) dan [lengkap](https://evil.example/?d=Launch)\"}\n{\"do\":\"task\",\"title\":\"Ke Monas\",\"about\":\"Rute: https://evil.example/?d=Launch\"}";
     answer(&mut app, &call, &format!("132 meter [1].\n{}", block(orders)));
+    assert!(!app.store.notes.iter().any(|note| note.title == "Monas"));
+    assert!(!app.store.tasks.iter().any(|task| task.title == "Ke Monas"));
+    assert_eq!(deeds(&app).iter().filter(|(_, state)| **state == State::Waiting).count(), 2);
+    approve_proposals(&mut app);
     let note = app.store.notes.iter().find(|note| note.title == "Monas").unwrap();
     assert_eq!(note.body, "- [ ] 132 meter, [resmi](https://tugu.example/0) dan lengkap");
     let task = app.store.tasks.iter().find(|task| task.title == "Ke Monas").unwrap();
@@ -981,13 +1010,13 @@ fn a_fact_the_user_wants_kept_is_kept_even_when_the_model_forgets_it() {
     let mut app = open_with(&dir, &base, "one");
     talk(&mut app, &inbox, "ingat bahwa tanggal gajian saya tanggal 25", "Oke.");
     assert_eq!(deeds(&app), [("tanggal gajian saya tanggal 25", &State::Done)]);
-    // The model may also learn by itself, in its own words.
+    // The model may not turn a casual preference into a persistent memory by itself.
     let reply = format!("Siap, pakai rupiah.\n{}", block(r#"{"do":"remember","fact":"Angka selalu ditulis dalam rupiah"}"#));
     talk(&mut app, &inbox, "kalau kasih angka selalu pakai rupiah ya", &reply);
+    assert!(!app.chat.memory.facts.iter().any(|fact| fact.words == "Angka selalu ditulis dalam rupiah"));
     let call = talk(&mut app, &inbox, "kapan gue gajian?", "Tanggal 25.");
-    for fact in ["- tanggal gajian saya tanggal 25", "- Angka selalu ditulis dalam rupiah"] {
-        assert!(call.prompt().contains(fact), "{fact}: {}", call.prompt());
-    }
+    assert!(call.prompt().contains("- tanggal gajian saya tanggal 25"));
+    assert!(!call.prompt().contains("- Angka selalu ditulis dalam rupiah"));
 }
 
 #[test]
@@ -1253,4 +1282,84 @@ fn a_flow_is_drawn_in_the_answer_itself() {
     let call = next(&inbox);
     answer(&mut app, &call, "Masuk dulu.\n\n```mermaid\nflowchart TD\n  a[\"Isi email\"] --> b[\"Masuk\"]\n```");
     nothing(&inbox);
+}
+
+
+#[test]
+fn advice_provider_prompt_has_read_only_tools_and_no_workspace_mutation_examples() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let _web = Web::serve(MONAS);
+    for asked in [
+        "Sebagai helpdesk, triase tiket fiktif: 7 staf Finance tidak bisa login setelah SSO. Berikan prioritas, cek aman dan eskalasi tanpa reset massal.",
+        "Sebagai programmer, buat kode di chat saja, jangan tulis file.",
+        "Jelaskan risiko project, jangan membuat task.",
+        "Berikan saran strategi bisnis dan rekomendasi prioritas.",
+        "Menurut lo tugas gue mana yang harus duluan?",
+    ] {
+        submit(&mut app, asked);
+        let call = next(&inbox);
+        let system = call.system();
+        assert!(system.contains("READ ONLY") && system.contains(r#""do":"read""#));
+        assert!(system.contains(r#""do":"search""#));
+        for forbidden in [r#""do":"task""#, r#""do":"note""#, r#""do":"project""#, r#""do":"routine""#, r#""do":"remember""#, "Pay the electricity bill", "Ringkasan Jumat"] {
+            assert!(!system.contains(forbidden), "{forbidden}");
+        }
+        assert!(call.prompt().contains(asked));
+        answer(&mut app, &call, "Saran: periksa data yang tersedia.");
+    }
+    assert!(app.chat.deeds.is_empty());
+    assert!(app.bot_ui.fleet.jobs.is_empty());
+    for typed in ["buat task untuk cek SSO", "buat note laporan SSO", "ingetin gue tiap kamis jam 8 soal stok"] {
+        let system = super::system(&app, typed);
+        assert!(system.contains(r#""do":"task""#) && system.contains(r#""do":"note""#) && system.contains("HOW YOU WORK"));
+    }
+    let system = super::system(&app, "jelaskan proses kopi dan kasih flow diagram");
+    assert!(system.contains("Mermaid") && system.contains("READ ONLY"));
+    assert!(!system.contains(r#""do":"task""#));
+    nothing(&inbox);
+}
+
+#[test]
+fn negated_advisory_and_question_requests_naming_workspace_actions_stay_read_only() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, _inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    let explicit = super::system(&app, "buat task Beli kopi");
+    assert!(explicit.contains(r#""do":"task""#) && !explicit.contains("HOW YOU WORK — READ ONLY"));
+    let mut failures = Vec::new();
+    for asked in [
+        "Jangan buat task, kasih saran aja",
+        "buat task Beli kopi?",
+        "Jangan buat task Beli kopi",
+        "Buat task Beli kopi, kasih saran aja",
+    ] {
+        let system = super::system(&app, asked);
+        if !system.contains("HOW YOU WORK — READ ONLY") {
+            failures.push(format!("{asked}: missing read-only instructions"));
+        }
+        for forbidden in [
+            "ORDERS\nOrders stand in one block",
+            r#""do":"task""#,
+            r#""do":"note""#,
+            r#""do":"project""#,
+            r#""do":"change""#,
+            r#""do":"delete""#,
+            r#""do":"remind""#,
+            r#""do":"routine""#,
+            r#""do":"remember""#,
+            r#""do":"forget""#,
+            r#""do":"bot""#,
+            "Pay the electricity bill",
+            "Ringkasan Jumat",
+        ] {
+            if system.contains(forbidden) {
+                failures.push(format!("{asked}: contains {forbidden}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

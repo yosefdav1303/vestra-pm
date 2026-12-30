@@ -50,11 +50,26 @@ impl Ask {
 }
 
 /// When a routine runs, as the form shows it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum When {
     Days(u8, u32),
     Every(u32),
-    Once(NaiveDate, u32),
+    Once(#[serde(with = "proposal_date")] NaiveDate, u32),
+}
+
+// The desktop chrono dependency intentionally omits serde. Persist only the date's ISO form.
+mod proposal_date {
+    use chrono::NaiveDate;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(date: &NaiveDate, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&date.format("%Y-%m-%d").to_string())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<NaiveDate, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        NaiveDate::parse_from_str(&text, "%Y-%m-%d").map_err(serde::de::Error::custom)
+    }
 }
 
 /// One run that may start now. Only the window that holds it may finish it.

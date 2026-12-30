@@ -315,6 +315,7 @@ fn asks(s: &App) -> bool {
         return false;
     }
     bot_requests::asks(s, turn)
+        || super::bot_do::proposal_waits(s, turn)
         || s.chat.halt.as_ref().is_some_and(|held| held.asks(s, turn))
         || s.chat
             .acts
@@ -988,4 +989,25 @@ mod tests {
         model::answer(&mut s, &second, "Second answer.");
         assert!(!s.chat.queue.any());
     }
+    #[test]
+    fn prequeued_yes_cannot_approve_an_exact_workspace_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = app(&dir);
+        let (base, inbox) = model::receiver();
+        local_model(&mut s, &base);
+        model::submit(&mut s, "Buat task untuk tindak lanjut SSO");
+        let first = model::next(&inbox);
+        put(&mut s, "iya");
+        first.reply.send(concat!("Review below.\n", "~~~vestra\n",
+            r#"{"do":"task","title":"Review SSO","priority":"high","about":"Check logs"}"#,"\n~~~").into()).unwrap();
+        model::settle(&mut s, |s| !s.chat.busy());
+        assert!(super::super::bot_do::proposal_waits(&s, s.chat.thread.len() - 1));
+        assert_eq!(states(&s), [State::Paused]);
+        assert!(s.store.tasks.is_empty());
+        resume(&mut s, &mut Tx::default());
+        assert_eq!(states(&s), [State::Paused]);
+        assert!(s.store.tasks.is_empty());
+        model::nothing(&inbox);
+    }
+
 }

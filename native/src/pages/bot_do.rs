@@ -50,6 +50,8 @@ pub enum Kind {
     Forgot(memory::Fact),
     /// A way of working, with the version in force before and after.
     Skill { id: i64, was: Option<i64>, now: Option<i64> },
+    /// A model proposal, never executed until the exact card is pressed.
+    Proposed(Box<Order>, Option<i64>, Option<i64>, Option<i64>),
     None,
 }
 
@@ -143,7 +145,264 @@ pub(super) fn record_skill(s: &mut App, turn: usize, title: String, kind: Kind, 
     s.chat.deeds.push(Deed { turn, title, kind, state: State::Done, note });
 }
 
-/// Does everything the model listed for this answer.
+
+/// Host authorization is based on the current typed request, never a model's claim, a file
+/// name, attachment text, earlier reply or a queued "yes". Only literal simple task creation
+/// can be automatic; other recognized write requests preview each complete model order.
+fn write_requests(typed: &str) -> Vec<String> {
+    let words: Vec<String> = typed.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    // Conservative: a negated or advice-only request cannot authorize workspace writes.
+    if typed.contains('?') || words.iter().any(|w| matches!(w.as_str(),
+        "jangan" | "tanpa" | "tidak" | "nggak" | "ngga" | "gak" | "not" | "never" | "without" | "dont" | "don" | "no" |
+        "saran" | "rekomendasi" | "recommend" | "recommendation" | "advice" | "advisory" | "triase" | "triage" |
+        "jelaskan" | "explain" | "contoh" | "example" | "fictional" | "fiktif" | "simulasi" | "simulation" | "hanya" | "only")) {
+        return Vec::new();
+    }
+    // A leading /skill name only calls a skill. Its words never ask for a workspace change.
+    // The placeholder keeps the words right after it from starting a leading action.
+    let trimmed = typed.trim_start();
+    let without_skill;
+    let clauses = if trimmed.starts_with('/') {
+        let end = trimmed.find(|c: char| c.is_whitespace() || c == ',' || c == ';').unwrap_or(trimmed.len());
+        without_skill = format!("skill{}", &trimmed[end..]);
+        without_skill.as_str()
+    } else {
+        typed
+    };
+    // Only explicit, leading action clauses count; a noun buried in an explanation does not.
+    clauses.split([',', ';', '\n']).flat_map(|clause| {
+        let words: Vec<String> = clause.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+        words.split(|w| matches!(w.as_str(), "dan" | "sama" | "terus" | "lalu" | "kemudian" | "and" | "then")).filter_map(write_clause).collect::<Vec<_>>()
+    }).collect()
+}
+
+fn write_clause(words: &[String]) -> Option<String> {
+    let mut words = words.iter().map(String::as_str).skip_while(|w| matches!(*w, "tolong" | "please" | "bro" | "vestra" | "mohon"));
+    let verb = words.next()?;
+    if matches!(verb, "ingat" | "remember") { return Some("remember".into()); }
+    if matches!(verb, "lupakan" | "forget") { return Some("forget".into()); }
+    if matches!(verb, "reminder" | "pengingat" | "remind" | "ingetin" | "ingatkan") {
+        return Some(if words.any(|w| matches!(w, "tiap" | "setiap" | "every" | "daily" | "weekly" | "harian" | "mingguan")) { "routine" } else { "remind" }.into());
+    }
+    let action = match verb {
+        "buat" | "buatkan" | "bikin" | "buatin" | "bikinkan" | "create" | "make" | "add" | "tambah" | "tambahkan" | "tambahin" | "simpan" | "save" | "catat" => "create",
+        "ubah" | "update" | "change" | "edit" | "pindah" | "pindahkan" | "pindahin" | "move" | "mark" | "tandai" | "set" => "change",
+        "hapus" | "delete" | "remove" | "arsipkan" | "archive" => "delete",
+        "jadwalkan" | "schedule" | "pause" | "jeda" => "routine",
+        _ => return None,
+    };
+    let item = words.find(|w| !matches!(*w, "a" | "an" | "the" | "satu" | "baru" | "new" | "di" | "ke" | "jadi" | "sebagai" | "as" | "in" | "into"));
+    let kind = match item {
+        Some("task" | "tasks" | "tugas" | "todo") => "task",
+        Some("note" | "notes" | "catatan") => "note",
+        Some("project" | "proyek" | "projek" | "projects") => "project",
+        Some("bot") => "bot",
+        Some("routine" | "rutin" | "rutinitas" | "routines") => "routine",
+        Some("reminder" | "pengingat") => "remind",
+        Some("canvas" | "diagram" | "flowchart" | "design" | "desain") => "diagram",
+        // Obscure wording never implies consent to an arbitrary workspace change.
+        _ => return None,
+    };
+    Some(match action {
+        "create" => kind.to_owned(),
+        "routine" if kind == "routine" || kind == "remind" => kind.to_owned(),
+        "change" | "delete" => format!("{action}:{kind}"),
+        _ => return None,
+    })
+}
+
+fn order_kind(order: &Order) -> Option<&'static str> {
+    Some(match order {
+        Order::Bot { .. } => "bot",
+        Order::Project { .. } => "project",
+        Order::Task(_) => "task",
+        Order::Note { .. } => "note",
+        Order::Change { .. } => "change:task",
+        Order::Delete { what, .. } => match what {
+            Item::Task => "delete:task", Item::Note => "delete:note",
+            Item::Project => "delete:project", Item::Routine => "delete:routine",
+        },
+        Order::Remind { .. } => "remind",
+        Order::Routine(ask) if ask.id.is_none() => "routine",
+        Order::Routine(_) => "change:routine",
+        Order::Remember(_) => "remember",
+        Order::Forget(_) => "forget",
+        _ => return None,
+    })
+}
+
+pub(super) fn can_draw(typed: Option<&str>) -> bool {
+    typed.is_some_and(|words| write_requests(words).iter().any(|intent| intent == "diagram"))
+}
+
+fn literal_task(typed: &str, order: &Order) -> bool {
+    let Order::Task(task) = order else { return false };
+    // No inferred fields, targets, due dates, or subtasks are covered by this narrow exception.
+    if task.project.is_some() || task.sprint.is_some() || task.due.is_some() || task.repeat.is_some()
+        || task.odd.is_some() || !task.about.is_empty() || !task.parts.is_empty()
+        || task.priority.as_deref().is_some_and(|w| w != "medium")
+        || task.status.as_deref().is_some_and(|w| w != "todo") { return false; }
+    let lower = typed.trim().to_lowercase();
+    let typed = ["buat task ", "buatkan task ", "bikin task ", "create task ", "create a task ", "add task "]
+        .iter().find_map(|p| lower.strip_prefix(p));
+    typed.is_some_and(|w| w.trim_matches([' ', ':', '"']).eq_ignore_ascii_case(task.title.trim()))
+}
+
+
+fn proposal_destination(s: &App, order: &Order) -> Result<Option<i64>, String> {
+    let named = match order {
+        Order::Task(task) => task.project.as_deref(),
+        Order::Note { project, .. } | Order::Remind { project, .. } => project.as_deref(),
+        Order::Change { to, .. } => to.project.as_deref(),
+        Order::Routine(ask) => ask.project.as_deref(),
+        _ => None,
+    };
+    if let Some(limit) = scope(s) { return Ok(Some(limit)); }
+    let Some(named) = named else { return Ok(memory::project(s)); };
+    let mut matches = s.store.projects.iter().filter(|p| p.status != "archived" && p.name.trim().eq_ignore_ascii_case(named.trim()));
+    let Some(project) = matches.next() else { return Err(t("The proposed destination does not match an existing project exactly.").to_owned()); };
+    if matches.next().is_some() { return Err(t("The proposed destination matches more than one project.").to_owned()); }
+    Ok(Some(project.id))
+}
+
+/// Resolve an existing item to its stable ID before displaying a proposal. No fuzzy selection
+/// happens after confirmation. Memory deletion is not yet a safely previewable action.
+fn freeze_order(s: &App, order: &mut Order) -> Result<String, String> {
+    match order {
+        Order::Change { task, .. } => {
+            let db = s.store.reader().ok_or_else(|| t("Workspace is unavailable.").to_owned())?;
+            let names = Names { projects: Vec::new(), picked: None, scope: scope(s) };
+            let found = find_task(db, &names, task)?;
+            *task = Pick::Id(found.id);
+            Ok(format!("{} (#{})", found.title, found.id))
+        }
+        Order::Delete { what, pick } => {
+            let (title, item) = doomed(s, *what, pick)?;
+            let id = match item { What::Task(id) | What::Note(id) | What::Project(id, _) | What::Routine(id) => id };
+            *pick = Pick::Id(id);
+            Ok(format!("{title} (#{id})"))
+        }
+        Order::Routine(ask) if ask.id.is_some() => {
+            let id = ask.id.unwrap();
+            let job = s.bot_ui.fleet.jobs.iter().find(|job| job.id == id && job.bot == s.bot_ui.active)
+                .ok_or_else(|| t("No routine matches this. Open My work to see them all.").to_owned())?;
+            Ok(format!("{} (#{id})", job.short()))
+        }
+        Order::Forget(_) => Err(t("Open the bot's remembered facts to choose exactly what to remove.").to_owned()),
+        _ => Ok(order.title()),
+    }
+}
+
+
+fn literal_memory(typed: &str, order: &Order) -> bool {
+    // This is the existing deterministic extraction of a fact the user explicitly dictates,
+    // not an inferred model memory. It never authorizes an extra or reformulated fact.
+    matches!(order, Order::Remember(words) if memory::stated(typed).iter().any(|fact| fact == words))
+}
+
+fn order_ability(order: &Order) -> Option<Builtin> {
+    match order {
+        Order::Task(_) | Order::Note { .. } | Order::Project { .. } | Order::Change { .. }
+        | Order::Delete { what: Item::Task | Item::Note | Item::Project, .. } => Some(Builtin::Workspace),
+        Order::Routine(_) | Order::Remind { .. } | Order::Delete { what: Item::Routine, .. } => Some(Builtin::Schedules),
+        _ => None,
+    }
+}
+
+/// Receives model orders at the native reply boundary. This does not trust the provider to
+/// classify intent and applies equally to structured and fallback-parsed response formats.
+pub(super) fn model_orders(s: &mut App, turn: usize, orders: Vec<Order>, typed: Option<&str>, attachments: bool) {
+    let intents = typed.map(write_requests).unwrap_or_default();
+    let writes = orders.iter().filter(|order| order_kind(order).is_some()).count();
+    let mut ready = Vec::new();
+    let mut held = false;
+    let mut denied = false;
+    for mut order in orders {
+        let Some(kind) = order_kind(&order) else {
+            ready.push(order);
+            continue;
+        };
+        let title = order.title();
+        if let Some(ability) = order_ability(&order).filter(|ability| !allows(s, *ability)) {
+            denied = true;
+            s.chat.deeds.push(Deed { turn, title, kind: Kind::None, state: State::Failed(asks::off_words(ability)), note: None });
+            continue;
+        }
+        if !intents.iter().any(|intent| intent == kind) {
+            denied = true;
+            s.chat.deeds.push(Deed { turn, title, kind: Kind::None, state: State::Failed(t("Not done: this workspace action was not requested in your current message.").to_owned()), note: None });
+        } else if writes == 1 && !attachments && (typed.is_some_and(|words| literal_task(words, &order) || literal_memory(words, &order))
+            // Preserve the existing, non-executing review card for one explicitly requested new routine.
+            || matches!(&order, Order::Routine(ask) if ask.id.is_none() && !ask.run && ask.on != Some(false))) {
+            ready.push(order);
+        } else {
+            let picked = memory::project(s);
+            let scope = scope(s);
+            match freeze_order(s, &mut order).and_then(|title| proposal_destination(s, &order).map(|destination| (title, destination))) {
+                Ok((title, destination)) => {
+                    held = true;
+                    s.chat.deeds.push(Deed { turn, title, kind: Kind::Proposed(Box::new(order), picked, scope, destination), state: State::Waiting, note: None });
+                }
+                Err(error) => {
+                    denied = true;
+                    s.chat.deeds.push(Deed { turn, title, kind: Kind::None, state: State::Failed(error), note: None });
+                }
+            }
+        }
+    }
+    run(s, turn, ready);
+    if held || denied {
+        let notice = if held {
+            t("Workspace proposals below have not been executed. Only approve the specific action you want.")
+        } else {
+            t("Vestra did not perform the blocked workspace actions below.")
+        };
+        if let Some((false, text)) = s.chat.thread.get_mut(turn) {
+            text.push_str("\n\n");
+            text.push_str(notice);
+        }
+    }
+}
+
+pub(super) fn proposal_waits(s: &App, turn: usize) -> bool {
+    s.chat.deeds.iter().any(|deed| deed.turn == turn && deed.state == State::Waiting && matches!(deed.kind, Kind::Proposed(..)))
+}
+
+/// A direct click on one proposal in the open conversation is the only approval route.
+/// Claim it in saved history before doing anything. It cannot be triggered by a later model,
+/// typed yes, a queued message, or automatic replay, and is not reusable.
+pub(super) fn proposal_decision(s: &mut App, turn: usize, at: usize, chat: Option<i64>, bot: i64, expected: &Kind, yes: bool) {
+    if s.chat.busy() || s.chat.history_locked || s.chat.current != chat || s.bot_ui.active != bot { return; }
+    let Some(index) = s.chat.deeds.iter().enumerate().filter(|(_, deed)| deed.turn == turn).nth(at).map(|(i, _)| i) else { return; };
+    let deed = &s.chat.deeds[index];
+    // A stale UI callback must not authorize another order that now occupies the same row.
+    if &deed.kind != expected { return; }
+    let Kind::Proposed(order, picked, limit, destination) = &deed.kind else { return; };
+    if deed.state != State::Waiting { return; }
+    let order = order.as_ref().clone();
+    if yes && order_ability(&order).is_some_and(|ability| !allows(s, ability)) {
+        s.chat.deeds[index].state = State::Failed(t("This ability was turned off. Nothing was executed.").to_owned());
+        super::assistant::save_chats(s);
+        return;
+    }
+    if yes && (*picked != memory::project(s) || *limit != scope(s) || proposal_destination(s, &order).ok() != Some(*destination)) {
+        s.chat.deeds[index].state = State::Failed(t("Workspace destination changed. Request this action again.").to_owned());
+        super::assistant::save_chats(s);
+        return;
+    }
+    s.chat.deeds[index].state = State::Kept;
+    s.chat.deeds[index].note = Some(if yes { t("Approval used; see the resulting action below.") } else { t("Cancelled. Nothing was changed.") }.to_owned());
+    super::assistant::save_chats(s);
+    // This existing runner still applies workspace scope, feature flags and delete/routine
+    // confirmation. Do not ask the model again after approving a concrete proposal.
+    if yes && super::assistant::proposal_claim_saved(s, index) { run(s, turn, vec![order]); super::assistant::save_chats(s); }
+    else if yes {
+        s.chat.deeds[index].state = State::Failed(t("Approval could not be safely saved. Nothing was executed.").to_owned());
+        super::assistant::save_chats(s);
+    }
+}
+
+/// Carries out authorized orders (also called for deterministic local commands).
 pub(super) fn run(s: &mut App, turn: usize, orders: Vec<Order>) {
     // A project comes first, because tasks of the same reply may belong to it.
     let (mut first, rest): (Vec<_>, Vec<_>) =
@@ -590,7 +849,7 @@ fn decide(s: &mut App, turn: usize, go: bool) {
 fn reversible(deed: &Deed) -> bool {
     deed.state == State::Done
         && match &deed.kind {
-            Kind::None | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
+            Kind::None | Kind::Proposed(..) | Kind::Held(_) | Kind::Delete(What::Routine(_)) => false,
             _ => true,
         }
 }
@@ -654,7 +913,7 @@ pub(super) fn undo(s: &mut App, turn: usize) {
             Kind::Fact(fact) => memory::forget(s, fact),
             Kind::Forgot(fact) => memory::restore(s, fact),
             Kind::Skill { id, was, now } => super::bot_learn::take_back(s, *id, *was, *now),
-            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::None => false,
+            Kind::Delete(What::Routine(_)) | Kind::Held(_) | Kind::Proposed(..) | Kind::None => false,
         };
         if done {
             s.chat.deeds[at].state = State::Undone;
@@ -686,6 +945,7 @@ pub(super) fn told(s: &App, turn: usize) -> Option<String> {
                 Kind::Forgot(_) => "forget".to_owned(),
                 Kind::Skill { now: None, .. } => "forget the way of working".to_owned(),
                 Kind::Skill { .. } => "way of working kept".to_owned(),
+                Kind::Proposed(..) => "workspace proposal".to_owned(),
                 Kind::None => "request".to_owned(),
             };
             let state = match &deed.state {
@@ -717,6 +977,7 @@ fn look(deed: &Deed) -> (&'static str, &'static rune::Icon) {
         Kind::Forgot(_) | Kind::Skill { now: None, .. } => ("Forgotten", &ui::CHECK),
         Kind::Skill { was: None, .. } => ("Skill saved", &ui::BOOK),
         Kind::Skill { .. } => ("Skill updated", &ui::BOOK),
+        Kind::Proposed(..) => ("Workspace proposal (not executed)", &ui::TASKS),
         Kind::None => ("Not done", &ui::CLOSE),
     }
 }
@@ -831,12 +1092,177 @@ fn open(s: &mut App, kind: &Kind) {
         Kind::Canvas(id, ..) => super::flow_canvas::open(s, *id),
         Kind::Fact(_) | Kind::Forgot(_) => bot_view::profile(s),
         Kind::Skill { id, .. } => super::bot_learn::show(s, *id),
-        Kind::Delete(_) | Kind::Reminder(_) | Kind::None => {}
+        Kind::Delete(_) | Kind::Reminder(_) | Kind::Proposed(..) | Kind::None => {}
     }
 }
 
 /// Rows shown before the list folds.
 const SHOWN: usize = 8;
+
+/// The exact fields of a proposed action, in the user's language. Empty fields are left out.
+fn proposal_details(s: &App, order: &Order, destination: Option<i64>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    fn add(lines: &mut Vec<String>, label: &str, value: impl AsRef<str>) {
+        let value = value.as_ref();
+        if !value.trim().is_empty() {
+            lines.push(format!("{}: {value}", t(label)));
+        }
+    }
+    fn date(at: i64) -> String {
+        Local.timestamp_opt(at, 0).single()
+            .map(|at| at.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| at.to_string())
+    }
+    fn priority(value: &str) -> &str {
+        if ui::PRIORITIES.contains(&value) { ui::priority_label(value) } else { value }
+    }
+    fn status(value: &str) -> &str {
+        if ui::STATUSES.contains(&value) || value == "cancelled" { ui::status_label(value) } else { value }
+    }
+    fn pick(pick: &Pick) -> String {
+        match pick {
+            Pick::Id(id) => format!("#{id}"),
+            Pick::Named(name) => name.clone(),
+        }
+    }
+    fn yes(on: bool) -> &'static str {
+        if on { t("Yes") } else { t("No") }
+    }
+
+    let l = &mut lines;
+    match order {
+        Order::Bot { name, job } => {
+            add(l, "Type", t("Create bot"));
+            add(l, "Name", name);
+            add(l, "Instructions", job);
+        }
+        Order::Project { name, about } => {
+            add(l, "Type", t("New project"));
+            add(l, "Name", name);
+            add(l, "Description", about);
+        }
+        Order::Task(task) => {
+            add(l, "Type", t("Create task"));
+            add(l, "Title", &task.title);
+            if let Some(v) = &task.priority { add(l, "Priority", priority(v)); }
+            if let Some(v) = task.due { add(l, "Due date", date(v)); }
+            if let Some(v) = odd_date(task.odd.as_ref()) { l.push(v); }
+            if let Some(v) = &task.status { add(l, "Status", status(v)); }
+            if let Some(v) = &task.sprint { add(l, "Sprint", v); }
+            if let Some(v) = &task.repeat {
+                let repeat = match v.as_str() {
+                    "daily" => t("Daily"),
+                    "weekdays" => t("Weekdays"),
+                    "weekly" => t("Weekly"),
+                    "monthly" => t("Monthly"),
+                    other => other,
+                };
+                add(l, "Repeat", repeat);
+            }
+            add(l, "Description", &task.about);
+            add(l, "Subtasks", task.parts.iter().filter(|p| !p.trim().is_empty()).cloned().collect::<Vec<_>>().join(", "));
+        }
+        Order::Note { title, body, .. } => {
+            add(l, "Type", t("Create note"));
+            add(l, "Title", title);
+            add(l, "Contents", body);
+        }
+        Order::Change { task, to } => {
+            add(l, "Type", t("Change task"));
+            add(l, "Task", pick(task));
+            if let Some(v) = &to.title { add(l, "Title", v); }
+            if let Some(v) = &to.about {
+                if v.trim().is_empty() { add(l, "Description", t("Remove")); } else { add(l, "Description", v); }
+            }
+            if let Some(v) = &to.status { add(l, "Status", status(v)); }
+            if let Some(v) = &to.priority { add(l, "Priority", priority(v)); }
+            match to.due {
+                Some(Some(v)) => add(l, "Due date", date(v)),
+                Some(None) => add(l, "Due date", t("No due date")),
+                None => {}
+            }
+            if let Some(v) = odd_date(to.odd.as_ref()) { l.push(v); }
+        }
+        Order::Delete { what, pick: target } => {
+            add(l, "Type", t("Delete"));
+            let label = match what {
+                Item::Task => "Task",
+                Item::Note => "Note",
+                Item::Project => "Project",
+                Item::Routine => "Routine",
+            };
+            add(l, label, pick(target));
+        }
+        Order::Remind { title, at, .. } => {
+            add(l, "Type", t("Reminder"));
+            add(l, "Title", title);
+            if let Some(v) = at { add(l, "Date", date(*v)); }
+        }
+        Order::Routine(ask) => {
+            if let Some(id) = ask.id {
+                add(l, "Type", t("Edit routine"));
+                add(l, "Routine", format!("#{id}"));
+            } else {
+                add(l, "Type", t("New routine"));
+            }
+            add(l, "Title", &ask.title);
+            add(l, "Topics", ask.topics.iter().filter(|p| !p.trim().is_empty()).cloned().collect::<Vec<_>>().join(", "));
+            if let Some(when) = ask.when {
+                let schedule = match when {
+                    When::Days(days, minute) => format!("{} · {}", crate::bots::day_names(days), crate::bots::clock_text(minute)),
+                    When::Every(minutes) => t("Every {0} minutes").replace("{0}", &minutes.to_string()),
+                    When::Once(day, minute) => format!("{} · {}", day.format("%Y-%m-%d"), crate::bots::clock_text(minute)),
+                };
+                add(l, "Runs", schedule);
+            }
+            add(l, "Web search", ask.search.iter().filter(|p| !p.trim().is_empty()).cloned().collect::<Vec<_>>().join(", "));
+            if let Some(reads) = ask.reads { add(l, "Reads tasks and notes", yes(reads)); }
+            if let Some(on) = ask.on { add(l, "Status", t(if on { "On" } else { "Off" })); }
+            if ask.run { add(l, "Run now", yes(true)); }
+        }
+        Order::Remember(words) => {
+            add(l, "Type", t("Save memory"));
+            add(l, "Contents", words);
+        }
+        Order::Forget(words) => {
+            add(l, "Type", t("Remove memory"));
+            add(l, "Contents", words);
+        }
+        // These orders are not proposed as workspace changes.
+        Order::Hand { bot, task } => {
+            add(l, "Bot", bot);
+            add(l, "Contents", task);
+        }
+        Order::Search(words) => add(l, "Search", words.join(", ")),
+        Order::Look(_) => {}
+        Order::Unread(words) | Order::Barred(words) => add(l, "Contents", words),
+    }
+
+    let named = match order {
+        Order::Task(task) => task.project.as_deref(),
+        Order::Note { project, .. } | Order::Remind { project, .. } => project.as_deref(),
+        Order::Change { to, .. } => to.project.as_deref(),
+        Order::Routine(ask) => ask.project.as_deref(),
+        _ => None,
+    };
+    let placed = match order {
+        Order::Change { to, .. } => to.project.is_some(),
+        Order::Task(_) | Order::Note { .. } | Order::Remind { .. } | Order::Routine(_) => true,
+        _ => destination.is_some() && matches!(order, Order::Bot { .. } | Order::Project { .. }),
+    };
+    if placed {
+        let project = destination
+            .map(|id| s.store.project_name(Some(id)).map(str::to_owned).unwrap_or_else(|| format!("#{id}")))
+            .or_else(|| named.map(str::to_owned));
+        if let Some(project) = project {
+            add(l, "Project", &project);
+            if let Some(named) = named.filter(|n| !n.trim().is_empty() && !n.trim().eq_ignore_ascii_case(project.trim())) {
+                add(l, "Requested project", named);
+            }
+        }
+    }
+    lines.join("\n")
+}
 
 /// The list under an answer: what was made, changed or not done, in the user's language.
 pub(super) fn card(s: &App, turn: usize, k: &Kit) -> Option<El> {
@@ -891,6 +1317,20 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
                 words = words.child(faint(format!("•  {part}")).color(c.text_base).wrap().w_full());
             }
         }
+        if let Kind::Proposed(order, _, _, destination) = &deed.kind {
+            // Full structured data, not a provider-written summary, is shown before approval.
+            let details = proposal_details(s, order, *destination);
+            words = words.child(faint(details).wrap().w_full());
+            if deed.state == State::Waiting {
+                let (chat, bot) = (s.chat.current, s.bot_ui.active);
+                let (approve, cancel) = (deed.kind.clone(), deed.kind.clone());
+                words = words.child(row().gap(6.)
+                    .child(btn(None, t("Approve this action"), Look::Outline, false, k).key(format!("bot-proposal-yes-{turn}-{at}"))
+                        .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, &approve, true)))
+                    .child(btn(None, t("Cancel"), Look::Ghost, false, k).key(format!("bot-proposal-no-{turn}-{at}"))
+                        .on_press(move |s: &mut App| proposal_decision(s, turn, at, chat, bot, &cancel, false))));
+            }
+        }
         if let Some(note) = &deed.note {
             words = words.child(faint(note.clone()).wrap().w_full());
         }
@@ -904,7 +1344,7 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
         if at + 1 < most {
             line = line.border_sides([0., 0., 1., 0.], c.border_muted);
         }
-        let opens = live && !matches!(deed.kind, Kind::Delete(_) | Kind::Reminder(_) | Kind::None);
+        let opens = live && !matches!(deed.kind, Kind::Delete(_) | Kind::Reminder(_) | Kind::Proposed(..) | Kind::None);
         if opens {
             let kind = deed.kind.clone();
             line = line
@@ -927,7 +1367,7 @@ fn list(s: &App, turn: usize, deeds: &[&Deed], k: &Kit) -> El {
                 .on_press(move |s: &mut App| s.bot_ui.unfolded = Some(turn)),
         );
     }
-    let waiting = deeds.iter().filter(|deed| deed.state == State::Waiting).count();
+    let waiting = deeds.iter().filter(|deed| deed.state == State::Waiting && matches!(deed.kind, Kind::Delete(_))).count();
     if waiting > 0 {
         any = true;
         let name = if waiting == 1 { t("Delete").to_owned() } else { t("Delete {0}").replace("{0}", &waiting.to_string()) };

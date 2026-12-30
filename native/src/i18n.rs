@@ -70,6 +70,14 @@ pub fn t(source: &str) -> &str {
         return source;
     }
     match source {
+        "Sprint" => "Sprint",
+        "Topics" => "Topik",
+        "Yes" => "Ya",
+        "No" => "Tidak",
+        "Reads tasks and notes" => "Membaca tugas dan catatan",
+        "Requested project" => "Project yang diminta",
+        "Workspace proposal (not executed)" => "Usulan perubahan workspace (belum dijalankan)",
+        "Approve this action" => "Setujui tindakan ini",
         "Chat history could not be safely combined. Original history is unchanged." => "Riwayat chat tidak dapat digabungkan dengan aman. Riwayat asli tidak diubah.",
         "Disconnect removes the token from this computer. Revoke it at the provider separately." => "Putuskan koneksi untuk menghapus token dari komputer ini. Cabut token di penyedia secara terpisah.",
         "Connectors" => "Konektor",
