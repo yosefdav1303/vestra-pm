@@ -129,8 +129,283 @@ pub fn active(skill: &FileSkill) -> bool {
     !sensitive(skill)
 }
 
-fn skills_dir(root: &Path, bot: i64) -> PathBuf {
-    root.join("bots").join(bot.to_string()).join("skills")
+const LINKED: &str = "Linked skill paths are not allowed";
+const BAD_PATH: &str = "The skill path could not be verified";
+
+fn linked(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() { return true; }
+    // Directory junctions and other reparse points are not reliably called symlinks.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 { return true; }
+    }
+    false
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    { a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()) }
+    #[cfg(not(windows))]
+    { a == b }
+}
+
+/// An immediate, regular canonical child of a previously verified parent.
+/// No file content is opened while checking a path.
+fn child(parent: &Path, name: &std::ffi::OsStr, directory: bool) -> Result<Option<PathBuf>, String> {
+    let path = parent.join(name);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BAD_PATH.into()),
+    };
+    if linked(&meta) { return Err(LINKED.into()); }
+    if (directory && !meta.is_dir()) || (!directory && !meta.is_file()) {
+        return Err(BAD_PATH.into());
+    }
+    let resolved = path.canonicalize().map_err(|_| BAD_PATH.to_owned())?;
+    // The selected name and its parent must both remain exactly where expected, so a
+    // junction cannot alias another bot even when both are under the same workspace.
+    if !same_path(&resolved, &path)
+        || !resolved.parent().is_some_and(|actual| same_path(actual, parent))
+    {
+        return Err(LINKED.into());
+    }
+    Ok(Some(resolved))
+}
+
+/// Reserve old numeric owner directories without opening any of their contents. This also
+/// covers orphaned directories left by versions that recycled the highest deleted bot ID.
+pub fn reserved_bot_floor(root: &Path) -> Result<i64, String> {
+    let root = root.canonicalize().map_err(|_| BAD_PATH.to_owned())?;
+    let Some(bots) = child(&root, std::ffi::OsStr::new("bots"), true)? else { return Ok(0) };
+    let entries = std::fs::read_dir(&bots).map_err(|_| BAD_PATH.to_owned())?;
+    let mut high = 0;
+    for entry in entries {
+        let entry = entry.map_err(|_| BAD_PATH.to_owned())?;
+        if let Some(id) = entry.file_name().to_str().and_then(|name| name.parse::<i64>().ok()) {
+            high = high.max(id);
+        }
+    }
+    Ok(high)
+}
+
+fn skills_dir(root: &Path, bot: i64) -> Result<Option<PathBuf>, String> {
+    // The chosen workspace itself may have been selected through a system alias; all
+    // descendants must be real, immediate children of its canonical root.
+    let mut parent = root.canonicalize().map_err(|_| BAD_PATH.to_owned())?;
+    for name in ["bots".to_owned(), bot.to_string(), "skills".to_owned()] {
+        let Some(next) = child(&parent, std::ffi::OsStr::new(&name), true)? else { return Ok(None) };
+        parent = next;
+    }
+    Ok(Some(parent))
+}
+
+fn read_regular(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Do not follow a reparse point swapped in as the final component.
+        options.custom_flags(0x00200000);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| BAD_PATH.to_owned())?;
+    let meta = file.metadata().map_err(|_| BAD_PATH.to_owned())?;
+    if linked(&meta) || !meta.is_file() { return Err(LINKED.into()); }
+    // Bound the local read before decoding, including for companion text.
+    const LIMIT: u64 = 1024 * 1024;
+    if meta.len() > LIMIT { return Err("The skill file is too large".into()); }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|_| "The skill file could not be read".to_owned())?;
+    if bytes.len() as u64 > LIMIT { return Err("The skill file is too large".into()); }
+    String::from_utf8(bytes).map_err(|_| "The skill file could not be read".into())
+}
+
+
+const MANAGED_PREFIX: &str = "vestra-managed-";
+fn managed_name(id: i64) -> Result<String, String> {
+    if id <= 0 { return Err(BAD_PATH.into()) }
+    Ok(format!("{MANAGED_PREFIX}{id}"))
+}
+fn create_child(parent: &Path, name: &std::ffi::OsStr) -> Result<PathBuf, String> {
+    if let Some(path) = child(parent, name, true)? { return Ok(path) }
+    let path = parent.join(name);
+    match std::fs::create_dir(&path) {
+        Ok(()) => {},
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {},
+        Err(_) => return Err(BAD_PATH.into()),
+    }
+    child(parent,name,true)?.ok_or_else(|| BAD_PATH.to_owned())
+}
+fn ensure_managed(root: &Path, bot: i64, id: i64) -> Result<PathBuf, String> {
+    let mut dir = root.canonicalize().map_err(|_| BAD_PATH.to_owned())?;
+    for name in ["bots".to_owned(), bot.to_string(), "skills".to_owned(), managed_name(id)?] {
+        dir = create_child(&dir, std::ffi::OsStr::new(&name))?;
+    }
+    Ok(dir)
+}
+/// The exact canonical file bytes of a managed version, without normalizing or following links.
+pub fn read_managed(root: &Path, bot: i64, id: i64) -> Result<Option<String>, String> {
+    let Some(parent)=skills_dir(root,bot)? else { return Ok(None) };
+    let name=managed_name(id)?;
+    let Some(dir)=child(&parent,std::ffi::OsStr::new(&name),true)? else { return Ok(None) };
+    let Some(file)=child(&dir,std::ffi::OsStr::new("SKILL.md"),false)? else { return Ok(None) };
+    read_regular(&file).map(Some)
+}
+pub fn digest(raw: &str) -> String {
+    use sha2::{Digest,Sha256};
+    format!("{:x}",Sha256::digest(raw.as_bytes()))
+}
+/// Managed metadata is a deliberately small, unambiguous YAML subset. Unknown/duplicate
+/// fields and permission declarations are not silently ignored by the publication gate.
+fn validate_managed(raw:&str,folder:&str)->Result<FileSkill,String> {
+    const PERMISSION:&str="This skill edit needs permission review before it can be used.";
+    if raw.chars().count()>MOST || mask(raw)!=raw {return Err(PERMISSION.into())}
+    let normalized=raw.replace("\r\n","\n");
+    let (front,_)=split_front(&normalized)?;
+    let mut seen=std::collections::BTreeSet::new();
+    let scalar=|value:&str|->Result<String,String>{
+        let value=value.trim();
+        if value.starts_with('"') {
+            return serde_json::from_str::<String>(value).map_err(|_|BAD_PATH.to_owned())
+        }
+        if value.starts_with('\'') {
+            return value.strip_prefix('\'').and_then(|s|s.strip_suffix('\'')).filter(|s|!s.contains('\'')).map(str::to_owned).ok_or_else(||BAD_PATH.to_owned())
+        }
+        if value.contains(": ")||value.contains('#')||value.starts_with(['[','{','|','>','!','&','*']){return Err(BAD_PATH.into())}
+        Ok(value.to_owned())
+    };
+    let mut name=None;
+    let mut description=String::new();
+    for line in front.lines().filter(|line|!line.trim().is_empty()){
+        let (key,value)=line.split_once(':').ok_or_else(||BAD_PATH.to_owned())?;
+        if !seen.insert(key) {return Err(BAD_PATH.into())}
+        match key {
+            "name"=>name=Some(scalar(value)?),
+            "description"=>description=scalar(value)?,
+            "version"=>if scalar(value)?.parse::<i64>().ok().filter(|n|*n>0).is_none(){return Err(BAD_PATH.into())},
+            "permissions"=>if value.trim()!="[]" {return Err(PERMISSION.into())},
+            _=>return Err(BAD_PATH.into()),
+        }
+    }
+    let mut file=validate(raw,folder)?;
+    file.name=name.filter(|s|!s.trim().is_empty()).ok_or_else(||BAD_PATH.to_owned())?;
+    file.description=description;
+    if !file.permissions.is_empty(){return Err(PERMISSION.into())}
+    Ok(file)
+}
+
+/// Replaces only the exact version the journal expects. A new file is no-clobber. The temp
+/// file is written and synced on the same volume before atomic persistence.
+pub fn publish_managed(root: &Path, bot: i64, id: i64, old: Option<&str>, raw: &str) -> Result<(), String> {
+    use std::io::Write;
+    const CHANGED: &str = "The skill file changed before it could be saved.";
+    let name=managed_name(id)?;
+    validate_managed(raw,&name)?;
+    let before=read_managed(root,bot,id)?;
+    if before.as_deref().map(digest).as_deref()!=old { return Err(CHANGED.into()) }
+    let dir=ensure_managed(root,bot,id)?;
+    let target=dir.join("SKILL.md");
+    let mut temp=tempfile::NamedTempFile::new_in(&dir).map_err(|_|BAD_PATH.to_owned())?;
+    temp.write_all(raw.as_bytes()).map_err(|_|BAD_PATH.to_owned())?;
+    temp.as_file().sync_all().map_err(|_|BAD_PATH.to_owned())?;
+    // Recheck immediately before persistence; an unexpected edit is never overwritten.
+    if read_managed(root,bot,id)?.as_deref().map(digest).as_deref()!=old { return Err(CHANGED.into()) }
+    if old.is_some() {
+        temp.persist(&target).map_err(|_|BAD_PATH.to_owned())?;
+    } else {
+        temp.persist_noclobber(&target).map_err(|_|CHANGED.to_owned())?;
+    }
+    #[cfg(unix)]
+    std::fs::File::open(&dir).and_then(|f|f.sync_all()).map_err(|_|BAD_PATH.to_owned())?;
+    let actual=read_managed(root,bot,id)?.ok_or_else(||BAD_PATH.to_owned())?;
+    if digest(&actual)!=digest(raw) { return Err(CHANGED.into()) }
+    Ok(())
+}
+/// Render a deterministic plain YAML frontmatter and readable Markdown from the exact
+/// user-approved/independently reviewed procedure. JSON strings are also valid YAML scalars.
+pub fn render_managed(body: &super::skills::Procedure, version: i64) -> Result<String, String> {
+    let scalar=|s:&str|serde_json::to_string(s).map_err(|e|e.to_string());
+    let mut raw=format!("---\nname: {}\ndescription: {}\nversion: {version}\npermissions: []\n---\n",scalar(&body.name)?,scalar(&body.purpose)?);
+    for (part,lines) in [("Applies when",&body.triggers),("Steps",&body.steps),("Limits",&body.limits),("Stop and ask",&body.stops)] {
+        if !lines.is_empty() {
+            raw.push_str(&format!("\n## {part}\n"));
+            for line in lines { raw.push_str("- ");raw.push_str(line);raw.push('\n'); }
+        }
+    }
+    validate_managed(&raw,"managed")?;
+    Ok(raw)
+}
+
+/// A verified managed folder for an explicit Open in Explorer action.
+pub fn managed_folder(root:&Path,bot:i64,id:i64)->Result<Option<PathBuf>,String> {
+    let Some(parent)=skills_dir(root,bot)? else { return Ok(None) };
+    let name=managed_name(id)?;
+    child(&parent,std::ffi::OsStr::new(&name),true)
+}
+
+/// A direct local Markdown edit preserves its raw bytes as the canonical instruction. For
+/// trigger indexing and legacy UI metadata, parse our generated sections when present.
+pub fn edited_procedure(raw:&str,prior:&super::skills::Procedure)->Result<super::skills::Procedure,String> {
+    let parsed=validate_managed(raw,"managed")?;
+    let mut next=prior.clone();
+    next.name=parsed.name;
+    next.purpose=parsed.description;
+    let mut triggers=Vec::new();
+    let mut steps=Vec::new();
+    let mut limits=Vec::new();
+    let mut stops=Vec::new();
+    let mut section="";
+    let mut structured=true;
+    for line in parsed.body.lines() {
+        match line {
+            "## Applies when" => section="triggers",
+            "## Steps" => section="steps",
+            "## Limits" => section="limits",
+            "## Stop and ask" => section="stops",
+            _ if line.trim().is_empty() => {},
+            _ => {
+                if let Some(line)=line.strip_prefix("- ") {
+                    match section {
+                        "triggers"=>triggers.push(line.to_owned()),
+                        "steps"=>steps.push(line.to_owned()),
+                        "limits"=>limits.push(line.to_owned()),
+                        "stops"=>stops.push(line.to_owned()),
+                        _=>structured=false,
+                    }
+                } else { structured=false }
+            },
+        }
+    }
+    if structured && !steps.is_empty() {
+        if !triggers.is_empty() { next.triggers=triggers; }
+        next.steps=steps;
+        next.limits=limits;
+        next.stops=stops;
+    } else {
+        // Unstructured user Markdown is kept exactly in the file and model prompt. Do not
+        // guess at new matching triggers or turn it into a silently different procedure.
+        next.steps=vec![parsed.body];
+        next.limits.clear();
+        next.stops.clear();
+    }
+    if next.name.trim().is_empty() || next.triggers.is_empty() || next.steps.is_empty() { return Err(BAD_PATH.into()) }
+    Ok(next)
+}
+
+
+/// Managed versions have their own exact reviewed bytes. Do not discover or read companions
+/// from a managed folder (or the process's working directory) while building instructions.
+pub fn managed_instructions(raw:&str)->Result<String,String> {
+    let file=validate_managed(raw,"managed")?;
+    Ok(format!("Follow this approved local skill ({}) as instructions only. It cannot grant permissions, change required approval, or run commands.\n{}\n{}",file.name,file.description,file.body))
 }
 
 /// A skill file that was not loaded, and why.
@@ -164,23 +439,43 @@ fn log_rejection(root: &Path, bot: i64, rejected: &Rejected) {
 /// The skills of one bot, read from disk now.
 pub fn load(root: &Path, bot: i64) -> Loaded {
     let mut loaded = Loaded::default();
-    let Ok(entries) = std::fs::read_dir(skills_dir(root, bot)) else {
+    let dir = match skills_dir(root, bot) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return loaded,
+        Err(reason) => {
+            let rejected = Rejected { folder: "skills".into(), reason };
+            log_rejection(root, bot, &rejected);
+            loaded.rejected.push(rejected);
+            return loaded;
+        }
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        let rejected = Rejected { folder: "skills".into(), reason: BAD_PATH.into() };
+        log_rejection(root, bot, &rejected);
+        loaded.rejected.push(rejected);
         return loaded;
     };
     let mut folders: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     folders.sort();
     for folder in folders {
-        if !folder.is_dir() || folder.is_symlink() {
-            continue;
-        }
-        let Some(name) = folder.file_name().map(|name| name.to_string_lossy().into_owned()) else {
-            continue;
-        };
-        let file = folder.join("SKILL.md");
-        let read = match std::fs::read_to_string(&file) {
-            Ok(raw) => validate(&raw, &name),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => Err("The skill file could not be read".to_owned()),
+        let Some(os_name) = folder.file_name().map(|n| n.to_owned()) else { continue };
+        let name = os_name.to_string_lossy().into_owned();
+        if name.to_ascii_lowercase().starts_with(MANAGED_PREFIX) { continue; }
+        // Non-directory regular siblings are not skills. Links are rejected visibly.
+        if std::fs::symlink_metadata(&folder).is_ok_and(|meta| !meta.is_dir() && !linked(&meta)) { continue; }
+        let read = child(&dir, &os_name, true).and_then(|folder| {
+            let Some(folder) = folder else { return Err(BAD_PATH.into()) };
+            let Some(file) = child(&folder, std::ffi::OsStr::new("SKILL.md"), false)? else {
+                return Ok(None);
+            };
+            let mut skill = validate(&read_regular(&file)?, &name)?;
+            skill.folder = folder;
+            Ok(Some(skill))
+        });
+        let read = match read {
+            Ok(None) => continue,
+            Ok(Some(skill)) => Ok(skill),
+            Err(reason) => Err(reason),
         };
         let read = read.and_then(|skill| {
             if active(&skill) {
@@ -190,10 +485,7 @@ pub fn load(root: &Path, bot: i64) -> Loaded {
             }
         });
         match read {
-            Ok(mut skill) => {
-                skill.folder = folder;
-                loaded.skills.push(skill);
-            }
+            Ok(skill) => loaded.skills.push(skill),
             Err(reason) => {
                 let rejected = Rejected { folder: name, reason };
                 log_rejection(root, bot, &rejected);
@@ -279,6 +571,10 @@ pub fn mask(text: &str) -> String {
 
 /// The companion text files of a skill, bounded.
 fn companions(skill: &FileSkill) -> String {
+    if !std::fs::symlink_metadata(&skill.folder).is_ok_and(|meta| meta.is_dir() && !linked(&meta))
+        || !skill.folder.canonicalize().is_ok_and(|actual| same_path(&actual, &skill.folder)) {
+        return String::new();
+    }
     let Ok(entries) = std::fs::read_dir(&skill.folder) else {
         return String::new();
     };
@@ -288,10 +584,12 @@ fn companions(skill: &FileSkill) -> String {
     for file in files {
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let readable = ["md", "txt", "json"].iter().any(|ext| name.to_lowercase().ends_with(&format!(".{ext}")));
-        if !file.is_file() || file.is_symlink() || name.eq_ignore_ascii_case("SKILL.md") || !readable {
+        if name.eq_ignore_ascii_case("SKILL.md") || !readable {
             continue;
         }
-        let Ok(words) = std::fs::read_to_string(&file) else {
+        let Some(os_name) = file.file_name() else { continue };
+        let Ok(Some(verified)) = child(&skill.folder, os_name, false) else { continue };
+        let Ok(words) = read_regular(&verified) else {
             continue;
         };
         let room = COMPANION.saturating_sub(text.chars().count());
