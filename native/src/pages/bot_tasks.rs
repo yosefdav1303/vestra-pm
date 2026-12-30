@@ -518,8 +518,12 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
             .iter()
             .find(|b| b.id == run.bot)
             .map_or("Bot unavailable", |b| b.name.as_str());
-        let stamp = ui::day_of(run.at)
-            .map(|d| d.to_string())
+        // bot_runs.at is milliseconds in both host report writers; core task
+        // deadlines are seconds, so don't feed this receipt to ui::day_of.
+        let stamp = Local
+            .timestamp_millis_opt(run.at)
+            .single()
+            .map(|moment| moment.date_naive().to_string())
             .unwrap_or_default();
         let mut card = col()
             .w_full()
@@ -713,6 +717,24 @@ mod tests {
             .unwrap()
             .clone();
         let run = bot_view::change(&mut s, |f, db| f.run_job(db, &job)).unwrap();
+        // Known local date, using the actual bot_runs.at schema (milliseconds).
+        // Keep the real scheduled report/receipt and only pin its test timestamp.
+        let known_at = Local
+            .with_ymd_and_hms(2026, 12, 30, 20, 30, 26)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        s.store
+            .write(|db| {
+                db.execute(
+                    "UPDATE bot_runs SET at=?1 WHERE id=?2",
+                    params![known_at, run],
+                )
+                .map(|_| ())
+                .map_err(err)
+            })
+            .unwrap();
+        bot_view::load(&mut s);
         assert!(
             s.bot_ui
                 .fleet
@@ -733,6 +755,16 @@ mod tests {
         assert!(
             rt.find(&format!("m2-routine-{run}")).is_some(),
             "pending actual report must appear in Tasks"
+        );
+        let status = rt
+            .elements()
+            .into_iter()
+            .filter_map(|el| el.text)
+            .find(|words| words.starts_with("Routine • Needs review •"));
+        assert_eq!(
+            status.as_deref(),
+            Some("Routine • Needs review • Vestra • 2026-12-30"),
+            "actual installed card must format Run.at milliseconds as a local date, not seconds"
         );
         rt.click(&format!("m2-routine-{run}"));
         for _ in 0..20 {
@@ -760,6 +792,35 @@ mod tests {
             rt.state.store.tasks.len(),
             1,
             "routine review does not duplicate core tasks"
+        );
+        drop(rt);
+        let mut reopened = crate::test_app(root.path());
+        bot_view::load(&mut reopened);
+        assert!(
+            reopened.bot_ui.fleet.runs.iter().any(|r| r.id == run
+                && r.status == "saved"
+                && r.note.is_some()
+                && r.at == known_at)
+        );
+        assert_eq!(reopened.store.tasks.len(), 1);
+        bot_view::enter(&mut reopened, true);
+        let mut rt = Runtime::new(reopened, crate::view, (1440., 900.), Env::new(true, 1.0));
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+        rt.click("bot-m2-tasks");
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+        let status = rt
+            .elements()
+            .into_iter()
+            .filter_map(|el| el.text)
+            .find(|words| words.starts_with("Routine • Done •"));
+        assert_eq!(
+            status.as_deref(),
+            Some("Routine • Done • Vestra • 2026-12-30"),
+            "saved receipt retains the exact local date after restart"
         );
     }
 }
