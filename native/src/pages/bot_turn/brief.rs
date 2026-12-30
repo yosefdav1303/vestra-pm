@@ -205,24 +205,25 @@ pub(super) fn message(asked: &str) -> String {
 
 /// Everything the message is about, with the message at the end.
 pub(in crate::pages) fn prompt(s: &mut App, asked: &str, docs: &[Doc], now: DateTime<Local>) -> String {
+    let private = super::super::bot_fold::private_history(s);
     let small = assistant_ctx::small(asked);
-    s.chat.used = if small { Vec::new() } else { assistant_ctx::find(s, asked) };
+    s.chat.used = if small || private { Vec::new() } else { assistant_ctx::find(s, asked) };
     let mut parts = vec![assistant_ctx::clock(now)];
     let mut add = |text: String| {
         if !text.is_empty() {
             parts.push(text);
         }
     };
-    if !small {
+    if !small && !private {
         add(assistant_ctx::overview(s, now));
         add(assistant_ctx::context(&s.chat.used));
         add(assistant_ctx::recall(s, asked));
     }
-    add(assistant_side::context(s, asked));
-    if !s.chat.summary.is_empty() {
+    add(super::super::bot_fold::memory_for_model(s, asked));
+    if !private && !s.chat.summary.is_empty() {
         add(format!("Earlier in this chat, in short:\n{}", s.chat.summary));
     }
-    let earlier = earlier(s);
+    let earlier = if private { String::new() } else { earlier(s) };
     if !earlier.is_empty() {
         add(format!("This chat so far:\n{earlier}"));
     }

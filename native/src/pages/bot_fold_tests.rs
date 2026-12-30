@@ -153,7 +153,7 @@ fn local_finance_reviews_never_dispatch_a_background_summary_after_restart() {
         }
         let expected = app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
         let chat=app.chat.current;let bot=app.bot_ui.active;
-        bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,false);
+        bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,n==1||n==3);
         assert_eq!(std::fs::read(&source).unwrap(),original);
         if n == 3 {
             let turns = app.chat.thread.clone();
@@ -161,6 +161,7 @@ fn local_finance_reviews_never_dispatch_a_background_summary_after_restart() {
             assert_eq!(app.chat.thread, turns);
             assert_eq!(app.chat.attachments.len(), 1);
             assert!(app.chat.deeds.len()>=4);
+            assert_eq!(app.chat.deeds.iter().filter(|d|matches!(d.kind,bot_do::Kind::ChartDocumentCopy { .. })).count(),2);
         }
     }
     let before=app.chat.thread.clone();
@@ -171,6 +172,13 @@ fn local_finance_reviews_never_dispatch_a_background_summary_after_restart() {
     assert!(app.chat.folding.is_none());
     assert_eq!(&app.chat.thread[..before.len()],&before);
     assert_eq!(std::fs::read(&source).unwrap(),original);
+    let held=app.chat.thread.clone();
+    let call=talk(&mut app,&inbox,"Tell me about birds in one sentence","Birds have feathers.");
+    for secret in ["Omzet_IDR","sales.xlsx","344800523","2.374.665.855"] {
+        assert!(!call.all().contains(secret),"local-only history reached ordinary model: {secret}");
+    }
+    assert_eq!(&app.chat.thread[..held.len()],&held);
+    nothing(&inbox);
 }
 
 const LEGACY_PRIVATE:&str="LEGACY_SYNTHETIC_JOURNAL_MARKER_254500000";
@@ -256,5 +264,117 @@ fn a_clean_fold_result_is_discarded_if_the_same_chat_becomes_private_before_it_l
     folded(&mut app,&old,"Old in-flight summary must not land.");
     assert!(app.chat.summary.is_empty()&&app.chat.folded==0,"an in-flight remote summary landed after the chat became private");
     assert_eq!(app.chat.thread,before);
+    nothing(&inbox);
+}
+
+#[test]
+fn a_protected_previous_workbook_followup_requires_a_current_source() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let (base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");seed_private_legacy(&mut app);
+    let prior=app.chat.thread.clone();
+    submit(&mut app,"Explain the previous workbook results");
+    assert!(app.chat.error.is_some());
+    nothing(&inbox);
+    assert_eq!(app.chat.thread,prior);
+    assert_eq!(app.chat.summary,LEGACY_SUMMARY);
+}
+#[test]
+fn malformed_or_legacy_history_classification_fails_closed_without_discarding_content() {
+    for raw in [
+        serde_json::json!({"turns":[[true,"old user text"],[false,"old answer"]]}),
+        serde_json::json!({"turns":[[true,"old text"]],"fold_private":false,"fold_route":"invalid","summary":"","folded":0}),
+        serde_json::json!({"turns":[[true,"old text"]],"fold_private":"false","fold_route":"a".repeat(64),"summary":"old summary","folded":0}),
+        serde_json::json!({"turns":[[true,"old text"]],"fold_private":false,"fold_route":"a".repeat(64),"summary":"old summary","folded":99}),
+        serde_json::json!({"turns":[[true,"old text"]],"fold_private":false,"fold_route":"a".repeat(64),"summary":"","folded":0,"attachments":{"corrupt":true}}),
+    ] {
+        let original=raw.clone();
+        assert!(legacy_private(&raw));
+        assert_eq!(raw,original);
+    }
+}
+#[test]
+fn clean_background_fold_never_includes_remembered_facts_from_a_protected_chat() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let (base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");seed_private_legacy(&mut app);
+    crate::pages::assistant::save_chats(&mut app);
+    long(&mut app);
+    let ordinary=talk(&mut app,&inbox,"lanjut","Oke.");
+    assert_private_not_in(&ordinary);
+    let fold=next(&inbox);
+    assert_eq!(fold.system(),RULES);
+    assert_private_not_in(&fold);
+    folded(&mut app,&fold,"Only the new clean chat.");
+    assert_eq!(app.chat.summary,"Only the new clean chat.");
+    assert!(app.chat.chats.iter().any(|c|c.id==91&&c.summary==LEGACY_SUMMARY));
+}
+
+#[test]
+fn current_excel_planner_never_receives_unrelated_local_calculation_history() {
+    use crate::pages::{assistant_attach, bot_do};
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+    let (base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+    let private=work.path().join("private-calc.xlsx");
+    let mut book=umya_spreadsheet::new_file();
+    let ws=book.active_sheet_mut();ws.set_name("Data");
+    ws.cell_mut("A1").set_value_string("Revenue");
+    ws.cell_mut("A2").set_value_number(123456789);
+    ws.cell_mut("A3").set_value_number(77);
+    umya_spreadsheet::writer::xlsx::write(&book,&private).unwrap();
+    app.chat.docs=vec![assistant_attach::read(&private).unwrap()];
+    submit(&mut app,"/calc sum | Revenue | A2:A3");
+    settle(&mut app,|a|!a.chat.busy());
+    assert!(app.chat.thread.last().unwrap().1.contains("123456866"));
+    nothing(&inbox);
+    let sales=work.path().join("sales.xlsx");let original=include_bytes!("fixtures/company_sales_30m_forecast.xlsx");
+    std::fs::write(&sales,original).unwrap();
+    app.chat.docs=vec![assistant_attach::read(&sales).unwrap()];
+    submit(&mut app,"Update file excel ini. Pada sheet Penjualan_Bulanan, set Z2 menjadi =SUM(B2:B31). Tidak perlu memperbaiki sel lain.");
+    let call=next(&inbox);
+    assert!(call.system().contains("HOST AUTHORIZATION"));
+    assert!(call.prompt().contains("Penjualan_Bulanan")&&call.prompt().contains("Z2")&&call.prompt().contains("Omzet_IDR"),"{}",call.prompt());
+    let leaked=call.all().contains("123456866")||call.all().contains("private-calc.xlsx");
+    call.reply.send(r#"{"operations":[{"type":"set_cell","sheet":"Penjualan_Bulanan","cell":"Z2","value":"=SUM(B2:B31)"}]}"#.into()).unwrap();
+    settle(&mut app,|a|!a.chat.busy());
+    assert!(!leaked,"current authorized Excel planner received unrelated earlier local calculation");
+    let turn=app.chat.thread.len()-1;
+    assert!(bot_do::proposal_waits(&app,turn),"{:?}",app.chat.error);
+    let expected=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+    let chat=app.chat.current;let bot=app.bot_ui.active;
+    bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,false);
+    assert_eq!(std::fs::read(&sales).unwrap(),original);
+    nothing(&inbox);
+}
+
+#[test]
+fn restored_legacy_derived_summary_and_fact_stay_local_without_losing_history() {
+    use crate::pages::{assistant, test_model};
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let (base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let source="Local reconciliation: incoming 254500000, outgoing 59000000.";
+    let summary="The previous journal's net movement was about IDR 195.5 million.";
+    let derived_fact="Journal retained 195500000 after the reconciliation.";
+    let turns=vec![(true,"Review journal source locally".to_owned()),(false,source.to_owned())];
+    let raw=serde_json::json!({"folders":[],"archived":[],"current":92,"chats":[{
+        "id":92,"title":"Imported old journal","folder":"","turns":turns,
+        "summary":summary,"folded":2,"attachments":[{"name":"old-private.xlsx","path":"old-private.xlsx"}]
+    }]}).to_string();
+    test_model::write(&mut app,assistant::CHATS,&raw);
+    assistant_side::keep(&mut app,derived_fact).unwrap();
+    // Start the workspace again from persisted legacy rows, not in-memory flags.
+    let mut app=open();
+    assert_eq!(app.chat.thread,turns);
+    assert_eq!(app.chat.summary,summary);
+    assert!(app.chat.memory.facts.iter().any(|f|f.words==derived_fact));
+    let call=talk(&mut app,&inbox,"Tell me about birds","Birds have feathers.");
+    for private in ["254500000","59000000","195.5 million","195500000","old-private.xlsx"] {
+        assert!(!call.all().contains(private),"legacy derived context reached model: {private}");
+    }
+    assert_eq!(&app.chat.thread[..turns.len()],&turns);
+    assert_eq!(app.chat.summary,summary);
+    assert!(app.chat.memory.facts.iter().any(|f|f.words==derived_fact));
     nothing(&inbox);
 }

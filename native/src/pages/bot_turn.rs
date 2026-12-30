@@ -196,7 +196,7 @@ impl Trip {
             || !s.chat.attachments.is_empty() || !s.chat.documents.is_empty()
             || !s.chat.used.is_empty() || !super::assistant_side::context(s, asked).is_empty()
             || super::bot_learn::words(s, asked).is_some() || !posted.is_empty();
-        let review_clean = !reported && s.chat.helped.is_empty() && !from_pages(s) && s.chat.attachments.is_empty() && s.chat.documents.is_empty() && posted.is_empty();
+        let review_clean = !super::bot_fold::private_history(s) && !reported && s.chat.helped.is_empty() && !from_pages(s) && s.chat.attachments.is_empty() && s.chat.documents.is_empty() && posted.is_empty();
         Self {
             line,
             reasoning: s.chat.reasoning.clone(),
@@ -974,6 +974,7 @@ impl Trip {
 /// What the user typed in the part of this chat that still goes along, with the message at the
 /// end. The chat of a bot never ends, so words of long ago are no leave to search for them now.
 pub(super) fn typed(s: &App, asked: &str) -> String {
+    if super::bot_fold::private_history(s) { return asked.to_owned(); }
     let mine = s.chat.thread.iter().skip(s.chat.folded).filter(|(mine, _)| *mine).map(|(_, words)| words.as_str());
     mine.chain([asked]).collect::<Vec<_>>().join("\n")
 }

@@ -297,7 +297,7 @@ pub fn recall(s: &App, question: &str) -> String {
         return String::new();
     }
     let mut found: Vec<(usize, i64, String)> = Vec::new();
-    for chat in s.chat.chats.iter().filter(|chat| Some(chat.id) != s.chat.current) {
+    for chat in s.chat.chats.iter().filter(|chat| Some(chat.id) != s.chat.current && !super::bot_fold::saved_private(chat) && chat.fold_route == s.chat.fold_route) {
         let best = chat.turns.iter().enumerate().filter(|(_, (mine, _))| *mine).map(|(at, (_, said))| (score(&words, said, ""), at)).max();
         let Some((hit, at)) = best.filter(|(hit, _)| *hit >= 4) else { continue };
         // What a connected service wrote stays in the chat it was asked for.
@@ -306,7 +306,7 @@ pub fn recall(s: &App, question: &str) -> String {
         found.push((hit, chat.id, format!("User: {}\nYou: {}", cut(&chat.turns[at].1, 200), cut(&answer, 400))));
     }
     // The part of the open chat that is only a summary by now counts as an older one.
-    let old = s.chat.thread.iter().take(s.chat.folded).enumerate();
+    let old = s.chat.thread.iter().take(if super::bot_fold::private_history(s) {0} else {s.chat.folded}).enumerate();
     let mut near: Vec<(usize, usize)> = old.filter(|(_, (mine, _))| *mine).map(|(at, (_, said))| (score(&words, said, ""), at)).filter(|(hit, _)| *hit >= 4).collect();
     near.sort_unstable_by(|a, b| b.cmp(a));
     for (hit, at) in near.into_iter().take(3) {
