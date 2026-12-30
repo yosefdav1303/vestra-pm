@@ -151,6 +151,11 @@ fn prepare_switch(db:&mut Connection,bot:i64,id:i64,version:i64,rollback:Option<
         if vestra_core::read_setting(&tx,&key)?.as_deref()!=Some("auto"){return Err(RECOVERY.into())}
         let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current=?3 AND previous IS ?4 AND reason=?5 AND evidence_digest=?6)",params![bot,id,rollback.current,rollback.previous,rollback.reason,rollback.evidence_digest],|r|r.get(0)).map_err(err)?;
         if !valid{return Err(RECOVERY.into())}
+        if rollback.reason=="retest"{
+            super::skill_active_retest::verified_active_failure(&tx,bot,id,rollback.current,&rollback.evidence_digest)?;
+            let actual=held.in_force().and_then(|v|v.base).filter(|base|held.version(*base).is_some_and(|v|v.approved));
+            if actual!=rollback.previous{return Err(RECOVERY.into())}
+        }
     }
     if !held.version(version).is_some_and(|v|v.approved) { return Err(RECOVERY.into()) }
     let next:i64=tx.query_row("SELECT next FROM bot_skills WHERE id=?",[id],|r|r.get(0)).map_err(err)?;
@@ -249,6 +254,12 @@ fn finish(db:&mut Connection,root:&Path,j:&Journal)->Result<(),String> {
         let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_rollback_pending WHERE bot=?1 AND skill=?2 AND current IS ?3 AND previous=?4 AND reason=?5 AND evidence_digest=?6)",
             params![j.bot,j.skill,j.base,j.version,reason,j.rollback_evidence],|r|r.get(0)).map_err(err)?;
         if !valid||j.operation!="switch"{return Err(RECOVERY.into())}
+        if reason=="retest"{
+            let current=j.base.ok_or(RECOVERY)?;
+            let actual=held.in_force().and_then(|v|v.base).filter(|base|held.version(*base).is_some_and(|v|v.approved));
+            if actual!=Some(j.version){return Err(RECOVERY.into())}
+            super::skill_active_retest::consume_active_failure(&tx,j.bot,j.skill,current,j.rollback_evidence.as_deref().ok_or(RECOVERY)?)?;
+        }
     }
     match j.operation.as_str() {
         "publish" | "markdown-edit" => {
@@ -349,6 +360,7 @@ impl Fleet {
     pub fn recover_managed_skills(&self,db:&mut Connection,root:&Path,bot:i64)->Result<(),String> {
         live(db,bot)?;
         for j in journal_rows(db,bot)? {
+            if j.rollback_reason.as_deref()==Some("retest"){return Err(RECOVERY.into())}
             let seen=files::read_managed(root,bot,j.skill)?.as_deref().map(files::digest);
             if seen.as_deref()==Some(j.digest.as_str()) {
                 if j.review_candidate.is_some(){return Err(RECOVERY.into())}
@@ -552,6 +564,17 @@ impl Fleet {
     }
 
     pub fn apply_managed_rollback(&mut self,db:&mut Connection,root:&Path,rollback:&super::skill_uses::Rollback)->Result<bool,String>{
+        if rollback.reason=="retest"{return Err(RECOVERY.into())}
+        self.apply_rollback_inner(db,root,rollback)
+    }
+    /// The caller has rechecked the actual canonical file and reviewer route; the exact
+    /// durable evaluated receipt is independently verified here before the journal.
+    pub fn apply_verified_retest_rollback(&mut self,db:&mut Connection,root:&Path,rollback:&super::skill_uses::Rollback,proof:&super::skill_active_retest::ActiveFailureProof)->Result<bool,String>{
+        if rollback.reason!="retest"||rollback.bot!=proof.evidence.bot||rollback.skill!=proof.evidence.skill||rollback.current!=proof.evidence.version||rollback.evidence_digest!=proof.digest
+            ||super::skill_active_retest::verified_active_failure(db,rollback.bot,rollback.skill,rollback.current,&proof.digest)?!=*proof{return Err(RECOVERY.into())}
+        self.apply_rollback_inner(db,root,rollback)
+    }
+    fn apply_rollback_inner(&mut self,db:&mut Connection,root:&Path,rollback:&super::skill_uses::Rollback)->Result<bool,String>{
         self.recover_managed_skills(db,root,rollback.bot)?;
         let held=owned(db,rollback.bot,rollback.skill)?;
         let key=if rollback.bot==0{"bot.learns".to_owned()}else{format!("bot.learns.bot.{}",rollback.bot)};
@@ -569,13 +592,43 @@ impl Fleet {
         }else{
             let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
             let held=owned(&tx,rollback.bot,rollback.skill)?;
-            if held.active!=Some(rollback.current){return Err(RECOVERY.into())}
-            tx.execute("UPDATE bot_skills SET active=NULL WHERE id=?",[rollback.skill]).map_err(err)?;
+            if held.active!=Some(rollback.current)||held.paused||rollback.reason!="retest"||held.in_force().and_then(|v|v.base).filter(|base|held.version(*base).is_some_and(|v|v.approved)).is_some(){return Err(RECOVERY.into())}
+            super::skill_active_retest::consume_active_failure(&tx,rollback.bot,rollback.skill,rollback.current,&rollback.evidence_digest)?;
+            // No prior approved version: pause the exact version, retain its visible
+            // history and bytes, and require explicit user resume instead of hiding it.
+            tx.execute("UPDATE bot_skills SET paused=1 WHERE id=?",[rollback.skill]).map_err(err)?;
             tx.execute("INSERT INTO bot_skill_changelog(skill,version,base,operation,at) VALUES(?1,?2,NULL,'rollback-inactive',unixepoch())",params![rollback.skill,rollback.current]).map_err(err)?;
             self.cancel_skill_rollback(&tx,rollback)?;
             tx.commit().map_err(err)?;
         }
         Ok(true)
+    }
+
+
+    pub fn prepared_retest_rollbacks(&self,db:&Connection,bot:i64)->Result<Vec<super::skill_uses::Rollback>,String>{
+        Ok(journal_rows(db,bot)?.into_iter().filter_map(|j|{
+            if j.rollback_reason.as_deref()!=Some("retest"){return None}
+            Some(super::skill_uses::Rollback{bot:j.bot,skill:j.skill,current:j.base?,previous:Some(j.version),reason:"retest".into(),evidence_digest:j.rollback_evidence?})
+        }).collect())
+    }
+
+    /// App separately rechecks the actual reviewer route. The previous approved physical
+    /// target may already be on disk after a crash; validate exact journal/DB proof rather
+    /// than requiring the old active physical bytes that were legitimately swapped.
+    pub fn resume_verified_retest_rollback(&mut self,db:&mut Connection,root:&Path,proof:&super::skill_active_retest::ActiveFailureProof)->Result<(),String>{
+        let e=&proof.evidence;
+        if super::skill_active_retest::verified_active_failure(db,e.bot,e.skill,e.version,&proof.digest)?!=*proof{return Err(RECOVERY.into())}
+        let j=journal_rows(db,e.bot)?.into_iter().find(|j|j.skill==e.skill&&j.base==Some(e.version)&&j.rollback_reason.as_deref()==Some("retest")&&j.rollback_evidence.as_deref()==Some(proof.digest.as_str())).ok_or(RECOVERY)?;
+        let seen=files::read_managed(root,e.bot,e.skill)?.as_deref().map(files::digest);
+        if seen==j.expected_digest{files::publish_managed(root,e.bot,e.skill,j.expected_digest.as_deref(),&j.raw)?;}
+        else if seen.as_deref()!=Some(j.digest.as_str()){return Err(RECOVERY.into())}
+        finish(db,root,&j)
+    }
+
+    #[cfg(test)]
+    pub fn prepare_retest_swap_for_test(&self,db:&mut Connection,root:&Path,rollback:&super::skill_uses::Rollback)->Result<(),String>{
+        let j=prepare_switch(db,rollback.bot,rollback.skill,rollback.previous.ok_or(RECOVERY)?,Some(rollback))?;
+        files::publish_managed(root,rollback.bot,rollback.skill,j.expected_digest.as_deref(),&j.raw)
     }
 
     /// A user-selected older approved version uses the same file journal as a revision.

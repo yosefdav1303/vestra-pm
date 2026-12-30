@@ -180,6 +180,7 @@ pub(super) fn apply_pending_rollbacks(s:&mut App){
     let Some(root)=s.store.root.clone() else{return};
     let pending=s.store.read(|db|s.bot_ui.fleet.pending_skill_rollbacks(db,bot)).unwrap_or_default();
     for rollback in pending {
+        if rollback.reason=="retest"{continue;}
         if let Some(true)=bot_view::change(s,|fleet,db|fleet.apply_managed_rollback(db,&root,&rollback)){
             let words=if let Some(previous)=rollback.previous{
                 t("Skill automatically rolled back to version {0} after verified performance decline.").replace("{0}",&previous.to_string())
@@ -202,12 +203,47 @@ pub(super) fn mirror_legacy(s:&mut App)->Option<String>{
     }
 }
 
+/// Consume only durable independently evaluated failures, never model output or a
+/// generic provider success. Each bot is exact, including a parked/background bot.
+pub(super) fn consume_active_retest_failures(s:&mut App)->bool{
+    let Some(root)=s.store.root.clone() else{return false};
+    let pending=s.store.read(crate::bots::skill_active_retest::pending_active_failures).unwrap_or_default();
+    let mut changed=false;
+    for (bot,skill,version,digest) in pending{
+        let prepared=s.store.read(|db|s.bot_ui.fleet.prepared_retest_rollbacks(db,bot)).unwrap_or_default().into_iter().find(|j|j.skill==skill);
+        let (done,previous)=if let Some(j)=prepared{
+            if j.current!=version||j.evidence_digest!=digest{continue}
+            let Ok(proof)=s.store.read(|db|crate::bots::skill_active_retest::verified_active_failure(db,bot,skill,version,&digest)) else{continue};
+            if !super::skill_active_retest::route_stamp_matches(s,bot,&proof.evidence.config){continue}
+            let done=bot_view::change(s,|fleet,db|fleet.resume_verified_retest_rollback(db,&root,&proof)).is_some();
+            (done,j.previous)
+        }else{
+            let Ok(proof)=super::skill_active_retest::verified_active_failure(s,bot,skill,version,&digest) else{continue};
+            let Some(Some(rollback))=bot_view::change(s,|fleet,db|fleet.schedule_verified_retest_rollback(db,&proof)) else{continue};
+            let done=bot_view::change(s,|fleet,db|fleet.apply_verified_retest_rollback(db,&root,&rollback,&proof))==Some(true);
+            (done,rollback.previous)
+        };
+        if done{
+            let words=if let Some(previous)=previous{
+                t("Skill rolled back to version {0} after a verified independent retest failed.").replace("{0}",&previous.to_string())
+            }else{t("Skill paused after a verified independent retest failed.").to_owned()};
+            super::skill_active_retest::rollback_notice(s,bot,skill,&words);
+            if s.bot_ui.active==bot{s.chat.said=Some(words);}
+            changed=true;
+        }else if let Some(error)=s.bot_ui.error.clone(){
+            super::skill_active_retest::rollback_notice(s,bot,skill,&error);
+        }
+    }
+    changed
+}
+
 /// Before actual dispatch, record ordinary direct local file edits as new versions; no unknown
 /// permissions or missing path are activated. No new model request is started here.
 pub(super) fn sync_managed(s:&mut App) {
     s.chat.learning.file_warning=None;
     let (bot,Some(root))=(s.bot_ui.active,s.store.root.clone()) else { return };
     super::skill_review::recover_publications(s,bot);
+    consume_active_retest_failures(s);
     let needs=s.store.read(|db|s.bot_ui.fleet.managed_needs_sync(db,&root,bot));
     let failure=match needs {
         Ok(false)=>None,

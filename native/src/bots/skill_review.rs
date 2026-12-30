@@ -113,7 +113,7 @@ pub fn disable(db: &Connection, bot: i64) -> Result<(), String> {
     .map_err(err)?;
     Ok(())
 }
-fn auto(db: &Connection, bot: i64) -> bool {
+pub(super) fn auto(db: &Connection, bot: i64) -> bool {
     let key = if bot == 0 {
         "bot.learns".to_owned()
     } else {
@@ -245,7 +245,7 @@ pub fn fictional_prompt(count: usize) -> String {
     )
 }
 
-fn retest_pass(answer: &str, count: usize) -> bool {
+pub(super) fn retest_pass(answer: &str, count: usize) -> bool {
     bullet_count(answer) == Some(count)
         && (1..=EXAMPLES.len()).contains(&count)
         && answer.trim().lines().zip(EXAMPLES).all(|(line, item)| {
@@ -538,6 +538,25 @@ pub fn pending(db: &Connection, bot: i64) -> Result<Vec<(i64, String)>, String> 
 pub fn preview(db: &Connection, bot: i64, id: i64) -> Result<Evidence, String> {
     evidence(db, bot, id)
 }
+/// Shared workspace-wide daily reservation, inside the caller's immediate transaction.
+pub(super) fn reserve_budget(tx:&Connection,bot:i64,config:&Config,now:i64)->Result<i64,String>{
+    let (calls, unknown,reserved): (i64, i64,i64) = tx
+        .query_row(
+            "SELECT count(*),coalesce(sum(uncertain),0),coalesce(sum(reserved),0) FROM bot_skill_review_budget WHERE day=?",
+            [now.div_euclid(DAY)],
+            |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
+        )
+        .map_err(err)?;
+    if calls >= DAILY_CALLS
+        || unknown != 0
+        || reserved.saturating_add(RESERVED_TOKENS) > DAILY_CALLS * RESERVED_TOKENS
+    {
+        return Err(crate::i18n::t(BUDGET).into());
+    }
+    // An unresolved attempt from crash or missing usage never replays.
+    tx.execute("INSERT INTO bot_skill_review_budget(day,bot,epoch,stamp,reviewer,reserved) VALUES(?1,?2,?3,?4,?5,?6)",params![now.div_euclid(DAY),bot,config.epoch,config.stamp,serde_json::to_string(&config.model).map_err(err)?,RESERVED_TOKENS]).map_err(err)?;
+    Ok(tx.last_insert_rowid())
+}
 pub fn claim(
     db: &mut Connection,
     bot: i64,
@@ -566,22 +585,7 @@ pub fn claim(
         .into());
     }
     let now = chrono::Utc::now().timestamp();
-    let (calls, unknown,reserved): (i64, i64,i64) = tx
-        .query_row(
-            "SELECT count(*),coalesce(sum(uncertain),0),coalesce(sum(reserved),0) FROM bot_skill_review_budget WHERE day=?",
-            [now.div_euclid(DAY)],
-            |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
-        )
-        .map_err(err)?;
-    if calls >= DAILY_CALLS
-        || unknown != 0
-        || reserved.saturating_add(RESERVED_TOKENS) > DAILY_CALLS * RESERVED_TOKENS
-    {
-        return Err(crate::i18n::t(BUDGET).into());
-    }
-    // An unresolved attempt from crash or missing usage never replays.
-    tx.execute("INSERT INTO bot_skill_review_budget(day,bot,epoch,stamp,reviewer,reserved) VALUES(?1,?2,?3,?4,?5,?6)",params![now.div_euclid(DAY),bot,proof.config.epoch,stamp,serde_json::to_string(&proof.config.model).map_err(err)?,RESERVED_TOKENS]).map_err(err)?;
-    let claim = tx.last_insert_rowid();
+    let claim=reserve_budget(&tx,bot,&proof.config,now)?;
     tx.execute("INSERT INTO bot_skill_review_results(candidate,bot,body_digest,evidence,epoch,stamp,reviewer,property,state,at,claim) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'running',?9,?10)",
         params![id,bot,proof.body_digest,proof.evidence,proof.config.epoch,stamp,serde_json::to_string(&proof.config.model).map_err(err)?,proof.count as i64,now,claim]).map_err(err)?;
     tx.commit().map_err(err)?;

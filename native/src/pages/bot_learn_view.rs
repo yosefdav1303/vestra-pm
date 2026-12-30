@@ -156,6 +156,7 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
                     "switch"=>"Selected version",
                     "legacy-mirror"=>"Existing approved version mirrored",
                     "rollback-performance"=>"Automatic rollback after measured decline",
+                    "rollback-retest"=>"Automatic rollback after independent retest failure",
                     "rollback-inactive"=>"Disabled after failed retest",
                     _=>"Saved skill version",
                 });
@@ -165,6 +166,7 @@ pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
             parts.push(section(t("Skill changelog"),k).children(rows));
         }
     }
+    if let Some(retest)=super::skill_active_retest::panel(s,k,id,held.number){parts.push(retest);}
     parts.push(section(t("Versions"), k).child(versions(s,skill,k)));
     if let Some(other)=s.bot_ui.learn.compare.and_then(|n|skill.version(n)) {
         let old=learning::version_markdown(s,id,other.number).unwrap_or_else(||other.body.steps.join("\n"));

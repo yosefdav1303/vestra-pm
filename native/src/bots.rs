@@ -28,6 +28,7 @@ pub mod skill_files;
 pub mod skill_review;
 pub mod skill_routine;
 pub mod skill_permission;
+pub mod skill_active_retest;
 mod timing;
 mod web;
 pub use edits::Impact;
@@ -167,6 +168,7 @@ impl Fleet {
         skill_routine::migrate(db)?;
         skill_permission::migrate(db)?;
         skill_uses::migrate(db)?;
+        skill_active_retest::migrate(db)?;
         let migrated: bool = db
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bot_runs') WHERE name='sources')",

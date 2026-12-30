@@ -26,9 +26,9 @@ pub(super) struct State {
     queued: std::collections::VecDeque<(i64, i64)>,
     routine_focus:Option<(i64,i64)>,
 }
-struct Retest {
-    answer: Option<String>,
-    tokens: Option<u64>,
+pub(super) struct Retest {
+    pub(super) answer: Option<String>,
+    pub(super) tokens: Option<u64>,
 }
 
 fn eligible_choice(model: &ModelRef) -> bool {
@@ -45,7 +45,7 @@ fn eligible_choice(model: &ModelRef) -> bool {
         || (cfg!(test) && model.via == "custom")
 }
 
-fn route(s: &App, model: &ModelRef) -> Option<(ai::Route, String)> {
+pub(super) fn route(s: &App, model: &ModelRef) -> Option<(ai::Route, String)> {
     if !eligible_choice(model) {
         return None;
     }
@@ -230,7 +230,7 @@ fn launch(s: &mut App, bot: i64, id: i64, automatic: bool) {
     s.bot_ui.skill_review.notice = None;
 }
 
-fn retest(route: &ai::Route, count: usize) -> Retest {
+pub(super) fn retest(route: &ai::Route, count: usize) -> Retest {
     fn call(route: &ai::Route, count: usize) -> Option<Retest> {
         let system = "Return only a plain Markdown list. No heading, introduction, nested list, code or tools.";
         let prompt = db_review::fictional_prompt(count);

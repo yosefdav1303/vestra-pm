@@ -101,6 +101,30 @@ impl Fleet {
         Ok(Performance{observations,verified,comparable_success,route})
     }
 
+
+    /// A genuine independently evaluated active failure is the only non-performance way
+    /// to request rollback. It stays exact to the current version and one durable receipt.
+    pub fn schedule_verified_retest_rollback(&self,db:&mut Connection,proof:&super::skill_active_retest::ActiveFailureProof)->Result<Option<Rollback>,String>{
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let e=&proof.evidence;
+        if super::skill_active_retest::verified_active_failure(&tx,e.bot,e.skill,e.version,&proof.digest)?!=*proof{return Err("The active skill failure is stale.".into())}
+        let held=owned(&tx,e.bot,e.skill)?;
+        let previous=held.in_force().filter(|v|v.number==e.version&&v.approved).ok_or("The active skill failure is stale.")?.base.filter(|base|held.version(*base).is_some_and(|v|v.approved));
+        let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_skill_file_journal WHERE bot=?1 AND skill=?2)",params![e.bot,e.skill],|r|r.get(0)).map_err(err)?;
+        if prepared{return Ok(None)}
+        let rollback=Rollback{bot:e.bot,skill:e.skill,current:e.version,previous,reason:"retest".into(),evidence_digest:proof.digest.clone()};
+        if let Some(old)=self.pending_skill_rollbacks(&tx,e.bot)?.into_iter().find(|item|item.skill==e.skill){
+            if old==rollback {tx.commit().map_err(err)?;return Ok(Some(rollback))}
+            if old.current!=rollback.current||old.previous!=rollback.previous||old.reason!="performance"{return Ok(None)}
+            // The same prior target was already scheduled for genuine performance decline;
+            // upgrade that pending record to the independently evaluated failure receipt.
+            tx.execute("UPDATE bot_skill_rollback_pending SET reason='retest',evidence_digest=?1 WHERE bot=?2 AND skill=?3 AND current=?4 AND previous IS ?5 AND reason='performance'",
+                params![proof.digest,e.bot,e.skill,e.version,previous]).map_err(err)?;
+        }else{schedule(&tx,&rollback)?;}
+        tx.commit().map_err(err)?;
+        Ok(Some(rollback))
+    }
+
     pub fn pending_skill_rollbacks(&self,db:&Connection,bot:i64)->Result<Vec<Rollback>,String> {
         let mut stmt=db.prepare("SELECT bot,skill,current,previous,reason,evidence_digest FROM bot_skill_rollback_pending WHERE bot=?1 ORDER BY skill").map_err(err)?;
         let rows=stmt.query_map([bot],|r|Ok(Rollback{bot:r.get(0)?,skill:r.get(1)?,current:r.get(2)?,previous:r.get(3)?,reason:r.get(4)?,evidence_digest:r.get(5)?})).map_err(err)?;
