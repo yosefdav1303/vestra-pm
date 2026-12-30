@@ -1,0 +1,36 @@
+name: "Exact #439 Store synthetic lab hard-off"
+on:
+  push:
+    branches: [diag/439-final-store-gate]
+permissions:
+  contents: read
+jobs:
+  store:
+    timeout-minutes: 60
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 33bbf9d319367cea3bb3aae4ede51b82456f9149
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Execute exact Store fixture and safety tests
+        shell: pwsh
+        working-directory: native
+        run: |
+          $ErrorActionPreference="Stop"
+          if((git rev-parse HEAD).Trim() -ne "33bbf9d319367cea3bb3aae4ede51b82456f9149"){throw "wrong exact source"}
+          cargo test --locked --features store --bin vestra-native control_fixture_tests -- --nocapture | Tee-Object store-fixture.txt
+          if($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-fixture.txt -Pattern "1 passed; 0 failed" -Quiet)){throw "Store fixture hard-off test missing/failure"}
+          cargo test --locked --features store --bin vestra-native control_gate_tests -- --nocapture | Tee-Object store-ui.txt
+          if($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-ui.txt -Pattern "2 passed; 0 failed" -Quiet)){throw "Store UI gate tests missing/failure"}
+          cargo test --locked --features store --bin vestra-native store_build_cannot_enable_or_propose_control -- --nocapture | Tee-Object store-core.txt
+          if($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-core.txt -Pattern "1 passed; 0 failed" -Quiet)){throw "Store backend gate test missing/failure"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-439-final-store-gate
+          path: native/store-*.txt
+          if-no-files-found: warn
