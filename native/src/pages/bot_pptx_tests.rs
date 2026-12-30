@@ -454,3 +454,45 @@ fn forecast_line_joins_the_history_line() {
     );
     assert_eq!(forecast.len(), HORIZON + 1, "titik sambung + 6 bulan proyeksi");
 }
+
+#[test]
+fn repeated_accept_consumes_the_pending_presentation() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Exports");
+    let d = deck();
+    let mut pending = propose(&folder, "Penjualan 30 Bulan", &d);
+
+    let first = accept(&folder, &mut pending, false).expect("Accept pertama menyimpan");
+    let second = accept(&folder, &mut pending, false);
+
+    let files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(files.len(), 1, "Accept berulang tidak menulis file baru: {files:?}");
+    assert!(second.is_err(), "Accept kedua harus error, dapat {second:?}");
+
+    // A repeated Accept with explicit overwrite must not rewrite the saved file either.
+    std::fs::write(&first, b"edited by user").unwrap();
+    let third = accept(&folder, &mut pending, true);
+    assert!(third.is_err(), "Accept setelah tersimpan harus tetap error, dapat {third:?}");
+    assert_eq!(std::fs::read(&first).unwrap(), b"edited by user");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+}
+
+#[test]
+fn different_pendings_with_the_same_name_keep_both_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Exports");
+    let d = deck();
+    let mut other = deck();
+    other.pptx = b"different presentation".to_vec();
+
+    let mut p1 = propose(&folder, "Penjualan 30 Bulan", &d);
+    let mut p2 = propose(&folder, "Penjualan 30 Bulan", &other);
+    let first = accept(&folder, &mut p1, false).unwrap();
+    let second = accept(&folder, &mut p2, false).unwrap();
+
+    assert_eq!(first, folder.join("Penjualan 30 Bulan.pptx"));
+    assert_eq!(second, folder.join("Penjualan 30 Bulan (2).pptx"));
+    assert_eq!(std::fs::read(&first).unwrap(), d.pptx);
+    assert_eq!(std::fs::read(&second).unwrap(), other.pptx);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+}
