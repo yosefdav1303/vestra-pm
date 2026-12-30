@@ -1060,6 +1060,9 @@ mod tests {
         while rt.state.island.shell.expansion() < 1.0 && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(16));
             island::advance_test_animation(&mut rt.state, &mut Tx::default());
+            // Runtime invalidates automatically for handlers; this is the desktop poll
+            // callback emulated outside a handler, so explicitly request its redraw.
+            rt.invalidate();
             rt.frame(1. / 60.);
         }
         assert!(
