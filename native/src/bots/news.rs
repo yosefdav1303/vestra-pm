@@ -26,6 +26,7 @@ pub enum Fix {
     Account,
     /// Nothing helps before the next planned run.
     Wait,
+    Deferred,
 }
 
 /// What a report is, beyond its text.
@@ -113,9 +114,11 @@ pub fn waiting(db: &Connection) -> Vec<Waiting> {
              WHERE card=?1 AND mark=?2 AND status='pending' AND archived=0 ORDER BY bot_runs.id DESC",
         )?
         .query_map([OPEN, TOLD], |r| {
-            let reminder = extra(r.get(5)?).reminds();
+            let extra = extra(r.get(5)?);
+            let reminder = extra.reminds();
             let title = match r.get::<_, String>(4)?.lines().next() {
                 Some(words) if reminder => words.to_owned(),
+                _ if matches!(extra, Extra::Failed(Fix::Deferred)) => t("Deferred: {0}").replace("{0}", &short(&r.get::<_, String>(2)?)),
                 _ => short(&r.get::<_, String>(2)?),
             };
             Ok(Waiting { id: r.get(0)?, bot: r.get(1)?, title, at: r.get::<_, i64>(3)? / 1000, reminder })
@@ -220,8 +223,10 @@ impl Fleet {
             .map_err(err)?
             .query_map([], |r| {
                 let (bot, title): (String, String) = (r.get(0)?, r.get(1)?);
-                let reminder = extra(r.get(3)?).reminds();
-                let name = if reminder { short(&title) } else { format!("{bot} · {}", short(&title)) };
+                let extra = extra(r.get(3)?);
+                let reminder = extra.reminds();
+                let title = if matches!(extra, Extra::Failed(Fix::Deferred)) { t("Deferred: {0}").replace("{0}", &short(&title)) } else { short(&title) };
+                let name = if reminder { title } else { format!("{bot} · {title}") };
                 Ok((name, r.get(2)?, reminder))
             })
             .map_err(err)?

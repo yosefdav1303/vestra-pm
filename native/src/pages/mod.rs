@@ -37,6 +37,7 @@ mod mascot_picker_tests;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
+mod routine_model;
 mod bot_hunt;
 mod bot_hunt_view;
 mod bot_routine_card;
@@ -262,3 +263,4 @@ pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String
 
 #[cfg(test)]
 mod assistant_tables_tests;
+

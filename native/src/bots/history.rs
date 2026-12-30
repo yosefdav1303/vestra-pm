@@ -25,19 +25,21 @@ pub enum Came {
     /// Some of it could not be checked.
     Partly,
     Failed,
+    Deferred,
     /// Vestra was not running at that time.
     Missed,
     /// The user paused or changed the job meanwhile.
     Stopped,
 }
 
-const NAMES: [(Came, &str); 8] = [
+const NAMES: [(Came, &str); 9] = [
     (Came::Running, "running"),
     (Came::Sent, "sent"),
     (Came::Quiet, "quiet"),
     (Came::First, "first"),
     (Came::Partly, "partly"),
     (Came::Failed, "failed"),
+    (Came::Deferred, "deferred"),
     (Came::Missed, "missed"),
     (Came::Stopped, "stopped"),
 ];
@@ -68,8 +70,8 @@ impl Cost {
 
     pub fn plus(self, other: Self) -> Self {
         Self {
-            calls: self.calls + other.calls,
-            tokens: self.tokens.zip(other.tokens).map(|(one, two)| one + two),
+            calls: self.calls.saturating_add(other.calls),
+            tokens: self.tokens.zip(other.tokens).and_then(|(one, two)| one.checked_add(two)),
         }
     }
 }
@@ -336,3 +338,10 @@ pub(super) fn forget(db: &Connection, job: i64) -> Result<(), String> {
 #[cfg(test)]
 #[path = "history_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn combined_reported_usage_overflow_stays_unknown_instead_of_wrapping(){
+    assert_eq!(Cost::call(Some(u64::MAX)).plus(Cost::call(Some(1))).tokens,None);
+    assert_eq!(Cost::call(Some(20)).plus(Cost::call(Some(19))).tokens,Some(39));
+}
