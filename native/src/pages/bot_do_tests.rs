@@ -496,3 +496,19 @@ fn one_off_routine_proposal_roundtrips_the_date_without_chrono_serde() {
     let saved = serde_json::to_string(&kind).unwrap();
     assert_eq!(serde_json::from_str::<Kind>(&saved).unwrap(), kind);
 }
+
+#[test]
+fn document_review_missing_destination_and_missing_body_cannot_create_or_export() {
+    let dir=tempfile::tempdir().unwrap();
+    let mut app=crate::test_app(dir.path());
+    app.chat.thread=vec![(true,"Buat BRD project X".into()),(false,"Sudah disimpan.".into())];
+    run(&mut app,1,vec![Order::ReviewNote {title:"Synthetic missing".into(),body:"# Draft\n\nR-01".into(),project:Some("Missing exact project".into()),requires_project:true}]);
+    assert!(app.store.notes.is_empty());
+    assert!(!document_waits(&app,1));
+    assert!(reviewed_document(&app,1).unwrap().is_err());
+    assert!(!super::super::bot_documents::deliver(&mut app,1));
+    app.chat.thread.extend([(true,"Buat BRD project X".into()),(false,"Sudah disimpan.".into())]);
+    run(&mut app,3,vec![Order::ReviewNote {title:"Empty draft".into(),body:String::new(),project:None,requires_project:true}]);
+    assert!(app.store.notes.is_empty() && reviewed_document(&app,3).unwrap().is_err());
+    assert!(!app.chat.thread[3].1.contains("Sudah disimpan"));
+}
