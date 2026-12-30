@@ -49,35 +49,43 @@ elif phase=="paths":
     assert "OUTSIDE_SKILL_QA_964" not in text(rows),"outside content reached provider"
     assert "VALID_SKILL_QA_731" not in text(rows[1]["messages"])
     print("INSTALLED_SCOPE_PATH_PASS valid skill in actual provider payload; linked file and directory outside text absent")
-elif phase in ("auto","restart"):
+elif phase in ("explicit_pending","explicit_restart"):
     assert active()==0
-    assert count("SELECT COUNT(*) FROM bot_corrections WHERE bot=0")==3
+    assert count("SELECT COUNT(*) FROM bot_corrections WHERE bot=0")==1
     rows=logs()
-    assert len(rows)==9,[(r["case"],r["response"]) for r in rows]
+    assert len(rows)==5,[(r["case"],r["response"]) for r in rows]
+    row=db.execute("SELECT id,body,correction_ids FROM bot_skill_review_candidates WHERE bot=0 AND state='pending'").fetchone()
+    assert row and len(json.loads(row["correction_ids"]))==1
+    assert count("SELECT COUNT(*) FROM bot_skill_review_candidates WHERE bot=0 AND state='pending'")==1
+    assert "exactly 3 bullets" in row["body"]
+    assert count("SELECT COUNT(*) FROM bot_skill_review_results")==0
+    assert count("SELECT COUNT(*) FROM bot_skill_review_budget")==0
+    assert count("SELECT COUNT(*) FROM bot_skill_review_activations")==0
     assert "OUTSIDE_SKILL_QA_964" not in text(rows)
-    assert "QA AUTO FIX C" in text(history())
-    if phase=="auto":
-        pathlib.Path("skill-history-before.json").write_text(json.dumps(history(),sort_keys=True),encoding="utf-8")
+    assert "QA EXPLICIT FIX C" in text(history())
+    state={"history":history(),"candidate":list(row)}
+    if phase=="explicit_pending":
+        pathlib.Path("skill-history-before.json").write_text(json.dumps(state,sort_keys=True),encoding="utf-8")
     else:
         before=json.loads(pathlib.Path("skill-history-before.json").read_text(encoding="utf-8"))
-        assert history()==before,"restart changed synthetic history"
-    print("INSTALLED_AUTO_REVIEW_BLOCK_PASS",phase,"three corrections retained, zero active skill writes or separate background model call")
+        assert state==before,"restart changed synthetic history/review evidence"
+    print("INSTALLED_EXPLICIT_REVIEW_BLOCK_PASS",phase,"one explicit correction, one durable local pending candidate, no reviewer call/cost/activation")
 elif phase=="manual":
     # Synthetic fixture parameter: same existing history, Ask mode explicit test setting.
     set_("bot.learns","ask");db.commit()
 elif phase=="ask_wait":
     assert active()==0
     assert count("SELECT COUNT(*) FROM bot_lessons WHERE bot=0 AND state=0")==1
-    assert len(logs())==15
+    assert len(logs())==9
     assert "from now on?" in text(history()).lower(),history()
     print("PASS explicit Ask awaiting user approval")
 elif phase=="ask_approved":
     assert active()==1
     row=db.execute("SELECT v.* FROM bot_skill_versions v JOIN bot_skills s ON s.id=v.skill WHERE s.bot=0 AND s.active=v.version").fetchone()
     body=json.loads(row["body"])
-    assert body["steps"]==["Put decisions first instead","Use names in short lines","Always list risks last"],body
+    assert body["steps"]==["Use short lines instead","Use plain words, never rhymes"],body
     assert row["approved"]==1 and row["version"]==1
-    assert len(logs())==15,"approval unexpectedly transmitted a second learning request"
+    assert len(logs())==9,"approval unexpectedly transmitted a second learning request"
     assert "OUTSIDE_SKILL_QA_964" not in text(logs())
     print("INSTALLED_MANUAL_APPROVAL_PASS exact explicit typed steps, one version, no background model rewrite")
 elif phase in ("canonical_initial","disk_edit","disk_verify","sensitive_edit","sensitive_verify","restore_approved","canonical_restart","canonical_final"):
@@ -94,7 +102,7 @@ elif phase in ("canonical_initial","disk_edit","disk_verify","sensitive_edit","s
     state=pathlib.Path("skill-canonical-evidence.json")
     if phase=="canonical_initial":
         assert active_version==1 and versions()==1 and head()==sha(raw)
-        assert b"Always list risks last" in raw
+        assert b"Use plain words, never rhymes" in raw
         assert snapshot(1)["raw"].encode("utf-8")==raw and snapshot(1)["digest"]==sha(raw)
         state.write_text(json.dumps({"id":ident,"first":raw.decode(),"first_sha":sha(raw)}),encoding="utf-8")
         print("PASS actual manual approval canonical raw",sha(raw))
@@ -105,7 +113,7 @@ elif phase in ("canonical_initial","disk_edit","disk_verify","sensitive_edit","s
         assert snapshot(1)["raw"].encode("utf-8")==first and snapshot(1)["digest"]==evidence["first_sha"]
         if phase=="disk_edit":
             assert active_version==1 and raw==first
-            edit=raw.replace(b"Always list risks last",b"Keep the synthetic risk marker QA_LOCAL_EDIT_814")
+            edit=raw.replace(b"Use plain words, never rhymes",b"Keep the synthetic risk marker QA_LOCAL_EDIT_814")
             assert edit!=raw
             path.write_bytes(edit)
             evidence.update({"second":edit.decode(),"second_sha":sha(edit)})
@@ -131,4 +139,43 @@ elif phase in ("canonical_initial","disk_edit","disk_verify","sensitive_edit","s
             print("PASS sensitive local edit left exact unknown bytes untouched, old approved version used; no extra version")
         elif phase=="restore_approved":
             path.write_bytes(evidence["second"].encode("utf-8"))
+elif phase=="former_created":
+    row=db.execute("SELECT id FROM bots WHERE name='Former owner' AND archived=0").fetchone()
+    assert row and row[0]>1,"orphan directory must remain reserved"
+    owner=row[0]
+    path=root/"bots"/str(owner)/"skills"/"owner-only"/"SKILL.md"
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text("---\nname: Owner only\n---\nFORMER_OWNER_QA_MARKER\n",encoding="utf-8")
+    orphan=root/"bots"/"1"/"skills"/"orphan"/"SKILL.md"
+    pathlib.Path("skill-identity.json").write_text(json.dumps({"owner":owner,"file":hashlib.sha256(path.read_bytes()).hexdigest(),"orphan":hashlib.sha256(orphan.read_bytes()).hexdigest()}),encoding="utf-8")
+    print("PASS created former owner",owner,"without taking legacy orphan path")
+elif phase=="former_read":
+    rows=logs()
+    assert rows[-2]["case"]=="/orphan qa former" and "ORPHAN_OWNER_QA_MARKER" not in text(rows[-2])
+    assert rows[-1]["case"]=="/owner-only qa former" and "FORMER_OWNER_QA_MARKER" in text(rows[-1]["messages"])
+    expected=json.loads(pathlib.Path("skill-identity.json").read_text(encoding="utf-8"))
+    assert "You are Former owner" in text(rows[-1]["messages"])
+    assert "QA FORMER OWNER RESPONSE" in text(bot_history(expected["owner"]))
+    print("PASS actual old owner reads its own skill, not prior orphan")
+elif phase=="former_deleted":
+    expected=json.loads(pathlib.Path("skill-identity.json").read_text(encoding="utf-8"))
+    assert not db.execute("SELECT 1 FROM bots WHERE id=?",(expected["owner"],)).fetchone()
+    assert not bot_history(expected["owner"]),"deleted bot chat settings unexpectedly remain"
+    path=root/"bots"/str(expected["owner"])/"skills"/"owner-only"/"SKILL.md"
+    assert hashlib.sha256(path.read_bytes()).hexdigest()==expected["file"],"old skill bytes were deleted/changed"
+elif phase=="new_owner":
+    expected=json.loads(pathlib.Path("skill-identity.json").read_text(encoding="utf-8"))
+    row=db.execute("SELECT id FROM bots WHERE name='New owner' AND archived=0").fetchone()
+    assert row and row[0]>expected["owner"],"new bot reused deleted owner's ID"
+    path=root/"bots"/str(expected["owner"])/"skills"/"owner-only"/"SKILL.md"
+    orphan=root/"bots"/"1"/"skills"/"orphan"/"SKILL.md"
+    assert hashlib.sha256(path.read_bytes()).hexdigest()==expected["file"]
+    assert hashlib.sha256(orphan.read_bytes()).hexdigest()==expected["orphan"]
+    rows=logs()
+    assert rows[-1]["case"]=="/owner-only qa fresh" and "FORMER_OWNER_QA_MARKER" not in text(rows[-1])
+    assert "You are New owner" in text(rows[-1]["messages"])
+    fresh=text(bot_history(row[0]));assert "QA NEW OWNER RESPONSE" in fresh and "QA FORMER OWNER RESPONSE" not in fresh
+    assert "ORPHAN_OWNER_QA_MARKER" not in text(rows)
+    assert len(rows)==15
+    print("INSTALLED_BOT_IDENTITY_ISOLATION_PASS old",expected["owner"],"new",row[0],"old files byte-identical; no old marker in new provider payload")
 else: raise AssertionError(phase)

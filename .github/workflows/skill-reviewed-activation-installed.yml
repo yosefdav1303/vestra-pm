@@ -1,0 +1,70 @@
+name: Installed exact reviewed skill lifecycle UAT (synthetic)
+on:
+  push:
+    branches: [diag/skill-reviewed-activation-installed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 35
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate fixtures
+        shell: pwsh
+        run: |
+          python -m py_compile check/skill-safety.py check/skill-model.py
+          if ($LASTEXITCODE -ne 0) { throw "Python fixture syntax error" }
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path check/skill-safety.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+      - name: Verify exact Windows CI and artifact digest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $deadline=(Get-Date).AddMinutes(10)
+          do {
+            $run=gh api repos/${{ github.repository }}/actions/runs/52720364825 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "6bcdbb3f8fb82d97f3196dfad981e4730e22de09") {throw "wrong candidate"}
+            if ($run.status -eq "completed") {break}
+            if ((Get-Date) -gt $deadline) {throw "SIT timeout"}
+            Start-Sleep -Seconds 15
+          } while ($true)
+          if ($run.conclusion -ne "success") {throw "SIT not successful"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52720364825/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18230851698 -or $setup[0].digest -ne "sha256:4f73836ffa8e1a967619150ae4292bb678d4314959f4f73053b01ee727689b89" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18230851698/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "4f73836ffa8e1a967619150ae4292bb678d4314959f4f73053b01ee727689b89") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=6bcdbb3f8fb82d97f3196dfad981e4730e22de09 artifact=18230851698 zip=$hash"
+      - name: Installed native skill safety UAT
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          Get-FileHash $setup[0].FullName -Algorithm SHA256
+          & check/skill-safety.ps1 -Setup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-reviewed-skill-synthetic-evidence
+          path: |
+            skill-*.jpg
+            skill-controls-*.txt
+            skill-model.jsonl
+            skill-model.txt
+            skill-model-errors.txt
+            skill-history-before.json
+            skill-canonical-evidence.json
+            skill-identity.json
+          if-no-files-found: warn
