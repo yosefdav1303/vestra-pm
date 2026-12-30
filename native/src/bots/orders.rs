@@ -30,6 +30,7 @@ pub enum Order {
     /// An order a page or a file asked for and the user did not. It is named, never done.
     Barred(String),
     /// Write an edited Excel copy to the workspace only after explicit user approval.
+    ExportPptx { title: String, source: Option<String>, source_sha256: String, draft: String, review_sha256: String, chart_required: bool },
     EditExcel { source: String, plan_json: String, summary: String, #[serde(default)] source_sha256: String, #[serde(default)] review_sha256: String },
 }
 
@@ -53,6 +54,7 @@ impl Order {
             Order::Search(words) => words.join(", "),
             Order::Look(look) => format!("{look:?}"),
             Order::Unread(_) => t("Not done").to_owned(),
+            Order::ExportPptx { title, .. } => title.clone(),
             Order::EditExcel { source, .. } => std::path::Path::new(source)
                 .file_name()
                 .and_then(|n| n.to_str())

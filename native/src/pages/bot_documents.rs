@@ -61,6 +61,7 @@ fn write(root: &Path, words: &str) -> Result<String, String> {
 }
 
 pub(super) fn deliver(s: &mut App, turn: usize) -> bool {
+    if super::bot_do::presentation_turn(s,turn){s.chat.error=Some("This is a PowerPoint review. Use the exact approval or saved presentation card; no Word copy made.".into());return false;}
     let Some(words) = source(s, turn) else {
         return false;
     };

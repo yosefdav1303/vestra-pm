@@ -419,3 +419,41 @@ fn attached_excel_exact_review_rejects_stale_source_then_approves_only_requested
         }
     }
 }
+
+#[test]
+fn actual_chat_sales_forecast_and_generic_pptx_wait_for_exact_approval(){
+ let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+ let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+ let (base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+ let source=work.path().join("sales.xlsx");let original=include_bytes!("fixtures/company_sales_30m_forecast.xlsx");std::fs::write(&source,original).unwrap();
+ let exports=dir.path().join("Exports");
+ let count=||std::fs::read_dir(&exports).map(|r|r.count()).unwrap_or(0);
+ for approved in [false,true]{
+  app.chat.docs=vec![super::super::assistant_attach::read(&source).unwrap()];
+  submit(&mut app,"Buatkan presentasi PPTX forecast penjualan dari Excel ini");
+  settle(&mut app,|a|!a.chat.busy());
+  assert!(inbox.try_recv().is_err(),"local forecast sent to provider");
+  let turn=app.chat.thread.len()-1;
+  assert!(super::super::bot_do::proposal_waits(&app,turn),"{:?}",app.chat.error);
+  assert_eq!(count(),0);
+  let expected=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+  let chat=app.chat.current;let bot=app.bot_ui.active;
+  super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,approved);
+  assert_eq!(count(),usize::from(approved));
+  assert_eq!(std::fs::read(&source).unwrap(),original);
+ }
+ let out=std::fs::read_dir(&exports).unwrap().next().unwrap().unwrap().path();
+ let zip=zip::ZipArchive::new(std::fs::File::open(out).unwrap()).unwrap();
+ assert!(zip.file_names().any(|n|n.ends_with("data1.xlsx")));
+ submit(&mut app,"Buatkan proposal penjualan dalam PPTX");
+ let call=next(&inbox);assert!(call.system().contains("presentation draft"));
+ call.reply.send("# Sales proposal\n## Scope\n- One branch".into()).unwrap();
+ settle(&mut app,|a|!a.chat.busy());
+ let turn=app.chat.thread.len()-1;
+ assert!(super::super::bot_do::proposal_waits(&app,turn),"{:?}",app.chat.error);
+ assert_eq!(count(),1);
+ let expected=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+ let chat=app.chat.current;let bot=app.bot_ui.active;
+ super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,true);
+ assert_eq!(count(),2);
+}

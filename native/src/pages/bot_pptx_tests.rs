@@ -203,13 +203,13 @@ fn charts_render_to_svg_and_png_and_are_embedded() {
     for c in &d.charts {
         assert!(embedded.contains(&c.png), "PNG grafik yang sama disematkan di pptx");
     }
-    // Every chart slide shows a picture.
+    // Every chart slide references a native editable chart, not a flattened picture.
     for (i, s) in d.slides.iter().enumerate() {
         if matches!(s.kind, SlideKind::Chart(_)) {
             let xml = text(&d.pptx, &format!("ppt/slides/slide{}.xml", i + 1));
-            assert!(xml.contains("<p:pic>"), "slide {} memuat gambar", i + 1);
+            assert!(xml.contains("<c:chart"), "slide {} memuat grafik editable", i + 1);
             let rels = text(&d.pptx, &format!("ppt/slides/_rels/slide{}.xml.rels", i + 1));
-            assert!(rels.contains("/image\""), "slide {} terhubung ke gambar", i + 1);
+            assert!(rels.contains("/chart\""), "slide {} terhubung ke grafik native", i + 1);
         }
     }
     assert!(text(&d.pptx, "[Content_Types].xml").contains("image/png"));
@@ -609,4 +609,53 @@ fn deck_matches_golden_values_computed_from_the_fixture() {
             "2026: Rp 3.886.200.000 (47,9%)",
         ]
     );
+}
+
+#[test]
+fn every_native_chart_has_exact_editable_workbook_data(){
+ let d=deck();
+ for (i,chart) in d.charts.iter().enumerate(){
+  let n=i+1;
+  let xml=text(&d.pptx,&format!("ppt/charts/chart{n}.xml"));
+  assert!(xml.contains("<c:externalData"));
+  let bytes=part(&d.pptx,&format!("ppt/embeddings/data{n}.xlsx"));
+  let book=umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes),true).unwrap();
+  let sheet=book.sheet_by_name("Data").unwrap();
+  for (r,label) in chart.labels.iter().enumerate(){
+   assert_eq!(sheet.value((1,r as u32+2)),*label);
+   for (c,series) in chart.series.iter().enumerate(){
+    let raw=sheet.value((c as u32+2,r as u32+2));
+    match series.values[r]{Some(v)=>assert!((raw.parse::<f64>().unwrap()-v).abs()<=v.abs().max(1.0)*1e-12),None=>assert!(raw.is_empty())}
+   }
+  }
+ }
+}
+#[test]
+fn strict_forecast_refuses_missing_periods_values_and_formulas(){
+ let data=sales();
+ for bad in ["","[FORMULA RESULT NOT VERIFIED]","26.5","not known"]{
+   let mut t=data.clone();let col=t.headers.iter().position(|h|h=="Omzet_IDR").unwrap();t.rows[3][col]=bad.into();
+   assert!(build_deck(&t,"Sales",&Brand::vestra()).is_err(),"{bad}");
+ }
+ let mut t=data.clone();t.rows[3][0]=t.rows[2][0].clone();assert!(build_deck(&t,"Sales",&Brand::vestra()).is_err());
+ let mut t=data.clone();t.rows[3][0]="éabcdef".into();assert!(build_deck(&t,"Sales",&Brand::vestra()).is_err());
+ let mut book=umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(SALES.to_vec()),true).unwrap();
+ let ws=book.active_sheet_mut();let col=data.headers.iter().position(|h|h=="Omzet_IDR").unwrap() as u32+1;
+ ws.cell_mut((col,3)).set_formula("1+1");
+ let temp=tempfile::NamedTempFile::new().unwrap();
+ umya_spreadsheet::writer::xlsx::write(&book,temp.path()).unwrap();
+ assert!(read_sales(&std::fs::read(temp.path()).unwrap()).is_err());
+}
+#[test]
+fn presentation_draft_and_sales_review_are_integrity_bound(){
+ let dir=tempfile::tempdir().unwrap();
+ let source=dir.path().join("sales.xlsx");std::fs::write(&source,SALES).unwrap();
+ let (review,order)=prepare_sales(&source).unwrap();assert!(review.contains("30 complete monthly records"));assert!(review.contains("Forecast")||review.contains("Proyeksi"));assert!(!dir.path().join("Exports").exists());
+ std::fs::write(&source,b"changed").unwrap();
+ assert!(accept_order(dir.path(),&order).unwrap_err().contains("changed since review"));
+ assert!(!dir.path().join("Exports").exists());
+ let (review,order)=prepare_draft("# Proposal\n## Scope\n- Draft scope",false).unwrap();assert!(review.contains("not independently verified"));
+ assert!(!dir.path().join("Exports").exists());
+ let out=accept_order(dir.path(),&order).unwrap();assert!(out.is_file());assert!(all_slide_text(&std::fs::read(out).unwrap()).contains("not independently verified"));
+ assert!(prepare_draft("# Proposal\n## Scope\n- No chart",true).is_err());
 }
