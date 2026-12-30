@@ -1,0 +1,69 @@
+name: Exact 425 installed Finance UAT
+on:
+  push:
+    branches: ["diag/installed-425-finance"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed-finance:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate independent synthetic scripts
+        shell: pwsh
+        run: |
+          python -m pip install openpyxl==3.1.5
+          if($LASTEXITCODE -ne 0){throw "Independent verifier install failed"}
+          python -m py_compile check/m425-review-model.py check/m425-review.py
+          if($LASTEXITCODE -ne 0){throw "Python diagnostic syntax error"}
+          foreach($file in "check/m425-review.ps1","check/m1-ocr.ps1"){
+            $tokens=$null; $parseErrors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$parseErrors)|Out-Null
+            if($parseErrors.Count -gt 0){throw ($parseErrors|Out-String)}
+          }
+      - name: Pin and verify completed exact candidate ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="52763378236"
+          $head="cb15323486af514afd00e6cd10436ae012b57356"
+          $artifact="18249291344"
+          $digest="bd7863c3009f3b99bb48eb1b777903e36bc86952ade187c40bd0531c05d9c388"
+          $r=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $r.head_sha -ne $head -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Exact product CI not complete green"}
+          $a=gh api "repos/$repo/actions/artifacts/$artifact"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $a.id.ToString() -ne $artifact -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:$digest"){throw "Exact artifact metadata/digest mismatch"}
+          curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o candidate.zip "https://api.github.com/repos/$repo/actions/artifacts/$artifact/zip"
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $actual=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($actual -ne $digest){throw "Downloaded exact artifact ZIP SHA256 mismatch: $actual"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          if($exe.Count -ne 1){throw "No unique installer in verified artifact"}
+          "EXACT_CANDIDATE_PIN head $head run $runId artifact $artifact ZIP SHA256 $actual installer SHA256 $((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+      - name: Actual Windows Finance broad scope warning calc forecast and Notes
+        shell: pwsh
+        run: |
+          $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          & check/m425-review.ps1 -Setup $exe[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-425-finance-evidence
+          path: |
+            m1-*.jpg
+            m6-*.jpg
+            m425-*.jpg
+            m1-*.jsonl
+            m1-*.txt
+            m425-*.json
+            m425-*.txt
+            *.review.txt
+            *.sha
+            *_fixed.xlsx
+          if-no-files-found: warn
