@@ -183,25 +183,37 @@ function New-EventRoutine([string]$title,[int]$count){
   Shot "event-approve-$title"
   Approve-Event $count
 }
+function Fill-Field([string]$name,[string]$value){
+  $found=$null
+  foreach($n in 1..12){
+    foreach($node in (Nodes)){
+      try {
+        $q=$node.Current
+        if($q.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $q.Name -eq $name -and -not $q.IsOffscreen -and $q.BoundingRectangle.Width -gt 0){$found=$node;break}
+      } catch {}
+    }
+    if($found){break}
+    [W]::SetCursorPos($script:x+600,$script:y+430)|Out-Null
+    [W]::mouse_event(0x800,0,0,[uint32]4294967056,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+  }
+  if(-not $found){Nodes|ForEach-Object {try{"Node $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle)"}catch{}}|Tee-Object -FilePath "event-uia.txt";throw "Missing edit $name"}
+  "Fill $name : $($found.Current.BoundingRectangle)"
+  Click-El $found
+  [System.Windows.Forms.SendKeys]::SendWait("^a")
+  [System.Windows.Forms.SendKeys]::SendWait($value)
+  Start-Sleep -Milliseconds 300
+}
 function Fill-Event([string]$title,[string]$folder) {
   if(-not (Find-Name $title)){ Click-Name "About Vestra" }
   Click-Name $title
   Click-Name "Add event trigger"
   Shot "event-config-open-$title"
-  $edits=@(Nodes | Where-Object {
-    try { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $_.Current.IsKeyboardFocusable -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 100 } catch { $false }
-  } | Sort-Object {$_.Current.BoundingRectangle.Y})
-  if($edits.Count -lt 1){throw "no event configuration field exposed"}
-  # Topmost visible edit in the modal is the folder.
-  Click-El $edits[0]
-  [System.Windows.Forms.SendKeys]::SendWait($folder)
-  [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
-  [System.Windows.Forms.SendKeys]::SendWait("xlsx")
-  [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
-  [System.Windows.Forms.SendKeys]::SendWait("1")
-  # Move through optional patterns, keywords and regex to token budget.
-  [System.Windows.Forms.SendKeys]::SendWait("{TAB 4}")
-  [System.Windows.Forms.SendKeys]::SendWait("100")
+  Nodes | Where-Object { try { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit } catch { $false } } | ForEach-Object { "Observed edit '$($_.Current.Name)' id='$($_.Current.AutomationId)' $($_.Current.BoundingRectangle)" }
+  Fill-Field "Full path of the folder to watch" $folder
+  Fill-Field "Extensions, for example xlsx, csv" "xlsx"
+  Fill-Field "Most runs per hour, empty for no limit" "1"
+  Fill-Field "Token budget, empty for no limit" "100"
   # Scroll the form to its save controls.
   for($i=0;$i -lt 5;$i++){
     if(Find-Name "Save event trigger"){break}
@@ -239,7 +251,7 @@ try {
   New-Item -ItemType Directory -Force $folder | Out-Null
   Fill-Event "UAT Event A" $folder
   Fill-Event "UAT Event B" $folder
-  Db-Check "assert db.execute('SELECT count(*) FROM bot_event_watches WHERE hourly=1 AND budget=100').fetchone()[0]==2; assert all(json.loads(x[0])['extensions']==['xlsx'] for x in db.execute('SELECT filter FROM bot_event_watches'))"
+  Db-Check "print(db.execute('SELECT job,folder,filter,hourly,budget,note_tag FROM bot_event_watches').fetchall()); assert db.execute('SELECT count(*) FROM bot_event_watches WHERE hourly=1 AND budget=100').fetchone()[0]==2; assert all(json.loads(x[0])['extensions']==['xlsx'] for x in db.execute('SELECT filter FROM bot_event_watches'))"
   # A skipped extension must not call the model.
   Set-Content (Join-Path $folder "no-match.txt") "synthetic"
   Start-Sleep -Seconds 5
