@@ -429,6 +429,39 @@ fn missing_preference_and_explicit_auto_never_share_an_attachment_before_consent
     }
 }
 
+/// Wait for a consent card, failing on an assertion if a model request arrives first.
+fn expect_consent_card(app: &mut App, inbox: &Receiver<Call>, expected: &str) -> Consent {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut received = Vec::new();
+    loop {
+        assistant::poll_chat(app, &mut rune::Tx::default());
+        received.extend(inbox.try_iter().map(|call| {
+            let who = call.system().lines().next().unwrap_or("").to_owned();
+            format!("{who} | {}", call.prompt())
+        }));
+        if !received.is_empty() || !app.chat.busy() || std::time::Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if received.is_empty() {
+        if let Ok(call) = inbox.recv_timeout(std::time::Duration::from_millis(400)) {
+            received.push(format!("{} | {}", call.system().lines().next().unwrap_or(""), call.prompt()));
+        }
+    }
+    assert!(
+        received.is_empty(),
+        "expected a consent card for {expected} before any model request, but {} request(s) arrived: {received:?}",
+        received.len()
+    );
+    let scope = match app.chat.halt.as_ref().map(|halt| &halt.wait) {
+        Some(Wait::Hand(scope)) => Some(scope.clone()),
+        _ => None,
+    };
+    assert!(scope.is_some(), "expected a consent card for {expected}, but none appeared");
+    scope.unwrap()
+}
+
 #[test]
 fn approval_is_for_one_batch_and_an_additional_recipient_requires_another_card() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -441,7 +474,7 @@ fn approval_is_for_one_batch_and_an_additional_recipient_requires_another_card()
     attachment(&mut app);
     submit(&mut app, "Write two creative sentences based on the attached material");
     give(&inbox, "Reviewer");
-    visible_scope(&waiting(&mut app, &inbox), "Reviewer");
+    visible_scope(&expect_consent_card(&mut app, &inbox, "Reviewer"), "Reviewer");
     submit(&mut app, "ya");
     let helper = next(&inbox);
     assert!(helper.system().contains("You are Reviewer, ") && helper.prompt().contains(MARKER));
@@ -449,7 +482,7 @@ fn approval_is_for_one_batch_and_an_additional_recipient_requires_another_card()
     let main = next(&inbox);
     assert!(main.prompt().contains("Reviewed."));
     main.reply.send(block(r#"{"do":"hand","bot":"Checker","task":"Check the material"}"#)).unwrap();
-    visible_scope(&waiting(&mut app, &inbox), "Checker");
+    visible_scope(&expect_consent_card(&mut app, &inbox, "Checker"), "Checker");
     submit(&mut app, "ya");
     let helper = next(&inbox);
     assert!(helper.system().contains("You are Checker, ") && helper.prompt().contains(MARKER));
@@ -714,4 +747,40 @@ fn explicit_auto_requires_consent_before_sharing_a_local_skill_or_its_companion(
         }
         nothing(&inbox);
     }
+}
+
+#[test]
+fn unrecognized_preference_asks_before_sharing_a_clean_request() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "one");
+    bot(&mut app, "Writer", "Write short captions.");
+    change(&mut app, |fleet, db| fleet.set_builtins(db, 0, &[Builtin::Workspace])).unwrap();
+    app.chat.thread.clear();
+    app.chat.chats.clear();
+    app.chat.archived.clear();
+    app.chat.current = None;
+    app.chat.summary.clear();
+    app.chat.attachments.clear();
+    crate::pages::test_model::write(&mut app, MODE, "sometimes");
+    assert_eq!(app.store.setting(MODE).as_deref(), Some("sometimes"));
+
+    submit(&mut app, "Write a short caption about sunshine");
+    next(&inbox).reply.send(block(r#"{"do":"hand","bot":"Writer","task":"Write a short caption about sunshine"}"#)).unwrap();
+    let scope = expect_consent_card(&mut app, &inbox, "Writer");
+    assert!(!scope.protected, "this request has no attachment, skill or private context");
+    assert_eq!(scope.recipients.len(), 1);
+    assert_eq!(scope.recipients[0].name, "Writer");
+    assert_eq!(mode(&app), Mode::Ask, "an unrecognized sharing preference must ask first");
+    assert!(app.chat.helped.is_empty());
+
+    submit(&mut app, "ya");
+    let helper = next(&inbox);
+    assert!(helper.system().contains("You are Writer, "));
+    helper.reply.send("Sunshine.".into()).unwrap();
+    let main = next(&inbox);
+    answer(&mut app, &main, "Sunshine.");
+    nothing(&inbox);
+    assert_eq!(app.chat.helped.len(), 1);
 }
