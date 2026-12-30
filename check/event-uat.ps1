@@ -169,8 +169,19 @@ function Approve-Event([int]$count){
     }
     if(-not $clicked){Start-Sleep -Seconds 1}
   }
-  Nodes | ForEach-Object { try { "$($_.Current.Name) $($_.Current.AutomationId) $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" } catch {} } | Out-File "event-uia.txt"
+  Nodes | ForEach-Object { try { "$($_.Current.Name) $($_.Current.AutomationId) $($_.Current.ControlType.ProgrammaticName) $($_.Current.BoundingRectangle)" } catch {} } | Tee-Object -FilePath "event-uia.txt"
   Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs WHERE enabled=1').fetchone()[0]==$count"
+}
+function New-EventRoutine([string]$title,[int]$count){
+  if(-not (Find-Name "New routine")){Click-Name "About Vestra"}
+  Click-Name "New routine"
+  Shot "event-new-$title"
+  # The native form focuses its instruction field as it opens.
+  [System.Windows.Forms.SendKeys]::SendWait($title)
+  Start-Sleep -Milliseconds 700
+  Click-Name "Continue"
+  Shot "event-approve-$title"
+  Approve-Event $count
 }
 function Fill-Event([string]$title,[string]$folder) {
   if(-not (Find-Name $title)){ Click-Name "About Vestra" }
@@ -220,11 +231,9 @@ try {
   $model=Start-Process python -ArgumentList "check/event-uat-model.py" -PassThru -RedirectStandardOutput event-model.txt -RedirectStandardError event-modelerr.txt -WindowStyle Hidden
   Start-Sleep -Seconds 2
   Open "assistant"
-  Ask "create synthetic event A"
-  Approve-Event 1
+  New-EventRoutine "UAT Event A" 1
   Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs').fetchone()[0]==1"
-  Ask "create synthetic event B"
-  Approve-Event 2
+  New-EventRoutine "UAT Event B" 2
   Db-Check "assert db.execute('SELECT count(*) FROM bot_jobs').fetchone()[0]==2"
   $folder=Join-Path $env:TEMP "SyntheticEventWatch"
   New-Item -ItemType Directory -Force $folder | Out-Null
