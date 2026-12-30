@@ -168,10 +168,31 @@ try {
   $selected=$false
   foreach($i in 1..12){
     Shot "active-profile-$i"
-    if(Click-Named "^(Skill|Keahlian): Synthetic independent formatting$"){$selected=$true;break}
+    $all=Dump-Controls "select-skill-$i"
+    $row=@($all | Where-Object { $_.Current.AutomationId -eq "bot-skill-71" })
+    if($row.Count -gt 0){
+      $box=$row[0].Current.BoundingRectangle
+      $cy=$box.Y+$box.Height/2-$script:y
+      Write-Host "Skill row rect=$box relative center y=$cy"
+      # UIA marks some clipped rows as on-screen. Avoid the bottom footer and scroll first.
+      if($cy -gt 80 -and $cy -lt 540){
+        $pattern=$null
+        if($row[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){
+          try { $pattern.Invoke(); Start-Sleep -Milliseconds 900 } catch { Write-Host "Invoke unavailable: $($_.Exception.Message)" }
+        }
+        $detail=Dump-Controls "after-invoke-$i"
+        if(-not @($detail | Where-Object { $_.Current.AutomationId -eq "bot-skill-back" }).Count){
+          Press ([int]($box.X+$box.Width/2-$script:x)) ([int]$cy)
+          $detail=Dump-Controls "after-press-$i"
+        }
+        if(@($detail | Where-Object { $_.Current.AutomationId -eq "bot-skill-back" }).Count -gt 0){
+          Write-Host "ACTUAL_SKILL_DETAIL_OPEN";$selected=$true;break
+        }
+      }
+    }
     Scroll-Profile
   }
-  if(-not $selected){throw "synthetic managed skill not selectable"}
+  if(-not $selected){throw "synthetic managed skill detail did not open via actual control"}
   python check/active-retest-seed.py $db verify
   if($LASTEXITCODE -ne 0){throw "active version or no-attempt invariant failed on detail open"}
   $shown=$false; $present=$false
