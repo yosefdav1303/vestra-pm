@@ -36,24 +36,30 @@ pub(super) fn stop(s: &mut App) {
             control::recover(db, &root)?;
             control::record_physical_stop(db, &root)
         });
+        // Keep the existing desktop Stop audit independent of a fixture
+        // database failure; the shared atomic fence has already advanced.
+        if crate::bots::local_fixture::has_live() {
+            s.store.write(|db|crate::bots::local_fixture::poll(db,&root));
+        }
     }
     super::focus::wake_windows();
 }
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    let fixture_changed = super::local_fixture_ui::poll(s, tx);
     if !control::supported() {
-        return false;
+        return fixture_changed;
     }
     let Some(root) = s.store.root.clone() else {
-        return false;
+        return fixture_changed;
     };
     let Some(wait) = control::next_check(&root) else {
-        return false;
+        return fixture_changed;
     };
     if !wait.is_zero() {
         tx.wake_after(wait);
-        return false;
+        return fixture_changed;
     }
-    s.store.write(|db| control::recover(db, &root)).is_some()
+    s.store.write(|db| control::recover(db, &root)).is_some() || fixture_changed
 }
 pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
     if !control::supported() {
@@ -124,7 +130,7 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
             ));
         }
     }
-    Some(card)
+    Some(card.children(super::local_fixture_ui::profile(s, k)))
 }
 pub(super) fn notch_stop(s: &App) -> Option<El> {
     if !control::supported() {
@@ -132,12 +138,12 @@ pub(super) fn notch_stop(s: &App) -> Option<El> {
     }
     let active = s
         .store
-        .read(|db| Ok(control::any_enabled(db)))
+        .read(|db| Ok(control::any_enabled(db) || crate::bots::local_fixture::any_enabled(db)))
         .unwrap_or(false)
         || s.store
             .root
             .as_deref()
-            .is_some_and(|root| !control::reviews(root).is_empty());
+            .is_some_and(|root| !control::reviews(root).is_empty() || crate::bots::local_fixture::active_for(root));
     active.then(|| {
         notch::button(None, t("Stop"), false)
             .key("notch-control-stop")
@@ -164,9 +170,9 @@ pub(super) fn notch_review(s: &App) -> Option<El> {
     if !control::supported() {
         return None;
     }
-    let review = control::reviews(s.store.root.as_deref()?)
-        .into_iter()
-        .next()?;
+    let Some(review) = control::reviews(s.store.root.as_deref()?).into_iter().next() else {
+        return super::local_fixture_ui::notch_review(s);
+    };
     let accept = review.clone();
     let reject = review.clone();
     let preview=col().w_full().gap(5.0)
