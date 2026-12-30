@@ -33,6 +33,8 @@ mod mascot_picker_tests;
 mod bot_requests;
 pub mod bot_remind;
 mod bot_routine;
+#[cfg(test)]
+mod routine_model;
 mod bot_hunt;
 mod bot_hunt_view;
 mod bot_routine_card;

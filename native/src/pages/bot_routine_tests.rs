@@ -276,3 +276,65 @@ fn review_regression_actual_event_routines_do_not_overlap_or_disappear() {
     for id in [a,b] { change(&mut app, |fleet, db| fleet.enable_job(db, id, false)).unwrap(); }
     poll(&mut app, &mut Tx::default());
 }
+
+ 
+// M1-4 contract: fake provider endpoints only. The old routing ignores routine settings.
+fn m14_choice(app: &mut App, id: i64, primary: crate::bots::ModelRef, fallback: Option<crate::bots::ModelRef>) {
+    let json = serde_json::json!({"primary": primary, "fallback": fallback}).to_string();
+    crate::pages::test_model::write(app, &format!("routine.model.{id}"), &json);
+}
+
+fn m14_cloud(provider: &str, model: &str) -> crate::bots::ModelRef {
+    crate::bots::ModelRef { provider: provider.into(), via: "key".into(), model: model.into(), base: None }
+}
+
+#[test]
+fn m14_red_routine_override_and_main_chat_use_independent_models() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "synthetic-flagship");
+    let id = event_job(&mut app, "Synthetic cloud routine", false);
+    let economy = m14_cloud("chatgpt", "synthetic-economy");
+    crate::pages::routine_model::test_route(economy.clone(), base.clone());
+    m14_choice(&mut app, id, economy.clone(), None);
+    run_now(&mut app, id);
+    let call = next(&inbox);
+    let actual = call.model().to_owned();
+    call.reply.send("Synthetic routine answer".into()).unwrap();
+    report(&mut app, id);
+    let main = crate::pages::test_model::talk(&mut app, &inbox, "Synthetic chat question", "Synthetic main answer");
+    crate::pages::routine_model::clear_test_routes();
+    assert_eq!(main.model(), "synthetic-flagship");
+    assert_eq!(actual, economy.model, "routine must invoke the explicitly selected cloud model");
+}
+
+#[test]
+fn m14_red_disconnected_override_defers_without_invoking_flagship() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, inbox) = receiver();
+    let mut app = open_with(&dir, &base, "synthetic-flagship");
+    let id = event_job(&mut app, "Synthetic disconnected cloud routine", false);
+    m14_choice(&mut app, id, m14_cloud("claude", "synthetic-disconnected"), None);
+    run_now(&mut app, id);
+    let called = inbox.recv_timeout(Duration::from_secs(3)).ok();
+    if let Some(call) = called.as_ref() {
+        call.reply.send("Synthetic unintended default response".into()).unwrap();
+    }
+    let run = report(&mut app, id);
+    assert!(called.is_none(), "routine fell through to the main chat model when its own provider was unavailable");
+    assert!(matches!(run.extra, Extra::Failed(_)));
+    let lower = run.body.to_lowercase();
+    assert!(lower.contains("defer") || lower.contains("tertunda"), "{lower}");
+}
+
+#[test]
+fn m14_red_explicit_choices_never_include_local_ollama() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = fixture_workspace();
+    let (base, _inbox) = receiver();
+    let app = open_with(&dir, &base, "local-only");
+    let choices = crate::pages::routine_model::options(&app);
+    assert!(choices.iter().all(|(id, _, _)| !id.contains("custom")), "local models must not be routine override options: {choices:?}");
+}
