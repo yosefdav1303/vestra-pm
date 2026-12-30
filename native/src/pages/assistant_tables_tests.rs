@@ -295,3 +295,61 @@ fn a_long_code_line_in_a_chat_reply_still_wraps() {
     assert!(code.rect[3] > 30.0, "code line should wrap onto several lines: {:?}", code.rect);
     assert!(!elements.iter().any(|el| el.scroll_axes[0]), "code block should not scroll sideways");
 }
+
+#[test]
+fn selecting_chat_words_and_cells_copies_only_visible_text_and_pastes_into_composer() {
+    use rune::{Key, KeyEvent, Mods};
+    let reply = "Lead **Treasury** analyst.\n\n- Alpha bullet\n\n> Quoted sentence\n\n| Field | Value |\n|---|---|\n| Account | Settlement |";
+    let (_root, mut rt, board) = chat_runtime(reply);
+    let original = rt.state.chat.thread.clone();
+    let spot = |rt: &Runtime<crate::App>, content: &str| {
+        let item = rt.elements().into_iter().find(|el| {
+            el.text.as_deref().is_some_and(|s| s.replace(['\u{2066}', '\u{2069}'], "").contains(content))
+                && el.path.split('/').any(|part| part == "chat-turn-1") && !el.exiting
+        }).unwrap_or_else(|| panic!("visible {content}"));
+        let mut glyphs: Vec<_> = rt.instances.iter()
+            .filter(|i| i.params[1] == rune::render::KIND_GLYPH)
+            .map(|i| (i.rect[0] + i.rect[2] / 2.0, i.rect[1] + i.rect[3] / 2.0))
+            .filter(|&(x,y)| x >= item.rect[0] && x <= item.rect[0]+item.rect[2] && y >= item.rect[1] && y <= item.rect[1]+item.rect[3])
+            .collect();
+        glyphs.sort_by(|a,b| a.0.total_cmp(&b.0));
+        assert!(!glyphs.is_empty(), "glyphs for {content}");
+        glyphs
+    };
+    let copy = |rt: &mut Runtime<crate::App>| {
+        rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
+        frames(rt, 3);
+    };
+    // Select the second word of formatted prose by a real drag, not Markdown source.
+    let glyphs = spot(&rt, "Lead Treasury analyst.");
+    let from = (glyphs[4].0-3.,glyphs[4].1);
+    let to = (glyphs[11].0+3.,glyphs[11].1);
+    rt.pointer_move(from.0,from.1);rt.pointer_down(from.0,from.1);frames(&mut rt,1);
+    for n in 1..=6 { let f=n as f32/6.;
+        rt.pointer_move(from.0+(to.0-from.0)*f,from.1+(to.1-from.1)*f);frames(&mut rt,1);
+    }
+    rt.pointer_up(to.0,to.1);frames(&mut rt,2);
+    let selected=rt.selected_text().expect("drag selects formatted words");
+    assert!(selected.contains("Treasury") && !selected.contains("**"), "{selected:?}");
+    copy(&mut rt);assert_eq!(clip(&board).as_deref(),Some(selected.as_str()));
+    for (line,word) in [("Alpha bullet","Alpha"),("Quoted sentence","Quoted"),("Settlement","Settlement")] {
+        rt.frame(1.0);
+        let g=spot(&rt,line);let (x,y)=g[1];
+        click(&mut rt,x,y);click(&mut rt,x,y);
+        let selection=rt.selected_text().expect("double click selects a word");
+        assert_eq!(selection.trim(),word);
+        copy(&mut rt);
+        assert_eq!(clip(&board).as_deref(),Some(selection.as_str()));
+    }
+    // Right-click after a selection: Copy copies the selected cell word, not the table/reply.
+    let (x,y)=spot(&rt,"Settlement")[1];
+    rt.secondary_down(x,y);rt.secondary_up(x,y);frames(&mut rt,3);
+    let menu=rt.elements().into_iter().find(|el|el.key.as_deref()==Some("chat-msg-copy")).expect("Copy menu");
+    click(&mut rt,menu.rect[0]+menu.rect[2]/2.,menu.rect[1]+menu.rect[3]/2.);
+    assert_eq!(clip(&board).unwrap().trim(),"Settlement");
+    let input=rt.elements().into_iter().find(|el|el.key.as_deref()==Some("chat-input")).unwrap();
+    click(&mut rt,input.rect[0]+12.,input.rect[1]+input.rect[3]/2.);
+    rt.key(KeyEvent { key: Key::Command('v'), mods: Mods { cmd: true, ..Mods::default() } });frames(&mut rt,3);
+    assert_eq!(rt.state.chat.prompt.text.trim(),"Settlement");
+    assert_eq!(rt.state.chat.thread,original,"selection must not edit messages");
+}
