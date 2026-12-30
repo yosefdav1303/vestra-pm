@@ -13,6 +13,8 @@ const APP_ID: &str = if cfg!(feature = "dev-install") {
     "com.vestra.productivity"
 };
 static WORKSPACE_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn location_generation()->u64{WORKSPACE_GEN.load(Ordering::Relaxed)}
 /// Counts saves by any window, so the other window knows to read again.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 

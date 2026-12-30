@@ -49,12 +49,16 @@ pub struct Guard {
     job: super::Job,
     policy: Policy,
     off: Vec<super::Builtin>,
+    watch: Option<super::events::Watch>,
+    tag: Option<String>,
+    generation:u64,
 }
 impl Guard {
-    pub fn new(root:std::path::PathBuf,job:super::Job,policy:Policy,off:Vec<super::Builtin>)->Self{
-        Self{root,job,policy,off}
+    pub fn new(root:std::path::PathBuf,job:super::Job,policy:Policy,off:Vec<super::Builtin>,watch:Option<super::events::Watch>,tag:Option<String>,generation:u64)->Self{
+        Self{root,job,policy,off,watch,tag,generation}
     }
     pub fn allows(&self)->bool{
+        if crate::store::location_generation()!=self.generation{return false;}
         let Ok(db)=Connection::open_with_flags(vestra_core::database_path(&self.root),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else{return false};
         if read(&db,self.job.id).ok().as_ref()!=Some(&self.policy) || self.policy.fallback.is_none(){return false;}
         let Ok(jobs)=super::Job::read(&db) else{return false};
@@ -62,7 +66,8 @@ impl Guard {
         let Ok(bots)=super::Fleet::bots(&db) else{return false};
         job.output==self.job.output && job.project==self.job.project && job.bot==self.job.bot && job.enabled==self.job.enabled
             && super::scheduled(&bots,&job) && bots.iter().any(|bot|bot.id==job.bot && bot.off==self.off)
-            && !super::events::trigger_of(&db,job.id).is_some_and(|watch|watch.budget.is_some())
+            && super::events::trigger_of(&db,job.id)==self.watch && super::events::note_tag(&db,job.id)==self.tag
+            && !self.watch.as_ref().is_some_and(|watch|watch.budget.is_some())
     }
 }
 
@@ -154,7 +159,8 @@ pub fn labels(attempt: &Attempt) -> String {
     let tokens = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_else(|| t("unknown yet").into());
     let cost = attempt.estimate_micros.map(|micros| format!("~USD {:.6} ({}; {})", micros as f64/1_000_000., t("standard uncached list estimate, 2026-12-30"), attempt.price_source.as_deref().unwrap_or_default()))
         .unwrap_or_else(|| t("unknown yet").into());
-    format!("{} / {} / {} · {} · {}: {} · {}: {} · {}: {}",
+    format!("{}: {} / {} / {} · {} · {}: {} · {}: {} · {}: {}",
+        t("Requested model"),
         attempt.to.provider, attempt.to.via, attempt.to.model, t(&attempt.outcome), t("Input tokens"), tokens(attempt.usage.input),
         t("Output tokens"), tokens(attempt.usage.output), t("Estimated API cost"), cost)
 }

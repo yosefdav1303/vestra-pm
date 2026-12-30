@@ -260,7 +260,7 @@ fn runs(s: &App, job: &Job, k: &Kit) -> El {
                     )
                     .children((!more.is_empty()).then(|| said(&more, k).w_full()))
                     .children((!facts.is_empty()).then(|| faint(facts)))
-                    .children(attempts.iter().map(|attempt|faint(crate::bots::routine_models::labels(attempt)))) ,
+                    .children(attempts.iter().map(|attempt|faint(crate::bots::routine_models::labels(attempt)))),
             );
         if at + 1 < count {
             item = item.border_sides([0., 0., 1., 0.], k.c.border_muted);
@@ -434,7 +434,8 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
                 let state = s.bot_ui.panel.detail.as_mut().expect("routine detail");
                 &mut state.files.get_or_insert_with(Default::default)[at]
             })
-            .build(k))
+            .build(k).key(format!("routine-trigger-field-{at}")))
+            .key(format!("routine-trigger-wrap-{at}"))
     };
     body.child(hint(t("This replaces the scheduled run. Matching filenames are sent to the configured model; keyword checks read matching file contents locally."), k)).child(field(0, "Full path of the folder to watch"))
         .child(field(1, "Extensions, for example xlsx, csv"))
@@ -444,10 +445,24 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
         .child(field(5, "Regular expression, optional"))
         .child(field(6, "Token budget, empty for no limit"))
         .child(field(7, "Note tag, optional"))
-        .child(
-            row()
-                .gap(8.)
-                .child(btn(None, t("Save event trigger"), Look::Primary, false, k).key("routine-files-save").on_press(move |s: &mut App| {
+}
+
+/// Dedicated fixed footer. The scrollable editor never overlaps the routine's Delete or Run controls.
+fn event_footer(s:&App,id:i64,k:&Kit)->El{
+    let saved=s.store.reader().is_some_and(|db|crate::bots::events::has_trigger(db,id));
+    row().w_full().gap(8.).center_y().flex_wrap()
+        .children(saved.then(||btn(None,t("Remove event trigger"),Look::Danger,false,k)
+            .key("routine-files-remove").on_press(move|s:&mut App|{
+                match s.store.with_bots(|db|crate::bots::events::remove_watch(db,id)){
+                    Some(Ok(()))=>{s.bot_ui.error=None;with(s,|state|state.files=None);},
+                    Some(Err(error))=>s.bot_ui.error=Some(error),
+                    None=>{}
+                }
+            })))
+        .child(spacer())
+        .child(btn(None,t("Cancel"),Look::Ghost,false,k).key("routine-files-cancel")
+            .on_press(|s:&mut App|{s.bot_ui.error=None;with(s,|state|state.files=None);}))
+        .child(btn(None,t("Save event trigger"),Look::Primary,false,k).key("routine-files-save").on_press(move|s:&mut App|{
                     let Some(edits) = s.bot_ui.panel.detail.as_ref().and_then(|st| st.files.clone()) else { return };
                     let values = |at: usize| edits[at].text.split(',').map(|e| e.trim().to_owned()).filter(|e| !e.is_empty()).collect::<Vec<_>>();
                     let extensions = values(1).into_iter().map(|e| e.trim_start_matches('.').to_owned()).filter(|e| !e.is_empty()).collect();
@@ -473,22 +488,12 @@ fn file_trigger(s: &App, id: i64, state: &State, k: &Kit) -> El {
                     };
                     let result = s.store.with_bots(|db| crate::bots::events::save_trigger(db, &watch, &edits[7].text));
                     match result {
-                        Some(Ok(())) => with(s, |state| state.files = None),
+                        Some(Ok(())) => { s.bot_ui.error=None; with(s, |state| state.files = None); },
                         Some(Err(error)) => s.bot_ui.error = Some(error),
                         None => {}
                     }
-                }))
-                .children(saved.is_some().then(|| {
-                    btn(None, t("Remove event trigger"), Look::Danger, false, k).key("routine-files-remove").on_press(move |s: &mut App| {
-                        match s.store.with_bots(|db| crate::bots::events::remove_watch(db, id)) {
-                            Some(Ok(())) => with(s, |state| state.files = None),
-                            Some(Err(error)) => s.bot_ui.error = Some(error),
-                            None => {}
-                        }
-                    })
-                }))
-                .child(btn(None, t("Cancel"), Look::Ghost, false, k).key("routine-files-cancel").on_press(|s: &mut App| with(s, |state| state.files = None))),
-        )
+
+        }))
 }
 
 pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
@@ -595,6 +600,9 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 )
             }
         };
+    } else if state.files.is_some() {
+        body = body.child(file_trigger(s,id,state,k));
+        foot = event_footer(s,id,k);
     } else {
         if words {
             body = body.child(super::routine_model::view(s,job,k)).child(file_trigger(s, id, state, k));
@@ -638,6 +646,7 @@ pub(super) fn view(s: &App, k: &Kit, layer: &mut Vec<El>) {
         (true, _) => t("Run history").to_owned(),
         _ if state.finds => t("Jobs on the list").to_owned(),
         _ if state.wish.is_some() => t("Edit “{0}”").replace("{0}", &job.short()),
+        _ if state.files.is_some() => t("Event trigger").to_owned(),
         (_, true) => t("Delete “{0}”?").replace("{0}", &job.short()),
         _ => job.short(),
     };

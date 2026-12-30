@@ -456,7 +456,8 @@ pub fn reported_usage(kind: &str, data: &serde_json::Value) -> crate::bots::rout
         "ollama" => (data["prompt_eval_count"].as_u64(),data["eval_count"].as_u64()),
         _ => (data["usage"]["prompt_tokens"].as_u64(),data["usage"]["completion_tokens"].as_u64()),
     };
-    TokenUsage { input, output, total: tokens_used(kind,data) }
+    let total=if kind=="anthropic"{input.and_then(|i|i.checked_add(output?))}else{tokens_used(kind,data)};
+    TokenUsage { input, output, total }
 }
 
 pub fn send(

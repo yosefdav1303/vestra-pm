@@ -38,6 +38,7 @@ pub(super) fn words(source: &str) -> &str {
         "Cloud · Balanced" => "Cloud · Menengah",
         "Cloud · Strong" => "Cloud · Kuat",
         "Cloud · Class unknown" => "Cloud · Kelas belum diketahui",
+        "Requested model" => "Model yang diminta",
         "Routine model" => "Model rutinitas",
         "Fallback model" => "Model cadangan",
         "The chat model does not change. Only the selected primary and optional fallback may receive this routine's data." => "Model chat tidak berubah. Hanya model utama dan cadangan yang dipilih boleh menerima data rutinitas ini.",

@@ -41,7 +41,8 @@ pub fn guard(s:&App,job:&crate::bots::Job)->Option<routine_models::Guard>{
     let policy=policy(s,job.id).ok()?;
     let owner=s.bot_ui.fleet.bots.iter().find(|bot|bot.id==job.bot)?;
     policy.fallback.as_ref()?;
-    Some(routine_models::Guard::new(root,job.clone(),policy,owner.off.clone()))
+    let db=s.store.reader()?;
+    Some(routine_models::Guard::new(root,job.clone(),policy,owner.off.clone(),crate::bots::events::trigger_of(db,job.id),crate::bots::events::note_tag(db,job.id),s.store.revision().0))
 }
 
 pub fn policy(s:&App,job:i64)->Result<Policy,String>{
@@ -221,4 +222,16 @@ pub fn simulated_route(to:&ModelRef)->Option<ai::Route>{
 fn m14_red_provider_usage_reports_input_and_output_separately(){
     let openai=serde_json::json!({"usage":{"prompt_tokens":13,"completion_tokens":7,"total_tokens":20}});
     assert_eq!(usage("openai",&openai),(Some(13),Some(7),Some(20)));
+}
+
+#[cfg(test)]
+#[test]
+fn m14_provider_split_usage_is_reported_not_invented(){
+    let anthropic=serde_json::json!({"usage":{"input_tokens":10,"cache_read_input_tokens":4,"cache_creation_input_tokens":2,"output_tokens":6}});
+    let u=ai::reported_usage("anthropic",&anthropic);
+    assert_eq!((u.input,u.output,u.total),(Some(16),Some(6),Some(22)));
+    let google=serde_json::json!({"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":7,"totalTokenCount":20}});
+    assert_eq!(usage("google",&google),(Some(10),Some(10),Some(20)));
+    assert_eq!(usage("google",&serde_json::json!({"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"totalTokenCount":20}})),(Some(10),None,Some(20)));
+    assert_eq!(usage("openai",&serde_json::json!({"usage":{"total_tokens":20}})),(None,None,Some(20)));
 }

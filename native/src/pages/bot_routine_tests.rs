@@ -345,6 +345,10 @@ fn m14_status_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>
     m14_status_server_with_gate(None)
 }
 fn m14_status_server_with_gate(gate:Option<std::sync::mpsc::Receiver<()>>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    m14_status_server_traced(gate,None)
+}
+type Trace=std::sync::Arc<std::sync::Mutex<Vec<(String,String)>>>;
+fn m14_status_server_traced(gate:Option<std::sync::mpsc::Receiver<()>>,trace:Option<Trace>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{BufRead,BufReader,Read,Write};
     let server=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base=format!("http://{}",server.local_addr().unwrap());
@@ -364,8 +368,9 @@ fn m14_status_server_with_gate(gate:Option<std::sync::mpsc::Receiver<()>>) -> (S
             let data:serde_json::Value=serde_json::from_slice(&raw).unwrap();
             let model=data["model"].as_str().unwrap().to_owned();
             seen.lock().unwrap().push(model.clone());
+            if let Some(trace)=trace.as_ref(){trace.lock().unwrap().push((model.clone(),data["messages"][1]["content"].as_str().unwrap_or_default().to_owned()));}
             if model.contains("hold429") && let Some(gate)=gate.as_ref(){let _=gate.recv_timeout(Duration::from_secs(15));}
-            let (status,body)=if model.contains("429"){
+            let (status,body)=if model.contains("429") || model=="gpt-6-luna"{
                 ("429 Too Many Requests",serde_json::json!({"error":{"message":"Rate limit"}}))
             }else if model.contains("401"){
                 ("401 Unauthorized",serde_json::json!({"error":{"message":"Invalid API key"}}))
@@ -493,4 +498,161 @@ fn m14_real_routine_picker_offers_cloud_only_and_persists_explicit_fallback() {
     drop(rt);
     let restarted=start();
     assert_eq!(crate::pages::routine_model::policy(&restarted,id).unwrap(),stored);
+}
+
+ 
+#[test]
+#[cfg(any(windows,target_os="linux"))]
+fn m14_actual_scheduler_event_economy_backup_budget_and_main_remain_separate() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let a=tempfile::tempdir().unwrap();
+    let b=tempfile::tempdir().unwrap();
+    let c=tempfile::tempdir().unwrap();
+    let trace:Trace=Default::default();
+    let (base,seen)=m14_status_server_traced(None,Some(trace.clone()));
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let economy=m14_cloud("chatgpt","gpt-6-luna");
+    let backup=m14_cloud("claude","claude-sonnet-5-6");
+    for to in [&economy,&backup]{crate::pages::routine_model::test_route(to.clone(),base.clone());}
+
+    let unchanged=event_job(&mut app,"Notify me if a new task or deadline changes",true);
+    m14_choice(&mut app,unchanged,economy.clone(),None);
+    app.store.with_bots(|db|crate::bots::events::remember(db,unchanged)).unwrap().unwrap();
+    // The actual scheduled path should make no AI call for a deterministic unchanged comparison.
+    app.bot_ui.asked=None;
+    poll_at(&mut app,&mut Tx::default(),Local::now()+chrono::Duration::hours(2));
+    assert!(seen.lock().unwrap().is_empty());
+    let own=crate::bots::history::of(app.store.reader().unwrap(),unchanged,1).remove(0);
+    assert_eq!(own.came,crate::bots::history::Came::Quiet);
+    assert_eq!(own.cost.unwrap().calls,0);
+    change(&mut app,|fleet,db|fleet.enable_job(db,unchanged,false)).unwrap();
+
+    let first=event_job(&mut app,"Economy no backup",false);
+    let second=event_job(&mut app,"Economy explicit backup",false);
+    let third=event_job(&mut app,"Economy budget protected",false);
+    m14_choice(&mut app,first,economy.clone(),None);
+    m14_choice(&mut app,second,economy.clone(),Some(backup.clone()));
+    m14_choice(&mut app,third,economy.clone(),Some(backup.clone()));
+    app.store.with_bots(|db|{
+        for (job,folder,budget) in [(first,a.path(),None),(second,b.path(),None),(third,c.path(),Some(100))]{
+            crate::bots::events::save_trigger(db,&crate::bots::events::Watch{
+                job,folder:folder.display().to_string(),filter:crate::bots::events::Filter{extensions:vec!["xlsx".into()],..Default::default()},hourly:Some(5),budget
+            },"").unwrap();
+        }
+    });
+    poll(&mut app,&mut Tx::default());
+    std::thread::sleep(Duration::from_millis(250));
+    std::fs::write(a.path().join("not-matching.txt"),b"synthetic").unwrap();
+    let until=Instant::now()+Duration::from_millis(2400);
+    while Instant::now()<until{
+        poll(&mut app,&mut Tx::default());std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(seen.lock().unwrap().is_empty(),"pre-filtered extension made a paid call");
+
+    for (job,folder,expected) in [(first,a.path(),Extra::Failed(Fix::Deferred)),(second,b.path(),Extra::Answer),(third,c.path(),Extra::Failed(Fix::Deferred))]{
+        std::fs::write(folder.join("batch-one.xlsx"),b"synthetic").unwrap();
+        std::fs::write(folder.join("batch-two.xlsx"),b"synthetic").unwrap();
+        assert_eq!(report(&mut app,job).extra,expected);
+    }
+    assert_eq!(*seen.lock().unwrap(),vec!["gpt-6-luna","gpt-6-luna","claude-sonnet-5-6","gpt-6-luna"]);
+    assert!(trace.lock().unwrap().iter().all(|(_,prompt)|prompt.contains("batch-one.xlsx")&&prompt.contains("batch-two.xlsx")));
+    let db=app.store.reader().unwrap();
+    let one=crate::bots::history::of(db,second,1).remove(0);
+    let attempts=crate::bots::routine_models::attempts(db,one.id);
+    assert_eq!(attempts.len(),2);
+    assert_eq!(attempts[0].to,economy);
+    assert_eq!(attempts[0].usage.total,None);
+    assert_eq!(attempts[1].to,backup);
+    assert_eq!((attempts[1].usage.input,attempts[1].usage.output,attempts[1].usage.total),(Some(13),Some(7),Some(20)));
+    assert_eq!(attempts[1].estimate_micros,Some(96));
+    assert!(attempts[1].price_source.as_deref().unwrap().contains("2026-12-30"));
+    assert!(crate::bots::events::over_budget(db,third),"unknown paid attempt must block budgeted fallback and more runs");
+    for id in [first,second,third]{change(&mut app,|fleet,db|fleet.enable_job(db,id,false)).unwrap();}
+    poll(&mut app,&mut Tx::default());
+    crate::pages::test_model::submit(&mut app,"Synthetic chat after event tests");
+    crate::pages::test_model::settle(&mut app,|app|!app.chat.busy());
+    assert_eq!(seen.lock().unwrap().last().map(String::as_str),Some("synthetic-flagship"));
+    crate::pages::routine_model::clear_test_routes();
+}
+
+#[test]
+fn m14_trigger_scope_revoked_while_primary_waits_never_sends_to_backup() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let folder=tempfile::tempdir().unwrap();
+    let (release,gate)=std::sync::mpsc::channel();
+    let (base,seen)=m14_status_server_with_gate(Some(gate));
+    let mut app=open_with(&dir,&base,"synthetic-flagship");
+    let id=event_job(&mut app,"Revoke watch context",false);
+    let primary=m14_cloud("chatgpt","synthetic-hold429");
+    let fallback=m14_cloud("claude","synthetic-revoked");
+    crate::pages::routine_model::test_route(primary.clone(),base.clone());
+    crate::pages::routine_model::test_route(fallback.clone(),base.clone());
+    m14_choice(&mut app,id,primary,Some(fallback));
+    let watch=crate::bots::events::Watch{job:id,folder:folder.path().display().to_string(),..Default::default()};
+    app.store.with_bots(|db|crate::bots::events::save_trigger(db,&watch,"")).unwrap().unwrap();
+    run_now(&mut app,id);
+    let until=Instant::now()+Duration::from_secs(15);
+    while seen.lock().unwrap().is_empty(){assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
+    app.store.with_bots(|db|crate::bots::events::remove_watch(db,id)).unwrap().unwrap();
+    release.send(()).unwrap();
+    // The exact route was revoked. No additional provider can receive the old context.
+    let until=Instant::now()+Duration::from_secs(20);
+    while busy(){poll(&mut app,&mut Tx::default());assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
+    assert_eq!(*seen.lock().unwrap(),vec!["synthetic-hold429"]);
+    crate::pages::routine_model::clear_test_routes();
+}
+
+ 
+#[test]
+fn review_regression_event_editor_save_is_real_footer_not_delete_and_cancel_preserves() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let folder=tempfile::tempdir().unwrap();
+    let (base,_inbox)=receiver();
+    let mut app=open_with(&dir,&base,"synthetic");
+    let id=event_job(&mut app,"Event form fixture",false);
+    app.page=crate::Page::Assistant;
+    super::super::bot_routine_view::open(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+    fn settle(rt:&mut rune::Runtime<App>){for _ in 0..20{rt.frame(1./60.);}}
+    fn click(rt:&mut rune::Runtime<App>,key:&str,size:(f32,f32)){
+        let found=rt.elements().into_iter().find(|el|!el.exiting&&el.key.as_deref()==Some(key)).unwrap_or_else(||panic!("missing {key}"));
+        let [x,y,w,h]=found.rect;
+        let (x,y)=(x+w/2.,y+h/2.);
+        assert!(x>=0.&&x<size.0&&y>=0.&&y<size.1,"{key} target outside viewport: {:?}",found.rect);
+        rt.pointer_move(x,y);settle(rt);rt.pointer_down(x,y);rt.pointer_up(x,y);settle(rt);
+    }
+    fn type_field(rt:&mut rune::Runtime<App>,key:&str,words:&str,size:(f32,f32)){
+        click(rt,key,size);
+        for letter in words.chars(){rt.key(rune::KeyEvent{key:rune::Key::Text(letter.to_string()),mods:rune::Mods::default()});}
+        settle(rt);
+    }
+    settle(&mut rt);
+    click(&mut rt,"routine-files-edit",(1000.,680.));
+    assert!(rt.find("routine-files-save").is_some());
+    assert!(!rt.elements().iter().any(|el|!el.exiting&&el.key.as_deref()==Some("routine-delete")),"Delete must not exist in this editor");
+    type_field(&mut rt,"routine-trigger-field-0",&folder.path().display().to_string(),(1000.,680.));
+    type_field(&mut rt,"routine-trigger-field-1","xlsx",(1000.,680.));
+    type_field(&mut rt,"routine-trigger-field-2","1",(1000.,680.));
+    // This is an actual hit-test click, not a keyed callback.
+    click(&mut rt,"routine-files-save",(1000.,680.));
+    let saved=crate::bots::events::trigger_of(rt.state.store.reader().unwrap(),id).expect("Save must write a trigger, not open Delete");
+    assert_eq!(saved.folder,folder.path().display().to_string());
+    assert_eq!(saved.filter.extensions,vec!["xlsx"]);
+    assert_eq!(saved.hourly,Some(1));
+    assert!(rt.state.bot_ui.fleet.jobs.iter().any(|job|job.id==id));
+
+    for size in [(800.,600.),(1000.,680.)] {
+        rt.set_viewport(size,1.);settle(&mut rt);
+        click(&mut rt,"routine-files-edit",size);
+        assert!(!rt.elements().iter().any(|el|!el.exiting&&el.key.as_deref()==Some("routine-delete")));
+        let save=rt.elements().into_iter().find(|el|!el.exiting&&el.key.as_deref()==Some("routine-files-save")).unwrap();
+        let [x,y,w,h]=save.rect;
+        assert!(x>=0.&&x+w<=size.0&&y>=0.&&y+h<=size.1,"Save footer must be visible: {:?}",save.rect);
+        type_field(&mut rt,"routine-trigger-field-1","changed",size);
+        click(&mut rt,"routine-files-cancel",size);
+        assert_eq!(crate::bots::events::trigger_of(rt.state.store.reader().unwrap(),id),Some(saved.clone()));
+    }
 }
