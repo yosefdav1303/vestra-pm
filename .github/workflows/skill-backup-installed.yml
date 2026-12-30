@@ -55,6 +55,8 @@ jobs:
             backup-*.png
             backup-controls-*.txt
             backup-baseline.json
+            backup-seed-history.json
+            backup-observed-history.json
             backup-model.jsonl
             backup-model.txt
             backup-model-errors.txt

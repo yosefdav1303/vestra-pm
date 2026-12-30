@@ -31,9 +31,20 @@ def state(db):
     def rows(q):return [list(r) for r in db.execute(q).fetchall()]
     saved=db.execute("SELECT value FROM settings WHERE key='native.chats'").fetchone()
     history=json.loads(saved[0])
-    chats={str(c["id"]):{"title":c["title"],"turns":c["turns"]} for c in history["chats"]}
-    assert "1" in chats and "2" in chats and chats["1"]["turns"][:2]==[[True,"Synthetic old question A"],[False,"Synthetic old answer A"]]
-    assert chats["2"]["turns"][:2]==[[True,"Synthetic old question B"],[False,"Synthetic old answer B"]]
+    chats={str(c["id"]):{"title":c["title"],"turns":c["turns"],"attachments":c.get("attachments",[])} for c in history["chats"]}
+    original=db.execute("SELECT value FROM settings WHERE key='native.chats.before-single-timeline'").fetchone()
+    mapping=db.execute("SELECT value FROM settings WHERE key='native.chats.single-timeline-map'").fetchone()
+    expected=json.loads(pathlib.Path("backup-seed-history.json").read_text(encoding="utf-8"))
+    observed={"chats":chats,"original":json.loads(original[0]) if original else None,"original_raw_sha":sha(original[0].encode("utf-8")) if original else None,"mapping":json.loads(mapping[0]) if mapping else None,
+              "legacy_files":{name:sha((root/".vestra"/name).read_bytes()) for name in ["assistant-history.json","assistant-history.json.tmp","assistant-history.json.bak"] if (root/".vestra"/name).is_file()}}
+    pathlib.Path("backup-observed-history.json").write_text(json.dumps(observed,sort_keys=True),encoding="utf-8")
+    assert observed["original"]==expected["original"] and observed["original_raw_sha"]==expected["original_raw_sha"], observed
+    assert observed["mapping"]=={"timeline":3,"origins":{"1":{"offset":0,"count":2},"2":{"offset":2,"count":2}}}, observed
+    assert observed["legacy_files"]==expected["legacy_files"], observed
+    turns=[turn for chat in expected["original"]["chats"] for turn in chat["turns"]]
+    assert list(chats)==["3"] and chats["3"]["turns"][:4]==turns, observed
+    assert chats["3"]["attachments"]==[{"name":"backup-fixture.txt","path":"Files/backup-fixture.txt"}], observed
+    assert db.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'native.chats.before-single-timeline-%'").fetchone()[0]==0
     files={}
     for skill in [ACTIVE,PAUSED]:
         path=canonical(skill); assert path.is_file(),f"canonical {skill} missing at {root}"
@@ -53,13 +64,14 @@ def state(db):
         "changelog":rows("SELECT skill,version,base,operation,at FROM bot_skill_changelog WHERE skill IN (91,92) ORDER BY id"),
         "file_sha":files,"attachment_sha":sha(attachment.read_bytes()),
         "attachment_row":rows("SELECT id,name,relative_path,size_bytes,external_path FROM file_assets WHERE relative_path='Files/backup-fixture.txt'"),
-        "chats":chats}
+        "chats":chats,"original_history":observed["original"],"original_raw_sha":observed["original_raw_sha"],"origin_map":observed["mapping"],"legacy_files":observed["legacy_files"]}
 def verify(db,allow_appended=False):
     baseline=json.loads(pathlib.Path("backup-baseline.json").read_text(encoding="utf-8"))
     actual=state(db)
     if allow_appended:
         for id,old in baseline["chats"].items():
             assert actual["chats"][id]["title"]==old["title"]
+            assert actual["chats"][id]["attachments"]==old["attachments"]
             assert actual["chats"][id]["turns"][:len(old["turns"])]==old["turns"]
         actual["chats"]=baseline["chats"]
     assert actual==baseline,"approved version/ownership/attachment/history baseline differs"
@@ -74,7 +86,7 @@ elif phase=="seed":
         assert db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]>0
         assert db.execute("SELECT COUNT(*) FROM settings WHERE key=?",(MARKER,)).fetchone()[0]==0
         for k,v in {MARKER:"1","native.onboarded":"1","native.bot_intro":"1","native.language":"en","native.theme":"dark","backup.auto_enabled":"false","provider.kind":"ollama","provider.name":"Ollama","provider.model":"fake","provider.url":"http://127.0.0.1:11434","bot.learns":"ask"}.items():set_(db,k,v)
-        set_(db,"native.chats",json.dumps({"folders":[],"chats":[{"id":1,"title":"Synthetic history A","folder":"","turns":[[True,"Synthetic old question A"],[False,"Synthetic old answer A"]]},{"id":2,"title":"Synthetic history B","folder":"","turns":[[True,"Synthetic old question B"],[False,"Synthetic old answer B"]]}],"archived":[],"current":1}))
+        set_(db,"native.chats",json.dumps({"folders":[],"chats":[{"id":1,"title":"Synthetic history A","folder":"","turns":[[True,"Synthetic old question A"],[False,"Synthetic old answer A"]]},{"id":2,"title":"Synthetic history B","folder":"","attachments":[{"name":"backup-fixture.txt","path":"Files/backup-fixture.txt"}],"turns":[[True,"Synthetic old question B"],[False,"Synthetic old answer B"]]}],"archived":[],"current":1}))
         for skill in [ACTIVE,PAUSED]:
             db.execute("INSERT INTO bot_skills(id,bot,project,active,paused,next) VALUES(?,0,NULL,2,?,3)",(skill,int(skill==PAUSED)))
             for v in [1,2]:
@@ -86,6 +98,11 @@ elif phase=="seed":
             path=canonical(skill);path.parent.mkdir(parents=True,exist_ok=False);path.write_bytes(text.encode("utf-8"))
         (root/"Files"/"backup-fixture.txt").write_bytes(ATTACH)
         db.execute("INSERT INTO file_assets(name,relative_path,mime_type,size_bytes,folder,created_at,updated_at,external_path) VALUES(?,?,?,?,?,1,1,'')",("backup-fixture.txt","Files/backup-fixture.txt","text/plain",len(ATTACH),"Files"))
+    with dbopen() as db:
+        raw_original=db.execute("SELECT value FROM settings WHERE key='native.chats'").fetchone()[0]
+        original=json.loads(raw_original)
+        evidence={"original":original,"original_raw_sha":sha(raw_original.encode("utf-8")),"legacy_files":{name:sha((root/".vestra"/name).read_bytes()) for name in ["assistant-history.json","assistant-history.json.tmp","assistant-history.json.bak"] if (root/".vestra"/name).is_file()}}
+        pathlib.Path("backup-seed-history.json").write_text(json.dumps(evidence,sort_keys=True),encoding="utf-8")
     print("Synthetic fixture seeded in actual migrated app database; two approved versions each, one paused, two historic chats.")
 elif phase=="baseline":
     with dbopen() as db:
