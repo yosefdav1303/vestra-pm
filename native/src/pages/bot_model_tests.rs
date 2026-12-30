@@ -305,7 +305,7 @@ fn a_stopped_excel_edit_writes_no_copy() {
     let mut app = open_with(&dir, &base, "one");
     let plan = r#"{"summary":"Done","operations":[{"type":"set_cell","sheet":"Data","cell":"A2","value":"Box"}]}"#;
     let count = || std::fs::read_dir(work.path()).unwrap().count();
-    for (stopped, files) in [(true, 1), (false, 2)] {
+    for stopped in [true, false] {
         app.chat.attachments = vec![workbook(work.path())];
         submit(&mut app, "tambahkan Box di excelnya");
         let call = next(&inbox);
@@ -316,10 +316,18 @@ fn a_stopped_excel_edit_writes_no_copy() {
         if stopped {
             std::thread::sleep(Duration::from_millis(1500));
             assistant::poll_chat(&mut app, &mut rune::Tx::default());
+            assert_eq!(count(), 1, "stopped edit must write no copy");
         } else {
             settle(&mut app, |app| !app.chat.busy());
+            // M1-6 + #358: no copy is written until the user explicitly approves the proposal card.
+            assert_eq!(count(), 1, "unapproved edit must write no copy, {:?}", app.chat.error);
+            let turn = app.chat.thread.len() - 1;
+            let expected = app.chat.deeds.iter().find(|d| d.turn == turn).expect("proposal deed").kind.clone();
+            let chat = app.chat.current;
+            let bot = app.bot_ui.active;
+            super::super::bot_do::proposal_decision(&mut app, turn, 0, chat, bot, &expected, true);
+            assert_eq!(count(), 2, "approved edit must write one copy");
         }
-        assert_eq!(count(), files, "stopped: {stopped}, {:?}", app.chat.error);
     }
 }
 
@@ -365,4 +373,49 @@ fn a_first_open_job_waits_for_the_main_window() {
     crate::pages::bot_view::load(&mut app);
     crate::pages::bot_view::poll(&mut app, &mut rune::Tx::default());
     assert_eq!(runs(&app), before + 1);
+}
+
+
+#[test]
+fn attached_excel_exact_review_rejects_stale_source_then_approves_only_requested_cells() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let work=tempfile::tempdir().unwrap();
+    let (base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+    let target=workbook(work.path());
+    let prompt="Update file excel ini. Pada sheet Data, set E5 menjadi =B5-C5, dan F7 menjadi =E7-D7. Tidak perlu memperbaiki sel lain.";
+    let plan=r#"{"operations":[{"type":"set_cell","sheet":"Data","cell":"E5","value":"=B5-C5"},{"type":"set_cell","sheet":"Data","cell":"F7","value":"=E7-D7"}]}"#;
+    for stale in [true,false] {
+        app.chat.docs=vec![super::super::assistant_attach::read(&target.path).unwrap()];
+        submit(&mut app,prompt);
+        let call=next(&inbox);
+        assert!(call.system().contains("HOST AUTHORIZATION"),"Excel dispatch didn't use exact planner: {}",call.system());
+        assert!(call.prompt().contains("Vestra XLSX extract v2"));
+        call.reply.send(plan.into()).unwrap();
+        settle(&mut app,|app|!app.chat.busy());
+        let turn=app.chat.thread.len()-1;
+        assert!(super::super::bot_do::proposal_waits(&app,turn),"{:?}",app.chat.error);
+        assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),1);
+        let expected=app.chat.deeds.iter().find(|d|d.turn==turn).unwrap().kind.clone();
+        if stale{
+            let mut source=umya_spreadsheet::reader::xlsx::read(&target.path).unwrap();
+            source.sheet_by_name_mut("Data").unwrap().cell_mut("B2").set_value_number(77);
+            umya_spreadsheet::writer::xlsx::write(&source,&target.path).unwrap();
+        }
+        let bytes=std::fs::read(&target.path).unwrap();
+        let chat=app.chat.current;let bot=app.bot_ui.active;
+        super::super::bot_do::proposal_decision(&mut app,turn,0,chat,bot,&expected,true);
+        assert_eq!(std::fs::read(&target.path).unwrap(),bytes);
+        assert_eq!(std::fs::read_dir(work.path()).unwrap().count(),if stale{1}else{2});
+        if stale{
+            assert!(app.chat.deeds.iter().any(|d|d.turn==turn&&matches!(d.state,super::super::bot_do::State::Failed(_))));
+        }else{
+            let out=work.path().join("stock_fixed.xlsx");
+            let result=umya_spreadsheet::reader::xlsx::read(out).unwrap();
+            let ws=result.sheet_by_name("Data").unwrap();
+            assert_eq!(ws.cell("E5").unwrap().formula(),"B5-C5");
+            assert_eq!(ws.cell("F7").unwrap().formula(),"E7-D7");
+            assert_eq!(ws.value("B2"),"77");
+            assert!(ws.cell("A8").is_none());
+        }
+    }
 }
