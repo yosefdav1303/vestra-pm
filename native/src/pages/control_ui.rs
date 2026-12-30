@@ -139,7 +139,7 @@ pub(super) fn notch_stop(s: &App) -> Option<El> {
             .as_deref()
             .is_some_and(|root| !control::reviews(root).is_empty());
     active.then(|| {
-        notch::button(None, t("STOP"), false)
+        notch::button(None, t("Stop"), false)
             .key("notch-control-stop")
             .label(t("Emergency stop computer control"))
             .on_press(stop)
@@ -170,7 +170,7 @@ pub(super) fn notch_review(s: &App) -> Option<El> {
     let accept = review.clone();
     let reject = review.clone();
     let preview=col().w_full().gap(5.0)
-        .child(notch::heading(t("Computer control — review exact action")))
+        .child(notch::heading(t("Computer control: review exact action")))
         .child(text(format!("Bot #{} · Chat #{}",review.bot(),review.chat())).font(notch::face(11.0,500.0)).color(notch::ink(0.8)).wrap())
         .child(text(review.target().to_owned()).font(notch::face(12.0,650.0)).color(notch::ink(0.96)).wrap())
         .child(text(review.action().to_owned()).font(notch::face(12.0,500.0)).color(notch::ink(0.92)).wrap())

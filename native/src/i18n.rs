@@ -124,7 +124,7 @@ pub fn t(source: &str) -> &str {
         "Control audit (local)" => "Audit kontrol (lokal)",
         "No control actions recorded." => "Belum ada aksi kontrol tercatat.",
         "Emergency stop computer control" => "Stop darurat kontrol komputer",
-        "Computer control — review exact action" => "Kontrol komputer — tinjau aksi persis",
+        "Computer control: review exact action" => "Kontrol komputer: tinjau aksi persis",
         "Only this action is reviewed. No live actuator is connected in this safety foundation." => "Hanya aksi ini yang ditinjau. Belum ada pengendali nyata pada fondasi keamanan ini.",
         "Accept exact computer control review" => "Setujui tinjauan aksi kontrol ini",
         "Reject computer control review" => "Tolak tinjauan kontrol komputer",
