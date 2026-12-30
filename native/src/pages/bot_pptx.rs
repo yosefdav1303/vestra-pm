@@ -1,0 +1,1005 @@
+//! PPTX export and data charts (#369).
+//!
+//! The deck is built locally: every number comes from the calculation engine (#371),
+//! charts are rendered to SVG and PNG, and the .pptx is written as OOXML with the
+//! chart PNGs embedded. Nothing is written to the user's folder before Accept, and an
+//! existing presentation is never overwritten.
+
+use super::calc_engine::{self, Table};
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ChartKind {
+    Line,
+    Bar,
+    Pie,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SlideKind {
+    Cover,
+    Summary,
+    Chart(ChartKind),
+    Table,
+    Recommendations,
+}
+
+/// Brand theme: default Vestra, or a company palette and logo.
+#[derive(Debug, Clone)]
+pub struct Brand {
+    pub accent: String,
+    pub palette: Vec<String>,
+    pub logo_png: Option<Vec<u8>>,
+}
+
+impl Brand {
+    pub fn vestra() -> Brand {
+        Brand {
+            accent: "2563EB".into(),
+            palette: ["2563EB", "D97706", "059669", "7C3AED", "0891B2", "DC2626"]
+                .iter()
+                .map(|c| c.to_string())
+                .collect(),
+            logo_png: None,
+        }
+    }
+
+    fn color(&self, i: usize) -> String {
+        if self.palette.is_empty() {
+            self.accent.clone()
+        } else {
+            self.palette[i % self.palette.len()].clone()
+        }
+    }
+}
+
+impl Default for Brand {
+    fn default() -> Self {
+        Brand::vestra()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Series {
+    pub name: String,
+    pub values: Vec<Option<f64>>,
+    pub forecast: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Chart {
+    pub kind: Option<ChartKind>,
+    pub svg: String,
+    pub png: Vec<u8>,
+    pub labels: Vec<String>,
+    pub series: Vec<Series>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Slide {
+    pub kind: SlideKind,
+    pub title: String,
+    pub text: String,
+    /// Index into Deck::charts for chart slides.
+    pub chart: Option<usize>,
+    /// Table rows (already formatted) for the table slide.
+    pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Deck {
+    pub pptx: Vec<u8>,
+    pub slides: Vec<Slide>,
+    pub charts: Vec<Chart>,
+    pub outline: Vec<String>,
+}
+
+/// A deck waiting for Accept. Nothing is on disk until `accept`.
+#[derive(Debug, Clone, Default)]
+pub struct Pending {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub outline: Vec<String>,
+    pub slides: usize,
+    pub saved: Option<PathBuf>,
+    pub rejected: bool,
+}
+
+const HORIZON: usize = 6;
+const SEASON: usize = 12;
+
+// ---------- Indonesian number format ----------
+
+fn group(digits: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// "Rp 184.000.000", with decimals as "Rp 1.234,50" when the value is not whole rupiah.
+pub fn format_rp(value: f64) -> String {
+    let cents = (value.abs() * 100.0).round() as u128;
+    let (whole, frac) = (cents / 100, cents % 100);
+    let sign = if value < 0.0 && cents > 0 { "-" } else { "" };
+    let body = group(&whole.to_string());
+    if frac == 0 {
+        format!("{sign}Rp {body}")
+    } else {
+        format!("{sign}Rp {body},{frac:02}")
+    }
+}
+
+/// A ratio as percent with one decimal and a comma: 0.1234 -> "12,3%".
+pub fn format_pct(value: f64) -> String {
+    format!("{:.1}%", value * 100.0).replace('.', ",")
+}
+
+/// Short axis label: "Rp 200 jt", "Rp 1,5 M".
+fn axis_rp(value: f64) -> String {
+    let a = value.abs();
+    let (div, unit) = if a >= 1e9 {
+        (1e9, " M")
+    } else if a >= 1e6 {
+        (1e6, " jt")
+    } else if a >= 1e3 {
+        (1e3, " rb")
+    } else {
+        (1.0, "")
+    };
+    let v = value / div;
+    let text = if (v - v.round()).abs() < 0.05 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.1}").replace('.', ",")
+    };
+    format!("Rp {text}{unit}")
+}
+
+// ---------- data ----------
+
+/// Reads the first sheet of an .xlsx into an engine Table.
+pub fn read_sales(bytes: &[u8]) -> Result<Table, String> {
+    let book = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes.to_vec()), true)
+        .map_err(|e| e.to_string())?;
+    let ws = book.sheet(0).map_err(|e| e.to_string())?;
+    let (cols, rows) = (ws.highest_column(), ws.highest_row());
+    let cell = |c: u32, r: u32| {
+        ws.cell((c, r))
+            .map(|c| c.get_value().to_string())
+            .unwrap_or_default()
+    };
+    Ok(Table {
+        headers: (1..=cols).map(|c| cell(c, 1)).collect(),
+        rows: (2..=rows)
+            .map(|r| (1..=cols).map(|c| cell(c, r)).collect())
+            .collect(),
+    })
+}
+
+/// "2026-12" plus n months -> "2027-01". Other labels get "+n".
+fn next_month(label: &str, n: usize) -> String {
+    let parsed = label
+        .split_once('-')
+        .and_then(|(y, m)| Some((y.parse::<i32>().ok()?, m.parse::<usize>().ok()?)));
+    match parsed {
+        Some((y, m)) if (1..=12).contains(&m) => {
+            let total = y * 12 + (m as i32 - 1) + n as i32;
+            format!("{}-{:02}", total.div_euclid(12), total.rem_euclid(12) + 1)
+        }
+        _ => format!("{label} +{n}"),
+    }
+}
+
+fn year_of(label: &str) -> String {
+    label.split('-').next().unwrap_or(label).to_owned()
+}
+
+// ---------- charts ----------
+
+fn esc(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+const W: f64 = 1600.0;
+const H: f64 = 900.0;
+
+fn text(x: f64, y: f64, size: f64, anchor: &str, fill: &str, words: &str) -> String {
+    format!(
+        r#"<text x="{x:.1}" y="{y:.1}" font-family="sans-serif" font-size="{size}" text-anchor="{anchor}" fill="{fill}">{}</text>"#,
+        esc(words)
+    )
+}
+
+/// Renders a Line, Bar or Pie chart to SVG and a sharp PNG (2x).
+pub fn render_chart(
+    kind: ChartKind,
+    title: &str,
+    labels: &[String],
+    series: &[Series],
+    brand: &Brand,
+) -> Result<Chart, String> {
+    let mut svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}"><rect width="{W}" height="{H}" fill="#FFFFFF"/>"##
+    );
+    svg.push_str(&text(60.0, 64.0, 40.0, "start", "#172033", title));
+    match kind {
+        ChartKind::Pie => pie(&mut svg, labels, series, brand),
+        _ => axes_chart(&mut svg, kind, labels, series, brand),
+    }
+    svg.push_str("</svg>");
+    let png = png(&svg)?;
+    Ok(Chart {
+        kind: Some(kind),
+        svg,
+        png,
+        labels: labels.to_vec(),
+        series: series.to_vec(),
+    })
+}
+
+fn axes_chart(svg: &mut String, kind: ChartKind, labels: &[String], series: &[Series], brand: &Brand) {
+    let (left, right, top, bottom) = (190.0, 1540.0, 120.0, 760.0);
+    let max = series
+        .iter()
+        .flat_map(|s| s.values.iter().flatten().copied())
+        .fold(0.0_f64, f64::max);
+    let max = if max <= 0.0 { 1.0 } else { max * 1.1 };
+    let y = |v: f64| bottom - (v / max) * (bottom - top);
+    for i in 0..=5 {
+        let v = max * i as f64 / 5.0;
+        let yy = y(v);
+        svg.push_str(&format!(
+            r##"<line x1="{left}" y1="{yy:.1}" x2="{right}" y2="{yy:.1}" stroke="#E2E8F0" stroke-width="2"/>"##
+        ));
+        svg.push_str(&text(left - 14.0, yy + 9.0, 26.0, "end", "#475569", &axis_rp(v)));
+    }
+    let n = labels.len().max(1);
+    let step = (right - left) / n as f64;
+    let cx = |i: usize| left + step * (i as f64 + 0.5);
+    let every = n.div_ceil(12).max(1);
+    for (i, label) in labels.iter().enumerate() {
+        if i % every == 0 {
+            svg.push_str(&text(cx(i), bottom + 40.0, 24.0, "middle", "#475569", label));
+        }
+    }
+    let groups = series.len().max(1) as f64;
+    for (si, s) in series.iter().enumerate() {
+        let color = format!("#{}", brand.color(si));
+        match kind {
+            ChartKind::Bar => {
+                let bw = step * 0.7 / groups;
+                for (i, v) in s.values.iter().enumerate() {
+                    if let Some(v) = v {
+                        let x = cx(i) - step * 0.35 + bw * si as f64;
+                        svg.push_str(&format!(
+                            r#"<rect x="{x:.1}" y="{:.1}" width="{bw:.1}" height="{:.1}" fill="{color}"/>"#,
+                            y(*v),
+                            bottom - y(*v)
+                        ));
+                    }
+                }
+            }
+            _ => {
+                let dash = if s.forecast { r#" stroke-dasharray="14 10""# } else { "" };
+                let mut pts = Vec::new();
+                // A forecast line starts at the last historical point so the two lines join.
+                if s.forecast && si > 0 {
+                    let first = s.values.iter().position(|v| v.is_some()).unwrap_or(0);
+                    if first > 0
+                        && let Some(prev) = series[si - 1].values.get(first - 1).copied().flatten()
+                    {
+                        pts.push(format!("{:.1},{:.1}", cx(first - 1), y(prev)));
+                    }
+                }
+                for (i, v) in s.values.iter().enumerate() {
+                    match v {
+                        Some(v) => pts.push(format!("{:.1},{:.1}", cx(i), y(*v))),
+                        None => {
+                            if pts.len() > 1 {
+                                svg.push_str(&format!(
+                                    r#"<polyline points="{}" fill="none" stroke="{color}" stroke-width="5"{dash}/>"#,
+                                    pts.join(" ")
+                                ));
+                            }
+                            // Leading gaps keep the join point with the last historical value.
+                            if pts.len() != 1 || !s.forecast {
+                                pts.clear();
+                            }
+                        }
+                    }
+                }
+                if pts.len() > 1 {
+                    svg.push_str(&format!(
+                        r#"<polyline points="{}" fill="none" stroke="{color}" stroke-width="5"{dash}/>"#,
+                        pts.join(" ")
+                    ));
+                }
+            }
+        }
+        // Legend.
+        let lx = left + si as f64 * 330.0;
+        svg.push_str(&format!(
+            r#"<rect x="{lx}" y="{}" width="28" height="28" fill="{color}"/>"#,
+            H - 60.0
+        ));
+        svg.push_str(&text(lx + 40.0, H - 36.0, 26.0, "start", "#334155", &s.name));
+    }
+}
+
+fn pie(svg: &mut String, labels: &[String], series: &[Series], brand: &Brand) {
+    let values: Vec<f64> = series
+        .first()
+        .map(|s| s.values.iter().map(|v| v.unwrap_or(0.0).max(0.0)).collect())
+        .unwrap_or_default();
+    let total: f64 = values.iter().sum();
+    let (cx, cy, r) = (520.0, 490.0, 320.0);
+    let mut angle = -std::f64::consts::FRAC_PI_2;
+    for (i, v) in values.iter().enumerate() {
+        let share = if total > 0.0 { v / total } else { 0.0 };
+        let next = angle + share * std::f64::consts::TAU;
+        let color = format!("#{}", brand.color(i));
+        if share >= 0.9999 {
+            svg.push_str(&format!(r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="{color}"/>"#));
+        } else if share > 0.0 {
+            let large = if share > 0.5 { 1 } else { 0 };
+            svg.push_str(&format!(
+                r#"<path d="M{cx},{cy} L{:.1},{:.1} A{r},{r} 0 {large} 1 {:.1},{:.1} Z" fill="{color}"/>"#,
+                cx + r * angle.cos(),
+                cy + r * angle.sin(),
+                cx + r * next.cos(),
+                cy + r * next.sin()
+            ));
+        }
+        angle = next;
+        let ly = 200.0 + i as f64 * 70.0;
+        svg.push_str(&format!(r#"<rect x="1000" y="{ly}" width="36" height="36" fill="{color}"/>"#));
+        let label = labels.get(i).cloned().unwrap_or_default();
+        svg.push_str(&text(
+            1056.0,
+            ly + 29.0,
+            30.0,
+            "start",
+            "#334155",
+            &format!("{label}: {} ({})", format_rp(*v), format_pct(share)),
+        ));
+    }
+}
+
+/// Fonts for chart labels. usvg maps "sans-serif" to "Arial" on Windows/macOS and to
+/// "FreeSans" on Linux, which is often not installed; then every label is dropped.
+/// Load the system fonts and point sans-serif at a family that is really there.
+fn chart_font_options() -> resvg::usvg::Options<'static> {
+    use resvg::usvg::fontdb::{Family, Query};
+    let mut options = resvg::usvg::Options::default();
+    let db = options.fontdb_mut();
+    db.load_system_fonts();
+    let has = |db: &resvg::usvg::fontdb::Database, name: &str| {
+        db.query(&Query { families: &[Family::Name(name)], ..Default::default() }).is_some()
+    };
+    let candidates = ["Arial", "Segoe UI", "Liberation Sans", "DejaVu Sans", "Noto Sans"];
+    let mut chosen = candidates.iter().find(|name| has(db, name)).map(|n| n.to_string());
+    if chosen.is_none() {
+        // Fall back to a font file that ships with the OS or common Linux installs.
+        let files = [
+            "C:\\Windows\\Fonts\\arial.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ];
+        for file in files {
+            if db.load_font_file(file).is_ok() {
+                chosen = candidates.iter().find(|name| has(db, name)).map(|n| n.to_string());
+                if chosen.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(name) = chosen {
+        db.set_sans_serif_family(name.clone());
+        options.font_family = name;
+    }
+    options
+}
+
+/// SVG to PNG at 2x with resvg (already a dependency).
+fn png(svg: &str) -> Result<Vec<u8>, String> {
+    let options = chart_font_options();
+    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
+    let size = tree.size();
+    let scale = 2.0;
+    let mut pixels = resvg::tiny_skia::Pixmap::new(
+        (size.width() * scale).ceil() as u32,
+        (size.height() * scale).ceil() as u32,
+    )
+    .ok_or("Chart render failed")?;
+    pixels.fill(resvg::tiny_skia::Color::WHITE);
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    pixels.encode_png().map_err(|e| e.to_string())
+}
+
+// ---------- deck ----------
+
+fn slide(kind: SlideKind, title: &str, text: String) -> Slide {
+    Slide {
+        kind,
+        title: title.to_owned(),
+        text,
+        chart: None,
+        rows: Vec::new(),
+    }
+}
+
+/// Builds the deck from a sales table. Numbers come from the calculation engine.
+pub fn build_deck(table: &Table, title: &str, brand: &Brand) -> Result<Deck, String> {
+    let months = table
+        .rows
+        .iter()
+        .map(|r| r.first().cloned().unwrap_or_default())
+        .collect::<Vec<_>>();
+    let omzet = calc_engine::column(table, "Omzet_IDR", None)?;
+    if omzet.len() < 2 * SEASON {
+        return Err("Butuh minimal 24 bulan data untuk forecast musiman.".into());
+    }
+    let months: Vec<String> = months.into_iter().take(omzet.len()).collect();
+    let laba = calc_engine::column(table, "Laba_Bersih_IDR", None).ok();
+    let total = calc_engine::exact_totals(table, "Omzet_IDR", None, None)
+        .map(|t| t.grand as f64)
+        .unwrap_or_else(|_| calc_engine::sum(&omzet).values[0]);
+    let avg = calc_engine::avg(&omzet).values[0];
+    let yoy = calc_engine::growth_yoy(&omzet, SEASON);
+    let forecast = calc_engine::holt_winters(&omzet, SEASON, HORIZON);
+    let fc = forecast.values.clone();
+    let fc_total = calc_engine::sum(&fc).values[0];
+    let last_yoy = yoy.values.last().copied();
+
+    // Yearly totals from the engine's exact subtotals, grouped by year.
+    let mut by_year = table.clone();
+    by_year.headers[0] = "Tahun".into();
+    for row in &mut by_year.rows {
+        if let Some(m) = row.first_mut() {
+            *m = year_of(m);
+        }
+    }
+    let yearly = calc_engine::exact_totals(&by_year, "Omzet_IDR", Some("Tahun"), None)?;
+    let years: Vec<String> = yearly.groups.iter().map(|g| g.0.clone()).collect();
+    let year_values: Vec<Option<f64>> = yearly.groups.iter().map(|g| Some(g.1 as f64)).collect();
+
+    // Line: history + projection.
+    let future: Vec<String> = (1..=fc.len())
+        .map(|h| next_month(months.last().map(String::as_str).unwrap_or(""), h))
+        .collect();
+    let mut labels = months.clone();
+    labels.extend(future.iter().cloned());
+    let mut hist: Vec<Option<f64>> = omzet.iter().map(|v| Some(*v)).collect();
+    hist.extend(std::iter::repeat(None).take(fc.len()));
+    let mut proj: Vec<Option<f64>> = std::iter::repeat(None).take(omzet.len()).collect();
+    proj.extend(fc.iter().map(|v| Some(*v)));
+    let line = render_chart(
+        ChartKind::Line,
+        "Omzet historis dan proyeksi",
+        &labels,
+        &[
+            Series { name: "Historis".into(), values: hist, forecast: false },
+            Series { name: "Proyeksi".into(), values: proj, forecast: true },
+        ],
+        brand,
+    )?;
+    let bar = render_chart(
+        ChartKind::Bar,
+        "Omzet per tahun",
+        &years,
+        &[Series { name: "Omzet".into(), values: year_values.clone(), forecast: false }],
+        brand,
+    )?;
+    let pie = render_chart(
+        ChartKind::Pie,
+        "Porsi omzet per tahun",
+        &years,
+        &[Series { name: "Omzet".into(), values: year_values, forecast: false }],
+        brand,
+    )?;
+
+    let period = format!(
+        "{} s.d. {}",
+        months.first().cloned().unwrap_or_default(),
+        months.last().cloned().unwrap_or_default()
+    );
+    let mut slides = vec![
+        slide(SlideKind::Cover, title, format!("Periode {period}\nDihitung Engine Lokal")),
+    ];
+    let mut summary = format!(
+        "Total omzet {}: {}\nRata-rata omzet per bulan: {}",
+        period,
+        format_rp(total),
+        format_rp(avg.round())
+    );
+    if let Some(g) = last_yoy {
+        summary.push_str(&format!("\nPertumbuhan YoY bulan terakhir: {}", format_pct(g)));
+    }
+    if let Some(l) = &laba {
+        summary.push_str(&format!(
+            "\nTotal laba bersih: {}",
+            format_rp(calc_engine::sum(l).values[0])
+        ));
+    }
+    summary.push_str(&format!(
+        "\nProyeksi omzet {} bulan ke depan: {}",
+        fc.len(),
+        format_rp(fc_total.round())
+    ));
+    slides.push(slide(SlideKind::Summary, "Ringkasan Eksekutif", summary));
+
+    let mut chart_slide = slide(
+        SlideKind::Chart(ChartKind::Line),
+        "Grafik Omzet Historis dan Proyeksi",
+        format!("Proyeksi {} bulan: Holt-Winters (musiman {SEASON})", fc.len()),
+    );
+    chart_slide.chart = Some(0);
+    slides.push(chart_slide);
+    let mut bar_slide = slide(SlideKind::Chart(ChartKind::Bar), "Omzet per Tahun", String::new());
+    bar_slide.chart = Some(1);
+    slides.push(bar_slide);
+    let mut pie_slide = slide(SlideKind::Chart(ChartKind::Pie), "Porsi Omzet per Tahun", String::new());
+    pie_slide.chart = Some(2);
+    slides.push(pie_slide);
+
+    let mut table_slide = slide(SlideKind::Table, "Ringkasan Angka", String::new());
+    table_slide.rows.push(vec!["Keterangan".into(), "Nilai".into()]);
+    for (year, value) in &yearly.groups {
+        table_slide
+            .rows
+            .push(vec![format!("Omzet {year}"), format_rp(*value as f64)]);
+    }
+    table_slide.rows.push(vec!["Total omzet".into(), format_rp(total)]);
+    table_slide
+        .rows
+        .push(vec!["Rata-rata per bulan".into(), format_rp(avg.round())]);
+    for (label, v) in future.iter().zip(&fc) {
+        table_slide
+            .rows
+            .push(vec![format!("Proyeksi {label}"), format_rp(v.round())]);
+    }
+    table_slide
+        .rows
+        .push(vec![format!("Total proyeksi {} bulan", fc.len()), format_rp(fc_total.round())]);
+    slides.push(table_slide);
+
+    let trend = match last_yoy {
+        Some(g) if g >= 0.0 => format!("Omzet tumbuh {} YoY di bulan terakhir; pertahankan produk pendorongnya.", format_pct(g)),
+        Some(g) => format!("Omzet turun {} YoY di bulan terakhir; tinjau harga dan promosi.", format_pct(g)),
+        None => "Data belum cukup untuk pertumbuhan YoY.".into(),
+    };
+    let peak = future
+        .iter()
+        .zip(&fc)
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(m, v)| format!("Siapkan stok dan kapasitas untuk puncak proyeksi {m} ({}).", format_rp(v.round())))
+        .unwrap_or_default();
+    slides.push(slide(
+        SlideKind::Recommendations,
+        "Rekomendasi Aksi",
+        format!(
+            "{trend}\n{peak}\nPakai proyeksi {} bulan ({}) sebagai dasar target dan anggaran.",
+            fc.len(),
+            format_rp(fc_total.round())
+        ),
+    ));
+
+    let outline = slides
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!("{}. {}", i + 1, s.title))
+        .collect();
+    let charts = vec![line, bar, pie];
+    let pptx = pptx(&slides, &charts, brand)?;
+    Ok(Deck { pptx, slides, charts, outline })
+}
+
+// ---------- OOXML ----------
+
+const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+type Parts = Vec<(String, Vec<u8>)>;
+
+fn add(p: &mut Parts, name: impl Into<String>, xml: String) {
+    p.push((name.into(), format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>{xml}"#).into_bytes()));
+}
+
+fn zip(parts: Parts) -> Result<Vec<u8>, String> {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in parts {
+        z.start_file(name, opts).map_err(|e| e.to_string())?;
+        z.write_all(&bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(z.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+fn rels(items: &[(String, &str, String)]) -> String {
+    let rows = items
+        .iter()
+        .map(|(id, t, to)| format!(r#"<Relationship Id="{id}" Type="{R}/{t}" Target="{to}"/>"#))
+        .collect::<String>();
+    format!(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rows}</Relationships>"#)
+}
+
+fn rel(id: &str, kind: &'static str, target: &str) -> (String, &'static str, String) {
+    (id.to_owned(), kind, target.to_owned())
+}
+
+fn ns() -> String {
+    format!(r#"xmlns:a="{A}" xmlns:p="{P}" xmlns:r="{R}""#)
+}
+
+fn sp_tree() -> &'static str {
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#
+}
+
+fn textbox(id: u32, x: u32, y: u32, cx: u32, cy: u32, size: u32, color: &str, bold: bool, words: &str) -> String {
+    let b = if bold { r#" b="1""# } else { "" };
+    let body = words
+        .lines()
+        .map(|l| {
+            let bullet = l.strip_prefix("- ");
+            let (pr, l) = match bullet {
+                Some(rest) => (r#"<a:pPr marL="285750" indent="-285750"><a:buChar char="•"/></a:pPr>"#, rest),
+                None => ("", l),
+            };
+            format!(
+                r#"<a:p>{pr}<a:r><a:rPr lang="id-ID" sz="{size}"{b}><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+                esc(l)
+            )
+        })
+        .collect::<String>();
+    format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Text {id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>{body}</p:txBody></p:sp>"#
+    )
+}
+
+fn picture(id: u32, rel_id: &str, name: &str, x: u32, y: u32, cx: u32, cy: u32) -> String {
+    format!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{name}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rel_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+    )
+}
+
+fn table(id: u32, rows: &[Vec<String>], accent: &str) -> String {
+    let cols = rows.first().map(|r| r.len()).unwrap_or(1).max(1);
+    let width = 11_200_000 / cols as u32;
+    let grid = (0..cols).map(|_| format!(r#"<a:gridCol w="{width}"/>"#)).collect::<String>();
+    let height = (5_000_000 / rows.len().max(1) as u32).min(370_000);
+    let body = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let cells = row
+                .iter()
+                .map(|c| {
+                    let (fill, color, bold) = if i == 0 { (accent, "FFFFFF", r#" b="1""#) } else { ("F8FAFC", "172033", "") };
+                    format!(
+                        r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="id-ID" sz="1400"{bold}><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr marL="91440" marR="91440"><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill></a:tcPr></a:tc>"#,
+                        esc(c)
+                    )
+                })
+                .collect::<String>();
+            format!(r#"<a:tr h="{height}">{cells}</a:tr>"#)
+        })
+        .collect::<String>();
+    format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="Tabel {id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="500000" y="1500000"/><a:ext cx="11200000" cy="5000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>{grid}</a:tblGrid>{body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+    )
+}
+
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    if png.len() < 24 || !png.starts_with(b"\x89PNG") {
+        return None;
+    }
+    let u = |i: usize| u32::from_be_bytes([png[i], png[i + 1], png[i + 2], png[i + 3]]);
+    Some((u(16), u(20)))
+}
+
+/// Package skeleton (content types, master, layout, theme) follows draft PR #354.
+fn pptx(slides: &[Slide], charts: &[Chart], brand: &Brand) -> Result<Vec<u8>, String> {
+    let mut p: Parts = Vec::new();
+    let pref = "application/vnd.openxmlformats-officedocument.presentationml.";
+    let mut types: Vec<(String, String)> = [
+        ("ppt/presentation.xml", "presentation.main+xml"),
+        ("ppt/slideMasters/slideMaster1.xml", "slideMaster+xml"),
+        ("ppt/slideLayouts/slideLayout1.xml", "slideLayout+xml"),
+    ]
+    .into_iter()
+    .map(|(n, t)| (n.into(), format!("{pref}{t}")))
+    .collect();
+    types.push(("ppt/theme/theme1.xml".into(), "application/vnd.openxmlformats-officedocument.theme+xml".into()));
+    add(&mut p, "_rels/.rels", rels(&[rel("rId1", "officeDocument", "ppt/presentation.xml")]));
+    let list = (1..=slides.len())
+        .map(|i| format!(r#"<p:sldId id="{}" r:id="rId{}"/>"#, 255 + i, i + 1))
+        .collect::<String>();
+    add(
+        &mut p,
+        "ppt/presentation.xml",
+        format!(
+            r#"<p:presentation {}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>{list}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>"#,
+            ns()
+        ),
+    );
+    let mut links = vec![rel("rId1", "slideMaster", "slideMasters/slideMaster1.xml")];
+    for i in 1..=slides.len() {
+        links.push(rel(&format!("rId{}", i + 1), "slide", &format!("slides/slide{i}.xml")));
+    }
+    add(&mut p, "ppt/_rels/presentation.xml.rels", rels(&links));
+    let clr = r#"<p:clrMap accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" bg1="lt1" bg2="lt2" folHlink="folHlink" hlink="hlink" tx1="dk1" tx2="dk2"/>"#;
+    add(
+        &mut p,
+        "ppt/slideMasters/slideMaster1.xml",
+        format!(
+            r#"<p:sldMaster {}><p:cSld><p:spTree>{}</p:spTree></p:cSld>{clr}<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles></p:sldMaster>"#,
+            ns(),
+            sp_tree()
+        ),
+    );
+    add(
+        &mut p,
+        "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+        rels(&[
+            rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
+            rel("rId2", "theme", "../theme/theme1.xml"),
+        ]),
+    );
+    add(
+        &mut p,
+        "ppt/slideLayouts/slideLayout1.xml",
+        format!(
+            r#"<p:sldLayout {} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"#,
+            ns(),
+            sp_tree()
+        ),
+    );
+    add(
+        &mut p,
+        "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+        rels(&[rel("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")]),
+    );
+    let mut palette = brand.palette.clone();
+    while palette.len() < 6 {
+        palette.push(brand.color(palette.len()));
+    }
+    let colors = [
+        ("dk1", "172033".to_owned()),
+        ("lt1", "FFFFFF".to_owned()),
+        ("dk2", "334155".to_owned()),
+        ("lt2", "F1F5F9".to_owned()),
+        ("accent1", brand.accent.clone()),
+        ("accent2", palette[1].clone()),
+        ("accent3", palette[2].clone()),
+        ("accent4", palette[3].clone()),
+        ("accent5", palette[4].clone()),
+        ("accent6", palette[5].clone()),
+        ("hlink", brand.accent.clone()),
+        ("folHlink", "7C3AED".to_owned()),
+    ]
+    .into_iter()
+    .map(|(n, v)| format!(r#"<a:{n}><a:srgbClr val="{v}"/></a:{n}>"#))
+    .collect::<String>();
+    let fill = r#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#;
+    let ln = format!(r#"<a:ln w="12700">{fill}<a:prstDash val="solid"/></a:ln>"#);
+    add(
+        &mut p,
+        "ppt/theme/theme1.xml",
+        format!(
+            r#"<a:theme xmlns:a="{A}" name="Vestra"><a:themeElements><a:clrScheme name="Vestra">{colors}</a:clrScheme><a:fontScheme name="Vestra"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Vestra"><a:fillStyleLst>{f}{f}{f}</a:fillStyleLst><a:lnStyleLst>{ln}{ln}{ln}</a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst>{f}{f}{f}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#,
+            f = fill
+        ),
+    );
+
+    // Media: one PNG per chart, plus the logo.
+    for (i, c) in charts.iter().enumerate() {
+        p.push((format!("ppt/media/chart{}.png", i + 1), c.png.clone()));
+    }
+    let logo = brand.logo_png.as_ref().filter(|l| png_size(l).is_some());
+    if let Some(logo) = logo {
+        p.push(("ppt/media/logo.png".into(), logo.clone()));
+    }
+
+    for (idx, s) in slides.iter().enumerate() {
+        let i = idx + 1;
+        let name = format!("ppt/slides/slide{i}.xml");
+        types.push((name.clone(), format!("{pref}slide+xml")));
+        let mut links = vec![rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")];
+        let mut shapes = String::new();
+        let accent = format!("#{}", brand.accent);
+        let _ = accent;
+        match s.kind {
+            SlideKind::Cover => {
+                shapes.push_str(&format!(
+                    r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Aksen"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="240000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{}"/></a:solidFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>"#,
+                    brand.accent
+                ));
+                shapes.push_str(&textbox(2, 700000, 2300000, 10800000, 1500000, 4400, "172033", true, &s.title));
+                shapes.push_str(&textbox(3, 700000, 3900000, 10800000, 1200000, 2000, "334155", false, &s.text));
+                if logo.is_some() {
+                    let (w, h) = png_size(logo.unwrap()).unwrap_or((1, 1));
+                    let cy = 900000u32;
+                    let cx = (cy as u64 * w as u64 / h.max(1) as u64) as u32;
+                    shapes.push_str(&picture(4, "rId2", "Logo", 700000, 700000, cx.min(3000000), cy));
+                    links.push(rel("rId2", "image", "../media/logo.png"));
+                }
+            }
+            SlideKind::Chart(_) => {
+                shapes.push_str(&textbox(2, 500000, 250000, 11200000, 900000, 3000, "172033", true, &s.title));
+                if let Some(c) = s.chart {
+                    // 16:9 chart, fits between title and caption.
+                    shapes.push_str(&picture(3, "rId2", "Grafik", 1960000, 1200000, 8272000, 4653000));
+                    links.push(rel("rId2", "image", &format!("../media/chart{}.png", c + 1)));
+                }
+                shapes.push_str(&textbox(4, 500000, 5950000, 11200000, 600000, 1400, "475569", false, &s.text));
+            }
+            SlideKind::Table => {
+                shapes.push_str(&textbox(2, 500000, 250000, 11200000, 900000, 3000, "172033", true, &s.title));
+                shapes.push_str(&table(3, &s.rows, &brand.accent));
+            }
+            _ => {
+                shapes.push_str(&textbox(2, 500000, 250000, 11200000, 900000, 3000, "172033", true, &s.title));
+                let body = s
+                    .text
+                    .lines()
+                    .map(|l| if s.kind == SlideKind::Recommendations { format!("- {l}") } else { l.to_owned() })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                shapes.push_str(&textbox(3, 500000, 1500000, 11200000, 4900000, 2000, "334155", false, &body));
+            }
+        }
+        add(
+            &mut p,
+            name,
+            format!(
+                r#"<p:sld {}><p:cSld><p:spTree>{}{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"#,
+                ns(),
+                sp_tree()
+            ),
+        );
+        add(&mut p, format!("ppt/slides/_rels/slide{i}.xml.rels"), rels(&links));
+    }
+    let overrides = types
+        .iter()
+        .map(|(n, t)| format!(r#"<Override PartName="/{n}" ContentType="{t}"/>"#))
+        .collect::<String>();
+    p.push((
+        "[Content_Types].xml".into(),
+        format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>{overrides}</Types>"#).into_bytes(),
+    ));
+    zip(p)
+}
+
+// ---------- DOCX with the same chart ----------
+
+/// A .docx with the chart PNG embedded at full text width, aspect ratio kept.
+pub fn docx_with_chart(title: &str, body: &str, chart: &Chart) -> Result<Vec<u8>, String> {
+    let (w, h) = png_size(&chart.png).ok_or("Chart is not a PNG")?;
+    let cx: u64 = (11906 - 2880) * 635;
+    let cy = cx * h as u64 / w.max(1) as u64;
+    let drawing = format!(
+        r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="Grafik"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="{A}" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="{A}"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="Grafik"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId2" xmlns:r="{R}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    );
+    let para = |t: &str, bold: bool| {
+        let b = if bold { "<w:b/>" } else { "" };
+        format!(r#"<w:p><w:r><w:rPr>{b}</w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, esc(t))
+    };
+    let mut content = para(title, true);
+    for line in body.lines() {
+        content.push_str(&para(line, false));
+    }
+    content.push_str(&drawing);
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{content}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#
+    );
+    let decl = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+    let parts: Parts = vec![
+        ("[Content_Types].xml".into(), format!(r#"{decl}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#).into_bytes()),
+        ("_rels/.rels".into(), format!(r#"{decl}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{R}/officeDocument" Target="word/document.xml"/></Relationships>"#).into_bytes()),
+        ("word/_rels/document.xml.rels".into(), rels(&[rel("rId2", "image", "media/chart1.png")]).into_bytes()),
+        ("word/document.xml".into(), document.into_bytes()),
+        ("word/media/chart1.png".into(), chart.png.clone()),
+    ];
+    zip(parts)
+}
+
+// ---------- request detection ----------
+
+/// A request to make a presentation. Questions about how to do it are not requests.
+pub fn presentation_output(prompt: &str) -> bool {
+    let first = prompt.lines().next().unwrap_or("").to_lowercase();
+    let words: Vec<&str> = first
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if ["apa", "bagaimana", "gimana", "how", "cara"].iter().any(|q| words.first() == Some(q)) {
+        return false;
+    }
+    let verbs = ["buat", "buatkan", "bikin", "bikinkan", "susun", "buatlah", "create", "make", "generate", "export", "ekspor", "jadikan", "kirim", "siapkan", "prepare"];
+    let nouns = ["ppt", "pptx", "powerpoint", "presentasi", "presentation", "slide", "slides"];
+    let verb_at = words.iter().position(|w| verbs.contains(w));
+    let noun_at = words.iter().position(|w| nouns.contains(w));
+    match (verb_at, noun_at) {
+        (Some(v), Some(n)) => v < n,
+        _ => false,
+    }
+}
+
+pub fn progress(slides: usize) -> String {
+    format!("Menyusun presentasi {slides} slide...")
+}
+
+// ---------- saving after Accept ----------
+
+/// Prepares a deck for saving. Writes nothing.
+pub fn propose(folder: &Path, title: &str, deck: &Deck) -> Pending {
+    let _ = folder;
+    Pending {
+        name: format!("{}.pptx", vestra_core::file_name(title)),
+        bytes: deck.pptx.clone(),
+        outline: deck.outline.clone(),
+        slides: deck.slides.len(),
+        saved: None,
+        rejected: false,
+    }
+}
+
+/// Saves the deck after Accept. Never overwrites: picks "name (2).pptx" etc. unless
+/// `overwrite` is an explicit confirmation and the target is the same deck name.
+pub fn accept(folder: &Path, pending: &mut Pending, overwrite: bool) -> Result<PathBuf, String> {
+    if pending.rejected {
+        return Err("Presentasi ini sudah ditolak.".into());
+    }
+    if pending.saved.is_some() {
+        return Err("Presentasi ini sudah disimpan.".into());
+    }
+    if pending.bytes.is_empty() {
+        return Err("Tidak ada presentasi untuk disimpan.".into());
+    }
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let stem = pending.name.trim_end_matches(".pptx").to_owned();
+    if overwrite {
+        let path = folder.join(&pending.name);
+        std::fs::write(&path, &pending.bytes).map_err(|e| e.to_string())?;
+        pending.saved = Some(path.clone());
+        return Ok(path);
+    }
+    let mut file = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+    file.write_all(&pending.bytes).map_err(|e| e.to_string())?;
+    for n in 1.. {
+        let name = if n == 1 { format!("{stem}.pptx") } else { format!("{stem} ({n}).pptx") };
+        match file.persist_noclobber(folder.join(&name)) {
+            Ok(_) => {
+                let path = folder.join(&name);
+                pending.saved = Some(path.clone());
+                return Ok(path);
+            }
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => file = e.file,
+            Err(e) => return Err(e.error.to_string()),
+        }
+    }
+    unreachable!()
+}
+
+pub fn reject(pending: &mut Pending) {
+    pending.rejected = true;
+    pending.bytes.clear();
+}
