@@ -187,3 +187,16 @@ fn exact_synthetic_notch_review_requires_its_button_and_stop_is_terminal() {
             .is_err()
     );
 }
+
+// #373 test-first. The local fixture capability must have its own default-OFF
+// permission and durable audit, rather than borrowing the desktop control grant.
+#[test]
+fn local_fixture_command_patch_has_independent_off_by_default_storage() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _root = fixture_workspace();
+    let app = start();
+    let tables=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('bot_local_fixture_permissions','bot_local_fixture_audit')",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(tables, 2, "local command/patch fixture needs independent durable permission and redacted review ledger");
+    let grants=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_local_fixture_permissions WHERE enabled=1",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(grants, 0, "local command/patch capability is independently OFF by default");
+}
