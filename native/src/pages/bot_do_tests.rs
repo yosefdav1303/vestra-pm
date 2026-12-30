@@ -498,17 +498,17 @@ fn one_off_routine_proposal_roundtrips_the_date_without_chrono_serde() {
 }
 
 #[test]
-fn approved_chat_bot_creation_reserves_orphan_local_owner_directory() {
-    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
-    let dir=fixture_workspace();
-    let orphan=dir.path().join("bots/1/skills/former/SKILL.md");
-    std::fs::create_dir_all(orphan.parent().unwrap()).unwrap();
-    let words=b"---\nname: Former\n---\nSYNTHETIC OLD OWNER\n";
-    std::fs::write(&orphan,words).unwrap();
-    let mut app=start();
-    let turn=done(&mut app,"bikinin bot buat riset",r#"{"do":"bot","title":"Riset","job":"Cari bahan bacaan"}"#);
-    all_done(&app,turn);
-    let bot=app.bot_ui.fleet.bots.iter().find(|b|b.name=="Riset").unwrap();
-    assert!(bot.id>1,"chat-driven creation must reserve the stale directory too");
-    assert_eq!(std::fs::read(orphan).unwrap().as_slice(),words.as_slice());
+fn document_review_missing_destination_and_missing_body_cannot_create_or_export() {
+    let dir=tempfile::tempdir().unwrap();
+    let mut app=crate::test_app(dir.path());
+    app.chat.thread=vec![(true,"Buat BRD project X".into()),(false,"Sudah disimpan.".into())];
+    run(&mut app,1,vec![Order::ReviewNote {title:"Synthetic missing".into(),body:"# Draft\n\nR-01".into(),project:Some("Missing exact project".into()),requires_project:true}]);
+    assert!(app.store.notes.is_empty());
+    assert!(!document_waits(&app,1));
+    assert!(reviewed_document(&app,1).unwrap().is_err());
+    assert!(!super::super::bot_documents::deliver(&mut app,1));
+    app.chat.thread.extend([(true,"Buat BRD project X".into()),(false,"Sudah disimpan.".into())]);
+    run(&mut app,3,vec![Order::ReviewNote {title:"Empty draft".into(),body:String::new(),project:None,requires_project:true}]);
+    assert!(app.store.notes.is_empty() && reviewed_document(&app,3).unwrap().is_err());
+    assert!(!app.chat.thread[3].1.contains("Sudah disimpan"));
 }

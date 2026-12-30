@@ -28,6 +28,8 @@ pub enum Step {
     Session,
     Waiting(String),
     Thinking,
+    /// The terminal helper results are being combined by the coordinator.
+    Combining,
     Writing,
     Answered,
     Stopped,
@@ -43,6 +45,7 @@ impl Step {
             Step::Reading(_) => t("Reading pages").into(),
             Step::Looking(name) => t("Reading {0}").replace("{0}", name),
             Step::Help(help) => t("{0} is working on it").replace("{0}", &help.name),
+            Step::Combining => t("Combining results").into(),
             Step::Writing | Step::Answered => t("Writing the answer").into(),
             _ => t("Thinking").into(),
         }
@@ -89,6 +92,11 @@ impl Work {
                 changed |= hand::seen(&mut self.helped, *help);
                 continue;
             }
+            // Keep the truthful synthesis stage while the final provider reports its generic
+            // thinking/writing phases. No helper is still running at this point.
+            if self.steps.last() == Some(&Step::Combining) && matches!(step, Step::Starting | Step::Session | Step::Waiting(_) | Step::Thinking | Step::Writing) {
+                continue;
+            }
             // Agents repeat a state for every piece of text. After another search or file the
             // same states count again.
             let since = self.steps.iter().rposition(|held| held.detail().is_some()).unwrap_or(0);
@@ -121,7 +129,7 @@ impl Work {
     /// The provider has the request, so it may finish and count it even after Stop.
     pub fn with_model(&mut self) -> bool {
         self.refresh();
-        let asked = |step: &Step| matches!(step, Step::Waiting(_) | Step::Thinking | Step::Writing);
+        let asked = |step: &Step| matches!(step, Step::Waiting(_) | Step::Thinking | Step::Combining | Step::Writing);
         self.steps.iter().any(asked)
     }
 
