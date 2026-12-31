@@ -696,29 +696,53 @@ fn script_prefix(url: &str, nonce: &str, page: &str) -> String {
         json!(SAMPLE)
     )
 }
+// The regular Target.getTargets command is already required for exact startup
+// discovery. Revalidate the same attached ID and fixed URL without depending
+// on the experimental Target.getTargetInfo command or rebinding a session.
+fn verified_target_page(
+    wire: &mut Wire,
+    target: &str,
+    urls: [String; 2],
+    keep: &dyn Fn() -> bool,
+) -> Option<(&'static str, String)> {
+    if target.is_empty() || !keep() {
+        return None;
+    }
+    let r = wire.call(None, "Target.getTargets", json!({}), keep)?;
+    let rows = r["targetInfos"].as_array()?;
+    let mut matching = rows
+        .iter()
+        .filter(|row| row["targetId"].as_str() == Some(target));
+    let info = matching.next()?;
+    if matching.next().is_some() || info["type"].as_str() != Some("page") {
+        return None;
+    }
+    let current = info["url"].as_str()?;
+    let duplicates = rows
+        .iter()
+        .filter(|row| row["type"].as_str() == Some("page") && row["url"].as_str() == Some(current))
+        .count();
+    if duplicates != 1 || !keep() {
+        return None;
+    }
+    for (name, url) in ["one", "two"].into_iter().zip(urls) {
+        if current == url {
+            return Some((name, url));
+        }
+    }
+    None
+}
+
 fn page_and_url(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static str, String)> {
     if !b.owned.alive() || b.guard.breached() {
         return None;
     }
-    let r = b.wire.call(
-        None,
-        "Target.getTargetInfo",
-        json!({"targetId":b.target}),
+    verified_target_page(
+        &mut b.wire,
+        &b.target,
+        [b.guard.url("one"), b.guard.url("two")],
         keep,
-    )?;
-    let info = &r["targetInfo"];
-    if info["targetId"].as_str() != Some(b.target.as_str()) || info["type"].as_str() != Some("page")
-    {
-        return None;
-    }
-    let current = info["url"].as_str()?;
-    for p in ["one", "two"] {
-        let u = b.guard.url(p);
-        if current == u {
-            return Some((p, u));
-        }
-    }
-    None
+    )
 }
 fn snapshot(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static str, Value)> {
     let (p, url) = page_and_url(b, keep)?;
@@ -1055,5 +1079,117 @@ mod tests {
         );
         let mut left = 200;
         assert!(scan_no_reparse(p.path(), 0, &mut left));
+    }
+
+    use std::{net::TcpListener, sync::Arc, thread};
+
+    fn cdp_fixture(
+        rows: Value,
+        stop: Option<Arc<AtomicBool>>,
+    ) -> (Wire, thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut ws = tungstenite::accept(socket).unwrap();
+            let mut methods = Vec::new();
+            while let Ok(Message::Text(msg)) = ws.read() {
+                let value: Value = serde_json::from_str(&msg).unwrap();
+                let id = value["id"].as_u64().unwrap();
+                let method = value["method"].as_str().unwrap();
+                methods.push(method.to_owned());
+                let response = if method == "Target.getTargets" {
+                    json!({"id":id,"result":{"targetInfos":rows}})
+                } else if method == "Target.getTargetInfo" {
+                    json!({"id":id,"error":{"code":-32601,"message":"unsupported synthetic experimental method"}})
+                } else {
+                    panic!("unexpected synthetic CDP request")
+                };
+                if let Some(stop) = &stop {
+                    stop.store(true, Ordering::SeqCst);
+                }
+                ws.send(Message::Text(response.to_string().into())).unwrap();
+            }
+            methods
+        });
+        let wire = Wire::connect(port, "/devtools/browser/qa-fixture").unwrap();
+        (wire, server)
+    }
+
+    fn cdp_row(id: &str, kind: &str, url: &str) -> Value {
+        json!({"targetId":id,"type":kind,"url":url})
+    }
+    fn cdp_urls() -> [String; 2] {
+        [
+            "http://127.0.0.1:1234/lab/qa/one".into(),
+            "http://127.0.0.1:1234/lab/qa/two".into(),
+        ]
+    }
+
+    #[test]
+    fn stable_target_list_works_with_unsupported_experimental_target_info() {
+        let u = cdp_urls();
+        let (mut wire, server) =
+            cdp_fixture(json!([cdp_row("qa-target", "page", &u[0])]), None);
+        let result = verified_target_page(&mut wire, "qa-target", u.clone(), &|| true);
+        drop(wire);
+        let requests = server.join().unwrap();
+        assert_eq!(
+            result,
+            Some(("one", u[0].clone())),
+            "regular list supports exact proof even when experimental method unavailable: {requests:?}"
+        );
+        assert_eq!(requests, vec!["Target.getTargets"]);
+    }
+
+    #[test]
+    fn exact_identity_is_never_retargeted_or_ambiguous() {
+        let u = cdp_urls();
+        for rows in [
+            json!([cdp_row("foreign", "page", &u[0])]),
+            json!([cdp_row("qa-target", "page", "http://127.0.0.1:1234/forbidden")]),
+            json!([cdp_row("qa-target", "worker", &u[0])]),
+            json!([cdp_row("qa-target", "page", &u[0]), cdp_row("qa-target", "page", &u[1])]),
+            json!([cdp_row("qa-target", "page", &u[0]), cdp_row("other", "page", &u[0])]),
+            json!([]),
+        ] {
+            let (mut wire, server) = cdp_fixture(rows, None);
+            assert!(verified_target_page(&mut wire, "qa-target", u.clone(), &|| true).is_none());
+            drop(wire);
+            assert_eq!(server.join().unwrap(), vec!["Target.getTargets"]);
+        }
+    }
+
+    #[test]
+    fn other_page_and_cancel_still_exact() {
+        let u = cdp_urls();
+        let (mut wire, server) = cdp_fixture(
+            json!([cdp_row("qa-target", "page", &u[1]), cdp_row("other", "worker", "internal")]),
+            None,
+        );
+        assert_eq!(
+            verified_target_page(&mut wire, "qa-target", u.clone(), &|| true),
+            Some(("two", u[1].clone()))
+        );
+        assert!(verified_target_page(&mut wire, "qa-target", u, &|| false).is_none());
+        drop(wire);
+        assert_eq!(server.join().unwrap(), vec!["Target.getTargets"]);
+    }
+
+    #[test]
+    fn stop_during_target_list_reply_cannot_attest_page() {
+        let u = cdp_urls();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (mut wire, server) = cdp_fixture(
+            json!([cdp_row("qa-target", "page", &u[0])]),
+            Some(stop.clone()),
+        );
+        assert!(
+            verified_target_page(&mut wire, "qa-target", u, &|| !stop.load(Ordering::SeqCst))
+                .is_none()
+        );
+        drop(wire);
+        assert_eq!(server.join().unwrap(), vec!["Target.getTargets"]);
     }
 }
