@@ -195,7 +195,7 @@ pub fn stop_now() {
     });
     crate::control_fixture::request_stop();
 }
-fn stop_epoch() -> u64 {
+pub(super) fn stop_epoch() -> u64 {
     STOP_EPOCH.load(Ordering::SeqCst)
 }
 

@@ -93,6 +93,7 @@ fn store_build_has_no_control_opt_in() {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.find("bot-control-enable").is_none() && rt.find("bot-control-disable").is_none());
+    assert!(rt.find("bot-local-fixture-enable").is_none());
 }
 
 #[cfg(all(windows, not(feature = "store")))]
@@ -186,4 +187,81 @@ fn exact_synthetic_notch_review_requires_its_button_and_stop_is_terminal() {
             .read(|db| control::decide_ui(db, root.path(), &stop, control::Decision::Accept))
             .is_err()
     );
+}
+
+// #373 test-first. The local fixture capability must have its own default-OFF
+// permission and durable audit, rather than borrowing the desktop control grant.
+#[test]
+fn local_fixture_command_patch_has_independent_off_by_default_storage() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _root = fixture_workspace();
+    let app = start();
+    let tables=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('bot_local_fixture_permissions','bot_local_fixture_audit')",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(tables, 2, "local command/patch fixture needs independent durable permission and redacted review ledger");
+    let grants=app.store.read(|db|db.query_row("SELECT COUNT(*) FROM bot_local_fixture_permissions WHERE enabled=1",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(grants, 0, "local command/patch capability is independently OFF by default");
+}
+
+#[cfg(all(windows,not(feature="store")))]
+#[test]
+fn local_fixture_physical_profile_notch_only_patch_and_reject() {
+    use crate::bots::{local_fixture as fixture,control};
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let _control=control::CONTROL_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let root=fixture_workspace();let mut app=start();
+    bot_view::enter(&mut app,true);bot_view::profile(&mut app);
+    fn frames(rt:&mut rune::Runtime<crate::App>){for _ in 0..24{rt.frame(1./60.);}}
+    fn click(rt:&mut rune::Runtime<crate::App>,key:&str,size:(f32,f32)){
+        let e=rt.elements().into_iter().find(|e|!e.exiting&&e.key.as_deref()==Some(key)).unwrap_or_else(||panic!("missing {key}"));
+        let [x,y,w,h]=e.rect;let (x,y)=(x+w/2.,y+h/2.);
+        assert!(x>=0.&&x<size.0&&y>=0.&&y<size.1,"{key} outside viewport {:?}",e.rect);
+        rt.pointer_move(x,y);frames(rt);rt.pointer_down(x,y);rt.pointer_up(x,y);frames(rt);
+    }
+    let size=(1440.,2500.);
+    let mut rt=rune::Runtime::new(app,crate::view,size,rune::Env::new(true,1.));frames(&mut rt);
+    assert!(rt.find("bot-local-fixture-enable").is_some());
+    assert!(rt.find("bot-local-fixture-patch").is_none());
+    click(&mut rt,"bot-local-fixture-enable",size);
+    assert!(rt.state.store.read(|db|fixture::enabled(db,0)).unwrap());
+    click(&mut rt,"bot-local-fixture-patch",size);
+    let pending=fixture::review(root.path()).unwrap();
+    assert!(!pending.scratch.join("result.txt").exists());
+    // Ordinary typed assent has no access to the host-only fixture card.
+    rt.state.chat.prompt=rune::TextEdit::new("ya");
+    super::assistant::ask(&mut rt.state,false);
+    assert_eq!(fixture::review(root.path()).unwrap().id,pending.id);
+    assert!(!pending.scratch.join("result.txt").exists());
+    drop(rt);let mut app=start();app.notch=true;app.island.shell.mode=super::island::Mode::Open;app.island.reduced_motion.set(true);
+    let size=(850.,400.);let mut rt=rune::Runtime::new(app,crate::view,size,rune::Env::new(true,1.));frames(&mut rt);
+    assert!(rt.find("local-fixture-exact-preview").is_some());
+    click(&mut rt,"notch-local-fixture-reject",size);
+    assert!(!pending.scratch.join("result.txt").exists());
+    assert_eq!(std::fs::read(pending.scratch.join("source.txt")).unwrap(),b"status=old\n");
+    let state=rt.state.store.read(|db|db.query_row("SELECT state FROM bot_local_fixture_audit WHERE id=?",[pending.id],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(state,"rejected");
+    // Returning to the profile and reopening Notch mirrors a real second
+    // review (a rejected card can collapse the shell immediately).
+    drop(rt);let mut app=start();bot_view::enter(&mut app,true);bot_view::profile(&mut app);
+    let main_size=(1440.,2500.);let mut main=rune::Runtime::new(app,crate::view,main_size,rune::Env::new(true,1.));frames(&mut main);
+    click(&mut main,"bot-local-fixture-patch",main_size);
+    let accepted=fixture::review(root.path()).expect("second physical profile action must create a fresh review");
+    assert_ne!(accepted.id,pending.id);
+    drop(main);let mut app=start();app.notch=true;app.island.shell.mode=super::island::Mode::Open;app.island.reduced_motion.set(true);
+    let mut rt=rune::Runtime::new(app,crate::view,size,rune::Env::new(true,1.));frames(&mut rt);
+    click(&mut rt,"notch-local-fixture-accept",size);
+    let until=std::time::Instant::now()+std::time::Duration::from_secs(5);
+    loop{
+        // The standalone Rune Runtime drives hit testing; the installed app
+        // invokes this same production worker poll from its main/notch tick.
+        bot_view::poll(&mut rt.state,&mut rune::Tx::default());
+        frames(&mut rt);
+        let state=rt.state.store.read(|db|db.query_row("SELECT state FROM bot_local_fixture_audit WHERE id=?",[accepted.id],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())).unwrap();
+        if state=="completed"{break;}
+        assert!(std::time::Instant::now()<until,"physical Accept did not commit: {state}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read(accepted.scratch.join("result.txt")).unwrap(),b"status=ready\n");
+    assert_eq!(std::fs::read(accepted.scratch.join("source.txt")).unwrap(),b"status=old\n");
+    assert!(rt.state.store.write(|db|fixture::decide(db,root.path(),&accepted,true)).is_none());
+    for path in [pending.scratch,accepted.scratch]{let _=std::fs::remove_dir_all(path);}
 }
