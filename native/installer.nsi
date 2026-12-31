@@ -35,6 +35,18 @@ InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Private RC metadata: numeric PE fields and exact textual SemVer.
+!if "${VERSION}" == "0.12.0-rc.1"
+  VIProductVersion "0.12.0.1"
+  VIFileVersion "0.12.0.1"
+  VIAddVersionKey /LANG=1033 "ProductName" "Vestra"
+  VIAddVersionKey /LANG=1033 "FileDescription" "Vestra release candidate installer"
+  VIAddVersionKey /LANG=1033 "CompanyName" "Vestra"
+  VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
+  VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
+  VIAddVersionKey /LANG=1033 "LegalCopyright" "Vestra"
+!endif
+
 Var Reopen
 
 ; "/P" installs without the pages and "/R" opens Vestra afterwards: what the app passes

@@ -79,6 +79,22 @@ jobs:
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" "/DWHATSAPP_BUNDLE=whatsapp-stage" installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verify RC version metadata (private test build only)
+        shell: pwsh
+        working-directory: native
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($version -eq '0.12.0-rc.1') {
+            $setup = @(Get-ChildItem -LiteralPath . -Filter 'Vestra_*_x64-setup.exe')
+            if ($setup.Count -ne 1 -or $setup[0].Name -ne 'Vestra_0.12.0-rc.1_x64-setup.exe') { throw 'Wrong exact RC installer name' }
+            foreach ($path in @($setup[0].FullName, (Join-Path $PWD 'target\release\vestra-native.exe'))) {
+              $info = (Get-Item -LiteralPath $path).VersionInfo
+              if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.FileMajorPart -ne 0 -or $info.FileMinorPart -ne 12 -or $info.FileBuildPart -ne 0 -or $info.FilePrivatePart -ne 1 -or $info.ProductMajorPart -ne 0 -or $info.ProductMinorPart -ne 12 -or $info.ProductBuildPart -ne 0 -or $info.ProductPrivatePart -ne 1) { throw "Incorrect RC Windows resource: $path" }
+              "Verified RC SemVer $($info.ProductVersion) numeric $($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
+              Get-FileHash -LiteralPath $path -Algorithm SHA256
+            }
+          }
+
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
