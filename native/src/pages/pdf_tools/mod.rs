@@ -422,3 +422,7 @@ fn save_as(s: &mut App, tx: &mut Tx) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "receipt_ocr_tests.rs"]
+mod receipt_ocr_tests;
