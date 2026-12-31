@@ -1,7 +1,7 @@
-name: M2 exact opt-in workflow trigger installed UAT
+name: M2 exact concurrent Notch arbitration installed UAT
 on:
   push:
-    branches: ["diag/m2-canvas-trigger-364-installed"]
+    branches: ["diag/m2-450-concurrent-arbitration"]
 permissions:
   contents: read
   actions: read
@@ -14,10 +14,17 @@ jobs:
       matrix:
         include:
           - case: file
-          - case: schedule
-          - case: restore-downgrade
     steps:
       - uses: actions/checkout@v4
+      - name: Validate exact synthetic fixture and automation
+        shell: pwsh
+        run: |
+          python -m py_compile check/workflow-trigger-fixture.py check/workflow-trigger-provider.py
+          if($LASTEXITCODE -ne 0){throw "Python syntax error"}
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "check/workflow-trigger-installed.ps1").Path,[ref]$tokens,[ref]$errors)|Out-Null
+          if($errors.Count -gt 0){throw ($errors|Out-String)}
+          if((Get-FileHash check/owner-uat-fixture.mjs -Algorithm SHA256).Hash -ne "9A152A34E26BF6C7CC020613056E1896324EBAAF206E454316E5E7E65B4B6261"){throw "wrong exact offline Owner fixture"}
       - name: Fetch exact successful integrated artifact and verify installer hash
         shell: pwsh
         env:
@@ -25,12 +32,12 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="52854748460"
-          $expectedHead="b39e8d63b6d7e95a8dee85097149e69ad643de4c"
-          $expectedTree="12633f9620994dd124935f7d8875b761c49eda0f"
-          $expectedCheckout="75037b258dd3a9f645289db3526e80c89690b27e"
-          $expectedArtifact="18313755490"
-          $expectedDigest="sha256:e22ab829a7fe0da40fe4b81d23c73a652434ab6fda970d2fa98b1f85775f666b"
+          $runId="52938902987"
+          $expectedHead="06cf6a74e1d1769b2a7c3af29994ad19fd90d845"
+          $expectedTree="cc7a6c628d0f2e131287e2ec2979d436e8bb0edc"
+          $expectedCheckout="339ed7f7ae1b32584715a860eeef43c534e1118a"
+          $expectedArtifact="18320909411"
+          $expectedDigest="sha256:76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41"
           if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
           $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
@@ -80,7 +87,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: m2-443-installed-${{ matrix.case }}-synthetic-evidence
+          name: m2-450-concurrent-arbitration-evidence
           path: |
             proof.txt
             event-*.jpg
@@ -90,5 +97,9 @@ jobs:
             event-uia*.txt
             workflow-model.jsonl
             source-trigger-oracle.json
+            approved-output/**
+            trigger-export-receipts.json
+            owner-arbitration-state.json
+            arbitration-group-original.json
             shots/**
           if-no-files-found: warn

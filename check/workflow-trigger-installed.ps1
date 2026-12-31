@@ -83,7 +83,7 @@ function Shot([string]$name) {
 }
 
 $app=Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe"
-$root=Join-Path $env:RUNNER_TEMP ("vestra-trigger-443-"+[guid]::NewGuid())
+$root=Join-Path $env:RUNNER_TEMP ("vestra-wa-owner-450-"+[guid]::NewGuid())
 $env:VESTRA_WORKSPACE_ROOT=$root
 $env:VESTRA_LANG="en"
 $db=Join-Path $root ".vestra\workspace.db"
@@ -251,6 +251,7 @@ function Notch-Click([string]$key) {
   $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $end=(Get-Date).AddSeconds(12)
   $settled=$false
+  $seen="";$scrolled=0
   do{
     $w=[W]::Notch()
     if($w -ne [IntPtr]::Zero){
@@ -259,8 +260,8 @@ function Notch-Click([string]$key) {
       $all | ForEach-Object {try{"$($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle)"}catch{}}|Set-Content "event-uia-$key.txt"
       $visible=@($all|Where-Object{try{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0}catch{$false}})
       $words=($visible|ForEach-Object{try{$_.Current.Name}catch{}})-join "`n"
-      $fallback=(@{"notch-workflow-launch-review"="Review launch";"notch-workflow-launch-dismiss"="Dismiss";"notch-workflow-review"="Review";"workflow-review-accept"="Accept";"workflow-review-reject"="Reject";"notch-workflow-open"="Open";"workflow-notice-close"="Close"})[$key]
-      $targetContext=if($key -in @("notch-workflow-launch-review","notch-workflow-launch-dismiss")){$words -like "*Canvas workflow ready for fresh launch review*" -and $words -like "*Local trigger (no model call)*"}elseif($key -eq "notch-workflow-review"){$words -like "*Canvas workflow*action waiting for review*"}elseif($key -eq "notch-workflow-open"){$words -like "*QA exact triggered note*QA exact workflow output*"}else{$words -like "*QA exact triggered note*" -and $words -like "*QA exact workflow output*"}
+      $fallback=(@{"notch-workflow-launch-review"="Review launch";"notch-workflow-launch-dismiss"="Dismiss";"notch-workflow-review"="Review";"workflow-review-accept"="Accept";"workflow-review-reject"="Reject";"notch-workflow-open"="Open";"workflow-notice-close"="Close";"wa-approval-review"="Review owner request";"wa-approval-accept"="Accept";"notch-alert-close"="Close"})[$key]
+      $targetContext=if($key -eq "wa-approval-review"){$words -like "*WhatsApp owner note review*"}elseif($key -eq "wa-approval-accept"){$words -like "*Synthetic exact owner title*" -and $words -like "*Original owner review body*" -and $words -like "*Replacement owner review body*" -and $words -like "*62000000001@s.whatsapp.net*" -and $words -notlike "*Synthetic arbitration reminder*"}elseif($key -eq "notch-alert-close"){$words -like "*Synthetic arbitration reminder*" -and $words -like "*Snooze 10 min*"}elseif($key -in @("notch-workflow-launch-review","notch-workflow-launch-dismiss")){$words -like "*Canvas workflow ready for fresh launch review*" -and $words -like "*Local trigger (no model call)*"}elseif($key -eq "notch-workflow-review"){$words -like "*Canvas workflow*action waiting for review*"}elseif($key -eq "notch-workflow-open"){$words -like "*QA exact triggered Word*QA exact workflow output*"}else{$words -like "*QA exact triggered Word*"}
       $hits=@($visible|Where-Object{try{$_.Current.AutomationId -eq $key -and $_.Current.IsEnabled -and $_.Current.BoundingRectangle.Width -gt 8}catch{$false}})
       if($hits.Count -eq 0 -and $targetContext -and $fallback){
         $hits=@($visible|Where-Object{try{$_.Current.Name -eq $fallback -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button" -and $_.Current.IsEnabled -and $_.Current.BoundingRectangle.Width -gt 8}catch{$false}})
@@ -269,16 +270,28 @@ function Notch-Click([string]$key) {
         # Notch deliberately ignores a pointer press during its first 700ms on a new
         # alert. Observe the exact actual card, let it settle, then re-read the
         # current accessibility control and geometry before ONE physical click.
-        if($key -in @("notch-workflow-launch-review","notch-workflow-launch-dismiss","notch-workflow-review","notch-workflow-open") -and -not $settled){
+        if($key -in @("notch-workflow-launch-review","notch-workflow-launch-dismiss","notch-workflow-review","notch-workflow-open","wa-approval-review","wa-approval-accept","notch-alert-close") -and -not $settled){
           "Observed exact $key card; settle 1000ms, then reread actual control (no click yet)" | Tee-Object -Append proof.txt
           $settled=$true
           Start-Sleep -Milliseconds 1000
           continue
         }
         if($key -in @("workflow-review-accept","workflow-review-reject")){
-          $expected="*Local Notes*Inbox*"
-          if($words -notlike $expected){throw "Actual exact destination not visible in Notch review: $words"}
-          "Verified actual Notch visible approval title, payload and destination" | Tee-Object -Append proof.txt
+          $spec=python -c "import sqlite3,json,sys; d=sqlite3.connect(sys.argv[1]); r=json.loads(d.execute('select record from canvas_workflow_live_runs order by id desc limit 1').fetchone()[0]); print(json.dumps(dict(r['pending']['file'],body=r['pending']['body'])))" (Join-Path $root ".vestra\workspace.db") | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or !$spec.name){throw "Actual pending frame missing"}
+          $seen+="`n$words"
+          $need=@("Local Exports",$spec.name,$spec.source_sha256,$spec.expected_sha256,$spec.body)
+          $absent=@($need|Where-Object{$seen -notlike "*$_*"})
+          if($absent.Count -gt 0){
+            $b=New-Object System.Drawing.Bitmap 780,450
+            $g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen([int]($screen.X+$screen.Width/2)-390,$screen.Y,0,0,$b.Size)
+            $b.Save("$PWD\event-word-review-scroll-$scrolled.jpg",[System.Drawing.Imaging.ImageFormat]::Jpeg);$g.Dispose();$b.Dispose()
+            $scrolled+=1;if($scrolled -gt 7){throw "Exact reviewed path/body/hash unreachable: $absent"}
+            [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+170))|Out-Null
+            [W]::mouse_event(0x800,0,0,[uint32]4294967176,[UIntPtr]::Zero);Start-Sleep -Milliseconds 450
+            continue
+          }
+          "Verified physical review exact Word body, destination and both hashes after local trigger launch"|Tee-Object -Append proof.txt
         }
         $b=New-Object System.Drawing.Bitmap 780,450
         $g=[System.Drawing.Graphics]::FromImage($b)
@@ -326,6 +339,64 @@ function Click-Control([string]$id,[string]$name){
 function Open-App([string]$page){
   $p=Start-Process $script:app -ArgumentList $page -PassThru
   Start-Sleep -Seconds 9;if($p.HasExited){throw "Actual app $page exited"};Place
+}
+function Notch-Words {
+  $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $handle=[W]::Notch();if($handle -eq [IntPtr]::Zero){return ""}
+  $ae=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+  $all=$ae.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  return ((@($all|Where-Object{try{!$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0}catch{$false}}|ForEach-Object{try{$_.Current.Name}catch{}}))-join "`n")
+}
+function Wait-NotchState([string]$pattern,[string]$forbidden="",[int]$seconds=15){
+  $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $until=(Get-Date).AddSeconds($seconds)
+  do{
+    [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+1))|Out-Null
+    Start-Sleep -Milliseconds 350
+    $words=Notch-Words
+    if($words -like $pattern -and (!$forbidden -or $words -notlike $forbidden)){
+      "Physical Notch state matched $pattern; forbidden=$forbidden; visible=$words"|Tee-Object -Append proof.txt|Out-Host
+      return $words
+    }
+  }while((Get-Date)-lt $until)
+  Shot "event-arbitration-state-failure"
+  throw "Expected visible exact card $pattern, excluding $forbidden; observed $words"
+}
+function Pair-OfflineOwner([bool]$first){
+  Place
+  Click-Name "Settings";Click-Control "set-nav-9" "WhatsApp Beta"
+  if($first){
+    $switch=$null
+    foreach($candidate in (Nodes)){try{
+      if($candidate.Current.Name -eq "WhatsApp Beta" -and !$candidate.Current.IsOffscreen){$null=$candidate.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern);$switch=$candidate;break}
+    }catch{}}
+    if(!$switch){throw "Actual default-OFF WhatsApp toggle not found"}
+    $state=$switch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+    if($state -ne [System.Windows.Automation.ToggleState]::Off){throw "WhatsApp not default OFF"}
+    Click-El $switch
+  }
+  Click-Name "Self-chat"
+  if((Get-FileHash $script:fixtureBridge).Hash -ne $script:fixtureHash){throw "Refuse Pair without exact offline no-network fixture"}
+  Click-Name "Pair";Wait-Text "*WhatsApp connected*"
+  Shot "event-wa-paired"
+}
+function Send-Owner {
+  $signal=Join-Path $root ".vestra\synthetic-owner-incoming.json"
+  $id=(Get-Content arbitration-owner-id.txt -Raw).Trim()
+  if($id -notmatch "^\d+$"){throw "Missing exact owner note fixture ID"}
+  $tmp=$signal+".new"
+  [IO.File]::WriteAllText($tmp,(@{id="owner-arbitration-450";text="/note edit $id | Replacement owner review body"}|ConvertTo-Json -Compress))
+  Move-Item $tmp $signal
+}
+function Fresh-Owner-Review {
+  $until=(Get-Date).AddSeconds(15)
+  do{
+    $words=Notch-Words
+    if($words -like "*Review owner request*"){Notch-Click "wa-approval-review";break}
+    if($words -like "*Synthetic exact owner title*" -and $words -notlike "*Synthetic arbitration reminder*"){break}
+    Start-Sleep -Milliseconds 350
+  }while((Get-Date)-lt $until)
+  $null=Wait-NotchState "*Synthetic exact owner title*" "*Synthetic arbitration reminder*"
 }
 function Open-Workflow{
   Open-Home;Click-Name "Canvas";Click-Name "Workflow"
@@ -396,6 +467,20 @@ try{
   if($LASTEXITCODE -ne 0){throw "Synthetic fixture initialization failed"}
   Install-Exact $NewSetup
   $newHash=(Get-FileHash $app -Algorithm SHA256).Hash
+  $originalInstall=Split-Path $app
+  $originalBridge=Join-Path $originalInstall "whatsapp-sidecar\bridge.mjs"
+  $bridgeHash=(Get-FileHash $originalBridge -Algorithm SHA256).Hash
+  if($bridgeHash -ne "65AA77BA3ABC3196A27DF33CE4D3C2295DB89AF4A9EE69B88900CD0FA993A98A"){throw "Production bridge differs from exact verified source"}
+  $copy=Join-Path $env:RUNNER_TEMP ("vestra-arbitration-app-"+[guid]::NewGuid())
+  Copy-Item $originalInstall $copy -Recurse
+  $script:app=Join-Path $copy "Vestra.exe"
+  $script:fixtureBridge=Join-Path $copy "whatsapp-sidecar\bridge.mjs"
+  $fixture=Join-Path $PWD "check\owner-uat-fixture.mjs"
+  $script:fixtureHash=(Get-FileHash $fixture -Algorithm SHA256).Hash
+  if($fixtureHash -ne "9A152A34E26BF6C7CC020613056E1896324EBAAF206E454316E5E7E65B4B6261"){throw "Wrong exact local-only owner fixture"}
+  Copy-Item $fixture $fixtureBridge -Force
+  if((Get-FileHash $fixtureBridge).Hash -ne $fixtureHash -or (Get-FileHash $app).Hash -ne $newHash -or (Get-FileHash $originalBridge).Hash -ne $bridgeHash){throw "Synthetic copy must preserve exact app and original bridge"}
+  "Exact exe $newHash original bridge $bridgeHash fixture $fixtureHash; separate test-only no-network copy"|Tee-Object -Append proof.txt
   Open-Home;Stop-Vestra
   Check "seed"
   $model=Start-Process python -ArgumentList "check/workflow-trigger-provider.py" -PassThru -RedirectStandardOutput event-model.txt -RedirectStandardError event-modelerr.txt -WindowStyle Hidden
@@ -403,7 +488,8 @@ try{
   if($model.HasExited){throw "Synthetic localhost provider failed"}
   $tags=Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -NoProxy
   if($tags.models[0].name -ne "workflow-fake"){throw "Wrong fake provider"}
-  Open-Workflow
+  Open-Home;Pair-OfflineOwner $true
+  Click-Name "Canvas";Click-Name "Workflow"
   Configure-Trigger
   if($Case -eq "schedule"){
     Wait-Check "offer" 160
@@ -414,6 +500,24 @@ try{
     "INSTALLED_TRIGGER_SCHEDULE_PASS actual daily due local launch, physical dismissal, no model/no duplicate on poll/restart"|Tee-Object -Append proof.txt
   }elseif($Case -eq "file"){
     Actual-File-Offer
+    $null=Wait-NotchState "*Canvas workflow ready for fresh launch review*" "*Group chat:*"
+    Send-Owner
+    $null=Wait-NotchState "*WhatsApp owner note review*" "*Group chat:*"
+    Wait-Check "both-pending"
+    Notch-Click "wa-approval-review"
+    $null=Wait-NotchState "*Synthetic exact owner title*" "*Synthetic arbitration reminder*"
+    Check "both-pending"
+    Check "reminder-set"
+    $null=Wait-NotchState "*Synthetic arbitration reminder*" "*Group chat:*"
+    $words=Notch-Words
+    if($words -match "(?m)^Accept$"){throw "Owner Accept visible under higher-priority reminder"}
+    Notch-Click "notch-alert-close"
+    Wait-Check "reminder-dismissed"
+    Fresh-Owner-Review
+    Check "both-pending"
+    Notch-Click "wa-approval-accept"
+    Wait-Check "wa-accepted"
+    $null=Wait-NotchState "*Canvas workflow ready for fresh launch review*" "*Group chat:*"
     Notch-Click "notch-workflow-launch-review"
     Place
     Wait-Text "*Enter only the current text*"
@@ -437,7 +541,20 @@ try{
     Click-Name "Pause trigger";Wait-Check "paused"
     Set-Content (Join-Path $watch "PAUSED_PRIVATE_443.xlsx") "PRIVATE_PAUSED_BYTES_443"
     Start-Sleep -Seconds 5;Check "paused"
-    "INSTALLED_TRIGGER_FILE_PASS OS changes coalesced, zero automatic model, fresh text one exact call, one physical approved Note, Pause no new offer"|Tee-Object -Append proof.txt
+    Check "arbitration-final"
+    $null=Wait-NotchState "*Group chat: handoff needs approval*" "*WhatsApp owner note review*" 35
+    Shot "event-group-only-after-clear"
+    Place;Click-Name "Settings";Click-Control "set-nav-9" "WhatsApp Beta"
+    Click-Name "Unlink";Wait-Text "*Local keys removed*"
+    Stop-Vestra;Open-Home
+    Check "arbitration-final"
+    Pair-OfflineOwner $false
+    Send-Owner;Start-Sleep -Seconds 4
+    Check "arbitration-final"
+    $null=Wait-NotchState "*Group chat: handoff needs approval*" "*WhatsApp owner note review*" 25
+    Shot "event-group-after-restart-no-replay"
+    Click-Name "Unlink";Wait-Text "*Local keys removed*"
+    "INSTALLED_ARBITRATION_PASS exact competing reminder dismissed alone, WA approved once, separate fresh workflow launch and Word approval once, group only after clear, restart replay inert"|Tee-Object -Append proof.txt
   }elseif($Case -eq "restore-downgrade"){
     Actual-File-Offer
     Check "source-snapshot"
