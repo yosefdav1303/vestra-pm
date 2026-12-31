@@ -276,11 +276,15 @@ pub fn switch_bot(s: &mut App, id: i64) {
     if id != 0 && !s.bot_ui.fleet.bots.iter().any(|bot| bot.id == id) {
         return;
     }
+    super::bot_crm::invalidate(s);
     let old = s.bot_ui.active;
+    if !s.notch && s.widget.is_none(){if let Some(root)=s.store.root.as_deref(){crate::bots::control::fixture_leave(root,old);}}
     let next = s.bot_ui.parked.remove(&id);
     let current = std::mem::take(&mut s.chat);
     s.bot_ui.parked.insert(old, current);
     s.bot_ui.active = id;
+    super::bot_mcp::sync(s);
+    super::bot_github::sync(s);
     s.bot_ui.find = TextEdit::new("");
     match next {
         Some(chat) => s.chat = chat,
@@ -613,6 +617,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    if super::bot_crm::ask(s, &prompt, design) { return; }
     if !design && super::calc_engine::requested(&prompt)&&(prompt.trim_start().starts_with("/calc")||s.chat.docs.iter().any(|d|super::assistant_excel::is_excel(&d.name))){return local_calculation(s,prompt);}
     if !design {
         let sheet=|name:&str|super::assistant_excel::is_excel(name);

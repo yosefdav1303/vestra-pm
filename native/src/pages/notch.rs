@@ -58,6 +58,8 @@ pub enum Detail {
     MorningBrief,
     Workflow,
     WhatsAppApproval(i64,[u8;32]),
+
+    PhoneCaptureApproval(i64,[u8;64]),
 }
 
 /// What one Notch window shows, apart from the workspace it shares with the main window.
@@ -2788,6 +2790,7 @@ fn tools(s: &App) -> El {
                 })
                 .key("notch-settings"),
         )
+        .children(super::control_ui::notch_stop(s))
         .child(
             tool(&ui::CLOSE, t("Close notch").to_owned())
                 .on_press_tx(island::handle)
@@ -2797,11 +2800,13 @@ fn tools(s: &App) -> El {
 
 fn panel(s: &App, k: &Kit) -> El {
     let tab = s.island.tab.min(TABS.len() - 1);
-    let body = match s.island.detail {
+    let body = super::control_ui::notch_review(s).unwrap_or_else(||match s.island.detail {
         Some(Detail::Tray) => super::notch_tray::view(s, k),
         Some(Detail::MorningBrief) => super::morning_brief::panel(s),
         Some(Detail::Workflow) => super::canvas_workflow_run::panel(s),
         Some(Detail::WhatsAppApproval(id,digest)) => super::bot_whatsapp_approval::panel(s,super::bot_whatsapp_approval::Ticket{id,digest}),
+
+        Some(Detail::PhoneCaptureApproval(id,hash))=>super::phone_capture::panel(s,super::phone_capture::Ticket{id,hash}),
         Some(Detail::Search) => search(s, k),
         Some(Detail::Weather) => notch_desk::weather(s, k),
         Some(Detail::Tasks) => row()
@@ -2823,7 +2828,7 @@ fn panel(s: &App, k: &Kit) -> El {
             4 => calendar_tab(s),
             _ => notch_ask::ask_home(s, k),
         },
-    };
+    });
     let mut rail = row()
         .w_full()
         .h(island::RAIL)

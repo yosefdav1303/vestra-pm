@@ -30,6 +30,10 @@ mod bot_panel;
 mod bot_prices;
 mod bot_color;
 mod bot_profile;
+mod control_ui;
+mod local_fixture_ui;
+#[cfg(test)]
+mod control_gate_tests;
 #[cfg(test)]
 mod bot_color_tests;
 #[cfg(test)]
@@ -49,6 +53,11 @@ mod bot_connectors;
 mod bot_whatsapp;
 mod bot_whatsapp_policy;
 mod bot_whatsapp_approval;
+mod bot_oauth;
+mod bot_mcp;
+mod bot_github;
+
+mod bot_crm;
 mod bot_voice;
 pub mod switcher;
 mod bot_web;
@@ -202,6 +211,8 @@ mod scrum;
 mod scrum_drag;
 #[cfg(test)]
 mod scrum_drag_tests;
+mod phone_capture;
+mod phone_capture_wire;
 mod settings;
 mod settings_ai;
 mod settings_backup;
@@ -282,3 +293,8 @@ pub(crate) fn document_text(name: &str, bytes: Vec<u8>) -> Result<String, String
 #[cfg(test)]
 mod assistant_tables_tests;
 
+
+#[cfg(test)]
+mod control_fixture_tests;
+
+pub(crate) use phone_capture::poll as tick_phone_capture;

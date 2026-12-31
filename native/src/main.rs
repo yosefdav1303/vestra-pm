@@ -6,6 +6,7 @@ mod acp;
 mod autostart;
 mod bots;
 mod corners;
+mod control_fixture;
 mod hotkey;
 mod desk;
 mod i18n;
@@ -1349,6 +1350,8 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed |= pages::tick_usage(s);
         changed |= pages::tick_models(s, tx);
         changed |= pages::tick_whatsapp(s,tx);
+
+        changed |= pages::tick_phone_capture(s, tx);
         pages::notch_bot::share(s);
     }
     pages::tick_backup(s, tx);
@@ -1417,6 +1420,7 @@ fn keep_edits(s: &mut App) -> bool {
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
+    if s.store.root.as_deref().is_some_and(|root|bots::control::next_check(root).is_some() || control_fixture::has_worker(root) || bots::local_fixture::active_for(root)){bots::control::stop_now();}
     keep_edits(s);
     pages::discard_untouched_note(s);
     // A sign-in window must not outlive the app that reads it.
@@ -1815,12 +1819,18 @@ fn main() {
     if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--vestra-group-worker")){
         return pages::group_worker_main();
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(control_fixture::WORKER_FLAG)) {
+        if let Some(nonce)=std::env::args().nth(2){control_fixture::run_worker(&nonce);}
+        return;
+    }
+    if bots::local_fixture::worker_requested() { std::process::exit(bots::local_fixture::worker()); }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pdf-worker")) {
         return pdf::run_worker();
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--read-worker")) {
         return look::run_worker();
     }
+    bots::local_fixture::pin_self_at_start();
     // The running app's icon for Alt+Tab, the taskbar and window switchers; the
     // installer's icon only covers shortcuts and the executable itself.
     let _ = rune::set_app_icon(include_bytes!("../assets/icon.png").to_vec());

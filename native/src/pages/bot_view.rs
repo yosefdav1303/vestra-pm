@@ -237,7 +237,10 @@ pub fn load(s: &mut App) {
             Ok(fleet)
         });
         match loaded {
-            Ok(fleet) => s.bot_ui.fleet = fleet,
+            Ok(fleet) => {
+                s.bot_ui.fleet=fleet;
+                if let Some(root)=s.store.root.as_deref(){if let Err(error)=crate::bots::control::recover(db,root).and_then(|_|crate::bots::local_fixture::recover(db,root)){s.bot_ui.error=Some(error);}}
+            }
             Err(e) => s.bot_ui.error = Some(e),
         }
     }
@@ -250,7 +253,7 @@ pub fn load(s: &mut App) {
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
     let changed = super::bot_group::tick(s, tx) | poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx) | super::skill_active_retest::poll(s,tx) | super::skill_active_retest::poll_recovery(s,tx);
-    let changed = super::bot_hunt_view::deliver(s) | super::canvas_workflow_trigger_ui::poll(s,tx) | changed;
+    let changed = super::bot_hunt_view::deliver(s) | super::canvas_workflow_trigger_ui::poll(s,tx) | super::control_ui::poll(s,tx) | changed;
     super::bot_remind::announce(s);
     changed || moved
 }
@@ -344,6 +347,8 @@ pub fn show_make(s:&mut App){
 pub(super) fn show_tasks(s:&mut App){
     enter(s,true);s.chat.prompt.focused=false;s.bot_ui.mode=Mode::Tasks;
 }
+pub(super) fn crm_settings_visible(s:&App)->bool {s.page==crate::Page::Assistant && s.bot_ui.mode==Mode::Settings}
+
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.connectors.close();
@@ -496,6 +501,7 @@ pub(super) fn change<T>(
     s: &mut App,
     f: impl FnOnce(&mut Fleet, &mut rusqlite::Connection) -> Result<T, String>,
 ) -> Option<T> {
+    super::bot_crm::invalidate(s);
     let ui = &mut s.bot_ui;
     let r = s.store.write(|db| f(&mut ui.fleet, db));
     ui.error = if r.is_none() {
@@ -510,6 +516,8 @@ pub(super) fn change<T>(
     };
     ui.checked = None;
     ui.asked = None;
+    super::bot_mcp::sync(s); // revoke local MCP permission immediately on a scope change
+    super::bot_github::sync(s);
     r
 }
 
@@ -788,7 +796,10 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
                 show_chat(s);
                 s.chat.prompt.focused = false;
                 s.bot_ui.mode = Mode::Settings;
+                super::bot_crm::sync(s);
                 s.bot_ui.connectors.load();
+                super::bot_mcp::sync(s);
+                super::bot_github::sync(s);
             })
         }))
 }
@@ -1539,7 +1550,7 @@ pub fn assistant(
                 Mode::Work => work(s, k),
                 Mode::Tasks => super::bot_tasks::view(s,k),
                 Mode::Make => super::bot_make::view(s,k),
-                Mode::Settings => super::bot_connectors::pane(s, k),
+                Mode::Settings => super::bot_connectors::pane(s, k, layer),
                 _ => setup(s, k),
             }),
     };

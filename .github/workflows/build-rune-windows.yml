@@ -47,6 +47,10 @@ jobs:
 
       - name: Build
         working-directory: native
+        env:
+          # Public desktop client ID only, never a secret. Empty leaves OAuth unconfigured.
+          VESTRA_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VESTRA_GOOGLE_OAUTH_CLIENT_ID }}
+          VESTRA_GITHUB_APP_CLIENT_ID: ${{ vars.VESTRA_GITHUB_APP_CLIENT_ID }}
         run: cargo build --release --locked
 
       - name: Start once against a fresh workspace
@@ -92,3 +96,14 @@ jobs:
         with:
           name: vestra-rune-windows-shots
           path: shots
+
+      - name: Verify installed synthetic loopback phone capture and physical Notch review (no real device)
+        shell: pwsh
+        run: native\scripts\windows-phone-capture.ps1
+
+      - name: Upload synthetic phone capture evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vestra-phone-capture-windows-evidence
+          path: phone-capture-shots

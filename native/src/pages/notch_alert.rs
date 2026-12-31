@@ -35,6 +35,7 @@ pub(super) enum What {
     Group,
     WhatsApp(i64),
     WhatsAppApproval(i64,[u8;32]),
+    PhoneCapture(i64,[u8;64]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +112,7 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
     if let Some((ticket,at))=super::bot_whatsapp_approval::alert(s){
         found.push(Alert{what:What::WhatsAppApproval(ticket.id,ticket.digest),words:t("WhatsApp owner note review").into(),from:Some(t("WhatsApp Beta").into()),at,more:0});
     }
+    if let Some((ticket,at))=super::phone_capture::alert(s){found.push(Alert{what:What::PhoneCapture(ticket.id,ticket.hash),words:t("Phone capture draft review").into(),from:Some(t("Phone capture Beta").into()),at,more:0});}
     // A convenience brief must never displace an existing reminder/report,
     // active Bot status (including consent), or a running Focus session. It
     // remains accessible from Today and resumes its card when these clear.
@@ -140,7 +142,7 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
     }
     let more = found.len().saturating_sub(1);
     // Preserve the existing newest-first ordering, then the lower priority brief.
-    found.sort_by_key(|alert| (match alert.what{What::Brief|What::WorkflowProgress(_)=>3,What::WorkflowLaunch(..)=>2,What::WorkflowReview(..)|What::WorkflowNotice(_)|What::WhatsApp(_)|What::WhatsAppApproval(..)=>1,_=>0},std::cmp::Reverse(alert.at)));
+    found.sort_by_key(|alert| (match alert.what{What::Brief|What::WorkflowProgress(_)=>3,What::WorkflowLaunch(..)=>2,What::WorkflowReview(..)|What::WorkflowNotice(_)|What::WhatsApp(_)|What::WhatsAppApproval(..)|What::PhoneCapture(..)=>1,_=>0},std::cmp::Reverse(alert.at)));
     found.into_iter().next().map(|alert| Alert { more, ..alert })
 }
 
@@ -193,6 +195,7 @@ pub(super) fn close(s: &mut App, what: What) {
         What::Group=>{},
         What::WhatsApp(id)=>super::bot_whatsapp::dismiss(s,id),
         What::WhatsAppApproval(id,digest)=>super::bot_whatsapp_approval::reject(s,super::bot_whatsapp_approval::Ticket{id,digest}),
+        What::PhoneCapture(id,hash)=>super::phone_capture::reject(s,super::phone_capture::Ticket{id,hash}),
     }
 }
 
@@ -218,6 +221,7 @@ fn about(alert: &Alert) -> String {
         (What::Brief,_)=>t("Source: Local").to_owned(),
         (What::Group,_)=>t("Group chat").to_owned(),
         (What::WhatsApp(_) | What::WhatsAppApproval(..),_)=>t("WhatsApp Beta").to_owned(),
+        (What::PhoneCapture(..),_)=>t("Phone capture Beta").to_owned(),
         (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
         (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
         (_,Some(bot))=>format!("{bot} · {} · {}",t("New report"),when(alert.at)),
@@ -255,6 +259,7 @@ fn buttons(alert: &Alert) -> El {
             .on_press_tx(|_:&mut App,tx|crate::open_in_main(NotchJump::Group,tx))),
         What::WhatsApp(_)=>line.child(close(true)),
         What::WhatsAppApproval(id,digest)=>line.child(close(false)).child(button(None,t("Review owner request"),true).key("wa-approval-review").on_press_tx(move|s:&mut App,tx|super::bot_whatsapp_approval::open(s,tx,super::bot_whatsapp_approval::Ticket{id,digest}))),
+        What::PhoneCapture(id,hash)=>line.child(close(false)).child(button(None,t("Review capture"),true).key("phone-review-open").on_press_tx(move|s:&mut App,tx|super::phone_capture::open(s,tx,super::phone_capture::Ticket{id,hash}))),
         What::Brief => line.child(close(false)).child(
             button(None,t("Open"),true).key("notch-brief-open")
                 .on_press_tx(super::morning_brief::open),
@@ -299,6 +304,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::Brief | What::Group => (&ui::ASSISTANT, notch::ASK_TILE, 0),
         What::WorkflowProgress(id)|What::WorkflowReview(id,_)|What::WorkflowNotice(id)|What::WorkflowLaunch(id,_)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
         What::WhatsApp(id)|What::WhatsAppApproval(id,_)=>(&ui::BELL,BELL,id),
+        What::PhoneCapture(id,_)=>(&ui::BELL,BELL,id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -333,6 +339,7 @@ fn told(alert: &Alert, lines: usize) -> El {
             What::Group=>crate::open_in_main(NotchJump::Group,tx),
             What::WhatsApp(_)=>{},
             What::WhatsAppApproval(id,digest)=>super::bot_whatsapp_approval::open(s,tx,super::bot_whatsapp_approval::Ticket{id,digest}),
+            What::PhoneCapture(id,hash)=>super::phone_capture::open(s,tx,super::phone_capture::Ticket{id,hash}),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })
@@ -360,6 +367,7 @@ pub(super) fn panel_alert(s: &App) -> Option<&Alert> {
         (a.what != What::Brief || s.island.detail != Some(notch::Detail::MorningBrief))
             && (!matches!(a.what,What::WorkflowProgress(_)|What::WorkflowReview(..)|What::WorkflowNotice(_))||s.island.detail!=Some(notch::Detail::Workflow))
             && (!matches!(a.what,What::WhatsAppApproval(..)) || match a.what { What::WhatsAppApproval(id,digest)=>s.island.detail!=Some(notch::Detail::WhatsAppApproval(id,digest)), _=>true })
+            && (!matches!(a.what,What::PhoneCapture(..)) || match a.what { What::PhoneCapture(id,hash)=>s.island.detail!=Some(notch::Detail::PhoneCaptureApproval(id,hash)), _=>true })
     })
 }
 
