@@ -1,0 +1,57 @@
+name: Exact #454 default Windows stack regression
+on:
+  push:
+    branches: [diag/m3-local-mcp-392-stack]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "d3b38d4fd5e6bb9a9a1c1bcedb276bd6a78a3c56"
+      - name: Verify exact checked-out candidate and default stack
+        shell: pwsh
+        run: |
+          if((git rev-parse HEAD) -ne "d3b38d4fd5e6bb9a9a1c1bcedb276bd6a78a3c56" -or (git rev-parse 'HEAD^{tree}') -ne "fbff8c37bcd8e26279cceb914d7fa7fafe2a2516"){throw "Wrong exact product tree"}
+          if(Test-Path Env:RUST_MIN_STACK){throw "Custom stack limit set; default-stack proof invalid"}
+          "Exact product d3b38d4fd5e6bb9a9a1c1bcedb276bd6a78a3c56 tree fbff8c37bcd8e26279cceb914d7fa7fafe2a2516; default stack"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: native/whatsapp-sidecar/package-lock.json
+      - name: Test isolated sidecar and stage same bundle as default package CI
+        working-directory: native/whatsapp-sidecar
+        run: |
+          npm ci --ignore-scripts --omit=peer --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm audit --omit=dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test bridge.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage verified synthetic sidecar bundle
+        shell: pwsh
+        working-directory: native
+        run: .\scripts\stage-whatsapp.ps1
+      - name: Actual unchanged WA owner guard on default stack
+        shell: pwsh
+        working-directory: native
+        run: |
+          if(Test-Path Env:RUST_MIN_STACK){throw "Custom stack limit set"}
+          cargo test --locked --bin vestra-native pages::bot_whatsapp::tests::owner_note_denies_member_forwarded_reject_stale_editor_expiry_revoke_stop_and_root_switch -- --exact --nocapture
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Pointer-sized pending representation and all actual MCP guards
+        shell: pwsh
+        working-directory: native
+        run: |
+          cargo test --locked --bin vestra-native pages::bot_mcp_bridge::tests::pending_bridge_keeps_idle_chat_slot_pointer_sized -- --exact --nocapture
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --bin vestra-native pages::bot_mcp::tests -- --nocapture
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
