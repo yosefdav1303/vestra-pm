@@ -430,13 +430,14 @@ try {
  if(Test-Path -LiteralPath $env:ACTION_UAT_TEXT){throw "Expected fresh output destination already exists"}
  # Actual Windows Save As owned dialog must receive the physical filename input.
  # Alt+N was not reliable on this runner and left the existing source name selected.
+ $saveOriginalClientX=$script:x; $saveOriginalClientY=$script:y
  $main=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
- $pidTarget=$main.Current.ProcessId
+ $saveDialogOwnerPid=$main.Current.ProcessId
  $root=[System.Windows.Automation.AutomationElement]::RootElement
  $deadline=(Get-Date).AddSeconds(15);$dialogs=@()
  do {
-   $dialogs=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ProcessId -eq $pidTarget -and $_.Current.Name -eq 'Save As' -and -not $_.Current.IsOffscreen})
-   if(-not $dialogs.Count){$dialogs=@($main.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ProcessId -eq $pidTarget -and $_.Current.Name -eq 'Save As' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and -not $_.Current.IsOffscreen})}
+   $dialogs=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ProcessId -eq $saveDialogOwnerPid -and $_.Current.Name -eq 'Save As' -and -not $_.Current.IsOffscreen})
+   if(-not $dialogs.Count){$dialogs=@($main.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ProcessId -eq $saveDialogOwnerPid -and $_.Current.Name -eq 'Save As' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and -not $_.Current.IsOffscreen})}
    if($dialogs.Count -eq 1){break}
    Start-Sleep -Milliseconds 200
  }while((Get-Date) -lt $deadline)
@@ -448,15 +449,15 @@ try {
  if($hostField.Count -ne 1){Shot "m363-export-file-name-missing";throw "Exact native filename host missing"}
  $field=@($hostField[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.AutomationId -eq '1001' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 3 -and $_.Current.BoundingRectangle.Height -gt 3})
  if($field.Count -ne 1){Shot "m363-export-file-name-missing";throw "Exact native filename pane missing within verified host"}
- $r=$field[0].Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
- if([W]::PidAt($x,$y) -ne [uint32]$pidTarget){throw "Save As filename field is not owned by exact installed Vestra"}
- [W]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 200;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 300
+ $r=$field[0].Current.BoundingRectangle;$dialogX=[int]($r.X+$r.Width/2);$dialogY=[int]($r.Y+$r.Height/2)
+ if([W]::PidAt($dialogX,$dialogY) -ne [uint32]$saveDialogOwnerPid){throw "Save As filename field is not owned by exact installed Vestra"}
+ [W]::SetCursorPos($dialogX,$dialogY)|Out-Null;Start-Sleep -Milliseconds 200;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 300
  & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
  if($LASTEXITCODE -ne 0){throw "Synthetic output clipboard failed"}
  [System.Windows.Forms.SendKeys]::SendWait("^a");Start-Sleep -Milliseconds 100
  [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 500
  $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
- if($focused.Current.ProcessId -ne $pidTarget){throw "Save As filename focus not owned by exact Vestra"}
+ if($focused.Current.ProcessId -ne $saveDialogOwnerPid){throw "Save As filename focus not owned by exact Vestra"}
  $seen=@($hostField[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.AutomationId -eq '1001' -and -not $_.Current.IsOffscreen})
  if($seen.Count -ne 1){throw "Exact filename pane disappeared after physical edit"}
  $value=$null
@@ -467,12 +468,17 @@ try {
  Shot "m363-export-filename"
  $save=@($owned|Where-Object{$_.Current.Name -eq 'Save' -and $_.Current.AutomationId -eq '1' -and -not $_.Current.IsOffscreen})
  if($save.Count -ne 1){throw "Exact owned Save button not available"}
- $r=$save[0].Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
- if([W]::PidAt($x,$y) -ne [uint32]$pidTarget){throw "Save button obscured"}
- [W]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 180;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+ $r=$save[0].Current.BoundingRectangle;$dialogX=[int]($r.X+$r.Width/2);$dialogY=[int]($r.Y+$r.Height/2)
+ if([W]::PidAt($dialogX,$dialogY) -ne [uint32]$saveDialogOwnerPid){throw "Save button obscured"}
+ [W]::SetCursorPos($dialogX,$dialogY)|Out-Null;Start-Sleep -Milliseconds 180;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
  for($i=0;$i -lt 12 -and -not(Test-Path -LiteralPath $env:ACTION_UAT_TEXT);$i++){Start-Sleep -Milliseconds 500}
  if(-not(Test-Path -LiteralPath $env:ACTION_UAT_TEXT)){Shot "m363-export-save-missing";throw "No exact output after actual Save; never approve overwrite"}
  Check "export"
+ if($script:x -ne $saveOriginalClientX -or $script:y -ne $saveOriginalClientY){throw "Save As changed script client origin"}
+ $saveOriginCheck=New-Object W+P
+ if(-not [W]::ClientToScreen([W]::Main(),[ref]$saveOriginCheck)){throw "Could not verify actual client origin after Save As"}
+ if($saveOriginCheck.x -ne $saveOriginalClientX -or $saveOriginCheck.y -ne $saveOriginalClientY){throw "Actual client origin moved after Save As; no Delete click"}
+ "Save As preserved original client origin: $saveOriginalClientX,$saveOriginalClientY"
  Press-Control "Delete output";Check "xlsx";Shot "m363-delete-preview"
  try {Press-Control "Cancel"} catch {Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "cancel-delete"};Check "xlsx"
  Press-Control "Delete output";Check "xlsx";Press-Control "Confirm removal";Check "deleted";Shot "m363-deleted"
