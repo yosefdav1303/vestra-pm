@@ -1009,10 +1009,13 @@ mod tests{
         let source=format!("m2-task-source-group-{id}");
         assert!(rt.find(&source).is_some());
         rt.state.store.write(|db|db.execute("UPDATE tasks SET created_at=created_at+1 WHERE id=?1",[id]).map(|_|()).map_err(|e|e.to_string())).unwrap();
-        rt.click(&source);frames(&mut rt);
+        // Rune refreshes before dispatch, so the stale visible control disappears.
+        rt.invalidate();frames(&mut rt);
+        assert!(rt.find(&source).is_none());
+        // Independently invoke the exact captured callback payload to prove stale authority is refused.
+        assert!(open_task_source(&mut rt.state,&expected,&mut Tx::default()).is_err());
         assert!(rt.find("m2-task-create").is_some());
         assert!(rt.find("bot-group-shell").is_none());
-        assert!(rt.find(&source).is_none());
         rt.state.store.write(|db|db.execute("UPDATE tasks SET created_at=?2 WHERE id=?1",rusqlite::params![id,expected.item_created]).map(|_|()).map_err(|e|e.to_string())).unwrap();
         rt.invalidate();frames(&mut rt);
         assert!(rt.find(&source).is_some());
