@@ -20,9 +20,9 @@ jobs:
         with:
           workspaces: native
 
-      - name: Test
-        working-directory: native
-        run: cargo test --locked
+      - name: Build and verify pinned local receipt OCR from source
+        shell: pwsh
+        run: native\scripts\stage-receipt-ocr.ps1
 
       - name: Build
         working-directory: native
@@ -58,8 +58,25 @@ jobs:
         run: |
           choco install nsis --yes --no-progress
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" installer.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" "/DOCR_BUNDLE=ocr-stage" installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify actual installed local receipt OCR
+        shell: pwsh
+        run: native\scripts\windows-receipt-ocr.ps1
+
+      # Run the full required regression after the physical OCR gate. A failed
+      # UAT or failed Test never reaches a normal installer upload.
+      - name: Test
+        working-directory: native
+        run: cargo test --locked
+
+      - name: Upload receipt OCR evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: receipt-ocr-installed-evidence
+          path: receipt-ocr-shots
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

@@ -1,5 +1,9 @@
 //! Files → PDF tools. Disk inputs are read directly. Only an explicit import
 //! after saving goes through the workspace's copy-and-register path.
+mod receipt_ocr;
+mod receipt_ocr_image;
+mod receipt_ocr_parse;
+mod receipt_ocr_worker;
 mod view;
 
 use crate::{
@@ -27,6 +31,7 @@ struct Output {
 #[derive(Default)]
 pub struct View {
     pub open: bool,
+    receipt_ocr: receipt_ocr::View,
     picked: Option<PathBuf>,
     plan: Option<Plan>,
     library: bool,
@@ -300,6 +305,9 @@ impl View {
 }
 
 pub fn tick(s: &mut App, tx: &mut Tx) -> bool {
+    if s.fv.pdf.receipt_ocr.open {
+        return receipt_ocr::tick(s, tx);
+    }
     let v = &mut s.fv.pdf;
     if let Some(job) = v.job.as_mut() {
         if let Some(result) = job.poll() {
@@ -422,3 +430,7 @@ fn save_as(s: &mut App, tx: &mut Tx) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "receipt_ocr_tests.rs"]
+mod receipt_ocr_tests;

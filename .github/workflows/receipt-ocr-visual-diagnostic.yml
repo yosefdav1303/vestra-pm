@@ -1,0 +1,28 @@
+name: Synthetic Windows receipt OCR visual comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/receipt-ocr-visual-diagnostic.yml'
+      - '.github/scripts/receipt-ocr-visual-diagnostic.ps1'
+      - '.github/receipt-ocr-visual-check/**'
+jobs:
+  synthetic-visual-comparison:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and verify exact OCR source runtime
+        shell: pwsh
+        run: native/scripts/stage-receipt-ocr.ps1
+      - name: Compare predeclared visual variants on varied synthetic receipts
+        shell: pwsh
+        run: .github/scripts/receipt-ocr-visual-diagnostic.ps1
+      - name: Upload synthetic fixture and raw TSV diagnostic only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: receipt-ocr-visual-comparison-synthetic-only
+          path: receipt-ocr-visual-evidence
+          if-no-files-found: error
