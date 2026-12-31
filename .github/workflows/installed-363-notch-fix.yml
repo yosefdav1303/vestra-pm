@@ -1,7 +1,7 @@
 name: 'Exact M2 #363 fixed Notch + Tasks and Make UAT'
 on:
   push:
-    branches: ["diag/installed-363-notch-fix"]
+    branches: ["diag/m2-450-tasks-make"]
 permissions:
   contents: read
   actions: read
@@ -28,12 +28,15 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="52824742595"
-          $head="35ad1b8b9d2cb3e56702b93d716cf65c701fc65b"
-          $artifact="18273401838"
-          $digest="bc42078d2adde220b417463126a733fb8aba5a724e609df95f7ff8a585e66b61"
+          $runId="52938902987"
+          $head="06cf6a74e1d1769b2a7c3af29994ad19fd90d845"
+          $artifact="18320909411"
+          $digest="76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41"
           $r=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $r.head_sha -ne $head -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Exact product CI not complete green"}
+          $h=gh api "repos/$repo/git/commits/$head"|ConvertFrom-Json
+          $c=gh api "repos/$repo/git/commits/339ed7f7ae1b32584715a860eeef43c534e1118a"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "cc7a6c628d0f2e131287e2ec2979d436e8bb0edc" -or $c.tree.sha -ne $h.tree.sha -or $head -notin @($c.parents.sha)){throw "Exact checkout tree mismatch"}
           $a=gh api "repos/$repo/actions/artifacts/$artifact"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $a.id.ToString() -ne $artifact -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:$digest"){throw "Exact artifact metadata/digest mismatch"}
           curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o candidate.zip "https://api.github.com/repos/$repo/actions/artifacts/$artifact/zip"
@@ -46,13 +49,19 @@ jobs:
           "EXACT_CANDIDATE_PIN head $head run $runId artifact $artifact ZIP SHA256 $actual installer SHA256 $((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
       - name: Actual Windows Tasks and Make approval, gallery and ownership
         shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
         run: |
           $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
           & check/m363-review.ps1 -Setup $exe[0].FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-363-notch-fix-evidence
+          name: m2-450-installed-363-notch-fix-evidence
           path: |
             m1-*.jpg
             m6-*.jpg
