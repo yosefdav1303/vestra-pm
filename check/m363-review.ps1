@@ -30,6 +30,8 @@ public static class W {
     return s;
   }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+  [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(P p);
+  public static uint PidAt(int x, int y) { P p = new P { x=x, y=y }; uint pid; GetWindowThreadProcessId(WindowFromPoint(p), out pid); return pid; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
 }
@@ -423,12 +425,46 @@ try {
   else{ "OPEN_FOLDER_UI_UNVERIFIED";Set-Content m363-folder.txt "UNVERIFIED" }
  }catch{"OPEN_FOLDER_UI_UNVERIFIED $_";Set-Content m363-folder.txt "UNVERIFIED"}
  [W]::SetForegroundWindow([W]::Main())|Out-Null;Start-Sleep -Milliseconds 500
- Press-Control "Export";Start-Sleep -Seconds 3
+ Press-Control "Export";Start-Sleep -Seconds 2
  $env:ACTION_UAT_TEXT=(Join-Path $PWD "m1-fixtures\exported.xlsx")
+ if(Test-Path -LiteralPath $env:ACTION_UAT_TEXT){throw "Expected fresh output destination already exists"}
+ # Actual Windows Save As owned dialog must receive the physical filename input.
+ # Alt+N was not reliable on this runner and left the existing source name selected.
+ $main=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
+ $pidTarget=$main.Current.ProcessId
+ $root=[System.Windows.Automation.AutomationElement]::RootElement
+ $deadline=(Get-Date).AddSeconds(15);$dialogs=@()
+ do {
+   $dialogs=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ProcessId -eq $pidTarget -and $_.Current.Name -eq 'Save As' -and -not $_.Current.IsOffscreen})
+   if(-not $dialogs.Count){$dialogs=@($main.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ProcessId -eq $pidTarget -and $_.Current.Name -eq 'Save As' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and -not $_.Current.IsOffscreen})}
+   if($dialogs.Count -eq 1){break}
+   Start-Sleep -Milliseconds 200
+ }while((Get-Date) -lt $deadline)
+ if($dialogs.Count -ne 1){Shot "m363-export-save-dialog-missing";throw "Exact owned Save As dialog not available"}
+ $saveDialog=$dialogs[0]
+ $owned=@($saveDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
+ $owned|ForEach-Object{"$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.IsOffscreen) $($_.Current.BoundingRectangle)"}|Set-Content "m363-export-save-controls.txt"
+ $field=@($owned|Where-Object{$_.Current.AutomationId -eq '1148' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 3 -and $_.Current.BoundingRectangle.Height -gt 3}|Sort-Object{$_.Current.BoundingRectangle.Width*$_.Current.BoundingRectangle.Height})
+ if(-not $field.Count){Shot "m363-export-file-name-missing";throw "Exact native filename pane missing"}
+ $r=$field[0].Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
+ if([W]::PidAt($x,$y) -ne [uint32]$pidTarget){throw "Save As filename field is not owned by exact installed Vestra"}
+ [W]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 200;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 300
  & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
- [System.Windows.Forms.SendKeys]::SendWait("%n");Start-Sleep -Milliseconds 400
- [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 300
- [System.Windows.Forms.SendKeys]::SendWait("{ENTER}");Start-Sleep -Seconds 5
+ if($LASTEXITCODE -ne 0){throw "Synthetic output clipboard failed"}
+ [System.Windows.Forms.SendKeys]::SendWait("^a");Start-Sleep -Milliseconds 100
+ [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 500
+ $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+ $value=$null
+ if($focused.Current.ProcessId -ne $pidTarget -or -not($focused.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value)) -or $value.Current.Value -cne $env:ACTION_UAT_TEXT){Shot "m363-export-filename-unverified";throw "Physical Save As filename value did not match exact fresh output"}
+ "Actual native Save As filename value verified: $($value.Current.Value)"
+ Shot "m363-export-filename"
+ $save=@($owned|Where-Object{$_.Current.Name -eq 'Save' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and -not $_.Current.IsOffscreen})
+ if($save.Count -ne 1){throw "Exact owned Save button not available"}
+ $r=$save[0].Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
+ if([W]::PidAt($x,$y) -ne [uint32]$pidTarget){throw "Save button obscured"}
+ [W]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 180;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+ for($i=0;$i -lt 12 -and -not(Test-Path -LiteralPath $env:ACTION_UAT_TEXT);$i++){Start-Sleep -Milliseconds 500}
+ if(-not(Test-Path -LiteralPath $env:ACTION_UAT_TEXT)){Shot "m363-export-save-missing";throw "No exact output after actual Save; never approve overwrite"}
  Check "export"
  Press-Control "Delete output";Check "xlsx";Shot "m363-delete-preview"
  try {Press-Control "Cancel"} catch {Click-Choice "(?i)(?:\bcancel\b|\bbatal\b)" "cancel-delete"};Check "xlsx"
