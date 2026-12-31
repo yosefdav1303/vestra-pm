@@ -200,7 +200,7 @@ pub fn stop_now() {
     crate::control_fixture::request_stop();
     crate::control_browser_lab::request_stop();
 }
-fn stop_epoch() -> u64 {
+pub(crate) fn stop_epoch() -> u64 {
     STOP_EPOCH.load(Ordering::SeqCst)
 }
 
@@ -572,6 +572,16 @@ pub(crate) fn propose(
     action: Action,
     target: AttestedTarget,
 ) -> Result<Review, String> {
+    propose_inner(db, root, origin, action, target, None)
+}
+fn propose_inner(
+    db: &Connection,
+    root: &Path,
+    origin: Origin,
+    action: Action,
+    target: AttestedTarget,
+    expected_stop: Option<u64>,
+) -> Result<Review, String> {
     if !gate_supported() {
         return Err("Computer control is unavailable on this build.".into());
     }
@@ -580,6 +590,9 @@ pub(crate) fn propose(
     let session = session(db)?;
     let (on, revision) = permission(db, origin.bot)?;
     let stop = stop_epoch();
+    if expected_stop.is_some_and(|before| before != stop) {
+        return Err("Computer control review stopped before attestation completed.".into());
+    }
     let denied = if !on {
         Some("permission_off")
     } else if origin.chat <= 0 || !hex(&origin.route) {
@@ -647,6 +660,10 @@ pub(crate) fn propose(
         "waiting",
         "physical_review_required",
     )?;
+    if stop_epoch() != stop {
+        terminal(db, id, "waiting", "stopped", "emergency_stop")?;
+        return Err("Computer control review stopped before attestation completed.".into());
+    }
     let review = Review {
         id,
         workspace: root,
@@ -909,6 +926,16 @@ impl LabAction {
         }
     }
 }
+fn propose_attested(
+    db: &Connection,
+    root: &Path,
+    origin: Origin,
+    action: Action,
+    target: AttestedTarget,
+    before: u64,
+) -> Result<Review, String> {
+    propose_inner(db, root, origin, action, target, Some(before))
+}
 pub(crate) fn fixture_propose(
     db: &Connection,
     root: &Path,
@@ -916,6 +943,7 @@ pub(crate) fn fixture_propose(
     chat: i64,
     which: LabAction,
 ) -> Result<Review, String> {
+    let before = stop_epoch();
     let origin = fixture_origin_for(db, bot, chat, matches!(which, LabAction::Browser(_)))
         .ok_or("Select a saved chat to review a synthetic lab action.")?;
     let action = which.action();
@@ -937,7 +965,7 @@ pub(crate) fn fixture_propose(
                 Risk::Uac
             },
         });
-    propose(db, root, origin, action, target)
+    propose_attested(db, root, origin, action, target, before)
 }
 pub(crate) fn fixture_review(review: &Review) -> bool {
     review.origin.route == fixture_route() || review.origin.route == browser_fixture_route()

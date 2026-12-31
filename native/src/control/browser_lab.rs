@@ -2,7 +2,7 @@
 //! no arbitrary URL, JS, personal profile, external service or model input.
 use super::browser_lab_proxy::Guard;
 use crate::{
-    bots::control::{BrowserOp, Cancel, Execution, Origin, TargetKind},
+    bots::control::{BrowserOp, Cancel, Execution, Origin, TargetKind, stop_epoch},
     control_fixture::Proof,
 };
 use serde_json::{Value, json};
@@ -604,8 +604,10 @@ struct Browser {
     session: String,
     root: String,
     origin: Origin,
+    stop: u64,
 }
 static LIVE: Mutex<Option<Browser>> = Mutex::new(None);
+static CLEANUP_QUEUED: AtomicBool = AtomicBool::new(false);
 static OWNER: AtomicI64 = AtomicI64::new(-1);
 fn clear(slot: &mut Option<Browser>) {
     slot.take();
@@ -614,14 +616,42 @@ fn clear(slot: &mut Option<Browser>) {
 fn clean(slot: &mut Option<Browser>) {
     if slot
         .as_ref()
-        .is_some_and(|b| !b.owned.alive() || b.guard.breached())
+        .is_some_and(|b| b.stop != stop_epoch() || !b.owned.alive() || b.guard.breached())
     {
         clear(slot)
     }
 }
 pub(crate) fn request_stop() {
     if let Ok(mut slot) = LIVE.try_lock() {
-        clear(&mut slot)
+        clean(&mut slot);
+        return;
+    }
+    // A synchronous read/launch may hold the lock. Its keep predicate also
+    // observes the global fence; this bounded retry cleans on lock release.
+    if CLEANUP_QUEUED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("browser-stop".into())
+        .spawn(|| {
+            let until = Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Ok(mut slot) = LIVE.try_lock() {
+                    CLEANUP_QUEUED.store(false, Ordering::SeqCst);
+                    clean(&mut slot);
+                    return;
+                }
+                if Instant::now() >= until {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            CLEANUP_QUEUED.store(false, Ordering::SeqCst);
+            // All in-flight operations check the fence before returning.
+        })
+        .is_err()
+    {
+        CLEANUP_QUEUED.store(false, Ordering::SeqCst);
     }
 }
 pub(crate) fn is_owner(bot: i64) -> bool {
@@ -755,6 +785,7 @@ fn proof(
     ))
 }
 pub(crate) fn attest(root: &Path, origin: &Origin, op: BrowserOp) -> Option<Proof> {
+    let before = stop_epoch();
     recover_orphans();
     if origin.route != hash(ROUTE) || CLEANUP_FAILED.load(Ordering::SeqCst) {
         return None;
@@ -777,13 +808,19 @@ pub(crate) fn attest(root: &Path, origin: &Origin, op: BrowserOp) -> Option<Proo
     if b.root != r || b.origin != *origin {
         return None;
     }
-    proof(b, op, &|| true).map(|x| x.0)
+    let found = proof(b, op, &|| stop_epoch() == before).map(|x| x.0);
+    if stop_epoch() != before {
+        clean(&mut slot);
+        return None;
+    }
+    found
 }
 fn launch(
     root: String,
     origin: Origin,
     expected: &Proof,
     nonce: &str,
+    stop: u64,
     keep: &dyn Fn() -> bool,
 ) -> Option<Browser> {
     let (exe, id) = executable()?;
@@ -868,6 +905,7 @@ fn launch(
         session,
         root,
         origin,
+        stop,
     };
     loop {
         if !keep() || Instant::now() >= until {
@@ -898,7 +936,8 @@ pub(crate) fn execute(
         return Execution::Failed;
     };
     clean(&mut slot);
-    let keep = || !cancel.cancelled() && valid();
+    let before = stop_epoch();
+    let keep = || stop_epoch() == before && !cancel.cancelled() && valid();
     if !keep() {
         clear(&mut slot);
         return Execution::Stopped;
@@ -907,7 +946,7 @@ pub(crate) fn execute(
         if slot.is_some() || crate::control_fixture::has_worker(root) {
             return Execution::Failed;
         }
-        let Some(b) = launch(r, origin.clone(), expected, nonce, &keep) else {
+        let Some(b) = launch(r, origin.clone(), expected, nonce, before, &keep) else {
             return if cancel.cancelled() {
                 Execution::Stopped
             } else {
@@ -916,6 +955,10 @@ pub(crate) fn execute(
         };
         *slot = Some(b);
         OWNER.store(origin.bot, Ordering::SeqCst);
+        if !keep() {
+            clear(&mut slot);
+            return Execution::Stopped;
+        }
         return Execution::Completed;
     }
     let Some(b) = slot.as_mut() else {
