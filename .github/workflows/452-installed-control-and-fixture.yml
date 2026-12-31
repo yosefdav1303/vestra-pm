@@ -1,0 +1,88 @@
+name: "Exact #452 installed synthetic control and fixed local fixture UAT"
+on:
+  push:
+    branches: [diag/452-installed-control-and-fixture]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 45
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [standard-lab, local-fixture]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate diagnostic fixtures and exact parent tree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $head=(git rev-parse 'HEAD^1').Trim()
+          $tree=(git rev-parse 'HEAD^1^{tree}').Trim()
+          if ($head -ne "2d0cc75361a0d244d0ae7b42c928a8382c1947ab" -or $tree -ne "522027afe09143bf7edc8e04769fbed5f02389c2") {throw "wrong diagnostic parent"}
+          $allowed=@(".github/workflows/452-installed-control-and-fixture.yml","check/control-lab-installed.ps1","check/control-lab-oracle.py","check/control-lab-win.cs","check/local-fixture-installed.ps1","check/local-fixture-installed.py")
+          $changed=@(git diff --name-only HEAD^1 HEAD)
+          if ($changed.Count -ne $allowed.Count -or @($changed|Where-Object{$_ -notin $allowed}).Count -ne 0) {throw "unexpected diagnostic files"}
+          Add-Type -Path check/control-lab-win.cs
+          python -m py_compile check/control-lab-oracle.py check/local-fixture-installed.py
+          if ($LASTEXITCODE -ne 0) {throw "Python fixture syntax error"}
+          foreach($script in @("check/control-lab-installed.ps1","check/local-fixture-installed.ps1")){
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {throw ($errors | Out-String)}
+          }
+      - name: Verify exact successful Windows CI and immutable artifact digest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $run=gh api repos/${{ github.repository }}/actions/runs/52960866632 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "2d0cc75361a0d244d0ae7b42c928a8382c1947ab" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong candidate or SIT not successful"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52960866632/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18331331811 -or $setup[0].digest -ne "sha256:884e108f9d39a7392899b36e6febf6aa7b661d2d33db1fef4639b82d0f067b14" -or $setup[0].expired -or $setup[0].workflow_run.head_sha -ne "2d0cc75361a0d244d0ae7b42c928a8382c1947ab") {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18331331811/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "884e108f9d39a7392899b36e6febf6aa7b661d2d33db1fef4639b82d0f067b14") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=2d0cc75361a0d244d0ae7b42c928a8382c1947ab tree=522027afe09143bf7edc8e04769fbed5f02389c2 artifact=18331331811 zip=$hash"
+      - name: Actual installed standard lab or fixed local fixture UAT, synthetic only
+        shell: pwsh
+        env:
+          TEST_CASE: ${{ matrix.test }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          Get-FileHash $setup[0].FullName -Algorithm SHA256
+          if ($env:TEST_CASE -eq "standard-lab") {
+            & check/control-lab-installed.ps1 -Setup $setup[0].FullName
+          } elseif ($env:TEST_CASE -eq "local-fixture") {
+            & check/local-fixture-installed.ps1 -Setup $setup[0].FullName
+          } else {throw "unknown test"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-452-installed-${{ matrix.test }}-evidence
+          path: |
+            skill-*.jpg
+            skill-controls-*.txt
+            control-*.jpg
+            lab-*.jpg
+            control-lab-proof.jsonl
+            fixture-*.jpg
+            fixture-controls-*.txt
+            fixture-preview-*.txt
+            fixture-audit-evidence.jsonl
+            fixture-symlink-supported.txt
+          if-no-files-found: warn
