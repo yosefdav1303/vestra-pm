@@ -116,6 +116,23 @@ function Press-Control([string]$label,[string]$exactId=""){
  if($cx -lt 0 -or $cx -gt 999 -or $cy -lt 0 -or $cy -gt 679){throw "Control $label outside visible client; scroll first"}
  Press $cx $cy
 }
+function Press-Key([string]$key,[int]$tries=12){
+ for($attempt=0;$attempt -lt $tries;$attempt++){
+  $all=Controls ("key-"+$key)
+  $hits=@($all|Where-Object{$_.Current.AutomationId -eq $key -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 5 -and $_.Current.BoundingRectangle.Height -gt 5})
+  if($hits.Count -eq 1){
+   $box=$hits[0].Current.BoundingRectangle
+   $cx=[int]($box.X+$box.Width/2-$script:x);$cy=[int]($box.Y+$box.Height/2-$script:y)
+   if($cx -gt 0 -and $cx -lt 999 -and $cy -gt 0 -and $cy -lt 679){
+    "Exact physical UIA key $key name $($hits[0].Current.Name) at $cx,$cy rect $box"
+    Press $cx $cy;return
+   }
+  }
+  Scroll-Note 5
+ }
+ throw "Exact visible key $key unavailable; no blind click"
+}
+
 $script:askCount=0; $script:chatKey="native.chats"
 
 function Ask([string]$words) {
@@ -466,23 +483,57 @@ try {
  # not a fabricated DB report. Set a future daily time, then manually run exact saved routine.
  Stop-Vestra;Open "assistant";$script:chatKey="native.chats"
  Press-Control "Tasks";Set-Field "Overdue synthetic routine invoice" 0;Set-Field "2025-01-01" 1;Press-Control "Create task";Check "routine_before"
- Press-Control "Vestra" "bot-0" # Exact visible sidebar bot, not Tasks assignee chip.
- Ask "Setiap hari pukul 23:59 cek tugas"
- try{Press-Control "Activate"}catch{try{Press-Control "Activate routine"}catch{Click-Choice "(?i)(?:Activate|Activate\s+routine|Aktifkan)" "routine-activate"}}
- Check "routine_job"
- Press-Control "About Vestra"
- try{Press-Control "My work"}catch{Click-Choice "(?i)(?:My\s+work|Pekerjaan\s+saya)" "routine-work"}
- try{Press-Control "Try now"}catch{Click-Choice "(?i)(?:Try\s+now|Coba\s+sekarang)" "routine-run-now"}
- Start-Sleep -Seconds 3;Check "routine_pending"
- Press-Control "Tasks"
- $all=Controls "routine-filter";$f=@($all|Where-Object{$_.Current.Name -eq "Needs review" -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.BoundingRectangle.X -gt ($script:x+280) -and -not $_.Current.IsOffscreen}|Sort-Object{$_.Current.BoundingRectangle.Y})
- if($f.Count -lt 1){throw "Needs review filter missing"}
+ $providerBefore=@(Get-Content m1-provider.jsonl -ErrorAction SilentlyContinue).Count
+ if($providerBefore -lt 1){throw "Expected earlier synthetic chat provider calls"}
+ Press-Key "bot-0";Press-Key "bot-panel-toggle";Press-Key "panel-add"
+ # Actual built-in local-report instruction, through the native form rather than
+ # natural-language model dispatch. No provider is needed for this host routine.
+ Press-Key "routine-what"
+ $env:ACTION_UAT_TEXT="Show my tasks for today"
+ & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
+ [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 400
+ Press-Key "routine-time"
+ $env:ACTION_UAT_TEXT="23:59"
+ & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
+ [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 400
+ Press-Key "routine-web-off";Shot "m363-routine-form"
+ Press-Key "routine-continue";Shot "m363-routine-before-approve";Check "routine_before"
+ Press-Key "bot-confirm";Check "routine_job"
+ $job=[int](python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_jobs').fetchone()[0])" $db)
+ if($job -lt 1){throw "Missing actual job id"}
+ Press-Key "bot-panel-toggle";Press-Key "panel-settings";Press-Key "bot-routines"
+ Shot "m363-routine-work"
+ Press-Key "job-try-$job";Start-Sleep -Seconds 3;Check "routine_pending"
+ $run=[int](python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_runs WHERE job IS NOT NULL').fetchone()[0])" $db)
+ if($run -lt 1){throw "Missing actual run id"}
+ Press-Key "bot-m2-tasks"
+ $all=Controls "routine-filter"
+ $allFilter=@($all|Where-Object{$_.Current.Name -eq "All" -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.BoundingRectangle.X -gt ($script:x+280) -and -not $_.Current.IsOffscreen})
+ if($allFilter.Count -ne 1){throw "Exact All filter anchor missing"}
+ $filterY=$allFilter[0].Current.BoundingRectangle.Y
+ $f=@($all|Where-Object{$_.Current.Name -eq "Needs review" -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.BoundingRectangle.X -gt ($script:x+280) -and -not $_.Current.IsOffscreen -and [Math]::Abs($_.Current.BoundingRectangle.Y-$filterY) -lt 5})
+ if($f.Count -ne 1){throw "Exact Needs review filter in All row missing"}
  $box=$f[0].Current.BoundingRectangle;Press ([int]($box.X+$box.Width/2-$script:x)) ([int]($box.Y+$box.Height/2-$script:y))
- Assert-Screen "m363-routine-needs-review" "(?i)Routine.*Needs review"
- Press-Control "Review routine output";Check "routine_open";Shot "m363-routine-review"
- try{Press-Control "Save to Notes"}catch{Click-Choice "(?i)(?:Save\s+to\s+Notes|Simpan\s+ke\s+Catatan)" "routine-save-note"}
- Check "routine_saved";Stop-Vestra;Open "assistant";Check "routine_saved"
- "EXACT_363_INSTALLED_TASKS_MAKE_UAT_PASS"
+ $expectedDate=[string](python -c "import sqlite3,datetime,sys;at=sqlite3.connect(sys.argv[1]).execute('SELECT at FROM bot_runs WHERE id=?',(int(sys.argv[2]),)).fetchone()[0];print(datetime.datetime.fromtimestamp(at/1000).date().isoformat())" $db $run)
+ if($expectedDate -notmatch "^\d{4}-\d{2}-\d{2}$"){throw "Invalid independent run date oracle $expectedDate"}
+ "EXPECTED_RUN_LOCAL_DATE_MS $expectedDate"
+ Assert-Screen "m363-routine-needs-review" ("(?i)Routine.*Needs review.*"+[regex]::Escape($expectedDate))
+ Press-Key "m2-routine-$run";Check "routine_open";Shot "m363-routine-review"
+ Press-Key "bot-save";Check "routine_saved";Shot "m363-routine-note-saved"
+ Stop-Vestra;Open "assistant";Check "routine_saved"
+ Press-Key "bot-m2-tasks"
+ $all=Controls "routine-done-filter"
+ $allFilter=@($all|Where-Object{$_.Current.Name -eq "All" -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.BoundingRectangle.X -gt ($script:x+280) -and -not $_.Current.IsOffscreen})
+ if($allFilter.Count -ne 1){throw "Exact All filter anchor missing"}
+ $filterY=$allFilter[0].Current.BoundingRectangle.Y
+ $f=@($all|Where-Object{$_.Current.Name -eq "Done" -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.BoundingRectangle.X -gt ($script:x+280) -and -not $_.Current.IsOffscreen -and [Math]::Abs($_.Current.BoundingRectangle.Y-$filterY) -lt 5})
+ if($f.Count -ne 1){throw "Exact Done filter in All row missing"}
+ $box=$f[0].Current.BoundingRectangle;Press ([int]($box.X+$box.Width/2-$script:x)) ([int]($box.Y+$box.Height/2-$script:y))
+ Assert-Screen "m363-routine-done-after-restart" ("(?i)Routine.*Done.*"+[regex]::Escape($expectedDate))
+ $providerAfter=@(Get-Content m1-provider.jsonl -ErrorAction SilentlyContinue).Count
+ if($providerAfter -ne $providerBefore){throw "Native local routine unexpectedly accessed provider: $providerBefore -> $providerAfter"}
+ "EXACT_363_ROUTINE_DATE_INSTALLED_UAT_PASS local form, exact date, approval, Note and restart; provider calls unchanged $providerBefore"
+
 } finally {
  Shot "m363-last";Stop-Vestra
  if($model -and -not $model.HasExited){Stop-Process -Id $model.Id -Force}
