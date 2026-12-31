@@ -605,6 +605,13 @@ pub(super) fn ask(s: &mut App, prompt: &str) -> bool {
         return true;
     }
     if let Some(parsed)=bot_github::command(prompt) {
+        // Never preserve an App-token-shaped value from malformed or ungranted
+        // commands in the local timeline. The exact verified lease check remains.
+        if prompt.contains("ghu_")||prompt.contains("ghr_"){
+            s.chat.halt=None;
+            super::bot_requests::answer(s,"/connector github [credential removed]",t("GitHub credentials must not be entered in chat."),Default::default());
+            return true;
+        }
         bot_github::sync(s);
         // Preserve old explicit /connector github manual workflow only while OAuth is OFF.
         // Any extended GitHub command uses only the opt-in GitHub App route.
