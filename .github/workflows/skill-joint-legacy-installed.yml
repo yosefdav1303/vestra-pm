@@ -1,7 +1,7 @@
-name: Installed legacy skill SQLite upgrade UAT (synthetic)
+name: 'Exact #452 installed skill legacy synthetic regression'
 on:
   push:
-    branches: [diag/m1-426-skill-installed]
+    branches: [diag/m3-452-skill-upgrade]
 permissions:
   contents: read
   actions: read
@@ -30,22 +30,24 @@ jobs:
           $ErrorActionPreference="Stop"
           $deadline=(Get-Date).AddMinutes(10)
           do {
-            $run=gh api repos/${{ github.repository }}/actions/runs/52809774557 | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "bdd4dbf3068731a16c79c3e74d727a27952e15d9") {throw "wrong candidate"}
+            $run=gh api repos/${{ github.repository }}/actions/runs/52960866632 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "2d0cc75361a0d244d0ae7b42c928a8382c1947ab") {throw "wrong candidate"}
             if ($run.status -eq "completed") {break}
             if ((Get-Date) -gt $deadline) {throw "SIT timeout"}
             Start-Sleep -Seconds 15
           } while ($true)
           if ($run.conclusion -ne "success") {throw "SIT not successful"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/52809774557/artifacts | ConvertFrom-Json
+          $checkout=gh api repos/${{ github.repository }}/git/commits/11e36f96eeb8015e3c11a1af80cf743878587a88 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne "522027afe09143bf7edc8e04769fbed5f02389c2" -or "2d0cc75361a0d244d0ae7b42c928a8382c1947ab" -notin @($checkout.parents.sha)) {throw "wrong actual CI checkout tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52960866632/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18267223711 -or $setup[0].digest -ne "sha256:0e41cf9f25edaec4aa54fdc1e63003331e128c2cdb7e74b7f39e2088e9ac4e46" -or $setup[0].expired) {throw "wrong artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18267223711/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18331331811 -or $setup[0].digest -ne "sha256:884e108f9d39a7392899b36e6febf6aa7b661d2d33db1fef4639b82d0f067b14" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18331331811/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "0e41cf9f25edaec4aa54fdc1e63003331e128c2cdb7e74b7f39e2088e9ac4e46") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "884e108f9d39a7392899b36e6febf6aa7b661d2d33db1fef4639b82d0f067b14") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=bdd4dbf3068731a16c79c3e74d727a27952e15d9 artifact=18267223711 zip=$hash"
+          "Verified exact head=2d0cc75361a0d244d0ae7b42c928a8382c1947ab artifact=18331331811 zip=$hash"
       - name: Verify exact public baseline installer
         shell: pwsh
         run: |
@@ -57,10 +59,17 @@ jobs:
           "Verified public v0.11.1 installer SHA256 $hash"
       - name: Installed legacy skill SQLite upgrade UAT
         shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
         run: |
           $ErrorActionPreference="Stop"
           $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
           if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          if ((Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash -ne "A013B7AA7F3AE01A72FC85F4241C418831BE38FA41900A97F7B71442FBBE14CC") {throw "wrong exact setup hash"}
           Get-FileHash $setup[0].FullName -Algorithm SHA256
           & check/legacy-safety.ps1 -OldSetup (Resolve-Path baseline.exe).Path -NewSetup $setup[0].FullName
       - uses: actions/upload-artifact@v4
