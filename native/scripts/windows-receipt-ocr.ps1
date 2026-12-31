@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 if(-not $env:GITHUB_ACTIONS){throw 'Synthetic fixture restricted to GitHub Actions'}
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
 Add-Type @"
-using System; using System.Runtime.InteropServices; public static class ReceiptPointer {
+using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic; public static class ReceiptPointer {
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
 private delegate bool InspectWindow(IntPtr hwnd,IntPtr data);
@@ -13,6 +13,16 @@ private delegate bool InspectWindow(IntPtr hwnd,IntPtr data);
 [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int cmd);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd,uint command);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,StringBuilder name,int max);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd,StringBuilder name,int max);
+private static string ClassOf(IntPtr w){StringBuilder b=new StringBuilder(256);GetClassName(w,b,b.Capacity);return b.ToString();}
+private static string TitleOf(IntPtr w){StringBuilder b=new StringBuilder(512);GetWindowText(w,b,b.Capacity);return b.ToString();}
+private static bool OwnedBy(IntPtr w,IntPtr main){for(int n=0;n<8;n++){w=GetWindow(w,4);if(w==main)return true;if(w==IntPtr.Zero)return false;}return false;}
+public static IntPtr OpenDialog(uint pid,IntPtr main){List<IntPtr> found=new List<IntPtr>();EnumWindows((w,d)=>{uint actual;GetWindowThreadProcessId(w,out actual);if(actual==pid&&w!=main&&IsWindowVisible(w)&&OwnedBy(w,main)&&ClassOf(w)=="#32770")found.Add(w);return true;},IntPtr.Zero);return found.Count==1?found[0]:IntPtr.Zero;}
+public static string[] DescribeOwnWindows(uint pid){List<string> rows=new List<string>();IntPtr foreground=GetForegroundWindow();EnumWindows((w,d)=>{uint actual;GetWindowThreadProcessId(w,out actual);Rect r;if(actual==pid&&GetWindowRect(w,out r))rows.Add(string.Format("hwnd={0} owner={1} class={2} title={3} visible={4} foreground={5} rect={6},{7},{8},{9}",w,GetWindow(w,4),ClassOf(w),TitleOf(w),IsWindowVisible(w),w==foreground,r.left,r.top,r.right,r.bottom));return true;},IntPtr.Zero);return rows.ToArray();}
+
 [StructLayout(LayoutKind.Sequential)] private struct Rect {public int left,top,right,bottom;}
 [StructLayout(LayoutKind.Sequential)] private struct Point {public int x,y;}
 [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
@@ -33,7 +43,39 @@ function Snapshot([string]$name,[bool]$notch=$false){$screen=[System.Windows.For
 
 function Click-Named([string]$name){$button=@(Wait-Named $name|Where-Object{$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button});if(!$button.Count){$null=Snapshot 'control-missing';throw "Visible button missing: $name"};Click-Element $button[0]}
 function Make-Receipt([string]$path,[string[]]$lines,[single]$angle=0,[bool]$damaged=$false){$bmp=[Drawing.Bitmap]::new(800,510);$g=[Drawing.Graphics]::FromImage($bmp);$font=[Drawing.Font]::new('Consolas',26,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel);try{$g.Clear([Drawing.Color]::White);$g.TextRenderingHint=[Drawing.Text.TextRenderingHint]::AntiAliasGridFit;$g.TranslateTransform(400,255);$g.RotateTransform($angle);$g.TranslateTransform(-400,-255);$y=55;foreach($line in $lines){$g.DrawString($line,$font,[Drawing.Brushes]::Black,45,$y);$y+=64};if($damaged){$g.FillRectangle([Drawing.Brushes]::White,270,180,180,40)};$bmp.Save($path,[Drawing.Imaging.ImageFormat]::Png)}finally{$font.Dispose();$g.Dispose();$bmp.Dispose()}}
-function Pick-Image([string]$path){Click-Named 'Choose image';$until=(Get-Date).AddSeconds(10);$dialog=$null;do{$dialog=@([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ProcessId -eq $script:proc.Id -and $_.Current.ClassName -eq '#32770' -and -not $_.Current.IsOffscreen})|Select-Object -First 1;if(!$dialog){Start-Sleep -Milliseconds 100}}while(!$dialog -and (Get-Date)-lt $until);if(!$dialog){throw 'Actual native Open dialog missing'};[ReceiptPointer]::SetForegroundWindow([IntPtr]$dialog.Current.NativeWindowHandle)|Out-Null;[System.Windows.Forms.SendKeys]::SendWait('%n');[System.Windows.Forms.SendKeys]::SendWait('^a');[System.Windows.Forms.SendKeys]::SendWait($path);[System.Windows.Forms.SendKeys]::SendWait('{ENTER}');Start-Sleep -Seconds 1;if(@(Wait-Named 'Recognize locally').Count -eq 0 -or @(Wait-Named (Split-Path $path -Leaf)).Count -eq 0){throw 'Exact selected image was not reflected in native preview'}}
+function Pick-Image([string]$path){
+    $main=[ReceiptPointer]::Main([uint32]$script:proc.Id)
+    if($main -eq [IntPtr]::Zero){throw 'Exact visible app missing before file chooser'}
+    Click-Named 'Choose image'
+    $phase='dialog-'+[IO.Path]::GetFileNameWithoutExtension($path)+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)
+    $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$bmp=[System.Drawing.Bitmap]::new($screen.Width,$screen.Height);$g=[System.Drawing.Graphics]::FromImage($bmp)
+    try{$g.CopyFromScreen($screen.Location,[System.Drawing.Point]::Empty,$screen.Size);$bmp.Save((Join-Path $out "$phase-immediate.png"))}finally{$g.Dispose();$bmp.Dispose()}
+    $until=(Get-Date).AddSeconds(20);$handle=[IntPtr]::Zero
+    do{$handle=[ReceiptPointer]::OpenDialog([uint32]$script:proc.Id,$main);if($handle -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 150}}while($handle -eq [IntPtr]::Zero -and (Get-Date)-lt $until)
+    # Record actual screen and HWND ownership after the physical press, even if UIA cannot find a dialog.
+    $null=Snapshot $phase
+    [ReceiptPointer]::DescribeOwnWindows([uint32]$script:proc.Id)|Set-Content (Join-Path $out "$phase-windows.txt") -Encoding utf8
+    if($handle -eq [IntPtr]::Zero){throw 'Actual same-process owned native Open dialog not observed; see UI/Win32 evidence'}
+    $dialog=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    $nodes=@($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
+    $nodes|ForEach-Object{try{[ordered]@{name=$_.Current.Name;id=$_.Current.AutomationId;type=$_.Current.ControlType.ProgrammaticName;offscreen=$_.Current.IsOffscreen;rect=$_.Current.BoundingRectangle.ToString()}}catch{}}|ConvertTo-Json -Depth 4|Set-Content (Join-Path $out "$phase-dialog-uia.json") -Encoding utf8
+    $filename=@($nodes|Where-Object{
+        if($_.Current.IsOffscreen -or $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit){return $false}
+        if($_.Current.Name -match '^File name:?$'){return $true}
+        $container=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_)
+        return ($_.Current.AutomationId -eq '1001' -and $container -and ($container.Current.AutomationId -eq '1148' -or $container.Current.Name -match '^File name:?$'))
+    })
+    $open=@($nodes|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.Name -eq 'Open' -and ($_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -or $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::SplitButton)})
+    if($filename.Count -ne 1 -or $open.Count -ne 1){throw 'Could not verify exact visible filename edit and Open button; see native dialog diagnostics'}
+    [ReceiptPointer]::SetForegroundWindow($handle)|Out-Null
+    Click-Element $filename[0]
+    if([ReceiptPointer]::GetForegroundWindow() -ne $handle){throw 'Native chooser not foreground; refusing to type'}
+    [System.Windows.Forms.SendKeys]::SendWait('^a');[System.Windows.Forms.SendKeys]::SendWait($path)
+    $value=$filename[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if($value -cne $path){throw 'Native filename edit did not contain the exact synthetic path; refusing Open'}
+    Click-Element $open[0]
+    if(@(Wait-Named 'Recognize locally').Count -eq 0 -or @(Wait-Named (Split-Path $path -Leaf)).Count -eq 0){$null=Snapshot "$phase-selection-missing";throw 'Exact selected image was not reflected in native preview'}
+}
 function Oracle { $v=python -c "import sqlite3,sys,json;c=sqlite3.connect(sys.argv[1]);print(json.dumps([c.execute('select count(*) from '+x).fetchone()[0] for x in ('notes','tasks','file_assets')]))" $db;if($LASTEXITCODE -ne 0){throw 'Workspace oracle failed'};return ($v|Out-String).Trim() }
 function Recognize([string]$path,[string]$phase,[bool]$valid){$before=(Get-FileHash $path).Hash;$state=Oracle;Pick-Image $path;$timer=[Diagnostics.Stopwatch]::StartNew();Click-Named 'Recognize locally';$expected=if($valid){'Check this OCR preview against the original before use. Nothing was saved.'}else{'Manual review required. No reliable complete receipt total was extracted. Nothing was saved.'};if(@(Wait-Named $expected).Count -eq 0){$null=Snapshot "$phase-failed";throw "Actual OCR expected state missing: $expected"};$timer.Stop();$nodes=@(Snapshot $phase);$visible=(@($nodes|Where-Object{-not $_.offscreen}|ForEach-Object{$_.name}) -join '|');if($valid){foreach($part in @('TOKO MATERIAL DEMO','Date: 30/12/2026','SEMEN','PASIR','100000','25000','Total: 125000')){if(!$visible.Contains($part)){throw "Exact visible extraction missing: $part"}}}else{if(@(Find-Named 'Total: 125000').Count){throw 'Uncertain receipt displayed a reliable structured total'}};if((Oracle) -ne $state -or (Get-FileHash $path).Hash -ne $before){throw 'Preview changed source or workspace records'};"$phase actual visible preview $($timer.Elapsed.TotalSeconds) s; unchanged DB and source"|Tee-Object -FilePath (Join-Path $out 'receipt-ocr-uat.txt') -Append;if($timer.Elapsed.TotalSeconds -gt 15){throw 'Synthetic receipt preview exceeded 15-second target'}}
 try {
