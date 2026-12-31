@@ -24,6 +24,7 @@ pub(super) struct State{
     raw:Option<String>,
     root:Option<PathBuf>,
     provenance_root:Option<String>,
+    source_focus:Option<TaskOrigin>,
     generation:u64,
     locked:bool,
     picked:Vec<i64>,
@@ -32,7 +33,7 @@ pub(super) struct State{
     error:Option<String>,
 }
 impl Default for State{
-    fn default()->Self{Self{room:None,raw:None,root:None,provenance_root:None,generation:0,locked:false,picked:vec![],input:TextEdit::new(""),worker:None,error:None}}
+    fn default()->Self{Self{room:None,raw:None,root:None,provenance_root:None,source_focus:None,generation:0,locked:false,picked:vec![],input:TextEdit::new(""),worker:None,error:None}}
 }
 
 pub(super) fn load(s:&mut App){
@@ -150,6 +151,7 @@ pub(super) fn send(s:&mut App){
         s.bot_ui.group.error=Some(t("Group queue or history is full. Existing history was retained.").into());return
     }
     if save(s,room){
+        s.bot_ui.group.source_focus=None;
         s.bot_ui.group.input=TextEdit::new("");
         s.bot_ui.group.error=None;
         let _=advance(s);
@@ -287,11 +289,13 @@ fn editor(s:&App,k:&Kit)->El{
     }
     pane.child(btn(None,t("Create group"),Look::Primary,false,k).key("bot-group-create").on_press(create))
 }
-fn history(room:&Room,k:&Kit)->El{
+fn history(room:&Room,k:&Kit,focus:Option<&TaskOrigin>)->El{
     let mut thread=col().key("group-thread-scroll").w_full().grow(1.).min_h(0.).gap(12.).px(20.).py(14.).scroll(ScrollSpec::default());
     for job in &room.jobs{
         let label=job.from.as_ref().map(|m|format!("{} · #{}",m.name,m.id)).unwrap_or_else(||t("You").into());
-        let mut block=col().key(format!("group-job-{}",job.id)).w_full().px(12.).py(10.).gap(7.).radius(10.).fill(k.c.layer_01)
+        let focused=focus.is_some_and(|origin|origin.job==job.id);
+        let mut block=col().key(format!("group-job-{}",job.id)).w_full().px(12.).py(10.).gap(7.).radius(10.).fill(if focused{k.c.layer_02}else{k.c.layer_01})
+            .children(focus.filter(|origin|origin.job==job.id).map(|origin|text(format!("{} #{}",t("Source task"),origin.item)).key(format!("group-source-focus-{}",job.id)).font(face(14.,700.)).color(k.c.text_base)))
             .child(line(&format!("{label} → {} · #{}",job.to.name,job.to.id),k))
             .child(text(job.task.clone()).color(k.c.text_base).font(k.ty.ui).wrap())
             .child(row().w_full().gap(8.).center_y().child(identity(&job.to,k)).child(spacer()).child(line(&job.model,k)))
@@ -337,7 +341,8 @@ pub(super) fn pane(s:&App,k:&Kit)->El{
         members=members.child(row().w_full().gap(8.).center_y().key(format!("group-member-live-{}",member.id))
             .child(identity(member,k)).child(spacer()).child(line(&configured,k)));
     }
-    page=page.child(members).child(history(room,k));
+    let focus=s.bot_ui.group.source_focus.as_ref().filter(|expected|task_source_links(s).iter().any(|found|found==*expected));
+    page=page.child(members).child(history(room,k,focus));
     if let Some(proposal)=&room.proposal{
         let yes=proposal.clone();let no=proposal.clone();
         let title=if proposal.capped{"3-hop limit reached. Continue with this exact handoff?"}else{"Approve exact handoff?"};
@@ -397,6 +402,23 @@ pub(crate) fn accepted_task_origins(s:&App)->Vec<TaskOrigin>{
 }
 pub(crate) fn accepted_task_origin(s:&App,item:i64)->Option<TaskOrigin>{
     accepted_task_origins(s).into_iter().find(|origin|origin.item==item)
+}
+pub(super) fn clear_source_focus(s:&mut App){s.bot_ui.group.source_focus=None;}
+pub(super) fn task_source_links(s:&App)->Vec<TaskOrigin>{
+    if s.bot_ui.group.locked||s.store.setting(KEY)!=s.bot_ui.group.raw{return Vec::new()}
+    accepted_task_origins(s)
+}
+pub(super) fn open_task_source(s:&mut App,expected:&TaskOrigin,tx:&mut Tx)->Result<(),String>{
+    if !task_source_links(s).iter().any(|actual|actual==expected){
+        return Err(t("The exact Group source is unavailable in this workspace.").into())
+    }
+    bot_view::open_group(s);
+    if !task_source_links(s).iter().any(|actual|actual==expected){
+        return Err(t("The exact Group source is unavailable in this workspace.").into())
+    }
+    s.bot_ui.group.source_focus=Some(expected.clone());
+    tx.scroll_center_in_instant("group-thread-scroll",format!("group-source-focus-{}",expected.job));
+    Ok(())
 }
 /// Notch only reads a summary, never starts or recovers a group worker.
 pub(super) fn notch_words(s:&App)->Option<String>{
@@ -833,6 +855,13 @@ mod tests{
         assert_ne!(linked.root,source.root);assert_eq!(linked.room,source.room);
         assert!(accepted_task_origin(&fork.state,id).is_none());
         assert_eq!(fork.state.chat.thread,ordinary);
+        fork.set_viewport((1280.,1600.),1.);fork.invalidate();frames(&mut fork);
+        fork.click("bot-m2-tasks");frames(&mut fork);
+        assert!(fork.find(&format!("m2-task-assign-{id}")).is_some());
+        assert!(fork.find(&format!("m2-task-source-group-{id}")).is_none(),"copied historical task has no source link");
+        assert!(fork.find(&format!("m2-task-source-group-{fresh_id}")).is_some());
+        fork.click(&format!("m2-task-source-group-{fresh_id}"));frames(&mut fork);
+        assert!(fork.find("group-source-focus-3").is_some());
         assert_eq!(rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),original_raw);
         assert_eq!(task_count(&rt,"ROOTPIN fresh copy task"),0);
         assert_eq!(accepted_task_origin(&rt.state,id),Some(source));
@@ -876,6 +905,13 @@ mod tests{
         assert!(accepted_task_origin(&rt.state,id).is_none());
         let new_id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='ROOTPIN post-upgrade task'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
         assert!(accepted_task_origin(&rt.state,new_id).is_some());
+        rt.set_viewport((1280.,1600.),1.);rt.invalidate();frames(&mut rt);
+        rt.click("bot-m2-tasks");frames(&mut rt);
+        assert!(rt.find(&format!("m2-task-assign-{id}")).is_some());
+        assert!(rt.find(&format!("m2-task-source-group-{id}")).is_none(),"legacy audit is not a fabricated current-root link");
+        assert!(rt.find(&format!("m2-task-source-group-{new_id}")).is_some());
+        rt.click(&format!("m2-task-source-group-{new_id}"));frames(&mut rt);
+        assert!(rt.find("group-source-focus-2").is_some());
         test_model::nothing(&inbox);
     }
     #[test]
@@ -954,6 +990,37 @@ mod tests{
         assert!(rt.find("group-source-focus-1").is_none());
         assert_eq!(rt.state.chat.thread,ordinary);
         assert_eq!(rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),raw);
+        test_model::nothing(&inbox);
+    }
+
+    #[test]
+    fn actual_task_group_source_cached_click_refuses_changed_item_and_roots(){
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        let root=fixture_workspace();let(base,inbox)=test_model::receiver();
+        let(mut rt,_ids)=setup(&base,&root);
+        ask(&mut rt,"Propose source with live item identity");
+        test_model::next(&inbox).reply.send(workspace_reply("create_task","GROUP SOURCE stale click",None)).unwrap();finished(&mut rt,1);
+        rt.click("group-workspace-accept");frames(&mut rt);
+        let id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='GROUP SOURCE stale click'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
+        let expected=accepted_task_origin(&rt.state,id).unwrap();
+        let raw=rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap();
+        rt.set_viewport((1280.,1600.),1.);rt.invalidate();frames(&mut rt);
+        rt.click("bot-m2-tasks");frames(&mut rt);
+        let source=format!("m2-task-source-group-{id}");
+        assert!(rt.find(&source).is_some());
+        rt.state.store.write(|db|db.execute("UPDATE tasks SET created_at=created_at+1 WHERE id=?1",[id]).map(|_|()).map_err(|e|e.to_string())).unwrap();
+        rt.click(&source);frames(&mut rt);
+        assert!(rt.find("m2-task-create").is_some());
+        assert!(rt.find("bot-group-shell").is_none());
+        assert!(rt.find(&source).is_none());
+        rt.state.store.write(|db|db.execute("UPDATE tasks SET created_at=?2 WHERE id=?1",rusqlite::params![id,expected.item_created]).map(|_|()).map_err(|e|e.to_string())).unwrap();
+        rt.invalidate();frames(&mut rt);
+        assert!(rt.find(&source).is_some());
+        let mut wrong=expected.clone();wrong.root="0".repeat(64);
+        assert!(open_task_source(&mut rt.state,&wrong,&mut Tx::default()).is_err());
+        assert!(rt.find("m2-task-create").is_some());
+        assert_eq!(rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),raw);
+        assert_eq!(task_count(&rt,"GROUP SOURCE stale click"),1);
         test_model::nothing(&inbox);
     }
 

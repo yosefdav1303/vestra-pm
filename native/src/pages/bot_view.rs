@@ -309,6 +309,7 @@ pub fn enter(s: &mut App, chat: bool) {
 /// Opens the chat of one bot, from wherever the user is.
 pub fn open_group(s:&mut App){
     enter(s,true);
+    super::bot_group::clear_source_focus(s);
     s.bot_ui.mode=Mode::Group;
     s.bot_ui.menu=false;
     s.chat.prompt.focused=false;
