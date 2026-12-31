@@ -11,6 +11,17 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out R r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref P p);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr a, int x, int y, int cx, int cy, uint f);
+  [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int size; public R monitor, work; public uint flags; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, uint flags);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+  public static bool WorkArea(IntPtr w, out R work) {
+    work = new R();
+    IntPtr monitor = MonitorFromWindow(w, 2);
+    if (monitor == IntPtr.Zero) return false;
+    MonitorInfo info = new MonitorInfo(); info.size = Marshal.SizeOf(typeof(MonitorInfo));
+    if (!GetMonitorInfo(monitor, ref info)) return false;
+    work = info.work; return true;
+  }
   private delegate bool Each(IntPtr w, IntPtr d);
   [DllImport("user32.dll")] private static extern bool EnumWindows(Each e, IntPtr d);
   [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr w);
@@ -34,7 +45,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
 }
 "@
-$script:x = 0; $script:y = 0
+$script:x = 0; $script:y = 0; $script:w=1000; $script:h=680
 function Place {
   $w = [IntPtr]::Zero
   foreach ($i in 1..25) {
@@ -49,15 +60,21 @@ function Place {
     throw "no Vestra window"
   }
   Start-Sleep -Seconds 3
-  $o = New-Object W+R; $c = New-Object W+R
-  [W]::GetWindowRect($w, [ref]$o) | Out-Null; [W]::GetClientRect($w, [ref]$c) | Out-Null
-  $dw = ($o.r - $o.l) - $c.r; $dh = ($o.b - $o.t) - $c.b
-  [W]::SetWindowPos($w, [IntPtr]::Zero, 12, 56, 1000 + $dw, 680 + $dh, 0) | Out-Null
+  $o = New-Object W+R; $c = New-Object W+R; $work = New-Object W+R
+  if(-not [W]::GetWindowRect($w,[ref]$o) -or -not [W]::GetClientRect($w,[ref]$c) -or -not [W]::WorkArea($w,[ref]$work)){throw "Unable to verify native monitor work area"}
+  $dw = [Math]::Max(0,($o.r-$o.l)-($c.r-$c.l)); $dh = [Math]::Max(0,($o.b-$o.t)-($c.b-$c.t))
+  $outerWidth=[Math]::Min(1000+$dw,($work.r-$work.l)-16)
+  $outerHeight=[Math]::Min(680+$dh,($work.b-$work.t)-16)
+  if($outerWidth -lt 800 -or $outerHeight -lt 520){throw "Monitor work area too small for installed physical diagnostic"}
+  if(-not [W]::SetWindowPos($w,[IntPtr]::Zero,($work.l+8),($work.t+8),$outerWidth,$outerHeight,4)){throw "Unable to place window inside monitor work area"}
   [W]::SetForegroundWindow($w) | Out-Null
   Start-Sleep -Milliseconds 900
-  $p = New-Object W+P; [W]::ClientToScreen($w, [ref]$p) | Out-Null; [W]::GetClientRect($w, [ref]$c) | Out-Null
-  $script:x = $p.x; $script:y = $p.y
-  "client $($c.r)x$($c.b) at $($p.x),$($p.y)"
+  $p = New-Object W+P
+  if(-not [W]::ClientToScreen($w,[ref]$p) -or -not [W]::GetClientRect($w,[ref]$c) -or -not [W]::WorkArea($w,[ref]$work)){throw "Unable to verify actual native client rectangle"}
+  $script:x=$p.x; $script:y=$p.y; $script:w=$c.r-$c.l; $script:h=$c.b-$c.t
+  "Actual monitor rcWork [$($work.l),$($work.t),$($work.r),$($work.b)] client [$script:x,$script:y,$($script:x+$script:w),$($script:y+$script:h)]"
+  if($script:w -lt 780 -or $script:h -lt 500 -or $script:x -lt $work.l -or $script:y -lt $work.t -or ($script:x+$script:w) -gt $work.r -or ($script:y+$script:h) -gt $work.b){throw "Actual client does not fit entirely inside monitor work area"}
+  "WORK_AREA_CLIENT_CONTAINED_PASS"
 }
 function Press([int]$a, [int]$b) {
   [W]::SetCursorPos($script:x + $a, $script:y + $b) | Out-Null; Start-Sleep -Milliseconds 400
@@ -66,7 +83,7 @@ function Press([int]$a, [int]$b) {
 }
 function Rest([int]$a, [int]$b) { [W]::SetCursorPos($script:x + $a, $script:y + $b) | Out-Null; Start-Sleep -Milliseconds 900 }
 function Shot([string]$name) {
-  $b = New-Object System.Drawing.Bitmap 1000, 680
+  $b = New-Object System.Drawing.Bitmap $script:w, $script:h
   $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($script:x, $script:y, 0, 0, $b.Size)
   $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
   $q = New-Object System.Drawing.Imaging.EncoderParameters 1
@@ -118,7 +135,7 @@ function Key([string]$key){
    if($hit.Count -eq 1){
      $r=$hit[0].Current.BoundingRectangle
      $cx=[int]($r.X+$r.Width/2-$script:x);$cy=[int]($r.Y+$r.Height/2-$script:y)
-     if($cx -gt 2 -and $cx -lt 998 -and $cy -gt 2 -and $cy -lt 678){
+     if($cx -gt 2 -and $cx -lt ($script:w-2) -and $cy -gt 2 -and $cy -lt ($script:h-2)){
        [W]::SetCursorPos($script:x+$cx,$script:y+$cy)|Out-Null
        Start-Sleep -Milliseconds 250
        if(Hit-Key $cx $cy $key){
@@ -130,7 +147,7 @@ function Key([string]$key){
        "Exact UIA key $key at $cx,$cy is occluded or not hit; scroll and re-read, no click"
      }
    }
-   [W]::SetCursorPos($script:x+820,$script:y+490)|Out-Null
+   [W]::SetCursorPos(($script:x+$script:w-180),($script:y+$script:h-190))|Out-Null
    $delta=if($attempt -lt 12){[uint32]4294966816}else{[uint32]480}
    [W]::mouse_event(0x800,0,0,$delta,[UIntPtr]::Zero)
    Start-Sleep -Milliseconds 550
