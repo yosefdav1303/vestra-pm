@@ -249,10 +249,28 @@ try{
   Click-Control "bot-77" "RC synthetic secondary"
   Wait-Text "*RC_PRIVATE_OTHER_2*" 20
   Check secondary;Shot "rc-secondary-timeline"
-  Click-Control "bot-0" "Vestra"
+  $mainButton=Find-Id "bot-0"
+  if(-not $mainButton){throw "Exact main bot control missing"}
+  "Actual main bot target id $($mainButton.Current.AutomationId) name $($mainButton.Current.Name) bounds $($mainButton.Current.BoundingRectangle)"|Tee-Object -Append proof.txt
+  Click-El $mainButton
+  # Assert actual active chat before sending. A UIA coordinate click alone never proves selection.
+  $visibleMain=$false
+  foreach($attempt in 1..10){
+    $names=@(Texts)
+    if(@($names|Where-Object{$_ -eq "RC_PRIVATE_OLD_MAIN_2"}).Count -ge 1 -and @($names|Where-Object{$_ -eq "RC_PRIVATE_OTHER_2"}).Count -eq 0){$visibleMain=$true;break}
+    Start-Sleep -Milliseconds 300
+  }
+  Shot "rc-switch-main-observed"
+  if(-not $visibleMain){
+    "Physical bot-0 click did not prove main active; no model request sent"|Tee-Object -Append proof.txt
+    throw "Actual physical switch to main not proven"
+  }else{"Physical selection confirmed active main timeline and absence of secondary"|Tee-Object -Append proof.txt}
+  Check secondary;Shot "rc-active-main-before-new-prompt"
   Enter-Prompt "Tell me one fact about birds"
   $end=(Get-Date).AddSeconds(15)
   do{if(Test-Path rc-model-wire.jsonl){break};Start-Sleep -Milliseconds 150}while((Get-Date) -lt $end)
+  # Capture only which durable history key received this explicit synthetic current turn.
+  Db-Check "keys=['native.chats','native.chats.bot.77']; p='Tell me one fact about birds'; print('Actual current prompt by bot key:',[(k,any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(k,)).fetchone()[0])['chats'] for t in ch['turns'])) for k in keys]); assert any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(keys[0],)).fetchone()[0])['chats'] for t in ch['turns']); assert not any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(keys[1],)).fetchone()[0])['chats'] for t in ch['turns'])"
   if(-not(Test-Path rc-model-wire.jsonl)){throw "Actual first model request not observed"}
   Enter-Prompt "Tell me one fact about fish"
   Wait-Check queue-wait 15;Shot "rc-actual-queue"
