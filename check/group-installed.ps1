@@ -164,6 +164,32 @@ function Verify-Notch-Cap {
   Pointer $node.Current.BoundingRectangle;Start-Sleep -Seconds 1
   "PASS actual Notch group cap and Open group"
 }
+
+function Task-ID([string]$root,[string]$title){
+  $id=python check/group-fixture.py source-id $root $title
+  if($LASTEXITCODE -ne 0){throw "missing exact source item"}
+  return [int]$id
+}
+function Verify-Task-Link([int]$id,[bool]$present,[string]$label){
+  Scroll $true
+  $found=$false
+  for($i=0;$i -lt 12;$i++){
+    $all=Controls "$label-$i";$row=@($all|Where-Object{$_.Current.AutomationId -eq "m2-task-assign-$id" -and (Visible $_)})
+    if($row.Count){$found=$true;break}
+    Scroll $false
+  }
+  if(-not $found){throw "exact Task row $id absent"}
+  $all=Controls "$label-task"
+  $links=@($all|Where-Object{$_.Current.AutomationId -eq "m2-task-source-group-$id"})
+  if($present -and !$links.Count){throw "missing verified source link $id"}
+  if(!$present -and $links.Count){throw "invalid source link $id"}
+  Shot $label
+}
+function Open-Exact-Source([int]$id,[int]$job,[string]$label){
+  Press-Control "m2-task-source-group-$id" "__exact_key_only__" "$label-click"
+  $null=By-Key "group-source-focus-$job" "$label-focus"
+  Shot "$label-focus";"PASS actual Task $id source focused exact Group job $job"
+}
 try{
   Py "init" $source
   $installer=Start-Process $LegacySetup -ArgumentList "/S" -Wait -PassThru
@@ -193,6 +219,20 @@ try{
   Open-App $source "assistant";Click-Key "bot-group-open" "upgraded-rootpin";Py "rootpin" $source "legacy-upgrade";Count-Calls 1
   Group-Ask "@#21 ROOTPIN_SOURCE" "new-source";Wait-Group "done:2";Count-Calls 2
   Py "rootpin" $source "source-pending";Click-Key "group-workspace-accept" "new-source-accept";Py "rootpin" $source "source-accepted"
+  $legacyID=Task-ID $source "ROOTPIN legacy task";$sourceID=Task-ID $source "ROOTPIN source task"
+  Click-Key "bot-m2-tasks" "tasks-source"
+  Verify-Task-Link $legacyID $false "legacy-no-link"
+  Verify-Task-Link $sourceID $true "source-linked"
+  Open-Exact-Source $sourceID 2 "source"
+  Click-Key "bot-m2-tasks" "tasks-before-tamper"
+  Py "source-tamper" $source "ROOTPIN source task"
+  Click-Key "bot-group-open" "tampered-refresh-group";Click-Key "bot-m2-tasks" "tampered-refresh-tasks"
+  Verify-Task-Link $sourceID $false "tampered-no-link"
+  Py "source-untamper" $source "ROOTPIN source task"
+  Click-Key "bot-group-open" "restored-refresh-group";Click-Key "bot-m2-tasks" "restored-refresh-tasks"
+  Verify-Task-Link $sourceID $true "restored-link"
+  Open-Exact-Source $sourceID 2 "restored-source"
+  Count-Calls 2
   Group-Ask "@#21 ROOTPIN_PENDING" "pending-source";Wait-Group "done:3";Count-Calls 3
   $null=By-Key "group-workspace-accept" "pending-source-visible";Py "rootpin" $source "before-restore"
   # Actual switcher, workspace Settings and native Backup/Restore UI; keep
@@ -213,6 +253,12 @@ try{
   Py "rootpin" $restored "fork-interrupted";Count-Calls 3
   Group-Ask "@#21 ROOTPIN_FORK" "fork-new";Wait-Group "done:4";Count-Calls 4
   Click-Key "group-workspace-accept" "fork-new-accept";Py "rootpin" $restored "fork-accepted"
+  $forkID=Task-ID $restored "ROOTPIN fork task"
+  Click-Key "bot-m2-tasks" "fork-tasks"
+  Verify-Task-Link $legacyID $false "fork-legacy-no-link"
+  Verify-Task-Link $sourceID $false "fork-source-no-link"
+  Verify-Task-Link $forkID $true "fork-fresh-link"
+  Open-Exact-Source $forkID 4 "fork-fresh-source"
   Py "rootpin" $source "source-unchanged";Count-Calls 4
   "PASS actual installed legacy #433 upgrade, new root-pinned Task receipt, snapshot restore pending interruption, fresh fork receipt different root same room, source unchanged"|Tee-Object group-uat.txt
 }finally{

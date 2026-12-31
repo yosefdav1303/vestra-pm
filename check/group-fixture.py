@@ -46,6 +46,15 @@ elif phase=="wait":
         elif condition=="held":ok=len(jobs)>=8 and jobs[-1]["status"]=="Held" and jobs[-2]["status"]=="Held"
         else:raise AssertionError(condition)
         print(int(ok))
+elif phase=="source-id":
+    with dbopen() as db:
+        rows=db.execute("SELECT id FROM tasks WHERE title=?",(sys.argv[3],)).fetchall()
+        assert len(rows)==1
+        print(rows[0][0])
+elif phase in ("source-tamper","source-untamper"):
+    with dbopen() as db:
+        delta=1 if phase=="source-tamper" else -1
+        assert db.execute("UPDATE tasks SET created_at=created_at+? WHERE title=?",(delta,sys.argv[3])).rowcount==1
 elif phase=="rootpin":
     expected=sys.argv[3]
     with dbopen() as db:
