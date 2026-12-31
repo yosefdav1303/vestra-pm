@@ -47,6 +47,18 @@ enum Stage {
     HandshakeFailed,
     TargetsReply,
     ExactTarget,
+    AttachSent,
+    AttachSendFailed,
+    AttachResponseError,
+    AttachResponseNoResult,
+    AttachClosed,
+    AttachReadFailed,
+    AttachWaitTimeout,
+    AttachWaitCancelled,
+    AttachStop,
+    AttachLivenessFalse,
+    AttachGuardBreach,
+    AttachGlobalDeadline,
     AttachReply,
     SessionReady,
     TargetInfoReply,
@@ -620,7 +632,11 @@ impl Wire {
         params: Value,
         keep: &dyn Fn() -> bool,
     ) -> Option<Value> {
+        let attach = method == "Target.attachToTarget";
         if !keep() {
+            if attach {
+                trace(Stage::AttachWaitCancelled);
+            }
             return None;
         }
         self.seq = self.seq.checked_add(1)?;
@@ -629,7 +645,15 @@ impl Wire {
         if let Some(session) = session {
             msg["sessionId"] = json!(session);
         }
-        self.ws.send(Message::Text(msg.to_string().into())).ok()?;
+        let send = self.ws.send(Message::Text(msg.to_string().into()));
+        if attach {
+            trace(if send.is_ok() {
+                Stage::AttachSent
+            } else {
+                Stage::AttachSendFailed
+            });
+        }
+        send.ok()?;
         let until = Instant::now() + CALL_LIMIT;
         while Instant::now() < until && keep() {
             match self.ws.read() {
@@ -641,19 +665,42 @@ impl Wire {
                         continue;
                     }
                     if v.get("error").is_some() {
+                        if attach {
+                            trace(Stage::AttachResponseError);
+                        }
                         return None;
+                    }
+                    if attach && v.get("result").is_none() {
+                        trace(Stage::AttachResponseNoResult);
                     }
                     return Some(v["result"].clone());
                 }
-                Ok(Message::Close(_)) => return None,
+                Ok(Message::Close(_)) => {
+                    if attach {
+                        trace(Stage::AttachClosed);
+                    }
+                    return None;
+                }
                 Err(tungstenite::Error::Io(e))
                     if matches!(
                         e.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                     ) => {}
-                Err(_) => return None,
+                Err(_) => {
+                    if attach {
+                        trace(Stage::AttachReadFailed);
+                    }
+                    return None;
+                }
                 _ => {}
             }
+        }
+        if attach {
+            trace(if Instant::now() >= until {
+                Stage::AttachWaitTimeout
+            } else {
+                Stage::AttachWaitCancelled
+            });
         }
         None
     }
@@ -995,7 +1042,22 @@ fn launch(
         "Target.attachToTarget",
         json!({"targetId":target,"flatten":true}),
         keep,
-    )?;
+    );
+    if attached.is_none() {
+        if stop_epoch() != stop {
+            trace(Stage::AttachStop);
+        }
+        if !owned.alive() {
+            trace(Stage::AttachLivenessFalse);
+        }
+        if guard.breached() {
+            trace(Stage::AttachGuardBreach);
+        }
+        if Instant::now() >= until {
+            trace(Stage::AttachGlobalDeadline);
+        }
+    }
+    let attached = attached?;
     trace(Stage::AttachReply);
     let session = attached["sessionId"].as_str()?.to_owned();
     trace(Stage::SessionReady);
