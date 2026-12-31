@@ -314,6 +314,12 @@ fn reminder(page: crate::Page, due: chrono::DateTime<chrono::Local>) -> (tempfil
     assert!(crate::pages::notch::add_reminder_at(&mut app, "Telepon ibu".into(), Some(due.timestamp())));
     let id = crate::pages::notch::reminders(&app)[0].0;
     app.page = page;
+    // The fixture may cross midnight or a month boundary. Open the actual due date,
+    // not today, while retaining all deletion confirmation assertions unchanged.
+    if page == crate::Page::Calendar {
+        app.cal.selected = due.date_naive();
+        app.month = app.cal.selected;
+    }
     (dir, window(app), id)
 }
 
