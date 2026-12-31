@@ -143,3 +143,54 @@ fn monotonic_debounce_does_not_fire_early_on_wall_clock_jump_and_failed_claim_is
     assert!(consume(&f.db,&f.ctx,&p.reference(),&f.def,&f.bind,"fresh input",T+100_003).is_ok());
     assert_eq!(notes(&f),0);no_legacy_jobs(&f);
 }
+
+/// Combined M2 boundary: an armed schedule creates only the exact launch
+/// intent. Consuming that intent does not authorize the actual file; that
+/// requires a second exact approved output claim, once, under the same Run.
+#[test]
+fn scheduled_text_export_requires_separate_exact_approval_and_make_receipt(){
+    for output in [Action::Word,Action::Markdown]{
+        let mut f=fixture(Trigger::Schedule);
+        f.def.nodes[2].kind=Kind::Action{output,title:"Triggered exact text export".into()};
+        f.revision=graph::save(&mut f.db,f.canvas,f.revision,&f.def).unwrap();
+        enable(&f,Mode::Every{minutes:30});
+        let due=T+1_800_000;
+        assert_eq!(stage_due(&f.db,&f.ctx,due).unwrap(),1);
+        let launch=pending(&f.db,&f.ctx,due).unwrap().pop().unwrap();
+        let exports=f.root.path().join("Exports");
+        let empty=||{
+            assert_eq!(std::fs::read_dir(&exports).unwrap().count(),0);
+            assert!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().is_none());
+            assert_eq!(notes(&f),0);
+        };
+        empty();
+        let run=consume(&f.db,&f.ctx,&launch.reference(),&f.def,&f.bind,"current synthetic input",due).unwrap();
+        assert!(consume(&f.db,&f.ctx,&launch.reference(),&f.def,&f.bind,"again",due).is_err());
+        empty();
+        let route=&f.bind.route_digest;
+        live::advance(&f.db,&f.ctx,run.id,1,Some(2),route).unwrap();
+        live::claim(&f.db,&f.ctx,run.id,2,route).unwrap();
+        live::settle(&f.db,&f.ctx,run.id,2,route,Some(crate::bots::routine_models::TokenUsage{input:Some(3),output:Some(2),total:Some(5)})).unwrap();
+        live::advance(&f.db,&f.ctx,run.id,2,Some(3),route).unwrap();
+        let held=live::propose(&f.db,&f.ctx,run.id,3,route,"Synthetic model text, not a command").unwrap();
+        let preview=held.pending.clone().unwrap();let spec=preview.file.as_ref().unwrap();
+        empty();
+        assert!(live::decide(&f.db,&f.ctx,run.id,"stale review digest",route,true).is_err());
+        empty();
+        let saved=live::decide(&f.db,&f.ctx,run.id,&preview.digest,route,true).unwrap();
+        assert_eq!(saved.phase,live::Phase::Done);
+        let receipt=saved.receipt.unwrap();let file=receipt.file.unwrap();
+        assert_eq!(std::fs::read_dir(&exports).unwrap().count(),1);
+        let data=std::fs::read(exports.join(&spec.name)).unwrap();
+        assert_eq!(super::super::canvas_workflow_export::sha(&data),file.output_sha256);
+        assert_eq!(file.output_sha256,spec.expected_sha256);
+        let rows:serde_json::Value=serde_json::from_str(&vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap()).unwrap();
+        let rows=rows.as_array().unwrap();assert_eq!(rows.len(),1);
+        assert_eq!(rows[0]["id"].as_i64(),Some(receipt.id));assert!(rows[0]["chat"].is_null()&&rows[0]["turn"].is_null());
+        assert_eq!(rows[0]["origin"]["Workflow"]["run"].as_i64(),Some(run.id));
+        assert_eq!(rows[0]["review_sha256"].as_str(),Some(preview.digest.as_str()));
+        assert_eq!(rows[0]["output_sha256"].as_str(),Some(file.output_sha256.as_str()));
+        assert!(live::decide(&f.db,&f.ctx,run.id,&preview.digest,route,true).is_err());
+        assert_eq!(std::fs::read_dir(exports).unwrap().count(),1);assert_eq!(notes(&f),0);
+    }
+}
