@@ -906,3 +906,43 @@ fn corrupt_legacy_active_pointer_to_unapproved_version_never_dispatches_or_mirro
     assert!(app.chat.learning.file_warning.is_some()||app.chat.said.is_some()||app.bot_ui.error.is_some(),"malformed legacy state needs visible review");
     nothing(&inbox);
 }
+
+#[test]
+fn curated_marketplace_preview_cancel_and_install_exact_local_skill() {
+    let _env=ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    let prior=kept(&app);
+    let history=app.chat.thread.clone();
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.,1600.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<App>|(0..10).for_each(|_|drop(rt.frame(1./60.)));
+    let has=|rt:&rune::Runtime<App>,key:&str|rt.elements().iter().any(|el|el.key.as_deref()==Some(key)&&!el.exiting);
+    frames(&mut rt);
+    assert!(has(&rt,"bot-marketplace-open"),"Skills must expose local curated Explore catalog");
+    rt.click("bot-marketplace-open");frames(&mut rt);
+    assert!(has(&rt,"bot-marketplace-search")&&has(&rt,"bot-marketplace-preview-meeting-summary"));
+    rt.click("bot-marketplace-preview-meeting-summary");frames(&mut rt);
+    assert!(has(&rt,"bot-marketplace-full-preview")&&has(&rt,"bot-marketplace-confirm"));
+    assert_eq!(kept(&rt.state),prior,"preview must not create a skill");
+    rt.click("bot-marketplace-cancel");frames(&mut rt);
+    assert_eq!(kept(&rt.state),prior,"cancel must not create a skill");
+    rt.click("bot-marketplace-preview-meeting-summary");frames(&mut rt);
+    rt.click("bot-marketplace-confirm");frames(&mut rt);
+    let held=kept(&rt.state);
+    assert_eq!(held.len(),prior.len()+1);
+    let fresh=held.iter().find(|s|!prior.iter().any(|p|p.id==s.id)).unwrap();
+    assert_eq!(fresh.bot,0);
+    assert_eq!(fresh.project,None);
+    let version=fresh.in_force().expect("manual review activates only the permission-free installed copy");
+    assert_eq!(version.number,1);
+    let root=rt.state.store.root.clone().unwrap();
+    let raw=crate::bots::skill_files::read_managed(&root,0,fresh.id).unwrap().expect("actual editable SKILL.md");
+    assert_eq!(raw,crate::bots::skill_files::render_managed(&version.body,1).unwrap());
+    assert!(raw.contains("permissions: []")&&raw.contains("Meeting summary"));
+    assert_eq!(rt.state.chat.thread,history,"install does not alter chat history");
+    nothing(&inbox);
+}
