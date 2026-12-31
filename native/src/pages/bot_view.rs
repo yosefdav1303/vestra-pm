@@ -349,6 +349,11 @@ pub(super) fn show_tasks(s:&mut App){
 }
 pub(super) fn crm_settings_visible(s:&App)->bool {s.page==crate::Page::Assistant && s.bot_ui.mode==Mode::Settings}
 
+pub(super) fn show_connector_settings(s:&mut App){
+    show_chat(s);s.chat.mcp_connect=false;s.chat.prompt.focused=false;s.bot_ui.mode=Mode::Settings;
+    super::bot_crm::sync(s);s.bot_ui.connectors.load();super::bot_mcp::sync(s);super::bot_github::sync(s);
+}
+
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.connectors.close();
@@ -792,15 +797,7 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .child(el().w_full().px(10.).py(8.).child({
             let mut settings = btn(Some(&ui::SETTINGS), t("Settings"), Look::Ghost, false, k).key("bot-settings");
             if s.bot_ui.mode == Mode::Settings { settings = settings.fill(k.c.layer_02); }
-            settings.on_press(|s: &mut App| {
-                show_chat(s);
-                s.chat.prompt.focused = false;
-                s.bot_ui.mode = Mode::Settings;
-                super::bot_crm::sync(s);
-                s.bot_ui.connectors.load();
-                super::bot_mcp::sync(s);
-                super::bot_github::sync(s);
-            })
+            settings.on_press(show_connector_settings)
         }))
 }
 

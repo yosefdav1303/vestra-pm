@@ -371,6 +371,9 @@ fn thread(s: &App, k: &Kit, space: f32) -> El {
                 .w_full(),
         );
     }
+    if s.chat.mcp_connect {
+        list=list.child(row().child(btn(None,t("Connect local MCP"),Look::Outline,false,k).key("chat-connect-mcp").on_press(super::bot_view::show_connector_settings)));
+    }
     if s.chat.connect && (s.chat.said.is_some() || s.chat.error.is_some()) {
         list = list.child(row().child(connect("chat-connect-now", k)));
     }

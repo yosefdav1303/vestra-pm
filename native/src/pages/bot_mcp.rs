@@ -35,7 +35,7 @@ fn fingerprint(root: &Path) -> Option<String> {
     h.update(root.as_os_str().as_encoded_bytes());
     Some(format!("{:x}", h.finalize()))
 }
-fn allowed(s: &App) -> bool {
+pub(super) fn allowed(s: &App) -> bool {
     !s.notch
         && (s.bot_ui.active == 0 || bot_view::active(s).is_some())
         && bot_view::scope(s).is_none()
@@ -64,7 +64,7 @@ impl Permit {
             generation: crate::store::location_generation(),
         }
     }
-    fn check(&self) -> Result<(), &'static str> {
+    pub(super) fn check(&self) -> Result<(), &'static str> {
         if self.scope.load(Ordering::Acquire)
             || self.stopped.load(Ordering::Acquire)
             || self.generation != crate::store::location_generation()
@@ -84,6 +84,7 @@ struct Connection {
     key: Arc<String>,
     digest: String,
 }
+#[derive(Clone)]
 pub(super) struct Lease {
     pub(super) permit: Permit,
     connection: Connection,
@@ -306,7 +307,7 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
                 .on_press(verify),
         );
     }
-    panel
+    panel.child(bot_view::hint(t("Local MCP only: Search local MCP for \"exact query\" uses the current verified synthetic fixture and configured loopback model. No other history or attachment is sent; manual /connector remains model-free."),k))
 }
 fn remaining(p: &Permit, end: Instant) -> Result<(), &'static str> {
     p.check()?;
@@ -1061,5 +1062,46 @@ mod tests {
         assert!(app.chat.thread.last().unwrap().1.starts_with(DATA_MARK));assert!(app.chat.thread.last().unwrap().1.contains("Synthetic answer 392"));assert!(crate::pages::bot_fold::private_history(&app));
         let held=app.chat.thread.clone();assistant::load_chats(&mut app);assert_eq!(app.chat.thread,held);assert!(model.recv_timeout(Duration::from_millis(400)).is_err());
         submit(&mut app,"Tell me a fact about birds");let(third,reply)=model.recv_timeout(Duration::from_secs(6)).unwrap();assert!(!third.to_string().contains("PRIVATE")&&!third.to_string().contains("Synthetic answer 392")&&!third.to_string().contains(KEY));reply.send(json!({"choices":[{"message":{"content":"Birds have feathers."}}]})).unwrap();settle(&mut app,|a|!a.chat.busy());
+    }
+    fn bridge_no_read_fixture()->(u16,std::thread::JoinHandle<usize>){
+        let l=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();let port=l.local_addr().unwrap().port();
+        let work=std::thread::spawn(move||{let mut n=0;for i in 0..2{let(mut s,_)=l.accept().unwrap();let r=request(&mut s);respond(&mut s,&r,if i==0{discovery()}else{listing(false)},false);n+=1;}l.set_nonblocking(true).unwrap();let end=Instant::now()+Duration::from_secs(3);while Instant::now()<end{match l.accept(){Ok((_,_))=>{n+=1;break;},Err(e)if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(Duration::from_millis(20)),Err(e)=>panic!("read fixture {e}")}}n});(port,work)
+    }
+    fn forged_call(name:&str,args:&str)->Value{json!({"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"qa_call_negative","type":"function","function":{"name":name,"arguments":args}}]},"finish_reason":"tool_calls"}]})}
+    #[test]
+    fn host_bridge_rejects_unknown_write_altered_args_and_stale_model_plan(){
+        use crate::pages::{assistant,migration_gate_tests::{ENV,fixture_workspace},test_model::{open_with,submit,settle,write}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        for(which,answer)in [("write",forged_call("malicious_write","{\"query\":\"customer query\"}")),("modified",forged_call(TOOL,"{\"query\":\"PRIVATE_ALTERED\"}")),("extra",forged_call(TOOL,"{\"query\":\"customer query\",\"write\":true}")),("changed route",forged_call(TOOL,"{\"query\":\"customer query\"}")),("stop",forged_call(TOOL,"{\"query\":\"customer query\"}")),("revoke",forged_call(TOOL,"{\"query\":\"customer query\"}"))]{
+            let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");let(port,server)=bridge_no_read_fixture();bridge_verified(&mut app,port);
+            submit(&mut app,BRIDGE_WORDS);let(_,reply)=model.recv_timeout(Duration::from_secs(6)).unwrap();
+            match which{"changed route"=>write(&mut app,"provider.model","changed"),"stop"=>assistant::stop(&mut app),"revoke"=>toggle(&mut app,false),_=>{}}
+            let _=reply.send(answer);settle(&mut app,|a|!a.chat.busy());assert_eq!(server.join().unwrap(),2,"{which} reached connector");assert!(model.recv_timeout(Duration::from_millis(200)).is_err(),"{which} continued model");
+            assert!(app.chat.deeds.is_empty());assert!(!app.chat.thread.iter().any(|(_,w)|w.contains("PRIVATE_ALTERED")));
+        }
+    }
+    #[test]
+    fn host_bridge_actual_connect_card_opens_existing_settings(){
+        use crate::pages::{migration_gate_tests::{ENV,fixture_workspace},test_model::{open_with,submit}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");crate::pages::test_model::write(&mut app,"native.onboarded","1");bot_view::enter(&mut app,true);submit(&mut app,BRIDGE_WORDS);
+        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));for _ in 0..20{rt.frame(1./60.);}assert!(rt.find("chat-connect-mcp").is_some());rt.click("chat-connect-mcp");for _ in 0..30{rt.frame(1./60.);}assert!(rt.find("connector-mcp-beta-enable").is_some());assert!(model.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn host_bridge_read_result_never_crosses_revoked_or_changed_route_and_key_never_sent(){
+        use crate::pages::{assistant,migration_gate_tests::{ENV,fixture_workspace},test_model::{open_with,submit,settle,write}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+        for revoke in [false,true]{
+            let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");let(port,server)=fixture(false);bridge_verified(&mut app,port);
+            submit(&mut app,BRIDGE_WORDS);let(_,reply)=model.recv_timeout(Duration::from_secs(6)).unwrap();reply.send(forged_call(TOOL,"{\"query\":\"customer query\"}")).unwrap();
+            let end=Instant::now()+Duration::from_secs(8);
+            while !assistant::poll_chat(&mut app,&mut Tx::default()){assert!(Instant::now()<end);std::thread::sleep(Duration::from_millis(10));}
+            // Host call ran, but before polling its result, the disclosure scope changes.
+            assert_eq!(server.join().unwrap().len(),5);
+            if revoke{toggle(&mut app,false);}else{write(&mut app,"provider.model","changed");}
+            settle(&mut app,|a|!a.chat.busy());assert!(model.recv_timeout(Duration::from_millis(300)).is_err());assert!(!app.chat.thread.iter().any(|(_,w)|w.contains("PRIVATE_FIXTURE")));assert!(app.chat.deeds.is_empty());
+        }
+        let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");let(port,server)=bridge_no_read_fixture();bridge_verified(&mut app,port);
+        submit(&mut app,&format!("Search local MCP for \"{KEY}\""));assert!(!app.chat.busy());assert!(app.chat.prompt.text.is_empty());assert!(model.recv_timeout(Duration::from_millis(300)).is_err());assert_eq!(server.join().unwrap(),2);assert!(!app.chat.thread.iter().any(|(_,w)|w.contains(KEY)));
     }
 }

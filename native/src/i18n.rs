@@ -260,6 +260,8 @@ pub fn t(source: &str) -> &str {
         "Enter the local fixture port and temporary fixture key. Verify again after switching bots or restarting." => "Masukkan port fixture lokal dan kunci fixture sementara. Verifikasi ulang setelah berpindah bot atau memulai ulang.",
         "Temporary fixture key" => "Kunci fixture sementara",
         "Verified local read fixture. /connector mcp search <query>" => "Fixture baca lokal terverifikasi. /connector mcp search <kueri>",
+        "Connect local MCP" => "Hubungkan MCP lokal",
+        "Local MCP only: Search local MCP for \"exact query\" uses the current verified synthetic fixture and configured loopback model. No other history or attachment is sent; manual /connector remains model-free." => "Khusus MCP lokal: Search local MCP for \"exact query\" memakai fixture sintetis terverifikasi saat ini dan model loopback yang dikonfigurasi. Riwayat maupun lampiran lain tidak dikirim; /connector manual tetap tanpa model.",
         "Local MCP fixture failed verification or returned unsupported data." => "Verifikasi fixture MCP lokal gagal atau data tidak didukung.",
         "Local MCP connection changed. Result discarded." => "Koneksi MCP lokal berubah. Hasil dibuang.",
         "Enable and verify the local MCP fixture for this bot first." => "Aktifkan dan verifikasi fixture MCP lokal untuk bot ini terlebih dahulu.",

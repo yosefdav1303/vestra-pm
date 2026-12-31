@@ -68,6 +68,8 @@ struct Sent {
 pub struct Chat {
     pub(super) queue: super::assistant_queue::Queue,
     pub(super) connector_waiting: Option<super::bot_connectors::Query>,
+    pub(super) mcp_bridge: Option<super::bot_mcp_bridge::Pending>,
+    pub(super) mcp_connect: bool,
     pub(super) documents: super::bot_documents::Documents,
     pub(super) preview: Option<usize>,
     sent: Option<Sent>,
@@ -153,6 +155,8 @@ impl Default for Chat {
             sent: None,
             slots: Vec::new(),
             connector_waiting: None,
+            mcp_bridge: None,
+            mcp_connect: false,
             local_search: None,
             drafts: Vec::new(),
             outcomes: Vec::new(),
@@ -524,6 +528,7 @@ impl Chat {
     /// request and a question of the bot stay with the conversation they belong to.
     #[cfg(test)]
     pub(super) fn close(&mut self) {
+        self.mcp_bridge=None;self.mcp_connect=false;
         (self.thread, self.current) = (Vec::new(), None);
         (self.error, self.said, self.work, self.connect) = (None, None, None, false);
         self.acts.clear();
@@ -569,7 +574,7 @@ impl Chat {
                 .is_some_and(|sent| sent.chat == self.current && sent.turns == self.thread.len())
     }
     pub fn busy(&self) -> bool {
-        self.waiting.is_some() || self.local_search.is_some() || self.connector_waiting.is_some()
+        self.waiting.is_some() || self.local_search.is_some() || self.connector_waiting.is_some() || self.mcp_bridge.is_some()
     }
 }
 
@@ -617,6 +622,8 @@ pub(super) fn ask(s: &mut App, design: bool) {
     if prompt.is_empty() || s.chat.busy() {
         return;
     }
+    s.chat.mcp_connect=false;
+    if !design && super::bot_mcp_bridge::ask(s,&prompt) { s.chat.sent=None;return; }
     if super::bot_crm::ask(s, &prompt, design) { return; }
     if !design && super::calc_engine::requested(&prompt)&&(prompt.trim_start().starts_with("/calc")||s.chat.docs.iter().any(|d|super::assistant_excel::is_excel(&d.name))){return local_calculation(s,prompt);}
     if !design {
@@ -1186,6 +1193,7 @@ pub(super) fn stop(s: &mut App) {
     s.chat.quotes = false;
     s.chat.local_search = None;
     s.chat.connector_waiting = None;
+    s.chat.mcp_bridge=None;s.chat.mcp_connect=false;
     if let Some(cancel) = s.chat.web_cancel.take() {
         cancel.store(true, Ordering::Relaxed);
     }
@@ -1277,6 +1285,7 @@ pub(super) fn proposal_claim_saved(s: &App, index: usize) -> bool {
 pub(super) fn document_claim_saved(s: &App, index: usize) -> bool { proposal_claim_saved(s, index) }
 
 fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
+    if s.chat.mcp_bridge.is_some(){return super::bot_mcp_bridge::poll(s,tx);}
     if s.chat.connector_waiting.is_some() {
         return super::bot_connectors::poll_query(s, tx);
     }
