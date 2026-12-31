@@ -271,3 +271,6 @@ mod assistant_tables_tests;
 
 #[cfg(test)]
 mod control_fixture_tests;
+
+#[cfg(test)]
+mod control_browser_lab_tests;
