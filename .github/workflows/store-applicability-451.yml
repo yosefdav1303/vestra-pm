@@ -1,0 +1,50 @@
+name: Exact Store applicability focused and full Windows test
+on:
+  push:
+    branches: ["diag/m2-store-applicability-451"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [nsis, store]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3fd4b28a9d96e24ecfa366a8baeffddeeb602e85
+      - name: Verify exact test-only candidate
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne "3fd4b28a9d96e24ecfa366a8baeffddeeb602e85" -or (git rev-parse 'HEAD^{tree}') -ne "1b66fc3b2c04dd363fed614f5dfb1ee031e996a0"){throw "wrong exact source"}
+          git log -1 --format="%H %T"
+          if ((git hash-object native/src/autostart.rs) -ne "04b300b070c6133f4b68047535ab786bace4b96f"){throw "production autostart changed"}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: m2-login-${{ matrix.mode }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Focused exact test for applicable packaging
+        shell: pwsh
+        working-directory: native
+        run: |
+          Remove-Item Env:RUST_MIN_STACK -ErrorAction SilentlyContinue
+          if ("${{ matrix.mode }}" -eq "store") {
+            cargo test --locked --features store --test login_start unpackaged_store_explicit_autostart_does_not_use_legacy_run_registry -- --exact --nocapture
+          } else {
+            cargo test --locked --test login_start a_start_at_sign_in_stops_when_start_with_windows_is_off -- --exact --nocapture
+          }
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Exact full Store test suite
+        if: matrix.mode == 'store'
+        shell: pwsh
+        working-directory: native
+        run: |
+          cargo test --locked --features store
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
