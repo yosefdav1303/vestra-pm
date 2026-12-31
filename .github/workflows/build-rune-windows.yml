@@ -47,6 +47,9 @@ jobs:
 
       - name: Build
         working-directory: native
+        env:
+          # Public desktop client ID only, never a secret. Empty leaves OAuth unconfigured.
+          VESTRA_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VESTRA_GOOGLE_OAUTH_CLIENT_ID }}
         run: cargo build --release --locked
 
       - name: Start once against a fresh workspace

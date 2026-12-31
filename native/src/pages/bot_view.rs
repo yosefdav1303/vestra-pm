@@ -513,6 +513,7 @@ pub(super) fn change<T>(
     };
     ui.checked = None;
     ui.asked = None;
+    super::bot_mcp::sync(s); // revoke local MCP permission immediately on a scope change
     r
 }
 
@@ -792,6 +793,7 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
                 s.chat.prompt.focused = false;
                 s.bot_ui.mode = Mode::Settings;
                 s.bot_ui.connectors.load();
+                super::bot_mcp::sync(s);
             })
         }))
 }
