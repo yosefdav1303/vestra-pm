@@ -85,7 +85,7 @@ pub(super) fn ask(s:&mut App,typed:&str)->bool{
     if !durable(s,s.chat.current,typed,s.chat.thread.len()){s.chat.error=Some("Could not save the protected MCP request. Nothing was sent.".into());return true;}
     let (to,words,q,permit)=(route.clone(),typed.to_owned(),query.to_owned(),lease.permit.clone());
     let rx=work(move||initial(&to,&words,&q,&permit).map(Part::Model));
-    s.chat.mcp_bridge=Some(Pending{lease,route,route_digest,bot:s.bot_ui.active,chat:s.chat.current,turns:s.chat.thread.len(),typed:typed.into(),query:query.into(),rx});true
+    s.chat.mcp_bridge=Some(Box::new(Pending{lease,route,route_digest,bot:s.bot_ui.active,chat:s.chat.current,turns:s.chat.thread.len(),typed:typed.into(),query:query.into(),rx}));true
 }
 pub(super) fn poll(s:&mut App,tx:&mut Tx)->bool{
     let Some(mut p)=s.chat.mcp_bridge.take()else{return false};
@@ -102,5 +102,16 @@ pub(super) fn poll(s:&mut App,tx:&mut Tx)->bool{
         },
         Ok(Part::Answer(out))=>{finish(s,Ok(out));true},
         _=>{finish(s,Err(FAIL));true},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pending_bridge_keeps_idle_chat_slot_pointer_sized() {
+        use std::mem::{size_of,size_of_val};
+        let chat=super::assistant::Chat::default();
+        eprintln!("App={} Chat={} Runtime<App>={} Pending={} Slot={}",size_of::<crate::App>(),size_of::<super::assistant::Chat>(),size_of::<rune::Runtime<crate::App>>(),size_of::<super::Pending>(),size_of_val(&chat.mcp_bridge));
+        assert_eq!(size_of_val(&chat.mcp_bridge),size_of::<usize>(),"inactive bridge should not embed pending transport in every App and parked Chat");
     }
 }

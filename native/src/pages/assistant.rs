@@ -68,7 +68,7 @@ struct Sent {
 pub struct Chat {
     pub(super) queue: super::assistant_queue::Queue,
     pub(super) connector_waiting: Option<super::bot_connectors::Query>,
-    pub(super) mcp_bridge: Option<super::bot_mcp_bridge::Pending>,
+    pub(super) mcp_bridge: Option<Box<super::bot_mcp_bridge::Pending>>,
     pub(super) mcp_connect: bool,
     pub(super) documents: super::bot_documents::Documents,
     pub(super) preview: Option<usize>,
