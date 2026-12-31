@@ -535,6 +535,7 @@ pub(super) fn drop_like(s: &mut App, words: &str) -> Option<(String, Kind)> {
 /// What the profile shows of all this.
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) market: Option<Box<Market>>,
     /// The way of working that is open.
     pub(super) open: Option<i64>,
     /// Its steps, one on each line, while the user changes them.
@@ -658,6 +659,111 @@ pub(super) fn save_steps(s: &mut App) {
         None if same => s.bot_ui.learn.steps = None,
         None => s.bot_ui.error = Some(t("Write 1 to 12 short steps, one on each line.").to_owned()),
     }
+}
+
+
+const MARKET: &[(&str,&str)] = &[
+    ("meeting-summary","Writing"),
+    ("document-review","Review"),
+    ("data-check","Analysis"),
+];
+
+fn catalog(id: &str) -> Option<crate::bots::Procedure> {
+    let (name,purpose,triggers,steps):(&str,&str,&[&str],&[&str])=match id{
+        "meeting-summary" => ("Meeting summary","Summarize meeting notes without inventing decisions",
+            &["summarize a meeting","ringkas rapat"],
+            &["List decisions first and distinguish proposals from confirmed decisions.","List action items, keeping owner and due date unknown when not stated.","Separate open questions and missing context."]),
+        "document-review" => ("Document review","Review supplied document text for clarity and unresolved requirements",
+            &["review a document","review dokumen"],
+            &["Identify scope and explicit requirements.","Separate evidence, gaps and suggested revisions.","Quote only necessary supplied passages."]),
+        "data-check" => ("Data check","Describe data-quality checks without changing files or inventing totals",
+            &["check data quality","cek kualitas data"],
+            &["Identify provided source and declared units.","Flag missing values, duplicates and inconsistent labels.","Do not estimate missing numbers or claim a calculation not performed."]),
+        _=>return None,
+    };
+    let owned=|items:&[&str]|items.iter().map(|v|(*v).to_owned()).collect();
+    Some(crate::bots::Procedure{
+        name:name.into(),purpose:purpose.into(),triggers:owned(triggers),steps:owned(steps),
+        limits:vec!["Use only supplied information. Do not send messages, run commands, delete or change files, or grant tool permissions.".into()],
+        stops:vec!["Ask before relying on missing information or any action outside this instruction.".into()],
+    })
+}
+
+#[derive(Clone)]
+pub(super) struct MarketPreview{
+    pub(super) id:&'static str,
+    pub(super) raw:String,
+    bot:i64,
+    pub(super) bot_name:String,
+    pub(super) project:Option<i64>,
+    root:std::path::PathBuf,
+    revision:u64,
+}
+
+pub(super) struct Market{
+    pub(super) query:TextEdit,
+    pub(super) tag:Option<&'static str>,
+    pub(super) preview:Option<MarketPreview>,
+}
+impl Default for Market{
+    fn default()->Self{Self{query:TextEdit::new(""),tag:None,preview:None}}
+}
+pub(super) fn marketplace_entries(query:&str,tag:Option<&str>)->Vec<(&'static str,&'static str,crate::bots::Procedure)>{
+    let query=query.trim().to_lowercase();
+    MARKET.iter().filter_map(|&(id,category)|{
+        let body=catalog(id)?;
+        let searchable=format!("{id} {category} {} {} {}",body.name,body.purpose,body.triggers.join(" ")).to_lowercase();
+        (tag.is_none_or(|v|v==category)&&query.split_whitespace().all(|word|searchable.contains(word))).then_some((id,category,body))
+    }).collect()
+}
+pub(super) fn market_open(s:&mut App){
+    if !bot_view::profile_open(s)||bot_view::active(s).is_none(){return}
+    s.bot_ui.learn=Panel{market:Some(Box::new(Market::default())),..Default::default()};
+}
+pub(super) fn market_preview(s:&mut App,id:&'static str){
+    let Some(body)=catalog(id) else{return};
+    let Some(bot)=bot_view::active(s) else{return};
+    let Some(root)=s.store.root.as_ref().and_then(|r|r.canonicalize().ok()) else {
+        s.bot_ui.error=Some("The skill path could not be verified".into());return
+    };
+    let Ok(raw)=crate::bots::skill_files::render_managed(&body,1)else{return};
+    let preview=MarketPreview{id,raw,bot:bot.id,bot_name:bot.name.clone(),project:bot.project,root,revision:s.store.revision().0};
+    if let Some(m)=s.bot_ui.learn.market.as_mut(){m.preview=Some(preview);}
+}
+pub(super) fn market_cancel(s:&mut App){
+    if let Some(m)=s.bot_ui.learn.market.as_mut(){m.preview=None;}
+}
+pub(super) fn market_install(s:&mut App){
+    // Consume the exact live review first: a repeat click or stale callback never reuses it.
+    let Some(p)=s.bot_ui.learn.market.as_mut().and_then(|m|m.preview.take())else{return};
+    let Some(body)=catalog(p.id)else{return};
+    let valid=bot_view::profile_open(s)
+        && bot_view::active(s).is_some_and(|b|b.id==p.bot&&b.name==p.bot_name&&b.project==p.project)
+        && s.store.revision().0==p.revision
+        && s.store.root.as_ref().and_then(|r|r.canonicalize().ok()).as_ref()==Some(&p.root)
+        && p.project.is_none_or(|id|s.store.projects.iter().any(|project|project.id==id))
+        && crate::bots::skill_files::render_managed(&body,1).ok().as_deref()==Some(p.raw.as_str());
+    if !valid{
+        s.bot_ui.error=Some("The catalog review is stale. Preview again; no skill was installed.".into());
+        return;
+    }
+    let origin=Origin{manual:true,..Origin::default()};
+    let fleet=&s.bot_ui.fleet;
+    let result=s.store.write(|db|{
+        let (name,project):(String,Option<i64>)=db.query_row("SELECT name,project FROM bots WHERE id=?1 AND archived=0",[p.bot],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
+        if name!=p.bot_name||project!=p.project{return Err("The catalog destination changed; preview again.".into());}
+        // Recovery is the existing managed-file journal; do not create a second copy after
+        // a prior interrupted publication completed. Detect the original recipe in version
+        // history as well as current names, even if the editable copy was renamed or paused.
+        fleet.recover_managed_skills(db,&p.root,p.bot)?;
+        if fleet.skills(db,p.bot)?.iter().any(|skill|skill.versions.iter().any(|v|
+            v.body==body||v.body.name.eq_ignore_ascii_case(&body.name))){
+            return Err("This bot already has this skill or name. Edit the existing local copy.".into());
+        }
+        fleet.publish_manual_skill(db,&p.root,p.bot,p.project,None,&body,&origin,None)
+    });
+    if result.is_some(){s.bot_ui.error=None;s.bot_ui.learn=Panel::default();}
+    else{s.bot_ui.error=Some(s.store.error.clone().unwrap_or_else(||"The local skill was not saved.".into()));}
 }
 
 #[cfg(test)]

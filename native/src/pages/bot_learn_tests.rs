@@ -946,3 +946,61 @@ fn curated_marketplace_preview_cancel_and_install_exact_local_skill() {
     assert_eq!(rt.state.chat.thread,history,"install does not alter chat history");
     nothing(&inbox);
 }
+
+#[test]
+fn marketplace_static_search_scope_dedupe_stale_review_and_restart() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    assert_eq!(marketplace_entries("review dokumen",Some("Review")).len(),1);
+    assert!(marketplace_entries("review dokumen",Some("Analysis")).is_empty());
+    assert!(marketplace_entries("unknown untrusted script",None).is_empty());
+    let bot=change(&mut app,|fleet,db|fleet.add_scoped(db,"Scoped catalog".into(),String::new(),Some(1))).unwrap();
+    switch(&mut app,bot);
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    market_open(&mut app);
+    market_preview(&mut app,"meeting-summary");
+    let review=app.bot_ui.learn.market.as_ref().unwrap().preview.clone().unwrap();
+    assert_eq!(review.bot,bot);
+    assert_eq!(review.project,Some(1));
+    assert!(review.raw.contains("permissions: []"));
+    market_cancel(&mut app);
+    market_install(&mut app);
+    assert!(kept(&app).is_empty());
+    market_preview(&mut app,"meeting-summary");
+    app.bot_ui.learn.market.as_mut().unwrap().preview.as_mut().unwrap().raw.push_str("unreviewed");
+    market_install(&mut app);
+    assert!(kept(&app).is_empty());
+    market_preview(&mut app,"meeting-summary");
+    app.bot_ui.learn.market.as_mut().unwrap().preview.as_mut().unwrap().root=dir.path().join("not-the-root");
+    market_install(&mut app);
+    assert!(kept(&app).is_empty());
+    market_preview(&mut app,"meeting-summary");
+    market_install(&mut app);
+    let skill=kept(&app).into_iter().next().unwrap();
+    assert_eq!((skill.bot,skill.project),(bot,Some(1)));
+    assert_eq!(markdown(&app,skill.id).as_deref(),Some(review.raw.as_str()));
+    market_install(&mut app);
+    assert_eq!(kept(&app).len(),1);
+    show(&mut app,skill.id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&review.raw.replace("Meeting summary","Edited meeting summary")));
+    save_markdown(&mut app);
+    assert!(markdown(&app,skill.id).unwrap().contains("Edited meeting summary"));
+    bot_view::profile(&mut app);
+    market_open(&mut app);market_preview(&mut app,"meeting-summary");market_install(&mut app);
+    assert_eq!(kept(&app).len(),1,"edited local catalog copies do not duplicate original");
+    assert!(markdown(&app,skill.id).unwrap().contains("Edited meeting summary"));
+    switch(&mut app,0);
+    assert!(kept(&app).is_empty(),"another bot cannot see the scoped catalog copy");
+    drop(app);
+    let mut app=open_with(&dir,&base,"one");
+    switch(&mut app,bot);
+    assert_eq!(kept(&app).len(),1);
+    assert!(markdown(&app,skill.id).unwrap().contains("Edited meeting summary"));
+    bot_view::enter(&mut app,true);bot_view::profile(&mut app);market_open(&mut app);
+    market_preview(&mut app,"meeting-summary");market_install(&mut app);
+    assert_eq!(kept(&app).len(),1,"restart cannot reinstall an existing catalog recipe");
+    nothing(&inbox);
+}

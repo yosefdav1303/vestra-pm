@@ -8,7 +8,7 @@ use crate::i18n::t;
 use crate::{App, ui};
 use chrono::{Local, TimeZone};
 use rune::{El, TextEdit, col, icon, row, spacer, text};
-use rune_kit::{Kit, TextArea};
+use rune_kit::{Kit, TextArea, TextInput};
 
 fn section(title: &str, k: &Kit) -> El {
     col().w_full().gap(7.0).child(label(title, k))
@@ -71,7 +71,8 @@ pub(super) fn list(s: &App, k: &Kit) -> El {
                 })
         })
         .collect();
-    let list = section(t("Skills"), k);
+    let list = section(t("Skills"), k).child(btn(None,"Explore / Jelajahi",Look::Outline,true,k)
+        .key("bot-marketplace-open").on_press(learning::market_open));
     let rejected: Vec<El> = s
         .store
         .root
@@ -94,6 +95,7 @@ pub(super) fn list(s: &App, k: &Kit) -> El {
 
 /// The open way of working. It takes the place of the profile until the user goes back.
 pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
+    if let Some(catalog)=marketplace(s,k){return Some(catalog)}
     let id = s.bot_ui.learn.open?;
     let kept = learning::kept(s);
     let skill = kept.iter().find(|skill| skill.id == id)?;
@@ -308,4 +310,46 @@ fn buttons(s: &App, skill: &Skill, steps: &[String], k: &Kit) -> El {
                 .key("bot-skill-delete")
                 .on_press(|s: &mut App| s.bot_ui.learn.deleting = true),
         )
+}
+
+fn marketplace(s:&App,k:&Kit)->Option<El>{
+    let m=s.bot_ui.learn.market.as_ref()?;
+    let back=tool(&ui::ARROW_LEFT,t("Back to Bot profile"),false,k)
+        .key("bot-marketplace-back").on_press(|s:&mut App|s.bot_ui.learn=Default::default());
+    let mut pane=col().w_full().gap(12.).child(row().gap(8.).center_y().child(back)
+        .child(text("Explore / Jelajahi").font(ui::display(18.,750.)).color(k.c.text_base)));
+    if let Some(p)=&m.preview{
+        let scope=p.project.map_or_else(||"All work for this bot".to_owned(),|id|
+            format!("Project: {}",s.store.project_name(Some(id)).unwrap_or("Unavailable")));
+        let lines=p.raw.lines().map(|line|text(if line.is_empty(){" ".to_owned()}else{line.to_owned()})
+            .font(face(12.,400.)).color(k.c.text_base).w_full().wrap());
+        pane=pane.child(hint(&format!("Install to: {} · {}",p.bot_name,scope),k))
+            .child(hint("Local editable SKILL.md. No permissions, scripts, download or model request. Installing activates this instruction for this bot only.",k))
+            .child(hint(&format!("SHA-256: {}",crate::bots::skill_files::digest(&p.raw)),k))
+            .child(col().w_full().gap(2.).key("bot-marketplace-full-preview").children(lines))
+            .child(row().gap(8.).flex_wrap()
+                .child(btn(None,t("Cancel"),Look::Ghost,true,k).key("bot-marketplace-cancel").on_press(learning::market_cancel))
+                .child(btn(None,"Install to Bot / Pasang ke Bot",Look::Primary,true,k)
+                    .key("bot-marketplace-confirm").on_press(learning::market_install)));
+        return Some(pane)
+    }
+    pane=pane.child(hint("Curated built-in skills. Search, preview the complete local file, then confirm installation.",k))
+        .child(TextInput::new(&m.query).width(None).placeholder("Search skills / Cari skill")
+            .on_edit(|s:&mut App|&mut s.bot_ui.learn.market.as_mut().expect("open catalog").query)
+            .build(k).key("bot-marketplace-search"));
+    let filters=[None,Some("Writing"),Some("Review"),Some("Analysis")];
+    pane=pane.child(row().gap(6.).flex_wrap().children(filters.into_iter().map(|tag|
+        segment(tag.unwrap_or("All"),m.tag==tag,k)
+            .key(format!("bot-marketplace-tag-{}",tag.unwrap_or("All").to_lowercase()))
+            .on_press(move|s:&mut App|{if let Some(m)=s.bot_ui.learn.market.as_mut(){m.tag=tag;}}))));
+    let entries=learning::marketplace_entries(&m.query.text,m.tag);
+    if entries.is_empty(){pane=pane.child(hint("No matching skills.",k));}
+    for (id,tag,body) in entries{
+        pane=pane.child(col().w_full().gap(5.)
+            .child(label(&body.name,k)).child(hint(&format!("{tag} · {}",body.purpose),k))
+            .child(btn(None,"Preview SKILL.md",Look::Outline,true,k)
+                .key(format!("bot-marketplace-preview-{id}"))
+                .on_press(move|s:&mut App|learning::market_preview(s,id))));
+    }
+    Some(pane)
 }
