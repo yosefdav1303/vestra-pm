@@ -1348,6 +1348,7 @@ fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
         changed |= pages::tick_skills(s);
         changed |= pages::tick_usage(s);
         changed |= pages::tick_models(s, tx);
+        changed |= pages::tick_whatsapp(s,tx);
         pages::notch_bot::share(s);
     }
     pages::tick_backup(s, tx);
@@ -1652,6 +1653,8 @@ pub enum NotchJump {
     Make(i64,[u8;32]),
     SkillReview(i64,i64),
     SkillPermission(i64,i64),
+    WorkflowLaunch(i64,[u8;64]),
+    Group,
 }
 
 static PENDING_JUMP: std::sync::Mutex<Option<NotchJump>> = std::sync::Mutex::new(None);
@@ -1691,6 +1694,8 @@ fn refresh_main(s: &mut App, jump: Option<NotchJump>) {
         NotchJump::Make(id,root)=>pages::bot_make::open_item(s,id,root),
         NotchJump::SkillReview(bot,id)=>pages::bot_view::open_skill_review(s,bot,id),
         NotchJump::SkillPermission(bot,id)=>pages::bot_view::open_skill_permission(s,bot,id),
+        NotchJump::WorkflowLaunch(id,hash)=>pages::canvas_workflow_view::open_trigger_launch(s,pages::canvas_workflow_triggers::LaunchRef{id,digest:String::from_utf8_lossy(&hash).into_owned()}),
+        NotchJump::Group=>pages::bot_view::open_group(s),
     }
 }
 
@@ -1807,6 +1812,9 @@ pub fn open_in_main(jump: NotchJump, tx: &mut Tx) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--vestra-group-worker")){
+        return pages::group_worker_main();
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pdf-worker")) {
         return pdf::run_worker();
     }

@@ -50,7 +50,9 @@ pub struct Board {
     /// A press on an item deletes it.
     pub erasing: bool,
     pub tools: Tools,
-    pub(super) workflow: super::canvas_workflow_view::WorkflowView,
+    // Workflow carries the reviewed plan, runtime and staged trigger form.
+    // Keep that optional workspace state off each App/Rune stack slot.
+    pub(super) workflow: Box<super::canvas_workflow_view::WorkflowView>,
 }
 
 impl Default for Board {
@@ -73,7 +75,7 @@ impl Default for Board {
             menu: false,
             erasing: false,
             tools: Tools::default(),
-            workflow: super::canvas_workflow_view::WorkflowView::default(),
+            workflow: Box::default(),
         }
     }
 }

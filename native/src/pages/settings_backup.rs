@@ -101,9 +101,10 @@ fn run_workspace(
         let creation=skill_backup::Creation::before(root,kind)?;
         let path=work(root)?;
         let report=creation.recover(Path::new(&path)).map_err(|error|format!("{} {path}: {error}",t("Workspace created, but managed skill recovery is incomplete in")))?;
+        let workflows=if report.held_workflows>0{format!(" {} {}.",t("Copied workflow triggers held for fresh review:"),report.held_workflows)}else{String::new()};
         if !report.unresolved.is_empty(){
             let ids=report.unresolved.iter().map(|(bot,skill)|format!("{bot}/{skill}")).collect::<Vec<_>>().join(", ");
-            return Err(format!("{} {path}. {} {}. {} {ids}. {} {}. {} {}. {}",
+            return Err(format!("{} {path}. {} {}. {} {ids}. {} {}. {} {}. {}{workflows}",
                 t("Workspace created, but managed skill recovery is incomplete in"),
                 t("Approved skill files recovered:"),report.recovered+report.verified,
                 t("Unresolved bot/skill IDs:"),t("Copied authorization records held for fresh review:"),report.held,
@@ -111,7 +112,7 @@ fn run_workspace(
                 t("Existing files were not overwritten.")));
         }
         if report.affected(){
-            Ok(format!("{path} · {} {}. {} {}. {} {}. {}",t("Approved skill files recovered:"),report.recovered+report.verified,t("Copied authorization records held for fresh review:"),report.held,t("Copied unfinished routines held for fresh review:"),report.held_routines,t("Unapproved local edits are not included.")))
+            Ok(format!("{path} · {} {}. {} {}. {} {}. {}{workflows}",t("Approved skill files recovered:"),report.recovered+report.verified,t("Copied authorization records held for fresh review:"),report.held,t("Copied unfinished routines held for fresh review:"),report.held_routines,t("Unapproved local edits are not included.")))
         }else{Ok(path)}
     });
 }

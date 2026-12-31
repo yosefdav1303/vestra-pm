@@ -475,9 +475,22 @@ pub fn send_detail(
     prompt: &str,
     images: &[crate::acp::AiImageInput],
 ) -> Result<(String, crate::bots::routine_models::TokenUsage), String> {
+    send_detail_impl(route,system,prompt,images,false)
+}
+
+/// Group consent binds the exact configured API endpoint, never a redirect
+/// destination. No image, file or ordinary conversation context is sent.
+pub(super) fn group_send_detail(route:&Route,system:&str,prompt:&str)->Result<(String,crate::bots::routine_models::TokenUsage),String>{
+    send_detail_impl(route,system,prompt,&[],true)
+}
+fn send_detail_impl(
+    route:&Route,system:&str,prompt:&str,images:&[crate::acp::AiImageInput],strict_endpoint:bool,
+)->Result<(String,crate::bots::routine_models::TokenUsage),String>{
     let (url, mut body) = request(route, system, prompt);
     picture(&route.kind, &mut body, images);
-    let mut call = ureq::post(&url).timeout(std::time::Duration::from_secs(120));
+    let mut call = if strict_endpoint {
+        ureq::AgentBuilder::new().redirects(0).build().post(&url)
+    } else {ureq::post(&url)}.timeout(std::time::Duration::from_secs(120));
     if let Some(key) = &route.key {
         call = match route.kind.as_str() {
             "anthropic" => call

@@ -308,12 +308,18 @@ fn deleting_a_note_image_asks_first() {
 
 // 5. Delete reminder in Today and in Calendar.
 
-fn reminder(page: crate::Page) -> (tempfile::TempDir, Runtime<crate::App>, i64) {
+fn reminder(page: crate::Page, due: chrono::DateTime<chrono::Local>) -> (tempfile::TempDir, Runtime<crate::App>, i64) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app(&dir);
-    assert!(crate::pages::notch::add_reminder_at(&mut app, "Telepon ibu".into(), Some(chrono::Local::now().timestamp() + 3600)));
+    assert!(crate::pages::notch::add_reminder_at(&mut app, "Telepon ibu".into(), Some(due.timestamp())));
     let id = crate::pages::notch::reminders(&app)[0].0;
     app.page = page;
+    // The fixture may cross midnight or a month boundary. Open the actual due date,
+    // not today, while retaining all deletion confirmation assertions unchanged.
+    if page == crate::Page::Calendar {
+        app.cal.selected = due.date_naive();
+        app.month = app.cal.selected;
+    }
     (dir, window(app), id)
 }
 
@@ -321,8 +327,8 @@ fn reminder_kept(rt: &Runtime<crate::App>, id: i64) -> bool {
     crate::pages::notch::reminders(&rt.state).iter().any(|item| item.0 == id)
 }
 
-fn reminder_asks(page: crate::Page, key: &str) {
-    let (_dir, mut rt, id) = reminder(page);
+fn reminder_asks_at(page: crate::Page, key: &str, due: chrono::DateTime<chrono::Local>) {
+    let (_dir, mut rt, id) = reminder(page, due);
     let key = key.replace("{id}", &id.to_string());
     press(&mut rt, &key);
     assert!(reminder_kept(&rt, id), "the reminder stays until the delete is confirmed");
@@ -338,6 +344,10 @@ fn reminder_asks(page: crate::Page, key: &str) {
     assert!(!reminder_kept(&rt, id), "Hapus deletes the reminder");
 }
 
+fn reminder_asks(page: crate::Page, key: &str) {
+    reminder_asks_at(page, key, chrono::Local::now() + chrono::Duration::hours(1));
+}
+
 #[test]
 fn deleting_a_reminder_in_today_asks_first() {
     reminder_asks(crate::Page::Today, "today-reminder-delete-{id}");
@@ -346,6 +356,14 @@ fn deleting_a_reminder_in_today_asks_first() {
 #[test]
 fn deleting_a_reminder_in_calendar_asks_first() {
     reminder_asks(crate::Page::Calendar, "cal-reminder-delete-{id}");
+}
+
+#[test]
+fn deleting_tomorrow_reminder_in_calendar_asks_first() {
+    use chrono::TimeZone;
+    let tomorrow = chrono::Local::now().date_naive().succ_opt().unwrap();
+    let due = chrono::Local.from_local_datetime(&tomorrow.and_hms_opt(12, 0, 0).unwrap()).earliest().unwrap();
+    reminder_asks_at(crate::Page::Calendar, "cal-reminder-delete-{id}", due);
 }
 
 // 6. Delete planning session.

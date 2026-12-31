@@ -5333,6 +5333,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "flate2",
+ "getrandom 0.4.3",
  "image",
  "keyring",
  "libc",
