@@ -90,7 +90,7 @@ function Open([string]$page) {
 
 
 $script:askCount=0
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
 function Dump-Controls([string]$label) {
   $win=[System.Windows.Automation.AutomationElement]::FromHandle([W]::Main())
   $all=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
@@ -98,6 +98,19 @@ function Dump-Controls([string]$label) {
   return $all
 }
 
+# Prove the screen point is actually the intended app control, not the taskbar or another window.
+function Hit-Key([int]$cx,[int]$cy,[string]$key){
+ try{
+   $point=[System.Windows.Point]::new([double]($script:x+$cx),[double]($script:y+$cy))
+   $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
+   $vestra=@(Get-Process Vestra -ErrorAction SilentlyContinue|ForEach-Object Id)
+   for($i=0;$i -lt 20 -and $null -ne $hit;$i++){
+     if($hit.Current.AutomationId -eq $key -and $hit.Current.ProcessId -in $vestra){return $true}
+     $hit=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+   }
+ }catch{Write-Host "Exact UIA point check could not attest $key : $_"}
+ return $false
+}
 function Key([string]$key){
  for($attempt=0;$attempt -lt 28;$attempt++){
    $all=Dump-Controls ("key-"+$key)
@@ -106,8 +119,15 @@ function Key([string]$key){
      $r=$hit[0].Current.BoundingRectangle
      $cx=[int]($r.X+$r.Width/2-$script:x);$cy=[int]($r.Y+$r.Height/2-$script:y)
      if($cx -gt 2 -and $cx -lt 998 -and $cy -gt 2 -and $cy -lt 678){
-       "Exact visible UIA key $key $($hit[0].Current.Name) at $cx,$cy rect $r"
-       Press $cx $cy;return
+       [W]::SetCursorPos($script:x+$cx,$script:y+$cy)|Out-Null
+       Start-Sleep -Milliseconds 250
+       if(Hit-Key $cx $cy $key){
+         "Exact visible physical hit $key $($hit[0].Current.Name) at $cx,$cy rect $r"
+         [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90
+         [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 1100
+         return
+       }
+       "Exact UIA key $key at $cx,$cy is occluded or not hit; scroll and re-read, no click"
      }
    }
    [W]::SetCursorPos($script:x+820,$script:y+490)|Out-Null
