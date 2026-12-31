@@ -17,6 +17,20 @@ private delegate bool InspectWindow(IntPtr hwnd,IntPtr data);
 [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd,uint command);
 [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,StringBuilder name,int max);
 [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd,StringBuilder name,int max);
+[DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent,InspectWindow inspect,IntPtr data);
+[DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
+[DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
+[DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent,IntPtr child);
+[DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+[DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint message,UIntPtr wparam,StringBuilder text,uint flags,uint timeout,out UIntPtr result);
+[StructLayout(LayoutKind.Sequential)] private struct GuiThreadInfo {public uint size,flags;public IntPtr active,focus,capture,menuOwner,moveSize,caret;public Rect caretRect;}
+private static bool InFilename(IntPtr w,IntPtr dialog){for(int n=0;n<12&&w!=IntPtr.Zero&&w!=dialog;n++,w=GetParent(w))if(GetDlgCtrlID(w)==1148)return true;return false;}
+public static IntPtr FilenameEdit(uint pid,IntPtr dialog){List<IntPtr> found=new List<IntPtr>();EnumChildWindows(dialog,(w,d)=>{uint actual;GetWindowThreadProcessId(w,out actual);if(actual==pid&&IsWindowVisible(w)&&ClassOf(w)=="Edit"&&InFilename(w,dialog))found.Add(w);return true;},IntPtr.Zero);return found.Count==1?found[0]:IntPtr.Zero;}
+public static IntPtr OpenButton(uint pid,IntPtr dialog){List<IntPtr> found=new List<IntPtr>();EnumChildWindows(dialog,(w,d)=>{uint actual;GetWindowThreadProcessId(w,out actual);if(actual==pid&&IsWindowVisible(w)&&ClassOf(w)=="Button"&&GetDlgCtrlID(w)==1)found.Add(w);return true;},IntPtr.Zero);return found.Count==1?found[0]:IntPtr.Zero;}
+public static bool NativeHit(uint pid,IntPtr dialog,IntPtr control){uint actual;GetWindowThreadProcessId(control,out actual);Rect r;if(control==IntPtr.Zero||actual!=pid||!IsChild(dialog,control)||!IsWindowVisible(control)||!GetWindowRect(control,out r)||r.right-r.left<4||r.bottom-r.top<4)return false;int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;SetCursorPos(x,y);IntPtr hit=WindowFromPoint(new Point{x=x,y=y});if(hit!=control&&!IsChild(control,hit))return false;return PidAt(x,y)==pid;}
+public static bool ExactFocus(uint pid,IntPtr dialog,IntPtr edit){uint actual;uint thread=GetWindowThreadProcessId(dialog,out actual);GuiThreadInfo info=new GuiThreadInfo();info.size=(uint)Marshal.SizeOf<GuiThreadInfo>();return actual==pid&&GetForegroundWindow()==dialog&&GetGUIThreadInfo(thread,ref info)&&(info.focus==edit||IsChild(edit,info.focus));}
+public static string ExactFilename(uint pid,IntPtr dialog,IntPtr edit){if(!ExactFocus(pid,dialog,edit)||FilenameEdit(pid,dialog)!=edit)return null;StringBuilder b=new StringBuilder(2048);UIntPtr chars;IntPtr ok=SendMessageTimeout(edit,0x000D,new UIntPtr(2048u),b,0x0002,1000,out chars);return ok!=IntPtr.Zero&&chars.ToUInt64()<2048?b.ToString():null;}
+public static string[] DescribeChildren(uint pid,IntPtr dialog){List<string> rows=new List<string>();EnumChildWindows(dialog,(w,d)=>{uint actual;GetWindowThreadProcessId(w,out actual);Rect r;if(actual==pid&&IsWindowVisible(w)&&GetWindowRect(w,out r))rows.Add(string.Format("hwnd={0} parent={1} class={2} id={3} rect={4},{5},{6},{7}",w,GetParent(w),ClassOf(w),GetDlgCtrlID(w),r.left,r.top,r.right,r.bottom));return true;},IntPtr.Zero);return rows.ToArray();}
 private static string ClassOf(IntPtr w){StringBuilder b=new StringBuilder(256);GetClassName(w,b,b.Capacity);return b.ToString();}
 private static string TitleOf(IntPtr w){StringBuilder b=new StringBuilder(512);GetWindowText(w,b,b.Capacity);return b.ToString();}
 private static bool OwnedBy(IntPtr w,IntPtr main){for(int n=0;n<8;n++){w=GetWindow(w,4);if(w==main)return true;if(w==IntPtr.Zero)return false;}return false;}
@@ -59,21 +73,25 @@ function Pick-Image([string]$path){
     $dialog=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
     $nodes=@($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
     $nodes|ForEach-Object{try{[ordered]@{name=$_.Current.Name;id=$_.Current.AutomationId;type=$_.Current.ControlType.ProgrammaticName;offscreen=$_.Current.IsOffscreen;rect=$_.Current.BoundingRectangle.ToString()}}catch{}}|ConvertTo-Json -Depth 4|Set-Content (Join-Path $out "$phase-dialog-uia.json") -Encoding utf8
-    $filename=@($nodes|Where-Object{
-        if($_.Current.IsOffscreen -or $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit){return $false}
-        if($_.Current.Name -match '^File name:?$'){return $true}
-        $container=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_)
-        return ($_.Current.AutomationId -eq '1001' -and $container -and ($container.Current.AutomationId -eq '1148' -or $container.Current.Name -match '^File name:?$'))
-    })
-    $open=@($nodes|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.Name -eq 'Open' -and ($_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -or $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::SplitButton)})
-    if($filename.Count -ne 1 -or $open.Count -ne 1){throw 'Could not verify exact visible filename edit and Open button; see native dialog diagnostics'}
+    # Actual Shell Common Item Dialog on this runner exposes these Windows controls as
+    # UIA Pane (not Edit/Button). Verify its observed label/IDs and native child classes.
+    [ReceiptPointer]::DescribeChildren([uint32]$script:proc.Id,$handle)|Set-Content (Join-Path $out "$phase-native-children.txt") -Encoding utf8
+    $label=@($nodes|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.AutomationId -eq '1090' -and $_.Current.Name -eq 'File name:'})
+    $filenamePanes=@($nodes|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.AutomationId -eq '1148' -and $_.Current.BoundingRectangle.Width -gt 10})
+    $openPane=@($nodes|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.AutomationId -eq '1' -and $_.Current.Name -eq 'Open'})
+    $edit=[ReceiptPointer]::FilenameEdit([uint32]$script:proc.Id,$handle);$open=[ReceiptPointer]::OpenButton([uint32]$script:proc.Id,$handle)
+    if($label.Count -ne 1 -or $filenamePanes.Count -eq 0 -or $openPane.Count -ne 1 -or $edit -eq [IntPtr]::Zero -or $open -eq [IntPtr]::Zero){throw 'Actual native filename Edit descendant of ID1148 / Open Button ID1 not both verified; see diagnostic child controls'}
     [ReceiptPointer]::SetForegroundWindow($handle)|Out-Null
-    Click-Element $filename[0]
-    if([ReceiptPointer]::GetForegroundWindow() -ne $handle){throw 'Native chooser not foreground; refusing to type'}
+    function Native-Click([IntPtr]$control){
+        if([ReceiptPointer]::GetForegroundWindow() -ne $handle -or ![ReceiptPointer]::NativeHit([uint32]$script:proc.Id,$handle,$control)){throw 'Native chooser control is not the exact visible physical hit target'}
+        [ReceiptPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 80;[ReceiptPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 200
+    }
+    Native-Click $edit
+    if(![ReceiptPointer]::ExactFocus([uint32]$script:proc.Id,$handle,$edit)){throw 'Exact filename edit not focused; refusing to type'}
     [System.Windows.Forms.SendKeys]::SendWait('^a');[System.Windows.Forms.SendKeys]::SendWait($path)
-    $value=$filename[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    $value=[ReceiptPointer]::ExactFilename([uint32]$script:proc.Id,$handle,$edit)
     if($value -cne $path){throw 'Native filename edit did not contain the exact synthetic path; refusing Open'}
-    Click-Element $open[0]
+    Native-Click $open
     if(@(Wait-Named 'Recognize locally').Count -eq 0 -or @(Wait-Named (Split-Path $path -Leaf)).Count -eq 0){$null=Snapshot "$phase-selection-missing";throw 'Exact selected image was not reflected in native preview'}
 }
 function Oracle { $v=python -c "import sqlite3,sys,json;c=sqlite3.connect(sys.argv[1]);print(json.dumps([c.execute('select count(*) from '+x).fetchone()[0] for x in ('notes','tasks','file_assets')]))" $db;if($LASTEXITCODE -ne 0){throw 'Workspace oracle failed'};return ($v|Out-String).Trim() }

@@ -24,10 +24,6 @@ jobs:
         shell: pwsh
         run: native\scripts\stage-receipt-ocr.ps1
 
-      - name: Test
-        working-directory: native
-        run: cargo test --locked
-
       - name: Build
         working-directory: native
         run: cargo build --release --locked
@@ -68,6 +64,12 @@ jobs:
       - name: Verify actual installed local receipt OCR
         shell: pwsh
         run: native\scripts\windows-receipt-ocr.ps1
+
+      # Run the full required regression after the physical OCR gate. A failed
+      # UAT or failed Test never reaches a normal installer upload.
+      - name: Test
+        working-directory: native
+        run: cargo test --locked
 
       - name: Upload receipt OCR evidence
         if: always()
