@@ -189,7 +189,7 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Start with Windows turned off (its Run entry removed): a start at sign-in ends at once
 /// and shows nothing, not even the Notch.
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "store")))]
 #[test]
 fn a_start_at_sign_in_stops_when_start_with_windows_is_off() {
     let _lock = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
@@ -209,6 +209,28 @@ fn a_start_at_sign_in_stops_when_start_with_windows_is_off() {
     let titles = windows_of(app.0.id());
     assert!(exited, "sign-in kept Vestra running although Start with Windows is off: {titles:?}");
     assert!(titles.is_empty(), "sign-in showed windows although Start with Windows is off: {titles:?}");
+}
+
+/// Store startup is gated by the packaged Windows StartupTask rather than the
+/// legacy NSIS Run value. This unpackaged executable can exercise only an
+/// explicit --autostart launch; packaged StartupTask enable/disable remains
+/// a separate acceptance gate, not covered by this test.
+#[cfg(all(windows, feature = "store"))]
+#[test]
+fn unpackaged_store_explicit_autostart_does_not_use_legacy_run_registry() {
+    let _lock = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let _saved = registry::Saved::take();
+    registry::reg(&["delete", registry::RUN_KEY, "/v", "Vestra", "/f"]);
+    assert!(registry::read(registry::RUN_KEY).is_none(), "legacy Run entry is absent");
+    let dir = scratch("store-explicit-autostart");
+    let mut app = launch(&dir.0, &["--autostart"]);
+    let titles = wait_for(&mut app, |titles| titles.iter().any(|t| t == "Vestra Notch"));
+    assert!(titles.iter().any(|t| t == "Vestra Notch"), "explicit Store launch shows the Notch: {titles:?}");
+    std::thread::sleep(Duration::from_secs(3));
+    let titles = windows_of(app.0.id());
+    assert!(!titles.iter().any(|t| t == "Vestra"), "explicit Store launch opened the main window: {titles:?}");
+    assert!(app.0.try_wait().unwrap().is_none(), "explicit Store launch unexpectedly exited");
+    assert!(registry::read(registry::RUN_KEY).is_none(), "Store launch recreated an NSIS Run entry");
 }
 
 /// A second copy that Windows starts at sign-in while Vestra already runs (only its Notch)
