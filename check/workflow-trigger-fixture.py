@@ -29,6 +29,7 @@ def unchanged():
     assert one("SELECT text FROM canvas_items WHERE id=91")=="ORIGINAL_DIAGRAM_443"
     assert one("SELECT count(*) FROM tasks")==0 and one("SELECT count(*) FROM notes")==1+notes()
     assert (root/"Files"/"private-qa443.txt").read_bytes()==b"PRIVATE_ATTACHMENT_443\n"
+    assert one("SELECT count(*) FROM file_assets WHERE relative_path='Files/private-qa443.txt' AND availability='available'")==1
     history=one("SELECT value FROM settings WHERE key='native.chats.bot.91'")
     assert "PRIVATE_HISTORY_443" in history and "Old answer" in history and "private-qa443.txt" in history
     assert "QA exact workflow output" not in history
@@ -72,6 +73,7 @@ if phase=="seed":
     db.execute("INSERT INTO notes(title,folder,tags,body,updated_at) VALUES('Original synthetic private note','Inbox','','PRIVATE_WORKSPACE_443',1)")
     db.execute("INSERT INTO canvas_items(id,kind,x,y,w,h,text,color,updated_at,canvas_id) VALUES(91,'sticky',200,100,180,120,'ORIGINAL_DIAGRAM_443','amber',1,1)")
     (root/"Files"/"private-qa443.txt").write_bytes(b"PRIVATE_ATTACHMENT_443\n")
+    db.execute("INSERT INTO file_assets(name,relative_path,mime_type,size_bytes,folder,availability,created_at,updated_at) VALUES(?,?,?,?,?,?,1,1)",("private-qa443.txt","Files/private-qa443.txt","text/plain",len(b"PRIVATE_ATTACHMENT_443\n"),"Files","available"))
     model={"provider":"custom","via":"custom","model":"workflow-fake","base":"http://127.0.0.1:11434"}
     source="Schedule" if case=="schedule" else "File";pattern="Daily local review" if source=="Schedule" else ".xlsx"
     definition={"nodes":[{"id":1,"label":source+" trigger","kind":{"type":"Trigger","source":source,"pattern":pattern}},{"id":2,"label":"Bot Step","kind":{"type":"BotStep","bot_id":91,"skill":f"managed:{sid}:1:{h}","cloud_model":"local|"+json.dumps(model,separators=(",",":")),"sample":"PRIVATE_SAMPLE_443","fail_sample":False}},{"id":3,"label":"Note","kind":{"type":"Action","output":"Note","title":"QA exact triggered note"}}],"edges":[{"from":1,"to":2,"route":"Next"},{"from":2,"to":3,"route":"Next"}],"hop_limit":8,"timeout_ms":30000}
