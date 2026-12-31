@@ -1,7 +1,7 @@
 name: Installed exact Tasks Group source upgrade, restore and tamper UAT
 on:
   push:
-    branches: [diag/m2-group-447-installed]
+    branches: [diag/m2-450-group-source]
 permissions:
   contents: read
   actions: read
@@ -28,19 +28,21 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
-          $run=gh api repos/${{ github.repository }}/actions/runs/52923626438 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "03701a28383bedf2f7ffb55bf07600ca92b3a018" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
-          $source=gh api repos/${{ github.repository }}/git/commits/03701a28383bedf2f7ffb55bf07600ca92b3a018 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "931d1bee6aa77dfc2a52990eff07b886169814d6") {throw "wrong product tree"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/52923626438/artifacts | ConvertFrom-Json
+          $run=gh api repos/${{ github.repository }}/actions/runs/52938902987 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "06cf6a74e1d1769b2a7c3af29994ad19fd90d845" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
+          $source=gh api repos/${{ github.repository }}/git/commits/06cf6a74e1d1769b2a7c3af29994ad19fd90d845 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "cc7a6c628d0f2e131287e2ec2979d436e8bb0edc") {throw "wrong product tree"}
+          $checkout=gh api repos/${{ github.repository }}/git/commits/339ed7f7ae1b32584715a860eeef43c534e1118a | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne "cc7a6c628d0f2e131287e2ec2979d436e8bb0edc" -or "06cf6a74e1d1769b2a7c3af29994ad19fd90d845" -notin @($checkout.parents.sha)) {throw "wrong exact checkout tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52938902987/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18314767037 -or $setup[0].digest -ne "sha256:220033a73c071b25106c092c6d71c5a91301b5bdf9639038fa705f5fa5577f0e" -or $setup[0].expired) {throw "wrong exact installer artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18314767037/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18320909411 -or $setup[0].digest -ne "sha256:76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41" -or $setup[0].expired) {throw "wrong exact installer artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18320909411/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "220033a73c071b25106c092c6d71c5a91301b5bdf9639038fa705f5fa5577f0e") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=03701a28383bedf2f7ffb55bf07600ca92b3a018 artifact=18314767037 zip=$hash"
+          "Verified exact head=06cf6a74e1d1769b2a7c3af29994ad19fd90d845 artifact=18320909411 zip=$hash"
           $old=gh api repos/${{ github.repository }}/actions/runs/52835799550 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $old.head_sha -ne "fd82735ab2253fc77c1d35514272589c3807d747" -or $old.conclusion -ne "success") {throw "wrong legacy candidate"}
           $oldSource=gh api repos/${{ github.repository }}/git/commits/fd82735ab2253fc77c1d35514272589c3807d747 | ConvertFrom-Json
@@ -56,6 +58,12 @@ jobs:
           "Verified legacy head=fd82735ab2253fc77c1d35514272589c3807d747 artifact=18278869326 zip=$oldHash"
       - name: Actual legacy installer upgrade, root-bound Accept and restored-root receipt UAT
         shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
         run: |
           $ErrorActionPreference="Stop"
           $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
@@ -74,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-group-task-source-evidence
+          name: m2-450-installed-group-task-source-evidence
           path: |
             group-*.png
             group-controls-*.txt
