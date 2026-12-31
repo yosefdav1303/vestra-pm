@@ -249,11 +249,20 @@ function Fast-Notch([string]$name,[string]$key,[bool]$open=$true){
     [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+1))|Out-Null
     Start-Sleep -Milliseconds 850
   }
-  $deadline=(Get-Date).AddMilliseconds($(if($open){4000}else{800}))
+  $deadline=(Get-Date).AddMilliseconds($(if($open){8000}else{800}))
+  $nextCapture=(Get-Date)
+  $openedAgain=$false
   do{
     $w=[W]::Notch()
     if($w -ne [IntPtr]::Zero){
       $all=[System.Windows.Automation.AutomationElement]::FromHandle($w).FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+      if($open -and (Get-Date)-ge $nextCapture){
+        $all | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle) offscreen=$($_.Current.IsOffscreen)" } | Set-Content ("skill-controls-notch-"+$key+".txt")
+        $bmp=New-Object System.Drawing.Bitmap 900,420
+        $g=[System.Drawing.Graphics]::FromImage($bmp)
+        try{$g.CopyFromScreen([int]($screen.X+$screen.Width/2)-450,$screen.Y,0,0,$bmp.Size);$bmp.Save("$PWD\\control-notch-$key.jpg",[System.Drawing.Imaging.ImageFormat]::Jpeg)}finally{$g.Dispose();$bmp.Dispose()}
+        $nextCapture=(Get-Date).AddSeconds(2)
+      }
       $matches=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8 -and $_.Current.AutomationId -eq $key})
       if($matches.Count -eq 0){$matches=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.Name -eq $name -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button" -and $_.Current.BoundingRectangle.Width -gt 8})}
       if($matches.Count -eq 1){
@@ -266,8 +275,20 @@ function Fast-Notch([string]$name,[string]$key,[bool]$open=$true){
         return
       }
     }
+    if($open -and -not $openedAgain -and ((Get-Date).AddMilliseconds(4000) -gt $deadline)){
+      # Retry ordinary hover once, never invoke an invisible accessibility control.
+      [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+500))|Out-Null
+      Start-Sleep -Milliseconds 500
+      [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+1))|Out-Null
+      Start-Sleep -Milliseconds 850
+      $openedAgain=$true
+    }
     Start-Sleep -Milliseconds 25
   }while((Get-Date)-lt $deadline)
+  [W]::All() | Write-Host
+  $bmp=New-Object System.Drawing.Bitmap 900,420
+  $g=[System.Drawing.Graphics]::FromImage($bmp)
+  try{$g.CopyFromScreen([int]($screen.X+$screen.Width/2)-450,$screen.Y,0,0,$bmp.Size);$bmp.Save("$PWD\\control-notch-failed-$key.jpg",[System.Drawing.Imaging.ImageFormat]::Jpeg)}finally{$g.Dispose();$bmp.Dispose()}
   throw "exact live Notch $key not visible"
 }
 function Wait-Active {
