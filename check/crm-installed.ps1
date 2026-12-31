@@ -99,13 +99,19 @@ function Assert-Empty {
 function Choose-LocalFile([string]$path){
  Press 'connector-crm-local-pick' 'Choose CSV' 'actual-file-picker'
  Start-Sleep -Seconds 2
- $root=[System.Windows.Automation.AutomationElement]::RootElement
- $dlg=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ClassName -eq '#32770' -and $_.Current.ProcessId -eq $script:proc.Id -and -not $_.Current.IsOffscreen})
- if(-not $dlg.Count){throw 'Native file dialog absent'}
- $edit=@($dlg[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit})
- $field=@($edit|Where-Object{$_.Current.AutomationId -eq '1148' -or $_.Current.Name -like '*File name*'})
- if(-not $field.Count){throw 'File name edit unavailable'}
- $field[0].SetFocus()
+ # The verified screenshot/tree shows the actual owned Open child window in the main
+ # app UIA tree, with the native filename input exposed as a Pane (1148).
+ $dlg=@(Nodes|Where-Object{$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window -and $_.Current.Name -eq 'Open' -and (Visible $_)})
+ if($dlg.Count -ne 1){throw 'Exact owned native Open dialog absent'}
+ $all=@($dlg[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
+ if(-not @($all|Where-Object{$_.Current.AutomationId -eq '1136' -and $_.Current.Name -eq 'CSV' -and (Visible $_)}).Count){throw 'Native CSV filter not verified'}
+ $field=@($all|Where-Object{$_.Current.AutomationId -eq '1148' -and (Visible $_)}|Sort-Object{$_.Current.BoundingRectangle.Width*$_.Current.BoundingRectangle.Height})
+ if(-not $field.Count){throw 'Native file name control absent'}
+ $r=$field[0].Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
+ if([CrmPointer]::PidAt($x,$y) -ne [uint32]$script:proc.Id){throw 'Native file name target not owned by exact installed app'}
+ [CrmPointer]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 120
+ [CrmPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90
+ [CrmPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 500
  Set-Clipboard -Value $path;[System.Windows.Forms.SendKeys]::SendWait('^v');Start-Sleep -Milliseconds 500
  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}');Start-Sleep -Seconds 3
  Take-Shot 'file-selected'
