@@ -105,7 +105,7 @@ function Key([string]$key){
    if($hit.Count -eq 1){
      $r=$hit[0].Current.BoundingRectangle
      $cx=[int]($r.X+$r.Width/2-$script:x);$cy=[int]($r.Y+$r.Height/2-$script:y)
-     if($cx -gt 2 -and $cx -lt 998 -and $cy -gt 42 -and $cy -lt 663){
+     if($cx -gt 2 -and $cx -lt 998 -and $cy -gt 2 -and $cy -lt 678){
        "Exact visible UIA key $key $($hit[0].Current.Name) at $cx,$cy rect $r"
        Press $cx $cy;return
      }
