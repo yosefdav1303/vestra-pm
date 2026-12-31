@@ -13,6 +13,8 @@ enum Mode {
     #[default]
     Chat,
     Work,
+    Tasks,
+    Make,
     Add,
     Profile,
     Settings,
@@ -20,6 +22,8 @@ enum Mode {
 }
 
 pub struct BotUi {
+    pub(super) make:super::bot_make::State,
+    pub(super) m2_tasks:super::bot_tasks::State,
     pub(super) group: super::bot_group::State,
     pub(super) connectors: super::bot_connectors::State,
     pub(super) skill_review: super::skill_review::State,
@@ -94,6 +98,8 @@ pub struct BotUi {
 impl Default for BotUi {
     fn default() -> Self {
         BotUi {
+            make:Default::default(),
+            m2_tasks:Default::default(),
             group: Default::default(),
             connectors: Default::default(),
             skill_review: Default::default(),
@@ -303,6 +309,7 @@ pub fn enter(s: &mut App, chat: bool) {
 /// Opens the chat of one bot, from wherever the user is.
 pub fn open_group(s:&mut App){
     enter(s,true);
+    super::bot_group::clear_source_focus(s);
     s.bot_ui.mode=Mode::Group;
     s.bot_ui.menu=false;
     s.chat.prompt.focused=false;
@@ -330,6 +337,12 @@ pub fn open_skill_permission(s:&mut App,bot:i64,id:i64){
     let Some(found)=found else{return};
     open_chat(s,bot);
     if s.bot_ui.active==bot{super::bot_learn::show(s,found.candidate.skill);}
+}
+pub fn show_make(s:&mut App){
+    enter(s,true);s.chat.prompt.focused=false;s.bot_ui.mode=Mode::Make;
+}
+pub(super) fn show_tasks(s:&mut App){
+    enter(s,true);s.chat.prompt.focused=false;s.bot_ui.mode=Mode::Tasks;
 }
 pub(super) fn show_chat(s: &mut App) {
     s.bot_ui.mode = Mode::Chat;
@@ -758,6 +771,9 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .border_sides([0., 1., 0., 0.], k.c.border_muted)
         .child(head)
         .child(list)
+        .child(col().w_full().px(10.).gap(4.)
+            .child(btn(Some(&ui::TASKS),t("Tasks"),if s.bot_ui.mode==Mode::Tasks{Look::Outline}else{Look::Ghost},false,k).key("bot-m2-tasks").on_press(show_tasks))
+            .child(btn(Some(&ui::FILES),"Make",if s.bot_ui.mode==Mode::Make{Look::Outline}else{Look::Ghost},false,k).key("bot-m2-make").on_press(show_make)))
         .child(el().w_full().px(10.).py(4.).child({
             let mut group=btn(Some(&ui::ASSISTANT),t("Group chat"),Look::Ghost,false,k).key("bot-group-open");
             if s.bot_ui.mode==Mode::Group{group=group.fill(k.c.layer_02);}
@@ -790,7 +806,7 @@ const RAIL: f32 = 290.;
 /// The bar above the chat: which bot is open, with everything about it behind its name, and the
 /// window's buttons.
 fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El)) -> El {
-    let chat = !matches!(s.bot_ui.mode, Mode::Work | Mode::Add | Mode::Settings);
+    let chat = !matches!(s.bot_ui.mode, Mode::Work | Mode::Tasks | Mode::Make | Mode::Add | Mode::Settings);
     let space = width - if docked { RAIL } else { 0. };
     let mut bar = row()
         .key("assistant-toolbar")
@@ -1521,6 +1537,8 @@ pub fn assistant(
             .scroll(ScrollSpec::default())
             .child(match mode {
                 Mode::Work => work(s, k),
+                Mode::Tasks => super::bot_tasks::view(s,k),
+                Mode::Make => super::bot_make::view(s,k),
                 Mode::Settings => super::bot_connectors::pane(s, k),
                 _ => setup(s, k),
             }),

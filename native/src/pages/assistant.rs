@@ -491,8 +491,11 @@ pub(super) fn save_chats(s: &mut App) {
     let raw = serde_json::json!({ "folders": s.chat.folders, "chats": chats, "archived": s.chat.archived, "current": s.chat.current })
         .to_string();
     if safe {
-        s.store
-            .write(|connection| vestra_core::write_setting(connection, &key, &raw));
+        let root=s.store.root.clone();let bot=s.bot_ui.active;let bot_name=bot_view::name(s).to_owned();let current=s.chat.current;
+        if let Some(commit)=s.store.write(|db|super::bot_make::commit_history(db,&key,&raw,root.as_deref(),bot,&bot_name,current)){
+            if let Some(warning)=commit.warning{s.bot_ui.make.error=Some(warning);}
+            for id in commit.ids{super::notch_bot::made(s,id);}
+        }
     }
 }
 
@@ -1047,7 +1050,7 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
 }
 
 /// Draws a designed screen on a canvas of its own and opens it.
-fn draw(s: &mut App, answer: &str) -> Result<(), String> {
+fn draw(s: &mut App, answer: &str) -> Result<i64, String> {
     let design = parse_ui_design(answer, t("Design"))
         .ok_or_else(|| t("The answer was not a screen that can be drawn").to_owned())?;
     let name: String = design.title.chars().take(80).collect();
@@ -1076,7 +1079,7 @@ fn draw(s: &mut App, answer: &str) -> Result<(), String> {
     let id = made.ok_or_else(|| s.store.error.clone().unwrap_or_default())?;
     show_canvas(s, id);
     s.page = Page::Canvas;
-    Ok(())
+    Ok(id)
 }
 
 /// Searches the public web for `words` without a model: the answer is quoted from the pages,
@@ -1277,11 +1280,23 @@ fn poll_reply(s: &mut App, tx: &mut Tx) -> bool {
             s.chat.thread.push((false, format!("{}\n\n{}", answer.text, t("No canvas was created. Request a diagram or design explicitly to draw one."))));
         }
         Ok(answer) if want == Want::Diagram => match super::assistant_make::draw(s, &answer.text) {
-            Ok(drawn) => s.chat.thread.push((false, drawn)),
+            Ok((id,drawn)) => {
+                let turn=s.chat.thread.len();
+                s.chat.thread.push((false,drawn));
+                if let Some(name)=s.store.canvases.iter().find(|c|c.id==id).map(|c|c.name.clone()){
+                    bot_do::record(s,turn,name,bot_do::Kind::Canvas(id,turn,0));
+                }
+            },
             Err(error) => { success = false; s.chat.thread.push((false, format!("{error}\n\n{}", answer.text))); },
         },
         Ok(answer) if want == Want::Design => match draw(s, &answer.text) {
-            Ok(()) => s.chat.thread.push((false, t("Drawn on a new canvas.").to_owned())),
+            Ok(id) => {
+                let turn=s.chat.thread.len();
+                s.chat.thread.push((false,t("Drawn on a new canvas.").to_owned()));
+                if let Some(name)=s.store.canvases.iter().find(|c|c.id==id).map(|c|c.name.clone()){
+                    bot_do::record(s,turn,name,bot_do::Kind::Canvas(id,turn,0));
+                }
+            },
             Err(error) => s.chat.error = Some(error),
         },
         Ok(answer) => {
