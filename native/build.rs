@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=VESTRA_OCR_MANIFEST_SHA256");
     #[cfg(windows)]
     {
         let mut resource = winresource::WindowsResource::new();

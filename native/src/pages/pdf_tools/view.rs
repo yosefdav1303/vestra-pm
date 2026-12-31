@@ -1,6 +1,6 @@
 use super::{View, browse, message, save_as};
-use crate::ui::Finish;
 use crate::pages::parts::{Look, btn, dim, face, strong, tool};
+use crate::ui::Finish;
 use crate::{
     App,
     i18n::t,
@@ -232,6 +232,36 @@ fn gallery(v: &View, k: &Kit) -> El {
         .radius(14.)
         .surface(k)
         .scroll(ScrollSpec::default());
+    list = list.child(
+        row()
+            .w_full()
+            .min_h(78.)
+            .grow(1.)
+            .center_y()
+            .px(10.)
+            .gap(15.)
+            .hover_fill(k.c.hover)
+            .role("button")
+            .label(t("Receipt OCR"))
+            .key("pdf-receipt-ocr")
+            .focusable(true)
+            .press_on_return()
+            .border_sides([0., 0., 1., 0.], k.c.border_muted)
+            .on_press(|s: &mut App| {
+                s.fv.pdf.job = None;
+                s.fv.pdf.receipt_ocr.show(s.store.root.clone());
+            })
+            .child(ui::tile(&ui::TYPE, ui::tone(0), 34.))
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .gap(4.)
+                    .child(label(t("Receipt OCR"), k))
+                    .child(note(t("Preview supported receipt photos offline."), k)),
+            )
+            .child(icon(&ui::CHEVRON_RIGHT, 15.).color(k.c.text_faint)),
+    );
     for (index, kind) in TOOLS.into_iter().enumerate() {
         let (glyph, about) = description(kind);
         let mut item = row()
@@ -525,7 +555,11 @@ fn preview(v: &View, plan: &Plan, k: &Kit) -> El {
 }
 
 fn choice(title: &str, detail: &str, selected: bool, k: &Kit) -> El {
-    let ink = if selected { k.c.bg_contrast } else { k.c.text_muted };
+    let ink = if selected {
+        k.c.bg_contrast
+    } else {
+        k.c.text_muted
+    };
     row()
         .w_full()
         .center_y()
@@ -1180,6 +1214,9 @@ fn done(path: &Path, k: &Kit) -> El {
 
 pub fn draw(s: &App, k: &Kit) -> El {
     let v = &s.fv.pdf;
+    if v.receipt_ocr.open {
+        return super::receipt_ocr::draw(s, k);
+    }
     let title = v
         .plan
         .as_ref()
