@@ -251,6 +251,9 @@ fn standard_process(process: Handle) -> bool {
     }
     level && integrity
 }
+pub(crate) fn standard_handle(handle: usize) -> bool {
+    standard_process(handle as Handle)
+}
 pub(crate) fn safe_standard() -> bool {
     standard_process(unsafe { GetCurrentProcess() })
 }

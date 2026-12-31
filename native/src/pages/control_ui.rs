@@ -87,7 +87,7 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
     let eligible = bot_view::active(s).is_some_and(|b| b.project.is_none());
     let mut card=col().w_full().gap(8.0)
         .child(bot_view::label(t("Computer Control Beta"),k))
-        .child(bot_view::hint(t("Safety beta: only the synthetic lab is available. No user apps or browser. Each action needs a fresh physical Accept in Notch."),k));
+        .child(bot_view::hint(t("Safety beta: only synthetic window and browser labs. No user apps or external sites. Each action needs fresh physical Accept in Notch."),k));
     if eligible {
         let key = if enabled {
             "bot-control-disable"
@@ -153,6 +153,59 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
                 btn(None, t("Open synthetic lab review"), Look::Outline, true, k)
                     .key("bot-fixture-launch")
                     .on_press(|s: &mut App| lab_propose(s, control::LabAction::Launch)),
+            );
+        }
+        let browser = s
+            .store
+            .root
+            .as_deref()
+            .is_some_and(crate::control_browser_lab::has_worker);
+        card=card.child(bot_view::label(t("Synthetic browser lab"),k))
+            .child(bot_view::hint(t("Dedicated disposable Chromium profile, fixed local fixture only. No external sites, personal profile or model tools."),k));
+        if browser {
+            for (name, key, op) in [
+                (
+                    "Navigate fixed fixture page",
+                    "bot-browser-lab-navigate",
+                    control::BrowserOp::Navigate,
+                ),
+                (
+                    "Verify fixed fixture label",
+                    "bot-browser-lab-read",
+                    control::BrowserOp::Read,
+                ),
+                (
+                    "Fill fixed browser sample",
+                    "bot-browser-lab-fill",
+                    control::BrowserOp::Fill,
+                ),
+                (
+                    "Click fixed browser counter",
+                    "bot-browser-lab-click",
+                    control::BrowserOp::Click,
+                ),
+            ] {
+                card = card.child(
+                    btn(None, t(name), Look::Outline, true, k)
+                        .key(key)
+                        .on_press(move |s: &mut App| {
+                            lab_propose(s, control::LabAction::Browser(op))
+                        }),
+                );
+            }
+        } else {
+            card = card.child(
+                btn(
+                    None,
+                    t("Open synthetic browser review"),
+                    Look::Outline,
+                    !running,
+                    k,
+                )
+                .key("bot-browser-lab-launch")
+                .on_press(|s: &mut App| {
+                    lab_propose(s, control::LabAction::Browser(control::BrowserOp::Launch))
+                }),
             );
         }
         card=card.child(btn(None,t("Emergency stop"),Look::Danger,true,k).key("bot-control-stop").on_press(stop))
@@ -230,7 +283,7 @@ pub(super) fn notch_review(s: &App) -> Option<El> {
     if control::fixture_active() {
         return Some(col().w_full().h_full().gap(8.0)
             .child(notch::heading(t("Synthetic lab control active")))
-            .child(text(t("Only the approved synthetic fixture is being controlled. Stop or take over in its window.")).font(notch::face(12.0,500.0)).color(notch::ink(0.92)).wrap())
+            .child(text(t("Only the approved synthetic fixture is being controlled. Stop from Notch; user actions are never automatic.")).font(notch::face(12.0,500.0)).color(notch::ink(0.92)).wrap())
             .child(notch::button(None,t("Stop"),false).key("notch-fixture-active-stop").label(t("Emergency stop computer control")).on_press(stop)));
     }
     let review = control::reviews(s.store.root.as_deref()?)

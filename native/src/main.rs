@@ -7,6 +7,7 @@ mod autostart;
 mod bots;
 mod corners;
 mod control_fixture;
+mod control_browser_lab;
 mod hotkey;
 mod desk;
 mod i18n;
@@ -1416,7 +1417,7 @@ fn keep_edits(s: &mut App) -> bool {
 }
 
 fn save_on_exit(s: &mut App, _: &mut Tx) {
-    if s.store.root.as_deref().is_some_and(|root|bots::control::next_check(root).is_some() || control_fixture::has_worker(root)){bots::control::stop_now();}
+    if s.store.root.as_deref().is_some_and(|root|bots::control::next_check(root).is_some() || control_fixture::has_worker(root) || control_browser_lab::has_worker(root)){bots::control::stop_now();}
     keep_edits(s);
     pages::discard_untouched_note(s);
     // A sign-in window must not outlive the app that reads it.

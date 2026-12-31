@@ -18,7 +18,7 @@ pub(crate) struct Proof {
 mod platform;
 #[cfg(all(windows, not(feature = "store")))]
 pub(crate) use platform::{
-    attest, execute, has_worker, is_owner, request_stop, run_worker, safe_standard,
+    attest, execute, has_worker, is_owner, request_stop, run_worker, safe_standard, standard_handle,
 };
 
 #[cfg(not(all(windows, not(feature = "store"))))]
@@ -52,5 +52,10 @@ pub(crate) fn run_worker(_: &str) {}
 
 #[cfg(not(all(windows, not(feature = "store"))))]
 pub(crate) fn safe_standard() -> bool {
+    false
+}
+
+#[cfg(not(all(windows, not(feature = "store"))))]
+pub(crate) fn standard_handle(_: usize) -> bool {
     false
 }

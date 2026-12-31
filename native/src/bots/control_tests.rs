@@ -420,3 +420,51 @@ fn late_fixture_done_ack_keeps_uncertain_evidence_and_completed_history_without_
         "generic guard unchanged"
     );
 }
+
+#[cfg(not(feature = "store"))]
+#[test]
+fn stop_during_attestation_cannot_create_a_new_waiting_review() {
+    let _lock = CONTROL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, db) = fixture();
+    set_enabled(&db, 0, true).unwrap();
+    let before = stop_epoch();
+    let reviewed = target(Risk::Safe); // exact target proof begins before Stop
+    stop_now(); // arrives while the host attestation is still in progress
+    assert!(
+        propose_attested(
+            &db,
+            root.path(),
+            origin(0),
+            Action::Click { i: 8, j: 9 },
+            reviewed,
+            before
+        )
+        .is_err(),
+        "stale attestation must never create a fresh review after Stop"
+    );
+    assert!(reviews(root.path()).is_empty());
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM bot_control_audit WHERE state='waiting'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    let fresh = propose_attested(
+        &db,
+        root.path(),
+        origin(0),
+        Action::Click { i: 8, j: 9 },
+        target(Risk::Safe),
+        stop_epoch(),
+    )
+    .expect("a fresh post-Stop explicit request may still be reviewed");
+    assert_eq!(reviews(root.path())[0].id, fresh.id);
+    let calls = Cell::new(0);
+    assert_eq!(
+        fake_decide(&db, root.path(), &fresh, Decision::Reject, &calls).unwrap(),
+        "rejected"
+    );
+    assert_eq!(calls.get(), 0);
+}
