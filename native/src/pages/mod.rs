@@ -55,6 +55,7 @@ mod bot_whatsapp_policy;
 mod bot_whatsapp_approval;
 mod bot_oauth;
 mod bot_mcp;
+mod bot_github;
 mod bot_voice;
 pub mod switcher;
 mod bot_web;

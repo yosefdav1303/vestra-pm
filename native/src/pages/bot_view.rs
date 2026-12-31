@@ -514,6 +514,7 @@ pub(super) fn change<T>(
     ui.checked = None;
     ui.asked = None;
     super::bot_mcp::sync(s); // revoke local MCP permission immediately on a scope change
+    super::bot_github::sync(s);
     r
 }
 
@@ -794,6 +795,7 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
                 s.bot_ui.mode = Mode::Settings;
                 s.bot_ui.connectors.load();
                 super::bot_mcp::sync(s);
+                super::bot_github::sync(s);
             })
         }))
 }
