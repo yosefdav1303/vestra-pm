@@ -1,7 +1,7 @@
-name: 'Exact M2 #363 fixed Notch + Tasks and Make UAT'
+name: 'Exact #452 installed tasks-make synthetic regression'
 on:
   push:
-    branches: ["diag/m2-450-tasks-make"]
+    branches: ["diag/m3-452-tasks-make"]
 permissions:
   contents: read
   actions: read
@@ -28,15 +28,15 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="52938902987"
-          $head="06cf6a74e1d1769b2a7c3af29994ad19fd90d845"
-          $artifact="18320909411"
-          $digest="76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41"
+          $runId="52960866632"
+          $head="2d0cc75361a0d244d0ae7b42c928a8382c1947ab"
+          $artifact="18331331811"
+          $digest="884e108f9d39a7392899b36e6febf6aa7b661d2d33db1fef4639b82d0f067b14"
           $r=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $r.head_sha -ne $head -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Exact product CI not complete green"}
           $h=gh api "repos/$repo/git/commits/$head"|ConvertFrom-Json
-          $c=gh api "repos/$repo/git/commits/339ed7f7ae1b32584715a860eeef43c534e1118a"|ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "cc7a6c628d0f2e131287e2ec2979d436e8bb0edc" -or $c.tree.sha -ne $h.tree.sha -or $head -notin @($c.parents.sha)){throw "Exact checkout tree mismatch"}
+          $c=gh api "repos/$repo/git/commits/11e36f96eeb8015e3c11a1af80cf743878587a88"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "522027afe09143bf7edc8e04769fbed5f02389c2" -or $c.tree.sha -ne $h.tree.sha -or $head -notin @($c.parents.sha)){throw "Exact checkout tree mismatch"}
           $a=gh api "repos/$repo/actions/artifacts/$artifact"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $a.id.ToString() -ne $artifact -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:$digest"){throw "Exact artifact metadata/digest mismatch"}
           curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o candidate.zip "https://api.github.com/repos/$repo/actions/artifacts/$artifact/zip"
@@ -46,6 +46,7 @@ jobs:
           Expand-Archive candidate.zip -DestinationPath candidate
           $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
           if($exe.Count -ne 1){throw "No unique installer in verified artifact"}
+          if((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash -ne "A013B7AA7F3AE01A72FC85F4241C418831BE38FA41900A97F7B71442FBBE14CC"){throw "wrong exact setup SHA"}
           "EXACT_CANDIDATE_PIN head $head run $runId artifact $artifact ZIP SHA256 $actual installer SHA256 $((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
       - name: Actual Windows Tasks and Make approval, gallery and ownership
         shell: pwsh
@@ -61,7 +62,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: m2-450-installed-363-notch-fix-evidence
+          name: m3-452-installed-363-notch-fix-evidence
           path: |
             m1-*.jpg
             m6-*.jpg
