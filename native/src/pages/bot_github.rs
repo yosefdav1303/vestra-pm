@@ -1791,4 +1791,28 @@ mod tests {
                 .any(|(_, w)| w.contains("PARKEDPRIVATEGITHUB"))
         );
     }
+
+    #[test]
+    fn github_lists_exact_selected_installation_repository_and_bounded_page() {
+        let op=command("/connector github prs 1 owner/repo open 2").unwrap().expect("typed bounded PR list command");
+        let (base,server)=wire_server(vec![
+            ("GET /user HTTP/1.1".into(),user()),
+            ("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),
+            ("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+            ("GET /repos/owner/repo/pulls?state=open&sort=created&direction=desc&per_page=10&page=2 HTTP/1.1".into(),j!([pull(),{"number":6,"base":{"repo":{"id":91}},"title":"PRIVATE_GH_LIST_372","state":"open","body":"PRIVATE_BODY_NOT_LISTED"}])),
+        ]);
+        let lease=Lease{permit:permit(),credential:credential(ROOT)};
+        let result=lease.read_with(op,|r,t|get_at(&base,r,t)).unwrap();
+        assert!(result.starts_with(DATA_MARK)&&result.contains("PRIVATE\\_GH\\_LIST\\_372")&&result.contains("page 2"));
+        assert!(!result.contains("PRIVATE_BODY_NOT_LISTED")&&!result.contains(ACCESS)&&!result.contains(REFRESH));
+        assert_eq!(server.join().unwrap().len(),4);
+    }
+    #[test]
+    fn github_list_native_no_grant_never_falls_back_to_model() {
+        use crate::pages::{migration_gate_tests::{ENV,fixture_workspace},test_model::{nothing,open_with,receiver,submit}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+        submit(&mut app,"/connector github issues 1 owner/repo closed 1");
+        assert!(!app.chat.busy());nothing(&inbox);
+        assert!(app.chat.thread.last().unwrap().1.contains(t(UNCONFIGURED)),"valid new command must reach existing explicit no-grant gate rather than unknown syntax");
+    }
 }
