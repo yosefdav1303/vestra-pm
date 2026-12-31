@@ -253,6 +253,7 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
         .child(remembered(s, k))
         .child(super::bot_learn_view::list(s, k))
         .child(readable(s, k))
+        .children(super::control_ui::profile(s,k))
         .children(turned_off(s, k))
         .children(routines)
         .children(remove)

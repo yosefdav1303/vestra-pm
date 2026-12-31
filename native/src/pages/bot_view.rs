@@ -237,7 +237,10 @@ pub fn load(s: &mut App) {
             Ok(fleet)
         });
         match loaded {
-            Ok(fleet) => s.bot_ui.fleet = fleet,
+            Ok(fleet) => {
+                s.bot_ui.fleet=fleet;
+                if let Some(root)=s.store.root.as_deref(){if let Err(error)=crate::bots::control::recover(db,root){s.bot_ui.error=Some(error);}}
+            }
             Err(e) => s.bot_ui.error = Some(e),
         }
     }
@@ -250,7 +253,7 @@ pub fn load(s: &mut App) {
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let moved = super::mascot::tick(s, tx);
     let changed = super::bot_group::tick(s, tx) | poll_jobs(s, tx) | super::bot_routine::poll(s, tx) | super::bot_connectors::poll(s, tx) | super::skill_review::poll(s, tx) | super::skill_active_retest::poll(s,tx) | super::skill_active_retest::poll_recovery(s,tx);
-    let changed = super::bot_hunt_view::deliver(s) | super::canvas_workflow_trigger_ui::poll(s,tx) | changed;
+    let changed = super::bot_hunt_view::deliver(s) | super::canvas_workflow_trigger_ui::poll(s,tx) | super::control_ui::poll(s,tx) | changed;
     super::bot_remind::announce(s);
     changed || moved
 }
