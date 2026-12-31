@@ -181,7 +181,11 @@ pub fn set_enabled(db: &Connection, bot: i64, on: bool) -> Result<(), String> {
     )
     .map_err(err)?;
     tx.commit().map_err(err)?;
-    if !on && (FIXTURE_BOT.load(Ordering::SeqCst) == bot || crate::control_fixture::is_owner(bot)) {
+    if !on
+        && (FIXTURE_BOT.load(Ordering::SeqCst) == bot
+            || crate::control_fixture::is_owner(bot)
+            || crate::control_browser_lab::is_owner(bot))
+    {
         stop_now();
     }
     Ok(())
@@ -194,6 +198,7 @@ pub fn stop_now() {
         Some(n.saturating_add(1))
     });
     crate::control_fixture::request_stop();
+    crate::control_browser_lab::request_stop();
 }
 fn stop_epoch() -> u64 {
     STOP_EPOCH.load(Ordering::SeqCst)
@@ -205,12 +210,48 @@ pub(crate) struct Origin {
     pub chat: i64,
     pub route: String,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) enum BrowserOp {
+    Launch,
+    Navigate,
+    Read,
+    Fill,
+    Click,
+}
+impl BrowserOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Launch => "browser_open",
+            Self::Navigate => "browser_navigate",
+            Self::Read => "browser_read",
+            Self::Fill => "browser_fill",
+            Self::Click => "browser_click",
+        }
+    }
+    fn preview(self) -> &'static str {
+        match self {
+            Self::Launch => "Open synthetic browser (dedicated local fixture)",
+            Self::Navigate => "Navigate to fixed synthetic fixture page",
+            Self::Read => "Verify fixed synthetic browser label",
+            Self::Fill => "Fill exactly: QA synthetic browser text",
+            Self::Click => "Click fixed synthetic browser counter",
+        }
+    }
+    fn target(self) -> TargetKind {
+        match self {
+            Self::Launch => TargetKind::App,
+            Self::Fill | Self::Click => TargetKind::Field,
+            _ => TargetKind::Window,
+        }
+    }
+}
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum Action {
     OpenApp(String),
     Click { i: i32, j: i32 },
     Type(String),
     Screenshot,
+    BrowserLab(BrowserOp),
 }
 impl Action {
     fn kind(&self) -> &'static str {
@@ -219,6 +260,7 @@ impl Action {
             Self::Click { .. } => "click",
             Self::Type(_) => "type",
             Self::Screenshot => "screenshot",
+            Self::BrowserLab(op) => op.name(),
         }
     }
     fn preview(&self) -> String {
@@ -227,12 +269,13 @@ impl Action {
             Self::Click { i, j } => format!("Click at ({i}, {j})"),
             Self::Type(text) => format!("Type exactly: {text}"),
             Self::Screenshot => "Take screenshot (local only)".into(),
+            Self::BrowserLab(op) => op.preview().into(),
         }
     }
     fn valid(&self) -> bool {
         match self {
             Self::Click { i, j } => *i >= 0 && *j >= 0 && *i <= 32767 && *j <= 32767,
-            Self::Screenshot => true,
+            Self::Screenshot | Self::BrowserLab(_) => true,
             Self::OpenApp(name) => {
                 plain(name, 80) && !secret(name) && !name.contains(['/', '\\', ':', ';', '|', '&'])
             }
@@ -342,6 +385,7 @@ impl AttestedTarget {
             Action::Type(_) => self.kind == TargetKind::Field,
             Action::Click { .. } => matches!(self.kind, TargetKind::Window | TargetKind::Field),
             Action::Screenshot => self.kind == TargetKind::Window,
+            Action::BrowserLab(op) => self.kind == op.target(),
         }
     }
     fn permitted(&self) -> bool {
@@ -469,6 +513,7 @@ fn reason(p: &Pending) -> Option<(&'static str, &'static str)> {
 /// Reconcile prior process/fork records without restoring payloads or replaying
 /// claimed actions. Safe to call after load, or from any window before review.
 pub fn recover(db: &Connection, root: &Path) -> Result<(), String> {
+    crate::control_browser_lab::recover_orphans();
     if !gate_supported() {
         return Ok(());
     }
@@ -796,7 +841,10 @@ fn decide_with(
 fn fixture_route() -> String {
     digest("vestra-synthetic-control-host-v1")
 }
-fn fixture_origin(db: &Connection, bot: i64, chat: i64) -> Option<Origin> {
+fn browser_fixture_route() -> String {
+    digest("vestra-synthetic-browser-host-v1")
+}
+fn fixture_origin_for(db: &Connection, bot: i64, chat: i64, browser: bool) -> Option<Origin> {
     if !supported() || chat <= 0 || !eligible(db, bot).ok()? {
         return None;
     }
@@ -812,8 +860,27 @@ fn fixture_origin(db: &Connection, bot: i64, chat: i64) -> Option<Origin> {
     Some(Origin {
         bot,
         chat,
-        route: fixture_route(),
+        route: if browser {
+            browser_fixture_route()
+        } else {
+            fixture_route()
+        },
     })
+}
+fn fixture_attest(
+    root: &Path,
+    origin: &Origin,
+    action: &Action,
+) -> Option<crate::control_fixture::Proof> {
+    match action {
+        Action::BrowserLab(op) if origin.route == browser_fixture_route() => {
+            crate::control_browser_lab::attest(root, origin, *op)
+        }
+        _ if origin.route == fixture_route() && !crate::control_browser_lab::has_worker(root) => {
+            crate::control_fixture::attest(root, origin, action)
+        }
+        _ => None,
+    }
 }
 fn fixture_target(proof: &crate::control_fixture::Proof) -> AttestedTarget {
     AttestedTarget {
@@ -829,6 +896,7 @@ pub(crate) enum LabAction {
     Click,
     Type,
     Capture,
+    Browser(BrowserOp),
 }
 impl LabAction {
     fn action(self) -> Action {
@@ -837,6 +905,7 @@ impl LabAction {
             Self::Click => Action::Click { i: 120, j: 100 },
             Self::Type => Action::Type(crate::control_fixture::SAMPLE.into()),
             Self::Capture => Action::Screenshot,
+            Self::Browser(op) => Action::BrowserLab(op),
         }
     }
 }
@@ -847,17 +916,18 @@ pub(crate) fn fixture_propose(
     chat: i64,
     which: LabAction,
 ) -> Result<Review, String> {
-    let origin = fixture_origin(db, bot, chat)
+    let origin = fixture_origin_for(db, bot, chat, matches!(which, LabAction::Browser(_)))
         .ok_or("Select a saved chat to review a synthetic lab action.")?;
     let action = which.action();
     // Only this host-only fixed adapter can create an actual Safe target.
-    let target = crate::control_fixture::attest(root, &origin, &action)
+    let target = fixture_attest(root, &origin, &action)
         .map(|p| fixture_target(&p))
         .unwrap_or(AttestedTarget {
             kind: match which {
                 LabAction::Launch => TargetKind::App,
                 LabAction::Click | LabAction::Type => TargetKind::Field,
                 LabAction::Capture => TargetKind::Window,
+                LabAction::Browser(op) => op.target(),
             },
             identity: String::new(),
             display: String::new(),
@@ -870,13 +940,16 @@ pub(crate) fn fixture_propose(
     propose(db, root, origin, action, target)
 }
 pub(crate) fn fixture_review(review: &Review) -> bool {
-    review.origin.route == fixture_route()
+    review.origin.route == fixture_route() || review.origin.route == browser_fixture_route()
 }
 pub(crate) fn fixture_leave(root: &Path, bot: i64) {
     let pending = reviews(root)
         .iter()
         .any(|r| r.bot() == bot && fixture_review(r));
-    if pending || FIXTURE_BOT.load(Ordering::SeqCst) == bot || crate::control_fixture::is_owner(bot)
+    if pending
+        || FIXTURE_BOT.load(Ordering::SeqCst) == bot
+        || crate::control_fixture::is_owner(bot)
+        || crate::control_browser_lab::is_owner(bot)
     {
         stop_now();
     }
@@ -903,8 +976,16 @@ fn decide_fixture(
         review,
         decision,
         |origin, action| {
-            let fresh = fixture_origin(db, origin.bot, origin.chat)?;
-            let proof = crate::control_fixture::attest(root, &fresh, action)?;
+            let fresh = fixture_origin_for(
+                db,
+                origin.bot,
+                origin.chat,
+                origin.route == browser_fixture_route(),
+            )?;
+            if fresh != *origin {
+                return None;
+            }
+            let proof = fixture_attest(root, &fresh, action)?;
             let target = fixture_target(&proof);
             let revision = permission(db, fresh.bot).ok()?;
             if !revision.0 {
@@ -919,10 +1000,25 @@ fn decide_fixture(
             };
             crate::pages::wake_windows();
             let still = || {
-                fixture_origin(db, origin.bot, origin.chat).as_ref() == Some(&origin)
+                fixture_origin_for(
+                    db,
+                    origin.bot,
+                    origin.chat,
+                    origin.route == browser_fixture_route(),
+                )
+                .as_ref()
+                    == Some(&origin)
                     && permission(db, origin.bot).ok() == Some(revision)
             };
-            crate::control_fixture::execute(root, &origin, action, &proof, &nonce, cancel, &still)
+            if let Action::BrowserLab(which) = action {
+                crate::control_browser_lab::execute(
+                    root, &origin, *which, &proof, &nonce, cancel, &still,
+                )
+            } else {
+                crate::control_fixture::execute(
+                    root, &origin, action, &proof, &nonce, cancel, &still,
+                )
+            }
         },
     );
     crate::pages::wake_windows();

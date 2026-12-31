@@ -1,5 +1,7 @@
 # #312: Windows synthetic control lab only
 
+The dependent #313 browser testbed is documented separately in [BROWSER-LAB.md](BROWSER-LAB.md). General desktop/browser automation remains unavailable.
+
 This dependent draft adds an actual Windows-native fixture broker to #431. It does **not** enable a general computer agent, target real user applications, desktop capture, browser navigation, model tools, shell, arbitrary input, external accounts or data. Store remains hard-off. The per-bot safety beta starts OFF. Select a saved chat and opt in, then click the fixed synthetic lab controls in the bot profile. Each proposal requires its own fresh physical Accept in Notch. Typed/queued assent is not authority. The host-only fixture route has no LLM provider, credential, history replay, or provider calls.
 
 ## Exact target and constrained actions
