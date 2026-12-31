@@ -97,6 +97,7 @@ jobs:
             rc-source-oracle.json
             rc-model*.txt
             rc-model-wire.jsonl
+            rc-model-classification.jsonl
             event-uia.txt
             mcp-*.txt
             mcp-*.jpg

@@ -289,5 +289,7 @@ try{
 }finally{
   Stop-Vestra
   if($model -and -not $model.HasExited){Stop-Process -Id $model.Id -Force}
+  if(Test-Path rc-model-classification.jsonl){Get-Content rc-model-classification.jsonl|Tee-Object -Append proof.txt}
+  if(Test-Path rc-model-error.txt){Get-Content rc-model-error.txt|Tee-Object -Append proof.txt}
   if($vaultSeeded){Vault cleanup}
 }
