@@ -178,3 +178,9 @@ and user identity verification and 30-day refresh expiry. See
 Slack OAuth, Notion, Drive, M365, CRM, marketplace, MCP general interop, routine
 polling, outbound writes and exact fresh Accept remain separate gates.
 This does not accept #372/#365 in full.
+
+## Local CRM CSV (isolated #372 draft slice)
+
+In Bot Settings → Local CRM CSV, choose a single local regular UTF-8 CSV file using the native picker. The host reads at most 2 MiB, up to 5,000 data records, 64 columns and 4,096 bytes per cell; quoting, CRLF and BOM are supported. Invalid encoding/quoting/column widths/duplicate names are rejected. Map three distinct contact, deal and status fields, inspect the first five matching rows and physically confirm mapping. The optional status filter is an exact case-insensitive trimmed match. Show contacts or deals in chat (or type the matching explicit /connector crm command). Results include exact source SHA-256, mapping, filter and count; the first 25 matching rows are in source order, no implicit deduplication, no formula execution. Long cells are visibly shortened for display.
+
+This is an in-memory immutable snapshot per bot/workspace; select again to refresh. Source is never edited or persisted by CRM, and a restart/bot/workspace change clears the snapshot. The existing M1 protected connector-history policy covers result text; local chat results persist locally, never enter model history replay/fold. File selection, mapping/confirmation and results need no provider or credential. No remote CRM/Google Sheets, OAuth, writes, background reads, lead export, sending, model tools, or complete #372 acceptance is claimed.

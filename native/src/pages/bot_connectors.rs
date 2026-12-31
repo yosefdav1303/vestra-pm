@@ -175,6 +175,7 @@ struct Status {
 }
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) crm: super::bot_crm::State,
     statuses: [Status; 5],
     loaded: bool,
     modal: Option<Provider>,
@@ -189,6 +190,7 @@ impl State {
         self.oauth.cancel_interactive();
         self.mcp.close();
         self.github.cancel_interactive();
+        self.crm.cancel();
         self.modal = None;
         self.token = TextEdit::new("");
         self.pending = None;
@@ -330,7 +332,9 @@ fn start(s: &mut App, p: Provider, replacing: bool) {
     });
 }
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
-    let changed = bot_oauth::poll(s, tx) | bot_mcp::poll(s, tx) | bot_github::poll(s, tx);
+    let crm_changed=super::bot_crm::sync(s);
+    if !bot_view::crm_settings_visible(s){s.bot_ui.connectors.crm.cancel();}
+    let changed = bot_oauth::poll(s, tx) | bot_mcp::poll(s, tx) | bot_github::poll(s, tx) | crm_changed;
     let state = &mut s.bot_ui.connectors;
     let Some((p, rx)) = &state.pending else {
         return changed;
@@ -775,7 +779,7 @@ pub(super) fn poll_query(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn pane(s: &App, k: &Kit) -> El {
+pub(super) fn pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let state = &s.bot_ui.connectors;
     let mut panel = col().w_full().max_w(820.).gap(14.)
         .child(row().w_full().center_y().child(bot_view::heading(t("Settings"), k)).child(spacer()).child(btn(None, t("Back to chat"), Look::Outline, false, k).key("connector-back").on_press(bot_view::show_chat)))
@@ -783,6 +787,7 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
         .child(bot_view::hint(t("Connect a service to read its data on request. No external writes are enabled."), k))
         .child(bot_view::hint(t("To read results in chat, type /connector gmail, /connector github, /connector calendar or /connector slack. Connector data stays in local history; restate any details you want the model to use."), k));
     panel = panel.child(bot_oauth::pane(s, k)).child(bot_github::pane(s,k));
+    panel=panel.child(super::bot_crm::pane(s,k,layer));
     for p in PROVIDERS {
         if p == Provider::Mcp { panel = panel.child(bot_mcp::pane(s,k).key("connector-row-mcp")); continue; }
         if state.oauth.enabled && matches!(p, Provider::Gmail | Provider::Calendar) { continue; }
@@ -1339,5 +1344,29 @@ mod tests {
         for _ in 0..20 { rt.frame(1. / 60.); }
         assert!(rt.find("connector-github-oauth").is_none());
         assert!(rt.find("connector-row-github").is_some());
+    }
+
+    #[test]
+    fn local_crm_csv_settings_requires_explicit_file_and_mapping_before_read() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1"));
+        bot_view::load(&mut app);
+        app.page = crate::Page::Assistant;
+        let mut rt = rune::Runtime::new(app, crate::view, (1200., 800.), rune::Env::new(true, 1.));
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.click("bot-settings");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-crm-local-pick").is_some(),
+            "CRM CSV requires explicit native file selection in Bot Settings");
+        assert!(rt.find("connector-crm-local-confirm").is_none());
+        assert!(rt.find("connector-crm-local-contacts").is_none());
+        assert!(rt.find("connector-crm-local-deals").is_none());
+        rt.click("connector-back");
+        for _ in 0..20 { rt.frame(1. / 60.); }
+        rt.state.chat.prompt = TextEdit::new("/connector crm contacts");
+        assistant::ask(&mut rt.state, false);
+        assert!(rt.state.chat.connector_waiting.is_none());
+        assert!(rt.state.chat.thread.last().unwrap().1.contains(t("Choose a local CRM CSV and confirm its mapping in Settings first.")));
     }
 }
