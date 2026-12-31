@@ -265,6 +265,20 @@ function Fast-Notch([string]$name,[string]$key,[bool]$open=$true){
       }
       $matches=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8 -and $_.Current.AutomationId -eq $key})
       if($matches.Count -eq 0){$matches=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.Name -eq $name -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button" -and $_.Current.BoundingRectangle.Width -gt 8})}
+      if($open -and $matches.Count -eq 0 -and @($all|Where-Object{$_.Current.AutomationId -eq "notch-alert-words" -and $_.Current.Name.StartsWith("Morning Brief")}).Count -eq 1){
+        $close=@($all|Where-Object{$_.Current.AutomationId -eq "notch-alert-close" -and $_.Current.Name -eq "Close" -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8})
+        if($close.Count -eq 1){
+          $r=$close[0].Current.BoundingRectangle
+          [W]::SetCursorPos([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))|Out-Null
+          Start-Sleep -Milliseconds 120
+          [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 35;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+          "Dismissed exact ordinary Morning Brief alert using visible physical Close" | Write-Host
+          Start-Sleep -Milliseconds 500
+          [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+500))|Out-Null;Start-Sleep -Milliseconds 500
+          [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+1))|Out-Null;Start-Sleep -Milliseconds 850
+          continue
+        }
+      }
       if($matches.Count -eq 1){
         $r=$matches[0].Current.BoundingRectangle
         [W]::SetCursorPos([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))|Out-Null
