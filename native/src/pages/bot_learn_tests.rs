@@ -906,3 +906,42 @@ fn corrupt_legacy_active_pointer_to_unapproved_version_never_dispatches_or_mirro
     assert!(app.chat.learning.file_warning.is_some()||app.chat.said.is_some()||app.bot_ui.error.is_some(),"malformed legacy state needs visible review");
     nothing(&inbox);
 }
+
+#[test]
+fn owner_canvas_template_catalog_is_an_explicit_local_editable_copy() {
+    use crate::pages::canvas_workflow as workflow;
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let (base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    let old=app.store.canvas;
+    let prior=app.store.canvases.iter().map(|c|c.id).collect::<Vec<_>>();
+    let old_graph=app.store.read(|db|workflow::load(db,old)).unwrap();
+    let history=app.chat.thread.clone();
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.,1600.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<App>|(0..10).for_each(|_|drop(rt.frame(1./60.)));
+    let has=|rt:&rune::Runtime<App>,key:&str|rt.elements().iter().any(|el|el.key.as_deref()==Some(key)&&!el.exiting);
+    frames(&mut rt);
+    assert!(has(&rt,"bot-template-marketplace-open"),"Owner Skills must expose curated local Canvas template catalog");
+    rt.click("bot-template-marketplace-open");frames(&mut rt);
+    rt.click("bot-template-preview-file-note");frames(&mut rt);
+    assert!(has(&rt,"bot-template-full-preview")&&has(&rt,"bot-template-confirm"));
+    assert_eq!(rt.state.store.canvases.len(),prior.len(),"preview cannot create Canvas");
+    rt.click("bot-template-cancel");frames(&mut rt);
+    assert_eq!(rt.state.store.canvases.len(),prior.len(),"cancel cannot create Canvas");
+    rt.click("bot-template-preview-file-note");frames(&mut rt);
+    rt.click("bot-template-confirm");frames(&mut rt);
+    assert_eq!(rt.state.store.canvases.len(),prior.len()+1);
+    let fresh=rt.state.store.canvases.iter().find(|c|!prior.contains(&c.id)).unwrap();
+    let copied=rt.state.store.read(|db|workflow::load(db,fresh.id)).unwrap();
+    assert_eq!(copied.revision,1);
+    assert_eq!(copied.definition.nodes.len(),3);
+    assert_eq!(copied.definition.edges.len(),2);
+    assert!(matches!(copied.definition.nodes[0].kind,workflow::Kind::Trigger{source:workflow::Trigger::File,..}));
+    assert_eq!(rt.state.store.read(|db|workflow::load(db,old)).unwrap(),old_graph,"original graph untouched");
+    assert_eq!(rt.state.chat.thread,history,"catalog does not alter chat history");
+    nothing(&inbox);
+}
