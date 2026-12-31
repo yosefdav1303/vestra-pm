@@ -96,3 +96,14 @@ jobs:
         with:
           name: vestra-rune-windows-shots
           path: shots
+
+      - name: Verify installed synthetic loopback phone capture and physical Notch review (no real device)
+        shell: pwsh
+        run: native\scripts\windows-phone-capture.ps1
+
+      - name: Upload synthetic phone capture evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vestra-phone-capture-windows-evidence
+          path: phone-capture-shots

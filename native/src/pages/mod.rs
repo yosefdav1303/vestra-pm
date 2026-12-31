@@ -211,6 +211,8 @@ mod scrum;
 mod scrum_drag;
 #[cfg(test)]
 mod scrum_drag_tests;
+mod phone_capture;
+mod phone_capture_wire;
 mod settings;
 mod settings_ai;
 mod settings_backup;
@@ -294,3 +296,5 @@ mod assistant_tables_tests;
 
 #[cfg(test)]
 mod control_fixture_tests;
+
+pub(crate) use phone_capture::poll as tick_phone_capture;

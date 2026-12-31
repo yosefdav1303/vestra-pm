@@ -58,6 +58,8 @@ pub enum Detail {
     MorningBrief,
     Workflow,
     WhatsAppApproval(i64,[u8;32]),
+
+    PhoneCaptureApproval(i64,[u8;64]),
 }
 
 /// What one Notch window shows, apart from the workspace it shares with the main window.
@@ -2803,6 +2805,8 @@ fn panel(s: &App, k: &Kit) -> El {
         Some(Detail::MorningBrief) => super::morning_brief::panel(s),
         Some(Detail::Workflow) => super::canvas_workflow_run::panel(s),
         Some(Detail::WhatsAppApproval(id,digest)) => super::bot_whatsapp_approval::panel(s,super::bot_whatsapp_approval::Ticket{id,digest}),
+
+        Some(Detail::PhoneCaptureApproval(id,hash))=>super::phone_capture::panel(s,super::phone_capture::Ticket{id,hash}),
         Some(Detail::Search) => search(s, k),
         Some(Detail::Weather) => notch_desk::weather(s, k),
         Some(Detail::Tasks) => row()

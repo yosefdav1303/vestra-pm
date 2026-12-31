@@ -93,6 +93,8 @@ Section "Install"
     File /r "${WHATSAPP_BUNDLE}\*.*"
     SetOutPath "$INSTDIR"
   !endif
+
+  File "assets\LICENSE-qrcode-MIT.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\Vestra.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Vestra.exe"
@@ -127,6 +129,7 @@ Section "Uninstall"
   removed:
   Delete "$INSTDIR\OFL-DMSans.txt"
   Delete "$INSTDIR\OFL-Manrope.txt"
+  Delete "$INSTDIR\LICENSE-qrcode-MIT.txt"
   Delete "$INSTDIR\uninstall.exe"
   ; Only the reserved installer-managed bundle; local encrypted session lives in the workspace.
   !ifdef WHATSAPP_BUNDLE

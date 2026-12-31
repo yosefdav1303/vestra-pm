@@ -35,6 +35,7 @@ pub struct SettingsView {
     pub pack: super::skills::Pack,
     pub(super) morning: super::morning_brief::Form,
     pub(super) whatsapp: super::bot_whatsapp::Form,
+    pub(super) phone: super::phone_capture::Form,
 }
 
 /// The section where an AI is connected.
@@ -51,7 +52,7 @@ const NAV: [(&str, &[(usize, &str, &Icon)]); 4] = [
             (3, "Widgets", &ui::GRID),
         ],
     ),
-    ("AI", &[(AI, "AI provider", &ui::ASSISTANT), (9, "WhatsApp Beta", &ui::ASSISTANT)]),
+    ("AI", &[(AI, "AI provider", &ui::ASSISTANT), (9, "WhatsApp Beta", &ui::ASSISTANT), (26,"Phone capture Beta",&ui::MONITOR)]),
     (
         "Data",
         &[
@@ -1030,6 +1031,7 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
         4 => super::settings_system::workspace(s, k),
         5 => super::settings_backup::backup(s, k),
         AI => super::settings_ai::provider(s, k),
+        26 => super::phone_capture::view(s,k),
         7 => super::settings_system::updates(s, k),
         9 => super::bot_whatsapp::view(s,k),
         _ => about(k),
@@ -1060,3 +1062,6 @@ pub fn settings(s: &App, k: &Kit, room: f32) -> El {
 #[cfg(test)]
 #[path = "settings_whatsapp_tests.rs"]
 mod whatsapp_beta_tests;
+#[cfg(test)]
+#[path = "settings_phone_tests.rs"]
+mod phone_capture_tests;
