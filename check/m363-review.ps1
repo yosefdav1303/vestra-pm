@@ -105,9 +105,10 @@ function Composer {
   Press ([int]($box.X+$box.Width/2-$script:x)) ([int]($box.Y+$box.Height/2-$script:y))
  }else{Press 600 632}
 }
-function Press-Control([string]$label){
+function Press-Control([string]$label,[string]$exactId=""){
  $all=Controls "button"
  $matches=@($all|Where-Object{$_.Current.Name -eq $label -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 5 -and $_.Current.BoundingRectangle.Height -gt 5})
+ if($exactId){$matches=@($matches|Where-Object{$_.Current.AutomationId -eq $exactId -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button})}
  if($matches.Count -gt 1){$matches=@($matches|Where-Object{$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button})}
  if($matches.Count -ne 1){throw "Expected one accessible $label button, got $($matches.Count)"}
  $box=$matches[0].Current.BoundingRectangle;$cx=[int]($box.X+$box.Width/2-$script:x);$cy=[int]($box.Y+$box.Height/2-$script:y)
@@ -465,7 +466,7 @@ try {
  # not a fabricated DB report. Set a future daily time, then manually run exact saved routine.
  Stop-Vestra;Open "assistant";$script:chatKey="native.chats"
  Press-Control "Tasks";Set-Field "Overdue synthetic routine invoice" 0;Set-Field "2025-01-01" 1;Press-Control "Create task";Check "routine_before"
- Press-Control "Vestra"
+ Press-Control "Vestra" "bot-0" # Exact visible sidebar bot, not Tasks assignee chip.
  Ask "Setiap hari pukul 23:59 cek tugas"
  try{Press-Control "Activate"}catch{try{Press-Control "Activate routine"}catch{Click-Choice "(?i)(?:Activate|Activate\s+routine|Aktifkan)" "routine-activate"}}
  Check "routine_job"
