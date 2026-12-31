@@ -1,7 +1,7 @@
-name: Installed exact group root provenance upgrade and restore UAT
+name: Installed exact Tasks Group source upgrade, restore and tamper UAT
 on:
   push:
-    branches: [diag/m2-group-441-installed]
+    branches: [diag/m2-group-447-installed]
 permissions:
   contents: read
   actions: read
@@ -28,19 +28,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
-          $run=gh api repos/${{ github.repository }}/actions/runs/52851588932 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "216611aafdd46ed7b03ae7321a8797fb3858d19f" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
-          $source=gh api repos/${{ github.repository }}/git/commits/216611aafdd46ed7b03ae7321a8797fb3858d19f | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "8f18525fd6659d1af2736a3310f618f039ed9c1b") {throw "wrong product tree"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/52851588932/artifacts | ConvertFrom-Json
+          $run=gh api repos/${{ github.repository }}/actions/runs/52923626438 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "03701a28383bedf2f7ffb55bf07600ca92b3a018" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
+          $source=gh api repos/${{ github.repository }}/git/commits/03701a28383bedf2f7ffb55bf07600ca92b3a018 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $source.tree.sha -ne "931d1bee6aa77dfc2a52990eff07b886169814d6") {throw "wrong product tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52923626438/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18283554677 -or $setup[0].digest -ne "sha256:0fc0c8d58ceef3a9d3a4755ba6ed0d669f1d99b6a735d847397acef9ef392b2f" -or $setup[0].expired) {throw "wrong exact installer artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18283554677/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18314767037 -or $setup[0].digest -ne "sha256:220033a73c071b25106c092c6d71c5a91301b5bdf9639038fa705f5fa5577f0e" -or $setup[0].expired) {throw "wrong exact installer artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18314767037/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "0fc0c8d58ceef3a9d3a4755ba6ed0d669f1d99b6a735d847397acef9ef392b2f") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "220033a73c071b25106c092c6d71c5a91301b5bdf9639038fa705f5fa5577f0e") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=216611aafdd46ed7b03ae7321a8797fb3858d19f artifact=18283554677 zip=$hash"
+          "Verified exact head=03701a28383bedf2f7ffb55bf07600ca92b3a018 artifact=18314767037 zip=$hash"
           $old=gh api repos/${{ github.repository }}/actions/runs/52835799550 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $old.head_sha -ne "fd82735ab2253fc77c1d35514272589c3807d747" -or $old.conclusion -ne "success") {throw "wrong legacy candidate"}
           $oldSource=gh api repos/${{ github.repository }}/git/commits/fd82735ab2253fc77c1d35514272589c3807d747 | ConvertFrom-Json
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-group-rootpin-synthetic-evidence
+          name: installed-group-task-source-evidence
           path: |
             group-*.png
             group-controls-*.txt
