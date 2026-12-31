@@ -56,9 +56,10 @@ fn vestra_shares_the_work_and_gives_one_answer() {
     let words = "siapkan promosi kopi gula aren: riset trennya dan tulis satu caption";
     submit(&mut app, words);
     let call = next(&inbox);
-    for part in ["\"do\":\"hand\"", "- Riset: Cari fakta", "- Penulis: Tulis teks promosi"] {
+    for part in ["\"do\":\"hand\"", "- Riset", "- Penulis"] {
         assert!(call.system().contains(part), "{part}: {}", call.system());
     }
+    assert!(!call.all().contains("Cari fakta dan angka di web.") && !call.all().contains("Tulis teks promosi yang singkat."));
     let orders = r#"{"do":"hand","bot":"Riset","task":"Cari tren kopi gula aren di Jakarta"}
 {"do":"hand","bot":"penulis","task":"Tulis satu caption untuk kopi gula aren"}"#;
     call.reply.send(block(orders)).unwrap();
@@ -71,6 +72,9 @@ fn vestra_shares_the_work_and_gives_one_answer() {
     // Both work at the same time, and each knows its own part and the message it belongs to.
     assert!(research.prompt().ends_with("Cari tren kopi gula aren di Jakarta") && research.prompt().contains(words));
     assert!(writing.system().contains("Tulis teks promosi yang singkat."));
+    assert!(!writing.all().contains("Cari fakta dan angka di web."));
+    assert!(research.system().contains("Cari fakta dan angka di web."));
+    assert!(!research.all().contains("Tulis teks promosi yang singkat."));
     assert!(!writing.system().contains("\"do\":\"hand\"") && !writing.system().contains("\"do\":\"task\""));
     settle(&mut app, |app| app.chat.work.as_ref().is_some_and(|work| work.names() == ["Riset", "Penulis"]));
     research.reply.send(block(r#"{"do":"search","words":["tren kopi gula aren"]}"#)).unwrap();
@@ -81,6 +85,7 @@ fn vestra_shares_the_work_and_gives_one_answer() {
 
     // Vestra gets both answers with the page behind the first, and writes one.
     let whole = next(&inbox);
+    assert!(!whole.all().contains("Cari fakta dan angka di web.") && !whole.all().contains("Tulis teks promosi yang singkat."));
     for part in ["Kopi gula aren naik 40% di Jakarta [1].", "Manisnya pas, kopinya nendang.", "[1] Tren kopi (https://tugu.example/0"] {
         assert!(whole.prompt().contains(part), "{part}: {}", whole.prompt());
     }
@@ -1024,4 +1029,50 @@ fn current_attachment_approval_keeps_only_current_file_after_helper_route_change
     call.reply.send("Lampiran sintetis.".into()).unwrap();
     answer(&mut app,&next(&inbox),"Lampiran sintetis.");
     nothing(&inbox);
+}
+
+
+#[test]
+fn main_model_never_receives_other_bot_instructions_before_or_after_selection() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    for preference in Mode::ALL {
+        let dir = fixture_workspace();
+        let (base, inbox) = receiver();
+        let mut app = open_with(&dir, &base, "one");
+        let private = "SYNTHETIC_SECONDARY_INSTRUCTIONS_457";
+        let unrelated = "SYNTHETIC_UNRELATED_INSTRUCTIONS_457";
+        let secondary = bot(&mut app, "Riset", private);
+        bot(&mut app, "Penulis", unrelated);
+        set_mode(&mut app, preference);
+        // Use actual saved/reopened main history from a legacy pre-isolation chat.
+        let old = serde_json::json!({"current":1,"folders":[],"archived":[],"chats":[
+            {"id":1,"title":"Old","turns":[[true,"SYNTHETIC_HISTORIC_MAIN_457"],[false,"Old reply"]]}
+        ]});
+        crate::pages::test_model::write(&mut app, "native.chats", &old.to_string());
+        assistant::load_chats(&mut app);
+        assert!(crate::pages::bot_fold::private_history(&app));
+        assistant::switch_bot(&mut app, secondary);
+        assert_eq!(app.bot_ui.active, secondary);
+        let direct = crate::pages::test_model::talk(&mut app, &inbox, "Tell me one fact about trees", "Trees have roots.");
+        assert!(direct.system().contains(private));
+        assert!(!direct.all().contains(unrelated) && !direct.all().contains("SYNTHETIC_HISTORIC_MAIN_457"));
+        assistant::switch_bot(&mut app, 0);
+        assert_eq!(app.bot_ui.active, 0);
+        assert!(app.chat.thread.iter().any(|(_, words)| words == "SYNTHETIC_HISTORIC_MAIN_457"));
+        let current = "Tell me one fact about birds";
+        let main = crate::pages::test_model::talk(&mut app, &inbox, current, "Birds have feathers.");
+        assert!(main.prompt().contains(current));
+        let stored: serde_json::Value = serde_json::from_str(&app.store.setting("native.chats").unwrap()).unwrap();
+        let other: serde_json::Value = serde_json::from_str(&app.store.setting(&format!("native.chats.bot.{secondary}")).unwrap()).unwrap();
+        let contains = |history: &serde_json::Value| history["chats"].as_array().unwrap().iter().any(|chat|
+            chat["turns"].as_array().unwrap().iter().any(|turn| turn == &serde_json::json!([true, current])));
+        assert!(contains(&stored) && !contains(&other), "current request belongs only to main");
+        assert!(!main.all().contains(private) && !main.all().contains(unrelated),
+            "main model received another bot's private instructions in mode {preference:?}");
+        assert!(!main.all().contains("SYNTHETIC_HISTORIC_MAIN_457"), "legacy history stays local");
+        assert_eq!(main.system().contains("  - Riset"), preference != Mode::Off);
+        assert_eq!(main.system().contains("  - Penulis"), preference != Mode::Off);
+        assert!(order(&app, "halo").is_none(), "greetings do not advertise unused helpers");
+        nothing(&inbox);
+    }
 }
