@@ -164,8 +164,8 @@ fn the_app_asks_again_after_hours_and_sooner_after_a_failure() {
 
 #[test]
 fn the_store_build_never_checks_for_or_installs_updates() {
-    assert_eq!(enabled(), !cfg!(feature = "store"));
-    if cfg!(feature = "store") {
+    assert_eq!(enabled(), !cfg!(feature = "store") && !prerelease());
+    if !enabled() {
         // None of these starts a request or a download, so the state stays unchecked.
         keep_checking(|| {});
         check(|| {});
@@ -237,4 +237,23 @@ fn a_held_installer_runs_and_cannot_be_swapped() {
     assert!(ran.success());
     drop(held);
     std::fs::remove_file(&installer).unwrap();
+}
+
+#[test]
+fn prerelease_test_build_isolated_and_stable_channel_unchanged() {
+    assert!(enabled_for("", false));
+    assert!(!enabled_for("", true));
+    assert!(!enabled_for("rc.1", false));
+    assert!(!enabled_for("rc.1", true));
+    assert!(!enabled_for("beta.2", false));
+    assert_eq!(prerelease(), !env!("CARGO_PKG_VERSION_PRE").is_empty());
+    if prerelease() {
+        assert!(!enabled());
+        // All public updater entry points return without invoking their callback or network.
+        keep_checking(|| panic!("RC updater must not wake"));
+        check(|| panic!("RC updater must not check"));
+        install(|| panic!("RC updater must not install"));
+        assert_eq!(read(), State::Unchecked);
+        assert_eq!(last_check(), None);
+    }
 }

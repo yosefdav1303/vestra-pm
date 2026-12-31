@@ -1646,6 +1646,7 @@ pub fn t(source: &str) -> &str {
         "Version" => "Versi",
         "is ready to install" => "siap dipasang",
         "Vestra is up to date" => "Vestra sudah versi terbaru",
+        "Release candidate for testing. Updates are disabled; install a verified installer manually." => "Release candidate untuk pengujian. Update dinonaktifkan; pasang installer terverifikasi secara manual.",
         "The Microsoft Store keeps this version of Vestra up to date." => {
             "Microsoft Store menjaga versi Vestra ini tetap terbaru."
         }

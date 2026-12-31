@@ -16,10 +16,17 @@ const DOWNLOAD_PREFIX: &str = "https://github.com/yosefdav1303/vestra-pm/release
 const INSTALLER_SUFFIX: &str = "_x64-setup.exe";
 const LARGEST: u64 = 400 * 1024 * 1024;
 
-/// The Store build (`--features store`) is updated by the Microsoft Store, so it never asks
-/// GitHub for a newer release and never runs the NSIS installer.
+/// Pre-release test builds are intentionally isolated from the public update channel.
+pub fn prerelease() -> bool {
+    !env!("CARGO_PKG_VERSION_PRE").is_empty()
+}
+fn enabled_for(prerelease: &str, store: bool) -> bool {
+    prerelease.is_empty() && !store
+}
+/// The Store build is managed by the Store. Private pre-release builds require manually
+/// installing a separately verified installer; neither may contact GitHub for updates.
 pub fn enabled() -> bool {
-    !cfg!(feature = "store")
+    enabled_for(env!("CARGO_PKG_VERSION_PRE"), cfg!(feature = "store"))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

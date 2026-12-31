@@ -19,6 +19,7 @@ if ($name -eq "VestraPM.Placeholder" -or $publisher -like "*PLACEHOLDER*" -or $p
 if ($publisher -notlike "CN=*") { throw "MSIX_PUBLISHER must start with CN= (got a value that does not)." }
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Pre-release test builds cannot be packaged for Microsoft Store. Use the explicitly versioned NSIS test installer." }
 $parts = @($version.Split('.'))
 while ($parts.Count -lt 3) { $parts += "0" }
 # Store packages use four parts, and the last part must be 0.

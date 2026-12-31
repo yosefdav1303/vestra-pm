@@ -214,6 +214,7 @@ pub fn tick_update(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn open_page(s: &mut App) {
+    if crate::update::prerelease() { return; }
     let page = s
         .set
         .update
@@ -229,6 +230,11 @@ pub(super) fn open_page(s: &mut App) {
 pub(super) fn updates(s: &App, k: &Kit) -> El {
     if cfg!(feature = "dev-install") {
         return muted(t("Updates are disabled in Vestra Dev.").into(), k);
+    }
+    if crate::update::prerelease() {
+        return col().w_full().gap(8.)
+            .child(text(format!("{} · v{}", t("Installed version"), env!("CARGO_PKG_VERSION"))).font(ui::display(22., 500.)).color(k.c.text_base).key("rc-version"))
+            .child(muted(t("Release candidate for testing. Updates are disabled; install a verified installer manually.").into(), k).key("rc-updates-disabled"));
     }
     if !crate::update::enabled() {
         return muted(
