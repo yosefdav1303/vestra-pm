@@ -312,7 +312,13 @@ c.commit()
  Stop-App
  if($model -and -not $model.HasExited){Stop-Process -Id $model.Id;$model.WaitForExit()}
  if(Test-Path (Join-Path $base 'model-wire.txt')){Get-Content (Join-Path $base 'model-wire.txt')|Tee-Object mcp-model-wire.txt}
- if(Test-Path (Join-Path $base 'model-error.txt')){([string](Get-Content (Join-Path $base 'model-error.txt') -Raw)).Replace($key,'[synthetic key removed]')|Tee-Object mcp-model-error.txt}
+ if(Test-Path (Join-Path $base 'model-error.txt')){
+  $modelError=Get-Content (Join-Path $base 'model-error.txt') -Raw
+  if(-not [string]::IsNullOrEmpty($modelError)){
+   if($key){$modelError=$modelError.Replace($key,'[synthetic key removed]')}
+   $modelError|Tee-Object mcp-model-error.txt
+  }else{'No synthetic model stderr'|Tee-Object mcp-model-error.txt}
+ }
  if($fixture -and -not $fixture.HasExited){Stop-Process -Id $fixture.Id;$fixture.WaitForExit()}
  if(Test-Path (Join-Path $base 'wire.txt')){
   Get-Content (Join-Path $base 'wire.txt') | Tee-Object mcp-wire.txt
