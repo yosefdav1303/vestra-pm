@@ -222,6 +222,11 @@ try{
   Install-Exact $OldSetup "0.11.1" ""
   $oldHash=(Get-FileHash $app).Hash
   Open-Home;Stop-Vestra
+  # Old Home initializes core tables, while native bot tables are lazy-loaded by Assistant.
+  python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany('INSERT INTO settings(key,value,updated_at) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[('native.onboarded','1'),('native.bot_intro','1'),('native.language','en'),('notch.hidden','true')]);c.commit()" $db
+  if($LASTEXITCODE -ne 0){throw "Old onboarding fixture setup failed"}
+  Open-App assistant;Wait-Text "*Vestra*" 15;Stop-Vestra
+  Db-Check "assert db.execute('SELECT count(*) FROM bots WHERE id=0').fetchone()[0]==1"
   $model=Start-Process python -ArgumentList "check/rc-model.py" -PassThru -RedirectStandardOutput rc-modelstdout.txt -RedirectStandardError rc-modelstderr.txt -WindowStyle Hidden
   for($i=0;$i -lt 40 -and -not(Test-Path rc-model-port.txt);$i++){Start-Sleep -Milliseconds 250}
   if($model.HasExited -or -not(Test-Path rc-model-port.txt)){throw "Synthetic model startup failed"}
