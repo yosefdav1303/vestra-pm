@@ -1,0 +1,35 @@
+name: Exact integrated M3 Store full Windows SIT
+on:
+  push:
+    branches: ["diag/m3-integrated-store"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2d0cc75361a0d244d0ae7b42c928a8382c1947ab
+      - name: Verify exact candidate source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne "2d0cc75361a0d244d0ae7b42c928a8382c1947ab" -or (git rev-parse 'HEAD^{tree}') -ne "522027afe09143bf7edc8e04769fbed5f02389c2"){throw "wrong exact source"}
+          git log -1 --format="%H %T"
+          if ((git hash-object native/src/autostart.rs) -ne "04b300b070c6133f4b68047535ab786bace4b96f"){throw "production autostart changed"}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: m3-integrated-store
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Exact full Store test suite (unpackaged only)
+        shell: pwsh
+        working-directory: native
+        run: |
+          Remove-Item Env:RUST_MIN_STACK -ErrorAction SilentlyContinue
+          cargo test --locked --features store
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
