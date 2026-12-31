@@ -965,14 +965,29 @@ mod tests {
             }
             let _=count_tx.send(count);
         });
-        let mut rt=rune::Runtime::new(app,crate::view,(1200.,800.),rune::Env::new(true,1.));
+        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
         for _ in 0..20{rt.frame(1./60.);}
         rt.click("bot-settings");for _ in 0..20{rt.frame(1./60.);}
+        // The combined Settings page is longer: use real wheel input, not a
+        // hidden handler or an oversized window, before clicking each field.
+        fn reach(rt:&mut rune::Runtime<crate::App>, key:&str) {
+            for _ in 0..12 {
+                let ([_,y,_,h],_)=rt.presented(key).expect("Settings control must exist");
+                if y>=50. && y+h<=670. {return;}
+                rt.wheel(800.,350.,(340.-y-h/2.).clamp(-500.,500.));
+                for _ in 0..30 {rt.frame(1./60.);}
+            }
+            panic!("Settings wheel never revealed {key}");
+        }
+        reach(&mut rt,"connector-mcp-beta-enable");
         rt.click("connector-mcp-beta-enable");for _ in 0..20{rt.frame(1./60.);}
+        reach(&mut rt,"connector-mcp-port");
         rt.click("connector-mcp-port");rt.key(KeyEvent{key:Key::Text(port.to_string()),mods:Mods::default()});rt.frame(1./60.);
         assert_eq!(rt.state.bot_ui.connectors.mcp.port.text,port.to_string());
+        reach(&mut rt,"connector-mcp-key");
         rt.click("connector-mcp-key");rt.key(KeyEvent{key:Key::Text(KEY.into()),mods:Mods::default()});rt.frame(1./60.);
         assert_eq!(rt.state.bot_ui.connectors.mcp.key.text,KEY);
+        reach(&mut rt,"connector-mcp-verify");
         rt.click("connector-mcp-verify");
         for _ in 0..20{rt.frame(1./60.);}
         assert!(rt.state.bot_ui.connectors.mcp.pending.is_some(),"Clicking Verify must retain pending operation when the actual key field loses focus");
@@ -985,8 +1000,20 @@ mod tests {
         assert!(rt.state.bot_ui.connectors.mcp.verified.is_some());
         assert!(rt.find("connector-mcp-verified").is_some());
         let lease=rt.state.bot_ui.connectors.mcp.lease().unwrap();
+        reach(&mut rt,"connector-mcp-port");
         rt.click("connector-mcp-port");rt.frame(1./60.);
         assert!(lease.permit.check().is_ok(),"focus alone cannot revoke");
+        // Keyboard traversal must actually reach the other field while the
+        // verified connection remains valid.
+        let mut reached=false;
+        for _ in 0..40 {
+            rt.key(KeyEvent{key:Key::Tab,mods:Mods::default()});rt.frame(1./60.);
+            if rt.state.bot_ui.connectors.mcp.key.focused {reached=true;break;}
+        }
+        assert!(reached,"Tab must reach the visible secure key field");
+        assert!(lease.permit.check().is_ok(),"keyboard focus alone cannot revoke");
+        reach(&mut rt,"connector-mcp-port");
+        rt.click("connector-mcp-port");rt.frame(1./60.);
         rt.key(KeyEvent{key:Key::Text("9".into()),mods:Mods::default()});rt.frame(1./60.);
         assert!(lease.permit.check().is_err(),"actual input edit must invalidate verification and permit");
         assert!(rt.state.bot_ui.connectors.mcp.verified.is_none());
