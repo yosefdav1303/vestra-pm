@@ -1,0 +1,88 @@
+name: "Diagnostic-only #448 redacted browser startup stages"
+on:
+  push:
+    branches: [diag/448-browser-startup-stages]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build-rune-windows:
+    timeout-minutes: 90
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Build isolated stage diagnostic executable
+        working-directory: native
+        run: cargo build --release --locked --bin vestra-native
+      - name: Validate fixtures
+        shell: pwsh
+        run: |
+          Add-Type -Path check/control-lab-win.cs
+          python -m py_compile check/browser-lab-oracle.py
+          if ($LASTEXITCODE -ne 0) { throw "Python fixture syntax error" }
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path check/browser-lab-stage.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+      - name: Verify exact Windows CI and artifact digest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $deadline=(Get-Date).AddMinutes(10)
+          do {
+            $run=gh api repos/${{ github.repository }}/actions/runs/52928550745 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "a422b731dc59758b9a7be1a5964c849627f9977d") {throw "wrong candidate"}
+            if ($run.status -eq "completed") {break}
+            if ((Get-Date) -gt $deadline) {throw "SIT timeout"}
+            Start-Sleep -Seconds 15
+          } while ($true)
+          if ($run.conclusion -ne "success") {throw "SIT not successful"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/52928550745/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18316706601 -or $setup[0].digest -ne "sha256:f275b9e0448565b8bb0f05aebe9811bf904a0d2238379dd025e98a76580035c1" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18316706601/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "f275b9e0448565b8bb0f05aebe9811bf904a0d2238379dd025e98a76580035c1") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=a422b731dc59758b9a7be1a5964c849627f9977d artifact=18316706601 zip=$hash"
+      - name: Actual standard-token synthetic browser launch diagnostic
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          Get-FileHash $setup[0].FullName -Algorithm SHA256
+          & check/browser-lab-stage.ps1 -Setup $setup[0].FullName -DiagnosticExe (Resolve-Path native/target/release/vestra-native.exe).Path
+      - name: Collect stage codes only
+        if: always()
+        shell: pwsh
+        run: |
+          $p=Join-Path $env:TEMP "vestra-313-stage-only.txt"
+          if (-not (Test-Path -LiteralPath $p)) { Write-Host "No startup stage code available"; exit 0 }
+          $allowed=@("Exec","ExeVerified","GuardReady","ProfileReady","OwnedReady","KeepFalse","LivenessFalse","GuardBreach","Deadline","DebugFile","DebugPathValid","LoopbackTcp","Handshake","HandshakeFailed","TargetsReply","ExactTarget","AttachReply","SessionReady","TargetInfoReply","TargetUrlMatch","DomEval","DomInvalid","DomValid")
+          $lines=@(Get-Content -LiteralPath $p)
+          if ($lines.Count -gt $allowed.Count -or @($lines | Where-Object {$_ -notin $allowed}).Count -gt 0) { throw "non-stage diagnostic output denied" }
+          $lines | Set-Content browser-lab-stage-codes.txt
+          $lines | Write-Host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 448-synthetic-browser-stage-codes
+          path: |
+            skill-*.jpg
+            skill-controls-*.txt
+            control-*.jpg
+            lab-*.jpg
+            browser-lab-proof.jsonl
+            browser-lab-launch-watch.jsonl
+            browser-lab-stage-codes.txt
+          if-no-files-found: warn

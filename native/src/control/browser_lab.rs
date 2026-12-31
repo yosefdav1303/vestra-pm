@@ -26,6 +26,61 @@ use windows::Win32::System::JobObjects::{
     JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
+// DIAGNOSTIC BRANCH ONLY. Fixed stage codes to an exclusively created file in
+// the disposable runner temp directory. No raw URL, path, token or DOM data.
+#[derive(Debug, Clone, Copy)]
+#[repr(u8)]
+enum Stage {
+    Exec,
+    ExeVerified,
+    GuardReady,
+    ProfileReady,
+    OwnedReady,
+    KeepFalse,
+    LivenessFalse,
+    GuardBreach,
+    Deadline,
+    DebugFile,
+    DebugPathValid,
+    LoopbackTcp,
+    Handshake,
+    HandshakeFailed,
+    TargetsReply,
+    ExactTarget,
+    AttachReply,
+    SessionReady,
+    TargetInfoReply,
+    TargetUrlMatch,
+    DomEval,
+    DomInvalid,
+    DomValid,
+}
+fn trace(stage: Stage) {
+    use std::io::Write;
+    use std::sync::atomic::AtomicU64;
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    static FILE: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
+    let bit = 1u64 << (stage as u8);
+    if SEEN.fetch_or(bit, Ordering::SeqCst) & bit != 0 {
+        return;
+    }
+    let file = FILE.get_or_init(|| {
+        Mutex::new(
+            std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(std::env::temp_dir().join("vestra-313-stage-only.txt"))
+                .ok(),
+        )
+    });
+    if let Ok(mut f) = file.lock() {
+        if let Some(f) = f.as_mut() {
+            let _ = writeln!(f, "{stage:?}");
+            let _ = f.flush();
+        }
+    }
+}
+
 type Handle = *mut c_void;
 const NULL: Handle = std::ptr::null_mut();
 const START_LIMIT: Duration = Duration::from_secs(10);
@@ -535,8 +590,10 @@ impl Wire {
         {
             return None;
         }
+        trace(Stage::DebugPathValid);
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(200)).ok()?;
+        trace(Stage::LoopbackTcp);
         stream
             .set_read_timeout(Some(Duration::from_millis(100)))
             .ok()?;
@@ -546,9 +603,14 @@ impl Wire {
         let config = WebSocketConfig::default()
             .max_message_size(Some(128 * 1024))
             .max_frame_size(Some(128 * 1024));
-        let (ws, _) =
-            client_with_config(format!("ws://127.0.0.1:{port}{path}"), stream, Some(config))
-                .ok()?;
+        let outcome =
+            client_with_config(format!("ws://127.0.0.1:{port}{path}"), stream, Some(config));
+        trace(if outcome.is_ok() {
+            Stage::Handshake
+        } else {
+            Stage::HandshakeFailed
+        });
+        let (ws, _) = outcome.ok()?;
         Some(Self { ws, seq: 0 })
     }
     fn call(
@@ -706,6 +768,7 @@ fn page_and_url(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static st
         json!({"targetId":b.target}),
         keep,
     )?;
+    trace(Stage::TargetInfoReply);
     let info = &r["targetInfo"];
     if info["targetId"].as_str() != Some(b.target.as_str()) || info["type"].as_str() != Some("page")
     {
@@ -715,6 +778,7 @@ fn page_and_url(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static st
     for p in ["one", "two"] {
         let u = b.guard.url(p);
         if current == u {
+            trace(Stage::TargetUrlMatch);
             return Some((p, u));
         }
     }
@@ -727,13 +791,16 @@ fn snapshot(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static str, V
         script_prefix(&url, &b.guard.nonce, p)
     );
     let state = eval(&mut b.wire, &b.session, expr, keep)?;
+    trace(Stage::DomEval);
     if state["page"].as_str() != Some(p)
         || state["count"].as_u64().is_none()
         || state["empty"].as_bool().is_none()
         || state["fixed"].as_bool().is_none()
     {
+        trace(Stage::DomInvalid);
         return None;
     }
+    trace(Stage::DomValid);
     Some((p, state))
 }
 fn proof(
@@ -827,8 +894,11 @@ fn launch(
     if expected.identity != id || !keep() {
         return None;
     }
+    trace(Stage::ExeVerified);
     let guard = Guard::start(nonce)?;
+    trace(Stage::GuardReady);
     let profile = new_profile(nonce)?;
+    trace(Stage::ProfileReady);
     let url = guard.url("one");
     let args = vec![
         format!("--user-data-dir={}", profile.path().to_str()?),
@@ -852,12 +922,27 @@ fn launch(
         format!("--app={url}"),
     ];
     let owned = Owned::launch(exe, profile, &args, keep)?;
+    trace(Stage::OwnedReady);
     let until = Instant::now() + START_LIMIT;
     let mut wire = loop {
-        if !keep() || !owned.alive() || guard.breached() || Instant::now() >= until {
+        if !keep() {
+            trace(Stage::KeepFalse);
+            return None;
+        }
+        if !owned.alive() {
+            trace(Stage::LivenessFalse);
+            return None;
+        }
+        if guard.breached() {
+            trace(Stage::GuardBreach);
+            return None;
+        }
+        if Instant::now() >= until {
+            trace(Stage::Deadline);
             return None;
         }
         if let Ok(s) = std::fs::read_to_string(owned.profile()?.join("DevToolsActivePort")) {
+            trace(Stage::DebugFile);
             let mut parts = s.lines();
             if let (Some(p), Some(path)) = (
                 parts.next().and_then(|x| x.parse::<u16>().ok()),
@@ -871,10 +956,24 @@ fn launch(
         std::thread::sleep(Duration::from_millis(30));
     };
     let target = loop {
-        if !keep() || !owned.alive() || guard.breached() || Instant::now() >= until {
+        if !keep() {
+            trace(Stage::KeepFalse);
+            return None;
+        }
+        if !owned.alive() {
+            trace(Stage::LivenessFalse);
+            return None;
+        }
+        if guard.breached() {
+            trace(Stage::GuardBreach);
+            return None;
+        }
+        if Instant::now() >= until {
+            trace(Stage::Deadline);
             return None;
         }
         if let Some(r) = wire.call(None, "Target.getTargets", json!({}), keep) {
+            trace(Stage::TargetsReply);
             if let Some(rows) = r["targetInfos"].as_array() {
                 let exact: Vec<_> = rows
                     .iter()
@@ -884,6 +983,7 @@ fn launch(
                     })
                     .collect();
                 if exact.len() == 1 {
+                    trace(Stage::ExactTarget);
                     break exact[0]["targetId"].as_str()?.to_owned();
                 }
             }
@@ -896,7 +996,9 @@ fn launch(
         json!({"targetId":target,"flatten":true}),
         keep,
     )?;
+    trace(Stage::AttachReply);
     let session = attached["sessionId"].as_str()?.to_owned();
+    trace(Stage::SessionReady);
     let mut b = Browser {
         owned,
         guard,
@@ -908,7 +1010,12 @@ fn launch(
         stop,
     };
     loop {
-        if !keep() || Instant::now() >= until {
+        if !keep() {
+            trace(Stage::KeepFalse);
+            return None;
+        }
+        if Instant::now() >= until {
+            trace(Stage::Deadline);
             return None;
         }
         if snapshot(&mut b, keep).is_some() {
@@ -929,6 +1036,7 @@ pub(crate) fn execute(
     if origin.route != hash(ROUTE) || CLEANUP_FAILED.load(Ordering::SeqCst) {
         return Execution::Failed;
     }
+    trace(Stage::Exec);
     let Some(r) = root_identity(root) else {
         return Execution::Failed;
     };
