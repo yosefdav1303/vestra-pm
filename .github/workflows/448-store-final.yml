@@ -1,0 +1,38 @@
+name: "Exact #448 Store browser hard-off"
+on:
+  push:
+    branches: [diag/448-store-final]
+permissions:
+  contents: read
+jobs:
+  store:
+    timeout-minutes: 60
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a422b731dc59758b9a7be1a5964c849627f9977d
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Exact Store fixture denials
+        shell: pwsh
+        working-directory: native
+        run: |
+          $ErrorActionPreference="Stop"
+          if((git rev-parse HEAD).Trim() -ne "a422b731dc59758b9a7be1a5964c849627f9977d"){throw "wrong source"}
+          cargo test --locked --features store --bin vestra-native control_browser_lab_tests -- --nocapture | Tee-Object store-browser.txt
+          if($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-browser.txt -Pattern "1 passed; 0 failed" -Quiet)){throw "Store browser test failed/missing"}
+          cargo test --locked --features store --bin vestra-native control_fixture_tests -- --nocapture | Tee-Object store-fixture.txt
+          if($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-fixture.txt -Pattern "1 passed; 0 failed" -Quiet)){throw "Store fixture test failed/missing"}
+          cargo test --locked --features store --bin vestra-native control_gate_tests -- --nocapture | Tee-Object store-ui.txt
+          if($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-ui.txt -Pattern "2 passed; 0 failed" -Quiet)){throw "Store UI gate tests failed/missing"}
+          cargo test --locked --features store --bin vestra-native store_build_cannot_enable_or_propose_control -- --nocapture | Tee-Object store-core.txt
+          if($LASTEXITCODE -ne 0 -or -not (Select-String -Path store-core.txt -Pattern "1 passed; 0 failed" -Quiet)){throw "Store backend gate test failed/missing"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-448-final-store-gate
+          path: native/store-*.txt
+          if-no-files-found: warn
