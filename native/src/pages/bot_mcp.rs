@@ -1018,4 +1018,48 @@ mod tests {
         assert!(lease.permit.check().is_err(),"actual input edit must invalidate verification and permit");
         assert!(rt.state.bot_ui.connectors.mcp.verified.is_none());
     }
+    // The actual composer must reach the typed host registry, not an ordinary
+    // model prompt or a slash-command disguised as a model call.
+    const BRIDGE_WORDS:&str="Search local MCP for \"customer query\"";
+    fn bridge_model()->(String,Receiver<(Value,mpsc::Sender<Value>)>){
+        let l=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();let base=format!("http://{}",l.local_addr().unwrap());
+        let(tx,rx)=mpsc::channel();std::thread::spawn(move||{
+            for socket in l.incoming().flatten(){let tx=tx.clone();std::thread::spawn(move||{
+                use std::io::{BufRead,BufReader};let mut socket=socket;let mut r=BufReader::new(socket.try_clone().unwrap());
+                let mut line=String::new();let mut n=0;while r.read_line(&mut line).unwrap()>2{if let Some(v)=line.to_ascii_lowercase().strip_prefix("content-length:"){n=v.trim().parse::<usize>().unwrap();}line.clear();}
+                let mut bytes=vec![0;n];r.read_exact(&mut bytes).unwrap();let value:Value=serde_json::from_slice(&bytes).unwrap();
+                let(out,answer)=mpsc::channel::<Value>();if tx.send((value,out)).is_err(){return;}let Ok(v)=answer.recv_timeout(Duration::from_secs(20))else{return};let body=v.to_string();let _=write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body);
+            });}
+        });(base,rx)
+    }
+    fn bridge_verified(app:&mut App,port:u16){
+        sync(app);toggle(app,true);app.bot_ui.connectors.mcp.port=TextEdit::new(&port.to_string());app.bot_ui.connectors.mcp.key=TextEdit::new(KEY);verify(app);
+        let end=Instant::now()+Duration::from_secs(8);while app.bot_ui.connectors.mcp.pending.is_some()&&Instant::now()<end{poll(app,&mut Tx::default());std::thread::sleep(Duration::from_millis(10));}
+        assert!(app.bot_ui.connectors.mcp.verified.is_some());
+    }
+    #[test]
+    fn host_bridge_missing_grant_is_connect_card_no_model_or_rpc(){
+        use crate::pages::{migration_gate_tests::{ENV,fixture_workspace},test_model::{open_with,submit}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");
+        submit(&mut app,BRIDGE_WORDS);assert!(!app.chat.busy());assert!(model.recv_timeout(Duration::from_millis(400)).is_err());
+        assert!(app.chat.error.as_deref().unwrap_or("").contains("Connect local MCP"));
+    }
+    #[test]
+    fn host_bridge_actual_typed_tool_role_result_and_no_history_replay(){
+        use crate::pages::{assistant,migration_gate_tests::{ENV,fixture_workspace},test_model::{open_with,submit,settle}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");let(port,server)=fixture(false);bridge_verified(&mut app,port);
+        app.chat.thread.push((true,"PRIVATE_PRIOR_392".into()));app.chat.thread.push((false,"PRIVATE_PRIOR_RESPONSE_392".into()));assistant::save_chats(&mut app);
+        submit(&mut app,BRIDGE_WORDS);let(first,reply)=model.recv_timeout(Duration::from_secs(6)).unwrap();
+        assert_eq!(first["tools"][0]["function"]["name"],TOOL);assert_eq!(first["tools"].as_array().unwrap().len(),1);
+        assert_eq!(first["messages"].as_array().unwrap().len(),2);assert_eq!(first["messages"][1]["content"],BRIDGE_WORDS);
+        assert!(!first.to_string().contains(KEY)&&!first.to_string().contains("PRIVATE_PRIOR"));
+        reply.send(json!({"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"qa_call_392","type":"function","function":{"name":TOOL,"arguments":"{\"query\":\"customer query\"}"}}]},"finish_reason":"tool_calls"}]})).unwrap();
+        let end=Instant::now()+Duration::from_secs(12);let(second,reply)=loop{assistant::poll_chat(&mut app,&mut Tx::default());if let Ok(c)=model.try_recv(){break c;}assert!(Instant::now()<end,"tool continuation never arrived");std::thread::sleep(Duration::from_millis(10));};
+        let messages=second["messages"].as_array().unwrap();assert_eq!(messages.len(),4);assert_eq!(messages[3]["role"],"tool");assert_eq!(messages[3]["tool_call_id"],"qa_call_392");assert!(messages[3]["content"].as_str().unwrap().starts_with(DATA_MARK));
+        assert!(!second.to_string().contains(KEY)&&!second.to_string().contains("PRIVATE_PRIOR"));assert!(second.to_string().contains("PRIVATE"));assert!(second.get("tools").is_none());
+        reply.send(json!({"choices":[{"message":{"role":"assistant","content":"Synthetic answer 392"},"finish_reason":"stop"}]})).unwrap();settle(&mut app,|a|!a.chat.busy());assert_eq!(server.join().unwrap().len(),5);
+        assert!(app.chat.thread.last().unwrap().1.starts_with(DATA_MARK));assert!(app.chat.thread.last().unwrap().1.contains("Synthetic answer 392"));assert!(crate::pages::bot_fold::private_history(&app));
+        let held=app.chat.thread.clone();assistant::load_chats(&mut app);assert_eq!(app.chat.thread,held);assert!(model.recv_timeout(Duration::from_millis(400)).is_err());
+        submit(&mut app,"Tell me a fact about birds");let(third,reply)=model.recv_timeout(Duration::from_secs(6)).unwrap();assert!(!third.to_string().contains("PRIVATE")&&!third.to_string().contains("Synthetic answer 392")&&!third.to_string().contains(KEY));reply.send(json!({"choices":[{"message":{"content":"Birds have feathers."}}]})).unwrap();settle(&mut app,|a|!a.chat.busy());
+    }
 }
