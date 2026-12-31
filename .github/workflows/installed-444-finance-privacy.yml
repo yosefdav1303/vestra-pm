@@ -1,7 +1,7 @@
 name: 'Exact M2 #444 integrated M1 installed Finance privacy + functional UAT'
 on:
   push:
-    branches: ["diag/installed-444-finance-privacy"]
+    branches: ["diag/m2-450-finance-privacy"]
 permissions:
   contents: read
   actions: read
@@ -30,15 +30,15 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="52853202521"
-          $head="db8064c00fbb960a98f2f5145ab1986634bdfd2e"
-          $artifact="18286710926"
-          $digest="4e0e6e13f193478cd79c495f875e4f62674f7ba21de4549aa5df6511dfa33954"
+          $runId="52938902987"
+          $head="06cf6a74e1d1769b2a7c3af29994ad19fd90d845"
+          $artifact="18320909411"
+          $digest="76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41"
           $r=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $r.head_sha -ne $head -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Exact product CI not complete green"}
           $h=gh api "repos/$repo/git/commits/$head"|ConvertFrom-Json
-          $c=gh api "repos/$repo/git/commits/cc16840289b40e3204b8f29a6c6e5ea614ea23db"|ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "2320d01685ac1b60f6ad3ad128c54e8996dcb46e" -or $c.tree.sha -ne $h.tree.sha -or $head -notin @($c.parents.sha)){throw "Exact checkout tree mismatch"}
+          $c=gh api "repos/$repo/git/commits/339ed7f7ae1b32584715a860eeef43c534e1118a"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "cc7a6c628d0f2e131287e2ec2979d436e8bb0edc" -or $c.tree.sha -ne $h.tree.sha -or $head -notin @($c.parents.sha)){throw "Exact checkout tree mismatch"}
           $a=gh api "repos/$repo/actions/artifacts/$artifact"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $a.id.ToString() -ne $artifact -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:$digest"){throw "Exact artifact metadata/digest mismatch"}
           curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o candidate.zip "https://api.github.com/repos/$repo/actions/artifacts/$artifact/zip"
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-444-finance-privacy-evidence
+          name: m2-450-installed-444-finance-privacy-evidence
           path: |
             m1-*.jpg
             m6-*.jpg
