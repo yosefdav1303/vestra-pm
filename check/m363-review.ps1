@@ -444,8 +444,10 @@ try {
  $saveDialog=$dialogs[0]
  $owned=@($saveDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
  $owned|ForEach-Object{"$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name) $($_.Current.AutomationId) $($_.Current.IsOffscreen) $($_.Current.BoundingRectangle)"}|Set-Content "m363-export-save-controls.txt"
- $field=@($owned|Where-Object{$_.Current.AutomationId -eq '1148' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 3 -and $_.Current.BoundingRectangle.Height -gt 3}|Sort-Object{$_.Current.BoundingRectangle.Width*$_.Current.BoundingRectangle.Height})
- if(-not $field.Count){Shot "m363-export-file-name-missing";throw "Exact native filename pane missing"}
+ $hostField=@($owned|Where-Object{$_.Current.AutomationId -eq 'FileNameControlHost' -and $_.Current.Name -eq 'File name:' -and -not $_.Current.IsOffscreen})
+ if($hostField.Count -ne 1){Shot "m363-export-file-name-missing";throw "Exact native filename host missing"}
+ $field=@($hostField[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.AutomationId -eq '1001' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 3 -and $_.Current.BoundingRectangle.Height -gt 3})
+ if($field.Count -ne 1){Shot "m363-export-file-name-missing";throw "Exact native filename pane missing within verified host"}
  $r=$field[0].Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
  if([W]::PidAt($x,$y) -ne [uint32]$pidTarget){throw "Save As filename field is not owned by exact installed Vestra"}
  [W]::SetCursorPos($x,$y)|Out-Null;Start-Sleep -Milliseconds 200;[W]::mouse_event(2,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 90;[W]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 300
@@ -454,11 +456,16 @@ try {
  [System.Windows.Forms.SendKeys]::SendWait("^a");Start-Sleep -Milliseconds 100
  [System.Windows.Forms.SendKeys]::SendWait("^v");Start-Sleep -Milliseconds 500
  $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+ if($focused.Current.ProcessId -ne $pidTarget){throw "Save As filename focus not owned by exact Vestra"}
+ $seen=@($hostField[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{$_.Current.AutomationId -eq '1001' -and -not $_.Current.IsOffscreen})
+ if($seen.Count -ne 1){throw "Exact filename pane disappeared after physical edit"}
  $value=$null
- if($focused.Current.ProcessId -ne $pidTarget -or -not($focused.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value)) -or $value.Current.Value -cne $env:ACTION_UAT_TEXT){Shot "m363-export-filename-unverified";throw "Physical Save As filename value did not match exact fresh output"}
- "Actual native Save As filename value verified: $($value.Current.Value)"
+ $entered=$seen[0].Current.Name
+ if($seen[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value)){$entered=$value.Current.Value}
+ if($entered -cne $env:ACTION_UAT_TEXT){Shot "m363-export-filename-unverified";throw "Physical Save As filename value did not match exact fresh output: $entered"}
+ "Actual native Save As filename value verified: $entered"
  Shot "m363-export-filename"
- $save=@($owned|Where-Object{$_.Current.Name -eq 'Save' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and -not $_.Current.IsOffscreen})
+ $save=@($owned|Where-Object{$_.Current.Name -eq 'Save' -and $_.Current.AutomationId -eq '1' -and -not $_.Current.IsOffscreen})
  if($save.Count -ne 1){throw "Exact owned Save button not available"}
  $r=$save[0].Current.BoundingRectangle;$x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
  if([W]::PidAt($x,$y) -ne [uint32]$pidTarget){throw "Save button obscured"}
