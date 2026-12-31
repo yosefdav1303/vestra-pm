@@ -20,6 +20,27 @@ jobs:
         with:
           workspaces: native
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: native/whatsapp-sidecar/package-lock.json
+
+      - name: Test isolated WhatsApp sidecar (no account)
+        working-directory: native/whatsapp-sidecar
+        run: |
+          npm ci --ignore-scripts --omit=peer --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm audit --omit=dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test bridge.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage verified WhatsApp sidecar bundle
+        shell: pwsh
+        working-directory: native
+        run: .\scripts\stage-whatsapp.ps1
+
       - name: Test
         working-directory: native
         run: cargo test --locked
@@ -45,20 +66,13 @@ jobs:
         shell: pwsh
         run: native\scripts\windows-morning-brief.ps1
 
-      - name: Upload Windows screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: vestra-rune-windows-shots
-          path: shots
-
       - name: Build installer
         shell: pwsh
         working-directory: native
         run: |
           choco install nsis --yes --no-progress
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" installer.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" "/DWHATSAPP_BUNDLE=whatsapp-stage" installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload installer
@@ -67,3 +81,14 @@ jobs:
           name: vestra-rune-windows-x64
           path: native/Vestra_*_x64-setup.exe
           if-no-files-found: error
+
+      - name: Verify installed WhatsApp beta stays off and bundle matches (no pairing)
+        shell: pwsh
+        run: native\scripts\windows-whatsapp-beta.ps1
+
+      - name: Upload Windows screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vestra-rune-windows-shots
+          path: shots

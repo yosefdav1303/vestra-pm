@@ -33,6 +33,8 @@ pub(super) enum What {
     WorkflowNotice(i64),
     WorkflowLaunch(i64,[u8;64]),
     Group,
+    WhatsApp(i64),
+    WhatsAppApproval(i64,[u8;32]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,12 +105,11 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             })
         }))
         .collect();
-    // Group status is read-only here, never displaces existing consent, reminders,
-    // reports, the ordinary Bot's active card or Focus. Open goes to the group.
-    if found.is_empty()&&super::notch_bot::width(s).is_none()&&s.timer.running.is_none(){
-        if let Some(words)=super::bot_group::notch_words(s){
-            found.push(Alert{what:What::Group,words,from:None,at:0,more:0});
-        }
+    if let Some((id,at,words))=super::bot_whatsapp::notice(s){
+        found.push(Alert{what:What::WhatsApp(id),words,from:Some(t("WhatsApp Beta").into()),at,more:0});
+    }
+    if let Some((ticket,at))=super::bot_whatsapp_approval::alert(s){
+        found.push(Alert{what:What::WhatsAppApproval(ticket.id,ticket.digest),words:t("WhatsApp owner note review").into(),from:Some(t("WhatsApp Beta").into()),at,more:0});
     }
     // A convenience brief must never displace an existing reminder/report,
     // active Bot status (including consent), or a running Focus session. It
@@ -130,9 +131,16 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             found.push(Alert{what:What::WorkflowLaunch(launch.id,hash),words:"Canvas workflow ready for fresh launch review".into(),from:Some(launch.spec.binding.name),at:(launch.created/1000) as i64,more:0});
         }
     }
+    // Group status is read-only; don't displace any existing local action,
+    // reminder, provider, workflow, WhatsApp, brief or Focus card.
+    if found.is_empty()&&super::notch_bot::width(s).is_none()&&s.timer.running.is_none(){
+        if let Some(words)=super::bot_group::notch_words(s){
+            found.push(Alert{what:What::Group,words,from:None,at:0,more:0});
+        }
+    }
     let more = found.len().saturating_sub(1);
     // Preserve the existing newest-first ordering, then the lower priority brief.
-    found.sort_by_key(|alert| (match alert.what{What::Brief|What::WorkflowProgress(_)=>3,What::WorkflowLaunch(..)=>2,What::WorkflowReview(..)|What::WorkflowNotice(_)=>1,_=>0},std::cmp::Reverse(alert.at)));
+    found.sort_by_key(|alert| (match alert.what{What::Brief|What::WorkflowProgress(_)=>3,What::WorkflowLaunch(..)=>2,What::WorkflowReview(..)|What::WorkflowNotice(_)|What::WhatsApp(_)|What::WhatsAppApproval(..)=>1,_=>0},std::cmp::Reverse(alert.at)));
     found.into_iter().next().map(|alert| Alert { more, ..alert })
 }
 
@@ -183,6 +191,8 @@ pub(super) fn close(s: &mut App, what: What) {
         What::WorkflowReview(..)=>{},
         What::WorkflowLaunch(id,hash)=>{super::canvas_workflow_trigger_ui::dismiss(s,&super::canvas_workflow_triggers::LaunchRef{id,digest:String::from_utf8_lossy(&hash).into_owned()});}
         What::Group=>{},
+        What::WhatsApp(id)=>super::bot_whatsapp::dismiss(s,id),
+        What::WhatsAppApproval(id,digest)=>super::bot_whatsapp_approval::reject(s,super::bot_whatsapp_approval::Ticket{id,digest}),
     }
 }
 
@@ -207,6 +217,7 @@ fn about(alert: &Alert) -> String {
         (What::WorkflowLaunch(..),_)=>"Canvas workflow · Local trigger (no model call)".into(),
         (What::Brief,_)=>t("Source: Local").to_owned(),
         (What::Group,_)=>t("Group chat").to_owned(),
+        (What::WhatsApp(_) | What::WhatsAppApproval(..),_)=>t("WhatsApp Beta").to_owned(),
         (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
         (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
         (_,Some(bot))=>format!("{bot} · {} · {}",t("New report"),when(alert.at)),
@@ -242,6 +253,8 @@ fn buttons(alert: &Alert) -> El {
             .child(close(true)),
         What::Group=>line.child(button(None,t("Open group"),true).key("notch-group-open")
             .on_press_tx(|_:&mut App,tx|crate::open_in_main(NotchJump::Group,tx))),
+        What::WhatsApp(_)=>line.child(close(true)),
+        What::WhatsAppApproval(id,digest)=>line.child(close(false)).child(button(None,t("Review owner request"),true).key("wa-approval-review").on_press_tx(move|s:&mut App,tx|super::bot_whatsapp_approval::open(s,tx,super::bot_whatsapp_approval::Ticket{id,digest}))),
         What::Brief => line.child(close(false)).child(
             button(None,t("Open"),true).key("notch-brief-open")
                 .on_press_tx(super::morning_brief::open),
@@ -285,6 +298,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::SkillPermission(_,id,..)=>(&ui::BELL,BELL,id),
         What::Brief | What::Group => (&ui::ASSISTANT, notch::ASK_TILE, 0),
         What::WorkflowProgress(id)|What::WorkflowReview(id,_)|What::WorkflowNotice(id)|What::WorkflowLaunch(id,_)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
+        What::WhatsApp(id)|What::WhatsAppApproval(id,_)=>(&ui::BELL,BELL,id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
     if s.island.reduced_motion.get() {
@@ -317,6 +331,8 @@ fn told(alert: &Alert, lines: usize) -> El {
             What::WorkflowReview(id,hash)=>{if !s.island.card.fresh(){super::canvas_workflow_run::open_review(s,tx,id,Some(String::from_utf8_lossy(&hash).into_owned()));}},
             What::WorkflowNotice(id)=>super::canvas_workflow_run::open_notice(s,tx,id),
             What::Group=>crate::open_in_main(NotchJump::Group,tx),
+            What::WhatsApp(_)=>{},
+            What::WhatsAppApproval(id,digest)=>super::bot_whatsapp_approval::open(s,tx,super::bot_whatsapp_approval::Ticket{id,digest}),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })
@@ -343,6 +359,7 @@ pub(super) fn panel_alert(s: &App) -> Option<&Alert> {
     s.island.card.alert().filter(|a| {
         (a.what != What::Brief || s.island.detail != Some(notch::Detail::MorningBrief))
             && (!matches!(a.what,What::WorkflowProgress(_)|What::WorkflowReview(..)|What::WorkflowNotice(_))||s.island.detail!=Some(notch::Detail::Workflow))
+            && (!matches!(a.what,What::WhatsAppApproval(..)) || match a.what { What::WhatsAppApproval(id,digest)=>s.island.detail!=Some(notch::Detail::WhatsAppApproval(id,digest)), _=>true })
     })
 }
 
