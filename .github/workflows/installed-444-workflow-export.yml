@@ -1,7 +1,7 @@
 name: Exact workflow Word Markdown installed UAT
 on:
   push:
-    branches: ["diag/m2-workflow-export-make-installed"]
+    branches: ["diag/m2-450-workflow-exports"]
 permissions:
   contents: read
   actions: read
@@ -30,19 +30,19 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $r=gh api "repos/$repo/actions/runs/52853202521"|ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $r.head_sha -ne "db8064c00fbb960a98f2f5145ab1986634bdfd2e" -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Wrong run"}
-          $h=gh api "repos/$repo/git/commits/db8064c00fbb960a98f2f5145ab1986634bdfd2e"|ConvertFrom-Json
-          $c=gh api "repos/$repo/git/commits/cc16840289b40e3204b8f29a6c6e5ea614ea23db"|ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "2320d01685ac1b60f6ad3ad128c54e8996dcb46e" -or $c.tree.sha -ne "2320d01685ac1b60f6ad3ad128c54e8996dcb46e" -or "db8064c00fbb960a98f2f5145ab1986634bdfd2e" -notin @($c.parents.sha)){throw "Wrong exact checkout"}
-          $a=gh api "repos/$repo/actions/artifacts/18286710926"|ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $a.id -ne 18286710926 -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:4e0e6e13f193478cd79c495f875e4f62674f7ba21de4549aa5df6511dfa33954"){throw "Wrong artifact"}
-          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/18286710926/zip" -o candidate.zip
-          if($LASTEXITCODE -ne 0 -or (Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "4e0e6e13f193478cd79c495f875e4f62674f7ba21de4549aa5df6511dfa33954"){throw "Wrong ZIP"}
+          $r=gh api "repos/$repo/actions/runs/52938902987"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $r.head_sha -ne "06cf6a74e1d1769b2a7c3af29994ad19fd90d845" -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Wrong run"}
+          $h=gh api "repos/$repo/git/commits/06cf6a74e1d1769b2a7c3af29994ad19fd90d845"|ConvertFrom-Json
+          $c=gh api "repos/$repo/git/commits/339ed7f7ae1b32584715a860eeef43c534e1118a"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "cc7a6c628d0f2e131287e2ec2979d436e8bb0edc" -or $c.tree.sha -ne "cc7a6c628d0f2e131287e2ec2979d436e8bb0edc" -or "06cf6a74e1d1769b2a7c3af29994ad19fd90d845" -notin @($c.parents.sha)){throw "Wrong exact checkout"}
+          $a=gh api "repos/$repo/actions/artifacts/18320909411"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $a.id -ne 18320909411 -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41"){throw "Wrong artifact"}
+          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/18320909411/zip" -o candidate.zip
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41"){throw "Wrong ZIP"}
           Expand-Archive candidate.zip -DestinationPath candidate
           $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
           if($setup.Count -ne 1){throw "No installer"}
-          "HEAD db8064c00fbb960a98f2f5145ab1986634bdfd2e TREE 2320d01685ac1b60f6ad3ad128c54e8996dcb46e CHECKOUT cc16840289b40e3204b8f29a6c6e5ea614ea23db ARTIFACT 18286710926 SHA256 4e0e6e13f193478cd79c495f875e4f62674f7ba21de4549aa5df6511dfa33954 SETUP SHA256 $((Get-FileHash $setup[0].FullName).Hash)"|Tee-Object proof.txt
+          "HEAD 06cf6a74e1d1769b2a7c3af29994ad19fd90d845 TREE cc7a6c628d0f2e131287e2ec2979d436e8bb0edc CHECKOUT 339ed7f7ae1b32584715a860eeef43c534e1118a ARTIFACT 18320909411 SHA256 76e4fffee20358ba5da1c2d0607ba217a7ee07afea82dff5c290a49533ce9f41 SETUP SHA256 $((Get-FileHash $setup[0].FullName).Hash)"|Tee-Object proof.txt
       - name: Actual isolated installed UAT
         shell: pwsh
         env:
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-444-${{ matrix.output }}-synthetic-evidence
+          name: m2-450-installed-444-${{ matrix.output }}-synthetic-evidence
           path: |
             proof.txt
             event-*.jpg
