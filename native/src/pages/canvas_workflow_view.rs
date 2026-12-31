@@ -123,7 +123,7 @@ fn load_here(s:&mut App){
         }
         Err(error)=>{w.message=error;}
     }
-    s.board.workflow=w;
+    *s.board.workflow=w;
 }
 pub(super) fn toggle(s:&mut App,tx:&mut Tx){
     if s.board.workflow.active{
@@ -144,7 +144,7 @@ pub(crate) fn tick(s:&mut App,tx:&mut Tx)->bool{
     let live_changed=live::tick(s,tx);
     if s.board.workflow.scope.is_some() && s.board.workflow.scope!=scope(s){
         live::stop(s,tx,"Workspace or canvas changed");
-        tx.cancel_wake(DRY_RUN_WAKE);s.board.workflow=WorkflowView::default();return true;
+        tx.cancel_wake(DRY_RUN_WAKE);*s.board.workflow=WorkflowView::default();return true;
     }
     let w=&mut s.board.workflow;
     let Some(run)=&mut w.run else{return live_changed;};
