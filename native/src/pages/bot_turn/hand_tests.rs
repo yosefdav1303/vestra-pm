@@ -1025,3 +1025,46 @@ fn current_attachment_approval_keeps_only_current_file_after_helper_route_change
     answer(&mut app,&next(&inbox),"Lampiran sintetis.");
     nothing(&inbox);
 }
+
+
+#[test]
+fn main_model_never_receives_other_bot_instructions_before_or_after_selection() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    for preference in Mode::ALL {
+        let dir = fixture_workspace();
+        let (base, inbox) = receiver();
+        let mut app = open_with(&dir, &base, "one");
+        let private = "SYNTHETIC_SECONDARY_INSTRUCTIONS_457";
+        let unrelated = "SYNTHETIC_UNRELATED_INSTRUCTIONS_457";
+        let secondary = bot(&mut app, "Riset", private);
+        bot(&mut app, "Penulis", unrelated);
+        set_mode(&mut app, preference);
+        // Use actual saved/reopened main history from a legacy pre-isolation chat.
+        let old = serde_json::json!({"current":1,"folders":[],"archived":[],"chats":[
+            {"id":1,"title":"Old","turns":[[true,"SYNTHETIC_HISTORIC_MAIN_457"],[false,"Old reply"]]}
+        ]});
+        crate::pages::test_model::write(&mut app, "native.chats", &old.to_string());
+        assistant::load_chats(&mut app);
+        assert!(crate::pages::bot_fold::private_history(&app));
+        assistant::switch_bot(&mut app, secondary);
+        assert_eq!(app.bot_ui.active, secondary);
+        let direct = crate::pages::test_model::talk(&mut app, &inbox, "Tell me one fact about trees", "Trees have roots.");
+        assert!(direct.system().contains(private));
+        assert!(!direct.all().contains(unrelated) && !direct.all().contains("SYNTHETIC_HISTORIC_MAIN_457"));
+        assistant::switch_bot(&mut app, 0);
+        assert_eq!(app.bot_ui.active, 0);
+        assert!(app.chat.thread.iter().any(|(_, words)| words == "SYNTHETIC_HISTORIC_MAIN_457"));
+        let current = "Tell me one fact about birds";
+        let main = crate::pages::test_model::talk(&mut app, &inbox, current, "Birds have feathers.");
+        assert!(main.prompt().contains(current));
+        let stored: serde_json::Value = serde_json::from_str(&app.store.setting("native.chats").unwrap()).unwrap();
+        let other: serde_json::Value = serde_json::from_str(&app.store.setting(&format!("native.chats.bot.{secondary}")).unwrap()).unwrap();
+        let contains = |history: &serde_json::Value| history["chats"].as_array().unwrap().iter().any(|chat|
+            chat["turns"].as_array().unwrap().iter().any(|turn| turn == &serde_json::json!([true, current])));
+        assert!(contains(&stored) && !contains(&other), "current request belongs only to main");
+        assert!(!main.all().contains(private) && !main.all().contains(unrelated),
+            "main model received another bot's private instructions in mode {preference:?}");
+        assert!(!main.all().contains("SYNTHETIC_HISTORIC_MAIN_457"), "legacy history stays local");
+        nothing(&inbox);
+    }
+}
