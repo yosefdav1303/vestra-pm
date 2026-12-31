@@ -271,11 +271,13 @@ try{
   Enter-Prompt "Tell me one fact about birds"
   $end=(Get-Date).AddSeconds(15)
   do{if(Test-Path rc-model-wire.jsonl){break};Start-Sleep -Milliseconds 150}while((Get-Date) -lt $end)
-  # Capture only which durable history key received this explicit synthetic current turn.
-  Db-Check "keys=['native.chats','native.chats.bot.77']; p='Tell me one fact about birds'; print('Actual current prompt by bot key:',[(k,any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(k,)).fetchone()[0])['chats'] for t in ch['turns'])) for k in keys]); assert any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(keys[0],)).fetchone()[0])['chats'] for t in ch['turns']); assert not any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(keys[1],)).fetchone()[0])['chats'] for t in ch['turns'])"
   if(-not(Test-Path rc-model-wire.jsonl)){throw "Actual first model request not observed"}
   Enter-Prompt "Tell me one fact about fish"
-  Wait-Check queue-wait 15;Shot "rc-actual-queue"
+  Wait-Check queue-wait 15
+  # Enqueue's target() persists the in-flight turn; before enqueue it lives in memory.
+  # Capture durable first-current-turn provenance now, while the provider is still held.
+  Db-Check "keys=['native.chats','native.chats.bot.77']; p='Tell me one fact about birds'; print('Actual current prompt by bot key:',[(k,any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(k,)).fetchone()[0])['chats'] for t in ch['turns'])) for k in keys]); assert any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(keys[0],)).fetchone()[0])['chats'] for t in ch['turns']); assert not any(t==[True,p] for ch in json.loads(db.execute('SELECT value FROM settings WHERE key=?',(keys[1],)).fetchone()[0])['chats'] for t in ch['turns'])"
+  Shot "rc-actual-queue"
   New-Item -ItemType File rc-release-first.txt|Out-Null
   Wait-Check queue-done 30;Shot "rc-actual-completed"
   Stop-Vestra;Open-App assistant;Check restart

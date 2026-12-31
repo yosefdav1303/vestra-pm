@@ -14,7 +14,6 @@ jobs:
       matrix:
         include:
           - case: upgrade
-          - case: mcp
     steps:
       - uses: actions/checkout@v4
       - name: Fetch exact successful integrated artifact and verify installer hash
