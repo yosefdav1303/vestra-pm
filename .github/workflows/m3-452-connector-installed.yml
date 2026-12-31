@@ -1,4 +1,4 @@
-name: Exact #452 installed M3 connector synthetic matrix
+name: 'Exact #452 installed M3 connector synthetic matrix'
 on:
   push:
     branches: ["diag/m3-452-connectors-installed"]
@@ -21,6 +21,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -28,8 +30,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
-          $parent=(git rev-parse HEAD^)
-          if ($parent -ne "2d0cc75361a0d244d0ae7b42c928a8382c1947ab" -or (git rev-parse "${parent}^{tree}") -ne "522027afe09143bf7edc8e04769fbed5f02389c2") {throw "wrong exact product parent/tree"}
+          $product="2d0cc75361a0d244d0ae7b42c928a8382c1947ab"
+          git merge-base --is-ancestor $product HEAD
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse "${product}^{tree}") -ne "522027afe09143bf7edc8e04769fbed5f02389c2") {throw "wrong exact product ancestor/tree"}
           python -m py_compile check/fixture.py
           if ($LASTEXITCODE -ne 0) {throw 'Python fixture syntax error'}
           $tokens=$null; $errors=$null
@@ -41,6 +44,8 @@ jobs:
           $ErrorActionPreference="Stop"
           $run=gh api repos/${{ github.repository }}/actions/runs/52960866632 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "2d0cc75361a0d244d0ae7b42c928a8382c1947ab" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
+          $actual=gh api repos/${{ github.repository }}/git/commits/11e36f96eeb8015e3c11a1af80cf743878587a88 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $actual.tree.sha -ne "522027afe09143bf7edc8e04769fbed5f02389c2" -or "2d0cc75361a0d244d0ae7b42c928a8382c1947ab" -notin @($actual.parents.sha)) {throw "wrong actual CI checkout tree"}
           $a=gh api repos/${{ github.repository }}/actions/runs/52960866632/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
           if ($setup.Count -ne 1 -or $setup[0].id -ne 18331331811 -or $setup[0].digest -ne "sha256:884e108f9d39a7392899b36e6febf6aa7b661d2d33db1fef4639b82d0f067b14" -or $setup[0].expired) {throw "wrong exact installer artifact"}
@@ -52,6 +57,12 @@ jobs:
           "Verified exact head=$($run.head_sha) artifact=18331331811 zip=$hash"
       - name: Actual installed native synthetic connector UAT
         shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
         run: |
           $ErrorActionPreference="Stop"
           Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
