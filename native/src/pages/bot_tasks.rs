@@ -193,10 +193,11 @@ fn owner_name(s: &App, task: &vestra_core::Task) -> String {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Source {
     Note(i64),
     Chat(i64, i64, usize),
+    Group(super::bot_group::TaskOrigin),
 }
 fn origins(s: &App) -> HashMap<i64, Source> {
     let mut map = HashMap::new();
@@ -239,9 +240,12 @@ fn origins(s: &App) -> HashMap<i64, Source> {
             map.insert(id, Source::Note(note));
         }
     }
+    for origin in super::bot_group::task_source_links(s){
+        map.insert(origin.item,Source::Group(origin));
+    }
     map
 }
-fn open_source(s: &mut App, source: Source) {
+fn open_source(s: &mut App, source: Source, tx:&mut rune::Tx) {
     match source {
         Source::Note(id) => {
             if s.store.note(id).is_some_and(|n| n.deleted_at.is_none()) {
@@ -252,6 +256,9 @@ fn open_source(s: &mut App, source: Source) {
             }
         }
         Source::Chat(bot, chat, turn) => bot_make::open_chat(s, bot, chat, turn),
+        Source::Group(origin) => {
+            if let Err(error)=super::bot_group::open_task_source(s,&origin,tx){s.bot_ui.m2_tasks.error=Some(error);}
+        }
     }
 }
 fn group(status: &str) -> &'static str {
@@ -455,20 +462,15 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
                     .on_press(move |s: &mut App| draft_work(s, id)),
             );
         }
-        if let Some(source) = sources.get(&id).copied() {
-            actions = actions.child(
-                btn(
-                    None,
-                    match source {
-                        Source::Note(_) => "Source Note",
-                        Source::Chat(..) => "Source chat",
-                    },
-                    Look::Ghost,
-                    false,
-                    k,
-                )
-                .on_press(move |s: &mut App| open_source(s, source)),
-            );
+        if let Some(source) = sources.get(&id).cloned() {
+            let is_group=matches!(&source,Source::Group(_));
+            let mut button=btn(None,match &source {
+                Source::Note(_) => "Source Note",
+                Source::Chat(..) => "Source chat",
+                Source::Group(_) => crate::i18n::t("Source group"),
+            },Look::Ghost,false,k);
+            if is_group{button=button.key(format!("m2-task-source-group-{id}"));}
+            actions=actions.child(button.on_press_tx(move |s:&mut App,tx:&mut rune::Tx|open_source(s,source.clone(),tx)));
         }
         for (next, label) in [
             ("todo", "Not started"),
@@ -562,7 +564,7 @@ pub(super) fn view(s: &App, k: &Kit) -> El {
         if let Some(note) = run.note {
             card = card.child(
                 btn(None, "Saved Note", Look::Ghost, false, k)
-                    .on_press(move |s: &mut App| open_source(s, Source::Note(note))),
+                    .on_press_tx(move |s: &mut App,tx:&mut rune::Tx| open_source(s, Source::Note(note),tx)),
             );
         }
         body = body.child(card);

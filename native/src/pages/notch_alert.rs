@@ -32,6 +32,7 @@ pub(super) enum What {
     WorkflowReview(i64,[u8;64]),
     WorkflowNotice(i64),
     WorkflowLaunch(i64,[u8;64]),
+    Group,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +103,13 @@ pub(super) fn current(s: &App, now: i64) -> Option<Alert> {
             })
         }))
         .collect();
+    // Group status is read-only here, never displaces existing consent, reminders,
+    // reports, the ordinary Bot's active card or Focus. Open goes to the group.
+    if found.is_empty()&&super::notch_bot::width(s).is_none()&&s.timer.running.is_none(){
+        if let Some(words)=super::bot_group::notch_words(s){
+            found.push(Alert{what:What::Group,words,from:None,at:0,more:0});
+        }
+    }
     // A convenience brief must never displace an existing reminder/report,
     // active Bot status (including consent), or a running Focus session. It
     // remains accessible from Today and resumes its card when these clear.
@@ -174,6 +182,7 @@ pub(super) fn close(s: &mut App, what: What) {
         What::WorkflowProgress(id)=>super::canvas_workflow_run::stop_from_notch(s,id),
         What::WorkflowReview(..)=>{},
         What::WorkflowLaunch(id,hash)=>{super::canvas_workflow_trigger_ui::dismiss(s,&super::canvas_workflow_triggers::LaunchRef{id,digest:String::from_utf8_lossy(&hash).into_owned()});}
+        What::Group=>{},
     }
 }
 
@@ -197,6 +206,7 @@ fn about(alert: &Alert) -> String {
         (What::WorkflowProgress(_)|What::WorkflowReview(..)|What::WorkflowNotice(_),_)=>"Canvas workflow · Local action".into(),
         (What::WorkflowLaunch(..),_)=>"Canvas workflow · Local trigger (no model call)".into(),
         (What::Brief,_)=>t("Source: Local").to_owned(),
+        (What::Group,_)=>t("Group chat").to_owned(),
         (What::SkillPermission(_,_,base,hash),Some(bot))=>format!("{bot} · v{base} · SHA {}",String::from_utf8_lossy(&hash)),
         (What::SkillRoutine(..),Some(bot))=>format!("{bot} · {} · {}",t("Skill suggestion"),when(alert.at)),
         (_,Some(bot))=>format!("{bot} · {} · {}",t("New report"),when(alert.at)),
@@ -230,6 +240,8 @@ fn buttons(alert: &Alert) -> El {
                     .on_press_tx(move |s: &mut App, tx| press(s, tx, |s| snooze(s, id))),
             )
             .child(close(true)),
+        What::Group=>line.child(button(None,t("Open group"),true).key("notch-group-open")
+            .on_press_tx(|_:&mut App,tx|crate::open_in_main(NotchJump::Group,tx))),
         What::Brief => line.child(close(false)).child(
             button(None,t("Open"),true).key("notch-brief-open")
                 .on_press_tx(super::morning_brief::open),
@@ -271,7 +283,7 @@ fn mark(s: &App, alert: &Alert, size: f32) -> El {
         What::Report(id) => (&ui::ASSISTANT, notch::ASK_TILE, id),
         What::SkillRoutine(_,id)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
         What::SkillPermission(_,id,..)=>(&ui::BELL,BELL,id),
-        What::Brief => (&ui::ASSISTANT, notch::ASK_TILE, 0),
+        What::Brief | What::Group => (&ui::ASSISTANT, notch::ASK_TILE, 0),
         What::WorkflowProgress(id)|What::WorkflowReview(id,_)|What::WorkflowNotice(id)|What::WorkflowLaunch(id,_)=>(&ui::ASSISTANT,notch::ASK_TILE,id),
     };
     let tile = el().child(ui::tile(glyph, tone, size));
@@ -304,6 +316,7 @@ fn told(alert: &Alert, lines: usize) -> El {
             What::WorkflowProgress(id)=>super::canvas_workflow_run::open_review(s,tx,id,None),
             What::WorkflowReview(id,hash)=>{if !s.island.card.fresh(){super::canvas_workflow_run::open_review(s,tx,id,Some(String::from_utf8_lossy(&hash).into_owned()));}},
             What::WorkflowNotice(id)=>super::canvas_workflow_run::open_notice(s,tx,id),
+            What::Group=>crate::open_in_main(NotchJump::Group,tx),
             What::Reminder(_) if !s.island.shell.open() => island::toggle_panel(s, tx),
             What::Reminder(_) => {}
         })

@@ -169,6 +169,12 @@ impl Line {
         }
     }
 
+    /// Group workers use the exact directly connected API route; subscription agents
+    /// have no independently cancellable/current credential-bound group transport.
+    pub(super) fn group_route(&self)->Option<ai::Route>{
+        match &self.way{Way::Route(route)=>Some(route.clone()),Way::Account{..}=>None}
+    }
+
     fn send(
         &self,
         system: &str,
