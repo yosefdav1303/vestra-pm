@@ -277,6 +277,7 @@ pub fn t(source: &str) -> &str {
         "GitHub authorization expired or was rejected. Verify or reconnect in Settings." => "Otorisasi GitHub kedaluwarsa atau ditolak. Verifikasi atau hubungkan ulang di Settings.",
         "GitHub could not be reached. Try again later." => "GitHub tidak dapat dijangkau. Coba nanti.",
         "Repository is not among the bounded authorized installation repositories." => "Repositori tidak ada dalam daftar terbatas repositori instalasi yang diizinkan.",
+        "Use /connector github repos to see installation IDs, then /connector github prs or issues <installation-id> <owner/repo> <open|closed|all> <page 1-3>." => "Gunakan /connector github repos untuk melihat ID instalasi, lalu /connector github prs atau issues <installation-id> <owner/repo> <open|closed|all> <page 1-3>.",
         "Use /connector github repos, repo owner/name, issue owner/name number, pr owner/name number or diff owner/name number." => "Gunakan /connector github repos, repo owner/name, issue owner/name number, pr owner/name number, atau diff owner/name number.",
         "Read-only installed repositories. Owner installation and Metadata, Issues and Pull requests read permissions are required." => "Repositori instalasi hanya baca. Instalasi pemilik dan izin baca Metadata, Issues serta Pull requests diwajibkan.",
         "No automatic fallback to manual tokens. Verify or refresh saved authorization explicitly." => "Tidak otomatis beralih ke token manual. Verifikasi atau perbarui otorisasi tersimpan secara eksplisit.",
