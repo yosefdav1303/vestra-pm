@@ -205,6 +205,74 @@ pub fn save(db: &mut Connection, canvas: i64, expected: i64, definition: &Defini
     Ok(next)
 }
 
+
+/// Local curated template definitions are intentionally not live jobs. The catalog accepts only
+/// these compiled-in graphs, never a file, script, model output, or arbitrary JSON.
+pub(super) const LOCAL_TEMPLATES:&[&str]=&["file-note","schedule-markdown"];
+pub(super) struct LocalTemplate{
+    pub id:&'static str,
+    pub title:&'static str,
+    pub category:&'static str,
+    pub about:&'static str,
+    pub definition:Definition,
+}
+pub(super) fn local_template(id:&str)->Option<LocalTemplate>{
+    let (id,title,category,about,source,pattern,operation,output,action_title)=match id{
+        "file-note"=>("file-note","Template: File text to Note","Notes","Sample .txt suffix, trim and preview a Note. No folder is set.",
+            Trigger::File,".txt",Transform::Trim,Action::Note,"Prepared text note"),
+        "schedule-markdown"=>("schedule-markdown","Template: Scheduled text to Markdown","Exports","Simulated schedule, uppercase and preview Markdown. No schedule is set.",
+            Trigger::Schedule,"",Transform::Uppercase,Action::Markdown,"Prepared text export"),
+        _=>return None,
+    };
+    Some(LocalTemplate{id,title,category,about,definition:Definition{
+        nodes:vec![
+            Node{id:1,label:match source{Trigger::File=>"File suffix (sample only)",Trigger::Schedule=>"Schedule (not configured)"}.into(),kind:Kind::Trigger{source,pattern:pattern.into()}},
+            Node{id:2,label:format!("Transform · {operation:?}"),kind:Kind::Transform{operation,value:String::new()}},
+            Node{id:3,label:format!("Preview {output:?}"),kind:Kind::Action{output,title:action_title.into()}},
+        ],
+        edges:vec![Edge{from:1,to:2,route:Route::Next},Edge{from:2,to:3,route:Route::Next}],
+        hop_limit:MAX_NODES,timeout_ms:MAX_TIMEOUT_MS,
+    }})
+}
+pub(super) fn template_review(template:&LocalTemplate)->Result<(String,String),String>{
+    validate(&template.definition)?;
+    let compact=serde_json::to_string(&template.definition).map_err(|e|e.to_string())?;
+    let pretty=serde_json::to_string_pretty(&template.definition).map_err(|e|e.to_string())?;
+    Ok((pretty,crate::bots::skill_files::digest(&compact)))
+}
+pub(super) fn template_owner(db:&Connection)->Result<bool,String>{
+    // Canvases do not have per-bot or per-project ACLs. This is an owner-only global workspace
+    // operation; never expose it to another bot or an owner scoped to a restricted project.
+    db.query_row("SELECT EXISTS(SELECT 1 FROM bots WHERE id=0 AND archived=0 AND project IS NULL)",[],|r|r.get(0)).map_err(|e|e.to_string())
+}
+const TEMPLATE_RECEIPTS:&str="CREATE TABLE IF NOT EXISTS canvas_template_installs (
+    template_id TEXT PRIMARY KEY,
+    canvas_id INTEGER NOT NULL UNIQUE REFERENCES canvases(id) ON DELETE CASCADE,
+    owner_bot INTEGER NOT NULL CHECK(owner_bot=0),
+    graph_digest TEXT NOT NULL
+)";
+/// Explicit owner review creates a new Canvas, revision 1 and dedupe receipt in one transaction.
+/// No triggers, run records, Bot Step bindings or actions are created. Existing graphs are untouched.
+pub(super) fn install_local_template(db:&mut Connection,actor:i64,id:&str,reviewed_digest:&str)->Result<i64,String>{
+    use rusqlite::TransactionBehavior;
+    if actor!=0{return Err("Only the unrestricted Vestra owner may create a global Canvas copy.".into())}
+    let template=local_template(id).ok_or("Unknown local template")?;
+    let (_,digest)=template_review(&template)?;
+    if reviewed_digest!=digest{return Err("Template review changed; preview again.".into())}
+    let raw=serde_json::to_string(&template.definition).map_err(|e|e.to_string())?;
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+    if !template_owner(&tx)?{return Err("Only the unrestricted Vestra owner may create a global Canvas copy.".into())}
+    tx.execute_batch(TABLE).map_err(|e|e.to_string())?;
+    tx.execute_batch(TEMPLATE_RECEIPTS).map_err(|e|e.to_string())?;
+    let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM canvas_template_installs WHERE template_id=?1)",[id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if duplicate{return Err("This local template has already been copied. Edit the existing Canvas.".into())}
+    let canvas=vestra_core::create_canvas(&tx,template.title)?;
+    tx.execute("INSERT INTO canvas_workflows(canvas_id,revision,definition) VALUES(?1,1,?2)",rusqlite::params![canvas.id,raw]).map_err(|e|e.to_string())?;
+    tx.execute("INSERT INTO canvas_template_installs(template_id,canvas_id,owner_bot,graph_digest) VALUES(?1,?2,0,?3)",rusqlite::params![id,canvas.id,digest]).map_err(|e|e.to_string())?;
+    tx.commit().map_err(|e|e.to_string())?;
+    Ok(canvas.id)
+}
+
 impl DryRun {
     pub fn start(definition: &Definition, input: &str, now: Instant) -> Result<Self, String> {
         let current=validate(definition)?;

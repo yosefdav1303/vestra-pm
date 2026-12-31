@@ -945,3 +945,94 @@ fn owner_canvas_template_catalog_is_an_explicit_local_editable_copy() {
     assert_eq!(rt.state.chat.thread,history,"catalog does not alter chat history");
     nothing(&inbox);
 }
+
+#[test]
+fn template_catalog_owner_scope_atomic_receipt_edit_and_restart() {
+    use crate::pages::{canvas_workflow as workflow,canvas_workflow_live};
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    let old=app.store.canvas;
+    let template=workflow::local_template("file-note").unwrap();
+    let (_,digest)=workflow::template_review(&template).unwrap();
+    assert_eq!(template_market_entries("file text",Some("Notes")).len(),1);
+    assert!(template_market_entries("file text",Some("Exports")).is_empty());
+    assert!(template_market_entries("script from web",None).is_empty());
+    for id in workflow::LOCAL_TEMPLATES{
+        let entry=workflow::local_template(id).unwrap();
+        assert!(workflow::validate(&entry.definition).is_ok());
+        assert!(canvas_workflow_live::supported(&entry.definition).is_err(),"catalog is draft/dry-run only until explicit Bot Step is configured");
+    }
+    let mut original=template.definition.clone();original.nodes[2].label="Existing unrelated Canvas".into();
+    app.store.write(|db|workflow::save(db,old,0,&original)).unwrap();
+    let prior=app.store.canvases.len();
+    let runs=|s:&App|s.store.read(|db|{
+        let mut counts=Vec::new();
+        for table in ["canvas_workflow_live_runs","canvas_workflow_trigger_configs","canvas_workflow_trigger_batches","canvas_workflow_launch_intents","canvas_workflow_trigger_holds","notes","bot_jobs"]{
+            let found:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[table],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let count=if found{db.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?}else{0};
+            counts.push(count);
+        }
+        Ok(counts)
+    }).unwrap();
+    let before=runs(&app);
+    let scoped=change(&mut app,|fleet,db|fleet.add_scoped(db,"Restricted catalog".into(),String::new(),Some(1))).unwrap();
+    switch(&mut app,scoped);bot_view::enter(&mut app,true);bot_view::profile(&mut app);
+    assert!(!template_market_available(&app));template_market_open(&mut app);
+    assert!(app.bot_ui.learn.templates.is_none());
+    assert!(app.store.write(|db|workflow::install_local_template(db,scoped,"file-note",&digest)).is_none());
+    switch(&mut app,0);bot_view::profile(&mut app);template_market_open(&mut app);
+    template_market_preview(&mut app,"file-note");
+    let stale=app.bot_ui.learn.templates.as_ref().unwrap().review.clone().unwrap();
+    switch(&mut app,scoped);bot_view::profile(&mut app);
+    app.bot_ui.learn.templates=Some(Box::new(TemplateShelf{review:Some(stale),..Default::default()}));
+    template_market_confirm(&mut app);assert_eq!(app.store.canvases.len(),prior);
+    switch(&mut app,0);bot_view::profile(&mut app);template_market_open(&mut app);
+    template_market_preview(&mut app,"file-note");
+    app.bot_ui.learn.templates.as_mut().unwrap().review.as_mut().unwrap().root=dir.path().join("stale-root");
+    template_market_confirm(&mut app);assert_eq!(app.store.canvases.len(),prior);
+    template_market_preview(&mut app,"file-note");
+    app.bot_ui.learn.templates.as_mut().unwrap().review.as_mut().unwrap().raw.push_str("unreviewed");
+    template_market_confirm(&mut app);assert_eq!(app.store.canvases.len(),prior);
+    template_market_preview(&mut app,"file-note");template_market_confirm(&mut app);
+    let copied=app.store.canvases.iter().find(|c|c.id!=old&&c.name==template.title).unwrap().id;
+    assert_eq!(app.store.canvas,old,"install never switches or disturbs active Canvas");
+    assert_eq!(app.store.canvases.len(),prior+1);
+    assert_eq!(app.store.read(|db|workflow::load(db,copied)).unwrap().definition,template.definition);
+    template_market_confirm(&mut app);template_market_preview(&mut app,"file-note");template_market_confirm(&mut app);
+    assert_eq!(app.store.canvases.len(),prior+1);
+    let receipt=|s:&App|s.store.read(|db|db.query_row("SELECT canvas_id,owner_bot,graph_digest FROM canvas_template_installs WHERE template_id='file-note'",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())).unwrap();
+    assert_eq!(receipt(&app),(copied,0,digest.clone()));
+    // A failure after allocating the new Canvas must roll back all writes, including receipt.
+    app.store.write(|db|db.execute_batch("CREATE TRIGGER template_fixture_abort BEFORE INSERT ON canvas_workflows BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;").map_err(|e|e.to_string())).unwrap();
+    let another=workflow::local_template("schedule-markdown").unwrap();
+    let(_,second_digest)=workflow::template_review(&another).unwrap();
+    assert!(app.store.write(|db|workflow::install_local_template(db,0,"schedule-markdown",&second_digest)).is_none());
+    assert_eq!(app.store.canvases.len(),prior+1);
+    assert_eq!(app.store.read(|db|db.query_row("SELECT count(*) FROM canvas_template_installs",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),1);
+    app.store.write(|db|db.execute_batch("DROP TRIGGER template_fixture_abort").map_err(|e|e.to_string())).unwrap();
+    assert_eq!(runs(&app),before);
+    // Open the actual saved Canvas through the existing native Workflow mode, change the
+    // transform using its real control, save and prove independent persisted revision 2.
+    crate::pages::canvas::show_canvas(&mut app,copied);
+    app.page=crate::Page::Canvas;
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.,900.),rune::Env::new(true,1.));
+    let frame=|rt:&mut rune::Runtime<App>|(0..8).for_each(|_|drop(rt.frame(1./60.)));
+    frame(&mut rt);rt.click("workflow-mode");frame(&mut rt);
+    rt.click("workflow-node-2");frame(&mut rt);rt.click("workflow-kind");frame(&mut rt);
+    rt.click("workflow-save");frame(&mut rt);
+    let edited=rt.state.store.read(|db|workflow::load(db,copied)).unwrap();
+    assert_eq!(edited.revision,2);
+    assert!(matches!(&edited.definition.nodes[1].kind,workflow::Kind::Transform{operation:workflow::Transform::Uppercase,..}));
+    assert_eq!(rt.state.store.read(|db|workflow::load(db,old)).unwrap().definition,original);
+    assert_eq!(receipt(&rt.state),(copied,0,digest.clone()),"receipt remains original reviewed graph; editable copy is independent");
+    assert_eq!(runs(&rt.state),before);drop(rt);
+    let mut app=open_with(&dir,&base,"one");switch(&mut app,0);
+    assert_eq!(app.store.read(|db|workflow::load(db,copied)).unwrap(),edited);
+    bot_view::enter(&mut app,true);bot_view::profile(&mut app);template_market_open(&mut app);
+    template_market_preview(&mut app,"file-note");template_market_confirm(&mut app);
+    assert_eq!(app.store.canvases.len(),prior+1);
+    assert_eq!(receipt(&app),(copied,0,digest));
+    assert_eq!(runs(&app),before);nothing(&inbox);
+}
