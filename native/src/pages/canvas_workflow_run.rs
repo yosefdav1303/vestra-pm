@@ -1,5 +1,5 @@
 //! Manual workflow runner. Exactly one explicit model recipient and one approved local action.
-use super::{canvas_workflow as graph, canvas_workflow_live as db, bot_model, routine_model, notch, island};
+use super::{canvas_workflow as graph, canvas_workflow_live as db, canvas_workflow_triggers as triggers, bot_model, routine_model, notch, island};
 use super::parts::{btn,face,Look};
 use crate::{App,Page,bots::ModelRef};
 use rune::{col,row,text,El,Tx,WakeKey};
@@ -16,7 +16,7 @@ static WORKER:AtomicBool=AtomicBool::new(false);
 #[derive(Clone,Debug,PartialEq)]
 pub(super) struct Plan{
     canvas:i64,revision:i64,definition:graph::Definition,root:String,binding:db::Bind,
-    input:String,system:String,model_input:Option<String>,
+    input:String,system:String,model_input:Option<String>,launch:Option<triggers::LaunchRef>,file_match:bool,
 }
 #[derive(Default)]
 pub(super) struct Live{
@@ -70,9 +70,9 @@ fn line(s:&App,model:&ModelRef)->Result<(bot_model::Line,String),String>{
     Ok((line,digest))
 }
 /// A deterministic current-input path, never reads a filename or a workspace record.
-fn local_step(kind:&Kind,value:&mut String)->Result<(Route,bool),String>{
+fn local_step(kind:&Kind,value:&mut String,file_match:bool)->Result<(Route,bool),String>{
     let (route,filtered)=match kind{
-        Kind::Trigger{source:Trigger::File,pattern}=>(Route::Next,!value.to_ascii_lowercase().ends_with(&pattern.to_ascii_lowercase())),
+        Kind::Trigger{source:Trigger::File,pattern}=>(Route::Next,!file_match&&!value.to_ascii_lowercase().ends_with(&pattern.to_ascii_lowercase())),
         Kind::Trigger{source:Trigger::Schedule,..}=>(Route::Next,false),
         Kind::Transform{operation,value:filter}=>{
             match operation{
@@ -88,17 +88,26 @@ fn local_step(kind:&Kind,value:&mut String)->Result<(Route,bool),String>{
     Ok((route,filtered))
 }
 fn next(d:&graph::Definition,id:u32,route:Route)->Option<u32>{d.edges.iter().find(|e|e.from==id&&e.route==route).map(|e|e.to)}
-fn preflight(s:&App,canvas:i64,revision:i64,d:&graph::Definition,input:&str)->Result<Plan,String>{
+pub(super) fn binding_of(s:&App,d:&graph::Definition)->Result<(db::Bind,String),String>{
+    let ctx=context(s).ok_or("No workspace")?;
+    let (bot,skill,model)=d.nodes.iter().find_map(|n|if let Kind::BotStep{bot_id,skill,cloud_model,..}=&n.kind{Some((*bot_id,skill,cloud_model))}else{None}).ok_or("No Bot Step")?;
+    if !available_models(s).iter().any(|(value,_,_)|value==model){return Err("Choose an explicit currently configured model from the picker.".into());}
+    let model=model_ref(model).ok_or("Choose an explicit available model")?;
+    let (_,route)=line(s,&model)?;
+    s.store.read(|db|db::bind_text_parts(db,std::path::Path::new(&ctx.root),bot,skill,model,route))
+}
+fn preflight(s:&App,canvas:i64,revision:i64,d:&graph::Definition,input:&str,launch:Option<triggers::LaunchRef>)->Result<Plan,String>{
     db::supported(d)?;
     if revision<=0||input.trim().is_empty()||input.len()>graph::MAX_INPUT{return Err("Save workflow and enter current typed input first".into());}
     let ctx=context(s).ok_or("No workspace")?;
     let saved=s.store.read(|db|graph::load(db,canvas))?;
     if saved.revision!=revision||saved.definition!=*d{return Err("Save the exact workflow first".into());}
-    let (bot,skill,model)=d.nodes.iter().find_map(|n|if let Kind::BotStep{bot_id,skill,cloud_model,..}=&n.kind{Some((*bot_id,skill,cloud_model))}else{None}).ok_or("No Bot Step")?;
-    if !available_models(s).iter().any(|(value,_,_)|value==model){return Err("Choose an explicit currently configured model from the picker.".into());}
-    let model=model_ref(model).ok_or("Choose an explicit available model")?;
-    let (_,route)=line(s,&model)?;
-    let (binding,skill_text)=s.store.read(|db|db::bind_text_parts(db,std::path::Path::new(&ctx.root),bot,skill,model,route))?;
+    let (binding,skill_text)=binding_of(s,d)?;
+    let file_match=if let Some(reference)=&launch{
+        let offered=s.store.read(|conn|triggers::inspect(conn,&ctx,reference,super::canvas_workflow_trigger_ui::wall_now()))?;
+        if offered.spec.canvas!=canvas||offered.spec.revision!=revision||offered.spec.graph_digest!=db::definition_digest(d)?||!triggers::same_scope(&offered.spec.binding,&binding){return Err("Launch scope changed. Review the trigger again.".into());}
+        matches!(offered.spec.mode,triggers::Mode::File{..})
+    }else{false};
     let system=format!("{SYSTEM}{skill_text}");
     let mut value=input.to_owned();
     let mut node=Some(graph::validate(d)?);
@@ -109,13 +118,13 @@ fn preflight(s:&App,canvas:i64,revision:i64,d:&graph::Definition,input:&str)->Re
         match &n.kind{
             Kind::BotStep{..}=>{model_input=Some(value);break;}
             Kind::Action{..}=>break,
-            kind=>{let (route,filtered)=local_step(kind,&mut value)?;if filtered{break;} node=next(d,id,route);}
+            kind=>{let (route,filtered)=local_step(kind,&mut value,file_match)?;if filtered{break;} node=next(d,id,route);}
         }
     }
-    Ok(Plan{canvas,revision,definition:d.clone(),root:ctx.root,binding,input:input.into(),system,model_input})
+    Ok(Plan{canvas,revision,definition:d.clone(),root:ctx.root,binding,input:input.into(),system,model_input,launch,file_match})
 }
-pub(super) fn review(s:&mut App,canvas:i64,revision:i64,d:graph::Definition,input:String){
-    let result=preflight(s,canvas,revision,&d,&input);
+pub(super) fn review(s:&mut App,canvas:i64,revision:i64,d:graph::Definition,input:String,launch:Option<triggers::LaunchRef>){
+    let result=preflight(s,canvas,revision,&d,&input,launch);
     let live=&mut s.board.workflow.live;live.preview=None;
     match result{Ok(plan)=>{live.preview=Some(plan);live.words="Review exact model input and approved skill before Start live.".into();},Err(e)=>live.words=e}
 }
@@ -123,11 +132,15 @@ pub(super) fn start(s:&mut App,tx:&mut Tx,canvas:i64,revision:i64,d:graph::Defin
     let Some(plan)=s.board.workflow.live.preview.take()else{return;};
     let result=(||->Result<Runner,String>{
         if s.page!=Page::Canvas||WORKER.load(Ordering::Acquire){return Err("A prior model request is still settling; no new call.".into());}
-        if preflight(s,canvas,revision,&d,&input)?!=plan{return Err("Review changed; reopen the live preview.".into());}
+        if preflight(s,canvas,revision,&d,&input,plan.launch.clone())?!=plan{return Err("Review changed; reopen the live preview.".into());}
         let ctx=context(s).ok_or("No workspace")?;
         let mut active=ACTIVE.lock().map_err(|_|"Workflow lock unavailable")?;
         if active.is_some(){return Err("Another workflow is active".into());}
-        let run=s.store.write(|db|db::start(db,&ctx,canvas,revision,&d,&plan.binding,&input)).ok_or("Live start could not be saved")?;
+        let run=s.store.write(|conn|{
+            if let Some(reference)=&plan.launch{
+                triggers::consume(conn,&ctx,reference,&d,&plan.binding,&input,super::canvas_workflow_trigger_ui::wall_now())
+            }else{db::start(conn,&ctx,canvas,revision,&d,&plan.binding,&input)}
+        }).ok_or("Live start could not be saved; review current launch authority.")?;
         *active=Some((ctx.root.clone(),ctx.session.clone(),run.id));
         Ok(Runner{plan,id:run.id,ctx,value:input,node:run.current,hops:0,at:Instant::now(),waiting:None})
     })();
@@ -217,7 +230,7 @@ fn poll(s:&mut App,live:&mut Live,r:&mut Runner)->Result<bool,String>{
             s.store.write(|conn|db::propose(conn,&ctx,r.id,r.node,&digest,&r.value)).ok_or("Action preview no longer authorized")?;
             step(live,r,Status::WaitingAccept,"Waiting for exact Accept in Notch");live.words="Review the full action in Notch. Nothing created.".into();Ok(true)
         }
-        _=>{let(route,filtered)=local_step(&kind,&mut r.value)?;advance(s,live,r,&ctx,&digest,route,filtered)}
+        _=>{let(route,filtered)=local_step(&kind,&mut r.value,r.plan.file_match)?;advance(s,live,r,&ctx,&digest,route,filtered)}
     }
 }
 pub(super) fn tick(s:&mut App,tx:&mut Tx)->bool{
@@ -247,8 +260,11 @@ pub(super) fn preview(live:&Live,k:&Kit)->Option<El>{
     let p=live.preview.as_ref()?;
     let word=|s:String|text(s).font(face(12.0,500.0)).color(k.c.text_base).wrap();
     let destination=p.binding.model.base.clone().unwrap_or_else(||p.binding.model.provider.clone());
-    let body=col().w_full().gap(6.0).padding(8.0)
-        .child(word(format!("Bot: {} · approved skill #{} v{}",p.binding.name,p.binding.skill,p.binding.version)))
+    let mut body=col().w_full().gap(6.0).padding(8.0);
+    if let Some(launch)=&p.launch{
+        body=body.child(word(format!("Local launch #{} · source match verified. No filename, folder, attachment or file content is forwarded.",launch.id)));
+    }
+    let body=body.child(word(format!("Bot: {} · approved skill #{} v{}",p.binding.name,p.binding.skill,p.binding.version)))
         .child(word(format!("Recipient: {} · {} · {}",p.binding.model.provider,p.binding.model.model,destination)))
         .child(word("Only the text below and the approved skill are sent. No history, files or attachments. One request only, with a requested 2048-output-token cap; no automatic fallback. Model charges may apply.".into()))
         .child(word(format!("Current typed input:\n{}",p.input)))

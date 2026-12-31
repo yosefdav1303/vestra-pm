@@ -2,6 +2,7 @@
 use super::canvas_workflow::{self as model, Action, Definition, DryRun, Edge, Kind, Node, Route, Saved, Status, Transform, Trigger, MAX_NODES};
 use super::parts::{btn, face, Look};
 use super::canvas_workflow_run as live;
+use super::{canvas_workflow_trigger_ui as trigger_ui, canvas_workflow_triggers as triggers};
 use crate::{App, Page};
 use rune::{col, el, row, text, El, TextEdit, Tx, WakeKey};
 use rune_kit::{Kit, TextInput};
@@ -68,6 +69,8 @@ pub(super) struct WorkflowView {
     input: TextEdit,
     pub run: Option<DryRun>,
     pub(super) live: live::Live,
+    pub(super) trigger_setup: trigger_ui::Setup,
+    launch:Option<triggers::LaunchRef>,
     message: String,
     loaded: bool,
 }
@@ -76,7 +79,7 @@ impl Default for WorkflowView {
         let saved=Saved::default();
         Self{active:false,scope:None,draft:saved.definition.clone(),saved,pick:None,form:Form::default(),
             connect:None,choose_bot:false,choose_model:false,choose_skill:false,timeout:TextEdit::new("30000"),hops:TextEdit::new("32"),input:TextEdit::new("sample.xlsx"),
-            run:None,live:live::Live::default(),message:String::new(),loaded:false}
+            run:None,live:live::Live::default(),trigger_setup:trigger_ui::Setup::default(),launch:None,message:String::new(),loaded:false}
     }
 }
 fn scope(s:&App)->Option<(PathBuf,i64,u64)>{
@@ -128,6 +131,8 @@ pub(super) fn toggle(s:&mut App,tx:&mut Tx){
         if let Some(r)=&mut s.board.workflow.run {r.stop(Instant::now());}
         tx.cancel_wake(DRY_RUN_WAKE);
         s.board.workflow.active=false;
+        s.board.workflow.trigger_setup=trigger_ui::Setup::default();
+        s.board.workflow.launch=None;
         return;
     }
     if !super::canvas::commit_editing(s){return;}
@@ -274,14 +279,45 @@ fn review_live(s:&mut App){
     let w=&mut s.board.workflow;
     if dirty(w){w.message="Save the exact workflow before live review.".into();return;}
     w.run=None;w.live.steps.clear();w.message.clear();
-    let (canvas,revision,d,input)=(s.store.canvas,w.saved.revision,w.saved.definition.clone(),w.input.text.clone());
-    live::review(s,canvas,revision,d,input);
+    let (canvas,revision,d,input,launch)=(s.store.canvas,w.saved.revision,w.saved.definition.clone(),w.input.text.clone(),w.launch.clone());
+    live::review(s,canvas,revision,d,input,launch);
 }
 fn start_live(s:&mut App,tx:&mut Tx){
     if !current(s)||running(&s.board.workflow){return;}
     let w=&s.board.workflow;
     let (canvas,revision,d,input)=(s.store.canvas,w.saved.revision,w.saved.definition.clone(),w.input.text.clone());
     live::start(s,tx,canvas,revision,d,input);
+    if s.board.workflow.live.running(){s.board.workflow.launch=None;}
+}
+fn trigger_setup(s:&mut App){
+    if !editable(s){return;}
+    if dirty(&s.board.workflow)||s.board.workflow.saved.revision<=0{
+        s.board.workflow.message="Save the exact workflow before configuring a trigger.".into();return;
+    }
+    let d=s.board.workflow.saved.definition.clone();
+    if !d.nodes.iter().any(|n|matches!(&n.kind,Kind::Trigger{..})){s.board.workflow.message="Add and save one File or Schedule trigger first.".into();return;}
+    trigger_ui::open(s,&d);
+}
+fn dismiss_launch(s:&mut App){
+    if let Some(reference)=s.board.workflow.launch.take(){trigger_ui::dismiss(s,&reference);}
+    s.board.workflow.live.preview=None;s.board.workflow.live.words="Launch or review cancelled; nothing sent.".into();
+}
+pub(crate) fn open_trigger_launch(s:&mut App,reference:triggers::LaunchRef){
+    let Some(ctx)=live::context(s)else{return;};
+    let offer=match s.store.read(|db|triggers::inspect(db,&ctx,&reference,trigger_ui::wall_now())){
+        Ok(offer)=>offer,Err(e)=>{s.board.workflow.message=e;return;}
+    };
+    let canvas=offer.spec.canvas;
+    if !can_switch(s,canvas){return;}
+    if s.store.canvas!=canvas{super::canvas::show_canvas(s,canvas);}
+    if s.store.canvas!=canvas{return;}
+    s.page=Page::Canvas;
+    if !current(s){load_here(s);}
+    if !current(s)||dirty(&s.board.workflow)||running(&s.board.workflow){return;}
+    s.board.workflow.active=true;s.board.workflow.trigger_setup=trigger_ui::Setup::default();
+    s.board.workflow.launch=Some(reference);s.board.workflow.live.preview=None;
+    s.board.workflow.input=TextEdit::new("");
+    s.board.workflow.message=format!("{} Enter only the current text you want to send. No model has been called.",trigger_ui::source_words(&offer));
 }
 
 fn line(words:impl Into<String>,k:&Kit)->El{text(words.into()).font(face(12.0,450.0).lh(16.0)).color(k.c.text_muted).wrap()}
@@ -368,14 +404,14 @@ fn edges(route:Route,k:&Kit)->El{
 fn inspector(s:&App,k:&Kit)->El{
     let w=&s.board.workflow;
     let mut pane=col().w_full().gap(8.0).padding(10.0);
-    if !editable(s){return pane.child(line("Editing disabled while Test is in progress.",k));}
+    if !editable(s){return pane.child(line("Editing disabled while a workflow is in progress.",k));}
     pane=pane.child(title("Add node",k)).child(buttons(s,k));
     if let Some(n)=selected(w){
         pane=pane.child(el().h(1.0).w_full().fill(k.c.border_muted))
             .child(title(format!("Node #{} · {}",n.id,kind_name(&n.kind)),k))
             .child(field("Label","workflow-label",&w.form.label,|s|&mut s.board.workflow.form.label,k));
         let (param,change)=match &n.kind{
-            Kind::Trigger{source,..}=>(if *source==Trigger::File{"Sample filename suffix"}else{"Schedule description (simulated)"},"Switch File / Schedule"),
+            Kind::Trigger{source,..}=>(if *source==Trigger::File{"Filename extension (e.g. .xlsx)"}else{"Schedule description"},"Switch File / Schedule"),
             Kind::Transform{operation,..}=>(if *operation==Transform::FilterContains{"Filter contains"}else{"Optional value"},"Change transform"),
             Kind::BotStep{fail_sample,..}=>( "Bot ID (definition)",if *fail_sample{"Simulate success"}else{"Simulate failure"}),
             Kind::Condition{..}=>("If input contains",""),
@@ -443,16 +479,20 @@ fn inspector(s:&App,k:&Kit)->El{
 }
 pub(super) fn view(s:&App,k:&Kit)->El{
     let w=&s.board.workflow;
+    if current(s)&&w.trigger_setup.open&&!running(w){return trigger_ui::view(s,k,&w.saved.definition,w.saved.revision);}
     let mut footer=col().w_full().gap(5.0).padding(8.0).fill(k.c.layer_01);
     if w.live.preview.is_some(){
-        footer=footer.child(row().gap(6.0).child(btn(None,"Start live",Look::Primary,true,k).key("workflow-start-live").on_press_tx(start_live)).child(btn(None,"Cancel review",Look::Ghost,true,k).key("workflow-cancel-live").on_press(|s:&mut App|{s.board.workflow.live.preview=None;s.board.workflow.live.words="Review cancelled; nothing sent.".into();})));
+        footer=footer.child(row().gap(6.0).child(btn(None,"Start live",Look::Primary,true,k).key("workflow-start-live").on_press_tx(start_live)).child(btn(None,"Cancel review",Look::Ghost,true,k).key("workflow-cancel-live").on_press(dismiss_launch)));
     }else if current(s)&&!running(w){
         footer=footer.child(field("Current typed input / test example","workflow-input",&w.input,|s|&mut s.board.workflow.input,k));
         footer=footer.child(row().w_full().gap(6.0)
             .child(btn(None,"Test",Look::Primary,true,k).key("workflow-test").on_press_tx(test))
             .child(btn(None,"Save",Look::Outline,true,k).key("workflow-save").on_press(save))
             .child(btn(None,"Discard / reload",Look::Ghost,true,k).key("workflow-discard").on_press(discard)))
-            .child(btn(None,"Review live run",Look::Outline,true,k).key("workflow-review-live").on_press(review_live));
+            .child(row().w_full().gap(6.0)
+                .child(btn(None,"Review live run",Look::Outline,true,k).key("workflow-review-live").grow(1.0).on_press(review_live))
+                .child(btn(None,"Trigger settings",Look::Outline,true,k).key("workflow-trigger-settings").on_press(trigger_setup)));
+        if w.launch.is_some(){footer=footer.child(btn(None,"Dismiss launch",Look::Ghost,true,k).key("workflow-launch-cancel").on_press(dismiss_launch));}
     }else if running(w){footer=footer.child(btn(None,if w.live.running(){"Stop live"}else{"Stop test"},Look::Danger,true,k).key("workflow-stop").on_press_tx(stop));}
     if !w.live.words.is_empty(){footer=footer.child(line(w.live.words.clone(),k));}
     if !w.message.is_empty(){footer=footer.child(line(w.message.clone(),k));}
@@ -460,8 +500,8 @@ pub(super) fn view(s:&App,k:&Kit)->El{
     if !current(s){return col().w_full().h_full().pt(54.0).child(footer).child(btn(None,"Reload workflow",Look::Outline,true,k).on_press(discard));}
     if let Some(preview)=live::preview(&w.live,k){return col().key("workflow-live-preview").w_full().h_full().pt(54.0).px(12.0).pb(8.0).gap(8.0).child(title("Review live model request",k)).child(preview).child(footer);}
     let left=col().key("workflow-graph").grow(1.0).w(0.0).h_full()
-        .child(title("Workflow · Test or manual live",k))
-        .child(line("Test is synthetic. Manual live uses explicit current input; local actions require Notch Accept.",k))
+        .child(title("Workflow · Test, live and triggers",k))
+        .child(line("Test is synthetic. Live and triggered offers use explicit current input; local actions require Notch Accept.",k))
         .child(col().key("workflow-graph-scroll").grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec::default()).child(graph(s,k)));
     let width=(s.board.workflow_width()*0.42).clamp(156.0,260.0);
     // Keep the synthetic failure toggle reachable while the longer node form scrolls.

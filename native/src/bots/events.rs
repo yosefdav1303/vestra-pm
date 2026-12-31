@@ -464,9 +464,12 @@ struct Pending {
     watch: Watch,
 }
 
+pub(crate) fn debounce_at(first:u64,last:u64)->u64{
+    last.saturating_add(FILE_DEBOUNCE_MS).min(first.saturating_add(FILE_DEADLINE_MS))
+}
 impl Pending {
     fn fire_at(&self) -> u64 {
-        (self.last + FILE_DEBOUNCE_MS).min(self.first + FILE_DEADLINE_MS)
+        debounce_at(self.first,self.last)
     }
 }
 
@@ -983,14 +986,17 @@ pub struct Watchers {
 impl Watchers {
     /// Follows the saved routines: starts new watchers, stops those of paused or deleted ones.
     pub fn sync(&mut self, db: &Connection) {
-        let scope = workspace(db);
+        self.sync_custom(workspace(db),watches(db));
+    }
+    /// The same OS watcher lifecycle for a separate typed local-event storage.
+    /// Each caller owns its watcher instance and scope, never a legacy enabled job.
+    pub(crate) fn sync_custom(&mut self,scope:String,want:Vec<Watch>){
         if self.scope.as_ref() != Some(&scope) {
             for (_, watcher) in self.held.values_mut() { watcher.stop(); }
             self.held.clear();
             self.take();
             self.scope = Some(scope);
         }
-        let want = watches(db);
         let mut removed = Vec::new();
         self.held.retain(|job, (old, watcher)| {
             let keep = want.iter().any(|w| *w == *old) && watcher.alive();
@@ -1015,6 +1021,9 @@ impl Watchers {
         }
     }
 
+    pub(crate) fn needs_sync(&self)->bool{
+        !self.failed.is_empty()||self.held.values().any(|(_,watcher)|!watcher.alive())
+    }
     pub fn running(&self) -> usize {
         self.held.len()
     }
