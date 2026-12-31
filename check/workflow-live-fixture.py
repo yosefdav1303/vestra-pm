@@ -1,5 +1,5 @@
 """Installed app only: create exact canonical *synthetic* input fixture and audit actual output."""
-import sqlite3, pathlib, json, sys, hashlib, time
+import sqlite3, pathlib, json, sys, hashlib, time, zipfile, os, xml.etree.ElementTree as ET
 root=pathlib.Path(sys.argv[1]);phase=sys.argv[2];output=sys.argv[3] if len(sys.argv)>3 else "Note"
 dbp=root/".vestra"/"workspace.db"
 db=sqlite3.connect(dbp,timeout=3);db.row_factory=sqlite3.Row
@@ -26,10 +26,37 @@ def unchanged():
     for row in db.execute("SELECT value FROM settings WHERE key LIKE 'native.chats%'"):
         # No history authored by this non-chat workflow.
         assert "QA exact workflow output" not in row[0]
-    assert not one("SELECT count(*) FROM settings WHERE key='native.make.v1'"),"No fake Make index"
-    assert not list((root/"Exports").glob("*"))
-    assert one("SELECT count(*) FROM notes")==1+count_notes()
-    if count_notes():assert one("SELECT body FROM notes WHERE title='QA exact approved local output'")=="QA exact workflow output 1"
+    rows=records()
+    done=[r for r in rows if r["phase"]=="Done"]
+    vals=list(db.execute("SELECT value FROM settings WHERE key='native.make.v1'"))
+    made=json.loads(vals[0][0]) if vals else []
+    assert len(made)==len(done),(made,done)
+    paths=[]
+    for d in done:
+        rec=d["receipt"]; file=rec["file"]; spec=file["spec"]
+        path=root/"Exports"/spec["name"]; data=path.read_bytes(); paths.append(path.name)
+        assert path.is_file() and sha(data)==file["output_sha256"]==spec["expected_sha256"]
+        assert rec["output"]==output and file["input_sha256"]==d["input_digest"] and file["request_sha256"]==d["attempt"]["request_digest"]
+        assert file["title"]=="QA exact approved local output"
+        expected="QA exact workflow output 1"
+        assert spec["source_sha256"]==sha(expected.encode())
+        if output=="Word":
+            with zipfile.ZipFile(path) as z:
+                assert z.testzip() is None
+                xml=ET.fromstring(z.read("word/document.xml"))
+                words=" ".join(x.text or "" for x in xml.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
+                assert "QA exact approved local output" in words and expected in words,words
+        else:
+            assert data.decode()=="# QA exact approved local output\n\n"+expected,(data,expected)
+        item=next(m for m in made if m["id"]==rec["id"])
+        assert item["chat"] is None and item["turn"] is None and item["bot"]==91
+        src=item["origin"]["Workflow"]
+        assert src["canvas"]==d["canvas"] and src["run"]==d["id"] and src["node"]==rec["node"]
+        assert src["graph_sha256"]==d["graph_digest"] and src["input_sha256"]==d["input_digest"] and src["request_sha256"]==file["request_sha256"]
+        assert item["source_sha256"]==spec["source_sha256"] and item["review_sha256"]==rec["digest"] and item["output_sha256"]==sha(data)
+        assert item["removed_at"] is None and item["root"]==d["root"] and item["location"]["Managed"]==path.name
+    assert sorted(p.name for p in (root/"Exports").iterdir())==sorted(paths)
+    assert one("SELECT count(*) FROM notes")==1
     for entry in logs():
         raw=json.dumps(entry)
         assert "PRIVATE_" not in raw and "SAMPLE_FALLBACK_364" not in raw
@@ -77,25 +104,87 @@ elif phase=="selected":
 elif phase=="cancel":
     assert not records() and not logs() and count_notes()==0
 elif phase.startswith("wait:"):
-    i=int(phase.split(":")[1]);r=status(i,"Waiting",i,1 if i>1 and output=="Note" else 0);assert r["receipt"] is None
+    i=int(phase.split(":")[1]);r=status(i,"Waiting",i,0);assert r["receipt"] is None
     assert r["attempt"]["usage"]=={"input":13,"output":7,"total":20}
     assert r["pending"]["body"]==f"QA exact workflow output {i}" and r["pending"]["output"]==output and len(r["pending"]["digest"])==64
-    assert r["notice"] is None
+    assert r["notice"] is None and r["pending"]["file"] and not (root/"Exports"/r["pending"]["file"]["name"]).exists()
 elif phase=="accepted":
-    r=status(1,"Done",1,1 if output=="Note" else 0);assert r["pending"] is None and r["receipt"]["output"]==output
+    r=status(1,"Done",1,0);assert r["pending"] is None and r["receipt"]["output"]==output
     assert len(r["receipt"]["digest"])==64 and len(r["attempt"]["request_digest"])==64
-    if output=="Note":assert one("SELECT body FROM notes WHERE id=?",(r["receipt"]["id"],))=="QA exact workflow output 1"
-    else:assert r["notice"]["body"]=="QA exact workflow output 1" and r["receipt"]["id"]==r["id"]
-elif phase=="notice_closed":
-    r=status(1,"Done",1,0);assert r["notice"] is None and r["receipt"]["output"]=="Notch"
+    assert r["notice"] is None and r["receipt"]["file"]
+    print(json.dumps({"make_id":r["receipt"]["id"],"run_id":r["id"],"file":r["receipt"]["file"]}))
 elif phase=="rejected":
-    r=status(2,"Rejected",2,1);assert r["pending"] is None and r["receipt"] is None
+    r=status(2,"Rejected",2,0);assert r["pending"] is None and r["receipt"] is None
+elif phase=="occupy":
+    r=status(3,"Waiting",3,0);assert r["pending"]["file"]
+    unchanged()
+    path=root/"Exports"/r["pending"]["file"]["name"]
+    with path.open("xb") as f:f.write(b"synthetic occupied destination sentinel")
+    print("Synthetic occupied exact target",path.name)
+elif phase=="occupied":
+    r=status(3,"Error",3,0)
+    assert r["receipt"] is None and r["pending"] is None and r["publication"]
+    path=root/"Exports"/r["publication"]["spec"]["name"]
+    assert path.read_bytes()==b"synthetic occupied destination sentinel"
+    assert "occupied" in r["words"].lower()
+    path.unlink()
+    print("Exact physical approval refused occupied file; original sentinel unchanged")
+elif phase=="link-exports":
+    r=status(4,"Waiting",4,0);assert r["pending"]["file"];unchanged()
+    managed=root/"Exports"; held=root/"Exports.qa-held"; target=root/"qa-link-target"
+    assert not held.exists() and not target.exists()
+    target.mkdir();(target/"sentinel.txt").write_bytes(b"synthetic reparse target")
+    managed.rename(held)
+    try:
+        os.symlink(target,managed,target_is_directory=True)
+        assert managed.is_symlink() and managed.resolve()==target.resolve()
+        print("Actual synthetic directory link in reviewed destination")
+    except OSError as exc:
+        assert not managed.exists() and not managed.is_symlink()
+        held.rename(managed)
+        pathlib.Path("link-unsupported.flag").write_text(str(exc),encoding="utf-8")
+        print("Windows reparse fixture unsupported; will physically reject instead",exc)
+elif phase=="linked-refused":
+    r=status(4,"Error",4,0)
+    assert r["receipt"] is None and r["pending"] is None and r["publication"]
+    assert "linked" in r["words"].lower() or "unavailable" in r["words"].lower(),r["words"]
+    managed=root/"Exports"; held=root/"Exports.qa-held"; target=root/"qa-link-target"
+    assert managed.is_symlink() and managed.resolve()==target.resolve()
+    assert list(target.iterdir())==[target/"sentinel.txt"] and (target/"sentinel.txt").read_bytes()==b"synthetic reparse target"
+    if os.name=="nt":os.rmdir(managed)
+    else:managed.unlink()
+    assert not managed.exists() and not managed.is_symlink();held.rename(managed)
+    print("Actual linked Exports rejected; target sentinel and original outputs preserved")
+elif phase=="link-unsupported":
+    assert pathlib.Path("link-unsupported.flag").exists()
+    r=status(4,"Rejected",4,0);assert r["receipt"] is None and r["pending"] is None
+    print("Actual reparse test NOT RUN: OS fixture unsupported")
 elif phase=="inflight":
-    r=status(3,"Running",3,1);assert r["attempt"]["outcome"]=="Claimed" and r["attempt"]["usage"]["total"] is None
+    r=status(5,"Running",5,0);assert r["attempt"]["outcome"]=="Claimed" and r["attempt"]["usage"]["total"] is None
 elif phase=="stopped":
-    r=status(3,"Stopped",3,1);assert r["receipt"] is None and r["pending"] is None
+    r=status(5,"Stopped",5,0);assert r["receipt"] is None and r["pending"] is None
 elif phase=="restart":
-    r=status(4,"Interrupted",4,1);assert r["pending"] is None and r["receipt"] is None
-    assert [r["phase"] for r in records()]==["Done","Rejected","Stopped","Interrupted"]
+    r=status(6,"Interrupted",6,0);assert r["pending"] is None and r["receipt"] is None
+    assert [r["phase"] for r in records()]==["Done","Rejected","Error","Rejected" if pathlib.Path("link-unsupported.flag").exists() else "Error","Stopped","Interrupted"]
+elif phase=="tamper":
+    unchanged()
+    r=records()[0];spec=r["receipt"]["file"]["spec"];path=root/"Exports"/spec["name"]
+    data=path.read_bytes();assert sha(data)==spec["expected_sha256"]
+    with pathlib.Path("proof-original-output.bak").open("xb") as f:f.write(data)
+    path.write_bytes(b"synthetic tampered local output")
+    print("Tampered exact synthetic output only",path.name)
+elif phase=="restore-tamper":
+    r=records()[0];spec=r["receipt"]["file"]["spec"];path=root/"Exports"/spec["name"]
+    assert path.read_bytes()==b"synthetic tampered local output"
+    backup=pathlib.Path("proof-original-output.bak");data=backup.read_bytes();assert sha(data)==spec["expected_sha256"]
+    path.write_bytes(data);backup.unlink()
+elif phase=="evidence":
+    assert [r["phase"] for r in records()]==["Done","Rejected","Error","Rejected" if pathlib.Path("link-unsupported.flag").exists() else "Error","Stopped","Interrupted"]
+    unchanged()
+    r=records()[0];name=r["receipt"]["file"]["spec"]["name"]
+    evidence=pathlib.Path("approved-output");evidence.mkdir(exist_ok=True)
+    (evidence/name).write_bytes((root/"Exports"/name).read_bytes())
+    receipt={"runs":records(),"make":json.loads(one("SELECT value FROM settings WHERE key='native.make.v1'"))}
+    pathlib.Path("workflow-receipts.json").write_text(json.dumps(receipt,indent=2),encoding="utf-8")
 else:raise AssertionError(phase)
-if phase!="seed":unchanged();print("PASS exact installed",phase,"calls",len(logs()),"notes",count_notes())
+if phase not in ("seed","occupy","tamper","link-exports"):unchanged();print("PASS exact installed",phase,"calls",len(logs()),"notes",count_notes())

@@ -1,4 +1,4 @@
-param([string]$NewSetup,[string]$Output="Note")
+param([string]$NewSetup,[ValidateSet("Word","Markdown")][string]$Output="Word")
 $ErrorActionPreference = "Stop"
 if(-not $env:GITHUB_ACTIONS){throw "Synthetic isolated CI only"}
 $env:GH_TOKEN=$null
@@ -88,8 +88,8 @@ $env:VESTRA_WORKSPACE_ROOT=$root
 $env:VESTRA_LANG="en"
 $db=Join-Path $root ".vestra\workspace.db"
 function Stop-Vestra { Get-Process Vestra -ErrorAction SilentlyContinue|Stop-Process -Force;Start-Sleep -Seconds 2 }
-function Open-Home {
-  $p=Start-Process $script:app -ArgumentList "home" -PassThru
+function Open-Home([string]$page="home") {
+  $p=Start-Process $script:app -ArgumentList $page -PassThru
   Start-Sleep -Seconds 9;if($p.HasExited){throw "Vestra home exited"};Place
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -247,6 +247,28 @@ function Click-ScrollableId([string]$key,[bool]$prefix=$false) {
   Nodes|ForEach-Object{try{"$($_.Current.Name) $($_.Current.AutomationId) $($_.Current.BoundingRectangle)"}catch{}}|Set-Content event-uia-picker.txt
   throw "Actual reachable picker control missing $key"
 }
+function Make-Visible([string]$id,[string]$label="",[bool]$up=$false){
+  foreach($n in 1..15){
+    $el=Find-Id $id
+    if(!$el -and $label){$el=Find-Name $label}
+    if(!$el -and $id -like "make-workflow-source-detail-*"){
+      $details=@(Nodes|Where-Object{try{!$_.Current.IsOffscreen -and $_.Current.Name -like "Exact historical workflow receipt*"}catch{$false}})
+      if($details.Count -eq 1){$el=$details[0]}
+    }
+    if($el){
+      $r=$el.Current.BoundingRectangle
+      if($r.X -ge $script:x -and $r.Right -le $script:x+1000 -and $r.Y -ge $script:y+50 -and $r.Bottom -le $script:y+680 -and $r.Width -gt 0 -and $r.Height -gt 0){
+        "Actual exact gallery control $id fully visible at $r"|Tee-Object -Append proof.txt|Out-Host
+        return $el
+      }
+    }
+    [W]::SetCursorPos([int]($script:x+850),[int]($script:y+480))|Out-Null
+    $wheel=if($up){[uint32]120}else{[uint32]4294967176}
+    [W]::mouse_event(0x800,0,0,$wheel,[UIntPtr]::Zero);Start-Sleep -Milliseconds 300
+  }
+  Shot "event-gallery-visibility-failure-$id"
+  throw "Cannot physically reach exact gallery control $id"
+}
 function Select-ActualBindings {
   Click-Name "Node 2: Bot Step"
   Click-ScrollableId "workflow-pick-bot"
@@ -277,6 +299,7 @@ function Notch-Click([string]$key) {
   $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $end=(Get-Date).AddSeconds(12)
   $settled=$false
+  $seen="";$scrolled=0
   do{
     $w=[W]::Notch()
     if($w -ne [IntPtr]::Zero){
@@ -286,7 +309,7 @@ function Notch-Click([string]$key) {
       $visible=@($all|Where-Object{try{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0}catch{$false}})
       $words=($visible|ForEach-Object{try{$_.Current.Name}catch{}})-join "`n"
       $fallback=(@{"notch-workflow-review"="Review";"workflow-review-accept"="Accept";"workflow-review-reject"="Reject";"notch-workflow-open"="Open";"workflow-notice-close"="Close"})[$key]
-      $targetContext=if($key -eq "notch-workflow-review"){$words -like "*Canvas workflow*action waiting for review*"}elseif($key -eq "notch-workflow-open"){$words -like "*QA exact approved local output*QA exact workflow output*"}else{$words -like "*QA exact approved local output*" -and $words -like "*QA exact workflow output*"}
+      $targetContext=if($key -eq "notch-workflow-review"){$words -like "*Canvas workflow*action waiting for review*"}elseif($key -eq "notch-workflow-open"){$words -like "*QA exact approved local output*QA exact workflow output*"}else{$words -like "*QA exact approved local output*"}
       $hits=@($visible|Where-Object{try{$_.Current.AutomationId -eq $key -and $_.Current.IsEnabled -and $_.Current.BoundingRectangle.Width -gt 8}catch{$false}})
       if($hits.Count -eq 0 -and $targetContext -and $fallback){
         $hits=@($visible|Where-Object{try{$_.Current.Name -eq $fallback -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button" -and $_.Current.IsEnabled -and $_.Current.BoundingRectangle.Width -gt 8}catch{$false}})
@@ -302,9 +325,21 @@ function Notch-Click([string]$key) {
           continue
         }
         if($key -in @("workflow-review-accept","workflow-review-reject")){
-          $expected=if($Output -eq "Note"){"*Local Notes*Inbox*"}else{"*Local Notch notification*"}
-          if($words -notlike $expected){throw "Actual exact destination not visible in Notch review: $words"}
-          "Verified actual Notch visible approval title, payload and destination" | Tee-Object -Append proof.txt
+          $spec=python -c "import sqlite3,json,sys; d=sqlite3.connect(sys.argv[1]); r=json.loads(d.execute('select record from canvas_workflow_live_runs order by id desc limit 1').fetchone()[0]); print(json.dumps(dict(r['pending']['file'],body=r['pending']['body'])))" $db | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or !$spec.name){throw "Actual pending preview missing from DB"}
+          $seen+="`n$words"
+          $need=@("Local Exports",$spec.name,$spec.source_sha256,$spec.expected_sha256,$spec.body)
+          $absent=@($need|Where-Object{$seen -notlike "*$_*"})
+          if($absent.Count -gt 0){
+            $b=New-Object System.Drawing.Bitmap 780,450
+            $g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen([int]($screen.X+$screen.Width/2)-390,$screen.Y,0,0,$b.Size)
+            $b.Save("$PWD\event-review-scroll-$scrolled.jpg",[System.Drawing.Imaging.ImageFormat]::Jpeg);$g.Dispose();$b.Dispose()
+            $scrolled+=1;if($scrolled -gt 7){throw "Exact reviewed destination/body/hash not reachable by actual scroll: $absent"}
+            [W]::SetCursorPos([int]($screen.X+$screen.Width/2),[int]($screen.Y+170))|Out-Null
+            [W]::mouse_event(0x800,0,0,[uint32]4294967176,[UIntPtr]::Zero);Start-Sleep -Milliseconds 450
+            continue
+          }
+          "Verified actual Notch visible approval title, exact body, destination and both SHA256 across actual scroll: $($spec.name)"|Tee-Object -Append proof.txt
         }
         $b=New-Object System.Drawing.Bitmap 780,450
         $g=[System.Drawing.Graphics]::FromImage($b)
@@ -360,24 +395,51 @@ try {
   $tags=Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -NoProxy
   if($tags.models[0].name -ne "workflow-fake"){throw "Wrong provider"}
   Open-Home;Click-Name "Canvas";Click-Name "Workflow"
-  if($Output -eq "Note"){Select-ActualBindings}
+  Select-ActualBindings
   Review;Check "cancel";Click-Name "Cancel review";Check "cancel"
   Start-Live;Wait-Check "wait:1"
   Notch-Click "notch-workflow-review";Check "wait:1"
   Notch-Click "workflow-review-accept";Wait-Check "accepted"
-  if($Output -eq "Notch"){
-    Notch-Click "notch-workflow-open";Notch-Click "workflow-notice-close";Wait-Check "notice_closed"
+  Start-Live;Wait-Check "wait:2"
+  Notch-Click "notch-workflow-review";Check "wait:2"
+  Notch-Click "workflow-review-reject";Wait-Check "rejected"
+  Start-Live;Wait-Check "wait:3"
+  Notch-Click "notch-workflow-review";Check "wait:3";Check "occupy"
+  Notch-Click "workflow-review-accept";Wait-Check "occupied"
+  Start-Live;Wait-Check "wait:4"
+  Notch-Click "notch-workflow-review";Check "wait:4";Check "link-exports"
+  if(Test-Path "link-unsupported.flag"){
+    Notch-Click "workflow-review-reject";Wait-Check "link-unsupported"
   }else{
-    Start-Live;Wait-Check "wait:2"
-    Notch-Click "notch-workflow-review";Check "wait:2"
-    Notch-Click "workflow-review-reject";Wait-Check "rejected"
-    Set-Content workflow-mode.txt "delay"
-    Start-Live;Wait-Check "inflight";Click-Name "Stop live";Wait-Check "stopped"
-    Start-Sleep -Seconds 9;Check "stopped";Remove-Item workflow-mode.txt
-    Start-Live;Wait-Check "wait:4";Stop-Vestra
-    Open-Home;Wait-Check "restart";Start-Sleep -Seconds 3;Check "restart"
-    Click-Name "Canvas";Click-Name "Workflow";Shot "event-workflow-restart"
+    Notch-Click "workflow-review-accept";Wait-Check "linked-refused"
   }
+  Set-Content workflow-mode.txt "delay"
+  Start-Live;Wait-Check "inflight";Click-Name "Stop live";Wait-Check "stopped"
+  Start-Sleep -Seconds 9;Check "stopped";Remove-Item workflow-mode.txt
+  Start-Live;Wait-Check "wait:6";Stop-Vestra
+  Open-Home "assistant";Wait-Check "restart";Start-Sleep -Seconds 3;Check "restart"
+  Click-Name "Make"
+  $item=python -c "import sqlite3,json,sys; d=sqlite3.connect(sys.argv[1]); r=json.loads(d.execute('select record from canvas_workflow_live_runs order by id limit 1').fetchone()[0]); print(json.dumps(dict(id=r['receipt']['id'],run=r['id'],canvas=r['canvas'],file=r['receipt']['file']['spec']['name'],sha=r['receipt']['file']['output_sha256'])))" $db | ConvertFrom-Json
+  if($LASTEXITCODE -ne 0 -or !$item.id){throw "Missing actual committed workflow receipt"}
+  Wait-Text "*$($item.file)*";Shot "event-make-reopened"
+  $source=Make-Visible "make-source-$($item.id)" "Source workflow" $true
+  Click-El $source
+  $detail=Make-Visible "make-workflow-source-detail-$($item.id)"
+  Wait-Text "*Exact historical workflow receipt*Canvas #$($item.canvas)*run #$($item.run)*node #3*"
+  Wait-Text "*$($item.sha)*"
+  Wait-Text "*Verified current output bytes*"
+  Shot "event-make-exact-historical-source"
+  Check "restart";Check "tamper"
+  # Exact source inspection must not label changed bytes as verified.
+  $source=Make-Visible "make-source-$($item.id)" "Source workflow" $true
+  Click-El $source
+  $detail=Make-Visible "make-workflow-source-detail-$($item.id)"
+  Wait-Text "*Output unavailable or changed; original receipt retained*"
+  Shot "event-make-tampered-refused"
+  Check "restore-tamper"
+  $source=Make-Visible "make-source-$($item.id)" "Source workflow" $true
+  Click-El $source;$detail=Make-Visible "make-workflow-source-detail-$($item.id)";Wait-Text "*Verified current output bytes*"
+  Check "restart";Check "evidence"
   "INSTALLED_MANUAL_WORKFLOW_$Output PASS actual review, model scope, approval and receipt" | Tee-Object -Append proof.txt
 }finally{
   Stop-Vestra
