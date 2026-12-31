@@ -221,6 +221,7 @@ try{
   foreach($folder in @("Notes","Projects","Files","Exports",".vestra")){New-Item -ItemType Directory -Force (Join-Path $root $folder)|Out-Null}
   Install-Exact $OldSetup "0.11.1" ""
   $oldHash=(Get-FileHash $app).Hash
+  if($oldHash -ne "403448021986727D3A864DF9A2473967A1726DDD606BC2DA7A8397F33F161D18"){throw "Exact old app hash mismatch"}
   Open-Home;Stop-Vestra
   # Old Home initializes core tables, while native bot tables are lazy-loaded by Assistant.
   python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany('INSERT INTO settings(key,value,updated_at) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[('native.onboarded','1'),('native.bot_intro','1'),('native.language','en'),('notch.hidden','true')]);c.commit()" $db
@@ -242,6 +243,7 @@ try{
   Stop-Vestra;Check before
   Install-Exact $NewSetup "0.12.0-rc.1" "0.12.0.1"
   if((Get-FileHash $app).Hash -eq $oldHash){throw "RC did not replace executable"}
+  if((Get-FileHash $app).Hash -ne "A6D295904C32717F7F81A188BC52BDC3ACC3B2FB6FC6E4E3DE1DF1E4785C1B7A"){throw "Exact fixed RC app hash mismatch"}
   Open-App assistant;Wait-Text "*RC_PRIVATE_OLD_MAIN_2*" 20
   Check after;Shot "rc-upgraded-timeline"
   Verify-VaultUi rc

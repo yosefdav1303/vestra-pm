@@ -14,6 +14,7 @@ jobs:
       matrix:
         include:
           - case: upgrade
+          - case: mcp
     steps:
       - uses: actions/checkout@v4
       - name: Fetch exact successful integrated artifact and verify installer hash
@@ -23,12 +24,12 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="53008026532"
-          $expectedHead="925beb7d886e676462925b60b6335f9d17eab250"
-          $expectedTree="3529c23e6d395f8b97a575abf0699760b9428ff9"
-          $expectedCheckout="1b280f54bb54a823520a8f2ab2f093a90a073b17"
-          $expectedArtifact="18349528441"
-          $expectedDigest="sha256:cacb7e2719537e6b70dbe31415b9b4be5791c821f04a079588c89005cc4fb7e6"
+          $runId="53041151263"
+          $expectedHead="f2a2aa640196b4eefc7c8061791cc8ff0ea7a850"
+          $expectedTree="56e0900305167b2d62e254e1b7fe8208345a0f5f"
+          $expectedCheckout="00726e38afc6a1f68f1d8292b2ef0d1eef7d0636"
+          $expectedArtifact="18364285671"
+          $expectedDigest="sha256:5a381298f78993c9b766e9fd8ab3d89eac95d8644d03dcd82b4cc5d1c5b189f2"
           if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
           $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
@@ -49,7 +50,7 @@ jobs:
           $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
           if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
           $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
-          if($sha -ne "1584C1AA82B296A718239404347BF415CCC60A110EC4E73DCA29467A6D177615"){throw "Exact RC setup hash mismatch"}
+          if($sha -ne "E1D02482E01F5A6C38D0257FB857668802C7B11BB4D3C719F0517F75BC8A0BB6"){throw "Exact RC setup hash mismatch"}
           "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
           if("${{ matrix.case }}" -eq "upgrade"){
             $old=gh api "repos/$repo/releases/tags/v0.11.1"|ConvertFrom-Json
@@ -101,5 +102,6 @@ jobs:
             event-uia.txt
             mcp-*.txt
             mcp-*.jpg
+            mcp-*.png
             shots/**
           if-no-files-found: warn
