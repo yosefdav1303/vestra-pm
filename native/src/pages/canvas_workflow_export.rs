@@ -19,7 +19,7 @@ pub struct FileSpec {
     pub expected_sha256: String,
 }
 pub(super) fn is_export(output: Action) -> bool {
-    matches!(output, Action::Word | Action::Markdown | Action::Pptx)
+    matches!(output, Action::Word | Action::Markdown | Action::Pptx | Action::Excel)
 }
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -35,6 +35,7 @@ fn filename(run: i64, node: u32, title: &str, output: Action) -> Result<String, 
         Action::Word => "docx",
         Action::Markdown => "md",
         Action::Pptx => "pptx",
+        Action::Excel => "xlsx",
         _ => return Err("Unsupported workflow export.".into()),
     };
     // ASCII-only slug prevents reserved device paths, confusing Unicode
@@ -68,6 +69,7 @@ fn bytes(output: Action, title: &str, body: &str) -> Result<Vec<u8>, String> {
         Action::Markdown => format!("# {title}\n\n{body}").into_bytes(),
         Action::Word => vestra_core::docx_bytes(title, body)?,
         Action::Pptx => super::bot_pptx::workflow_text_pptx(title, body)?,
+        Action::Excel => excel_bytes(body)?,
         _ => return Err("Unsupported workflow export.".into()),
     };
     if bytes.is_empty() || bytes.len() > LIMIT {
@@ -75,6 +77,86 @@ fn bytes(output: Action, title: &str, body: &str) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
+
+const TABLE_RULE:&str="Excel exports require a rectangular table with 1–16 unique text headers and 1–100 rows. Use literal text or signed whole integers of at most 15 digits only. No formula-like text, decimals, blank headers, control characters, workbook links, or unknown fields. Nothing created.";
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TableCell { Text(String), Integer(i64) }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Table { headers: Vec<String>, rows: Vec<Vec<TableCell>> }
+fn literal(s:&str)->bool{
+    s.len()<=2048
+        && !s.chars().any(|c|c.is_control()||matches!(c,'\u{fffe}'|'\u{ffff}'|'\u{2028}'|'\u{2029}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        && !s.trim_start().starts_with(['=','+','-','@'])
+        && !s.to_ascii_lowercase().contains("_x")
+}
+fn table(body:&str)->Result<Table,String>{
+    if body.len()>super::canvas_workflow::MAX_INPUT{return Err(TABLE_RULE.into());}
+    let t:Table=serde_json::from_str(body).map_err(|_|TABLE_RULE.to_owned())?;
+    let mut names=std::collections::BTreeSet::new();
+    if t.headers.is_empty()||t.headers.len()>16||t.rows.is_empty()||t.rows.len()>100||
+       t.headers.iter().any(|s|s.trim().is_empty()||!literal(s)||!names.insert(s.trim().to_lowercase()))||
+       t.rows.iter().any(|row|row.len()!=t.headers.len()||row.iter().any(|c|match c{
+           TableCell::Text(s)=>!literal(s),TableCell::Integer(n)=>n.unsigned_abs()>999_999_999_999_999
+       }))
+    {return Err(TABLE_RULE.into());}
+    Ok(t)
+}
+pub(super) fn excel_preview(body:&str)->Result<String,String>{
+    let t=table(body)?;
+    let mut out=String::new();
+    for (i,h) in t.headers.iter().enumerate(){out.push_str(&format!("Column {}: {}\n",i+1,serde_json::to_string(h).map_err(error)?));}
+    for (i,row) in t.rows.iter().enumerate(){
+        out.push_str(&format!("Row {}: ",i+1));
+        for (j,c) in row.iter().enumerate(){
+            if j>0{out.push_str(" | ");}
+            match c{TableCell::Text(s)=>out.push_str(&serde_json::to_string(s).map_err(error)?),TableCell::Integer(n)=>out.push_str(&n.to_string())}
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+fn xml_literal(s:&str)->String{
+    s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")
+}
+fn excel_bytes(body:&str)->Result<Vec<u8>,String>{
+    use std::fmt::Write as _;
+    let t=table(body)?;
+    let mut sheet=String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#);
+    fn cell(out:&mut String,col:usize,row:usize,value:&TableCell)->Result<(),String>{
+        use std::fmt::Write as _;
+        let at=format!("{}{row}",char::from(b'A'+col as u8));
+        match value{
+          TableCell::Text(s)=>write!(out,r#"<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,xml_literal(s)).map_err(error),
+          TableCell::Integer(n)=>write!(out,r#"<c r="{at}" t="n"><v>{n}</v></c>"#).map_err(error),
+        }
+    }
+    sheet.push_str(r#"<row r="1">"#);
+    for (i,h) in t.headers.into_iter().enumerate(){cell(&mut sheet,i,1,&TableCell::Text(h))?;}
+    sheet.push_str("</row>");
+    for (i,row) in t.rows.into_iter().enumerate(){
+        let row_number=i+2;
+        write!(&mut sheet,r#"<row r="{row_number}">"#).map_err(error)?;
+        for(j,c)in row.iter().enumerate(){cell(&mut sheet,j,row_number,c)?;}
+        sheet.push_str("</row>");
+    }
+    sheet.push_str("</sheetData></worksheet>");
+    // A new fixed-shape OOXML worksheet. No source workbook, macros, formula,
+    // external relationship, metadata timestamp or data inference.
+    let parts=[
+        ("[Content_Types].xml",r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#),
+        ("_rels/.rels",r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#),
+        ("xl/workbook.xml",r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Draft (unverified)" sheetId="1" r:id="rId1"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels",r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#),
+        ("xl/worksheets/sheet1.xml",sheet.as_str()),
+    ];
+    let mut zip=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts=zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).last_modified_time(zip::DateTime::default());
+    for(name,xml)in parts{zip.start_file(name,opts).map_err(error)?;zip.write_all(xml.as_bytes()).map_err(error)?;}
+    Ok(zip.finish().map_err(error)?.into_inner())
+}
+
 fn linked(m: &fs::Metadata) -> bool {
     if m.file_type().is_symlink() {
         return true;
@@ -368,6 +450,7 @@ pub(super) fn read_verified(root: &Path, spec: &FileSpec) -> Result<(PathBuf, Ve
         Action::Word => "docx",
         Action::Markdown => "md",
         Action::Pptx => "pptx",
+        Action::Excel => "xlsx",
         _ => return Err("Unsupported workflow file.".into()),
     };
     if spec.name.is_empty()
