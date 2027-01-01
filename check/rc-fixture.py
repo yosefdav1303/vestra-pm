@@ -143,10 +143,12 @@ def capture():
     completed();pathlib.Path('rc-source-oracle.json').write_text(json.dumps({'business':business(),'main':data(KEY),'other':data(OTHER),'old_main_backup':original_backup(KEY),'old_other_backup':original_backup(OTHER)}),encoding='utf-8')
 def restored():
     completed();expected=json.loads(pathlib.Path('rc-source-oracle.json').read_text(encoding='utf-8'))
-    assert not (root/SKILL).exists(),'Unmanaged file unexpectedly restored'
-    expected['business']['unmanaged_skill_sha']=None
+    if phase=='restored':
+        assert not (root/SKILL).exists(),'Unmanaged file unexpectedly restored'
+        expected['business']['unmanaged_skill_sha']=None
     assert business()==expected['business'] and data(KEY)==expected['main'] and data(OTHER)==expected['other']
-    print('PASS exact approved canonical managed v2 bytes, both approval versions, and deliberate unmanaged skill exclusion in fresh restored root')
+    if phase=='restored':print('PASS exact approved canonical managed v2 bytes, both approval versions, and deliberate unmanaged skill exclusion in fresh restored root')
+    else:print('PASS original unmanaged file exact hash and managed approved versions unchanged')
     assert original_backup(KEY)==expected['old_main_backup'] and original_backup(OTHER)==expected['old_other_backup']
 if phase=='seed':seed()
 elif phase=='before':before()
