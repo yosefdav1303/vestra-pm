@@ -230,7 +230,8 @@ fn poll(s:&mut App,live:&mut Live,r:&mut Runner)->Result<bool,String>{
                 Ok(true)
             }
         }
-        Kind::Action{..}=>{
+        Kind::Action{output,..}=>{
+            if output==graph::Action::Excel{super::canvas_workflow_export::excel_preview(&r.value)?;}
             s.store.write(|conn|db::propose(conn,&ctx,r.id,r.node,&digest,&r.value)).ok_or("Action preview no longer authorized")?;
             step(live,r,Status::WaitingAccept,"Waiting for exact Accept in Notch");live.words="Review the full action in Notch. Nothing created.".into();Ok(true)
         }
