@@ -6,6 +6,7 @@ const INDEXED: [&str; 6] = ["slots", "drafts", "outcomes", "deeds", "acts", "hel
 /// How often the original of a bot is kept beside its timeline.
 const TIMES: usize = 20;
 const ERROR: &str = "Chat history could not be safely combined. Original history is unchanged.";
+const BACKUPS_FULL: &str = "Chat migration backup limit reached. Original history and backups are unchanged.";
 
 /// Whether every word of a conversation is there after reading it. Older versions wrote fields that
 /// no longer exist, and a newer one may add some. Those do not keep the user out of the chat: this
@@ -208,26 +209,32 @@ pub(super) fn persist(
         (key("native.chats.before-single-timeline"), key("native.chats.single-timeline-map"))
     };
     let data = merged.to_string();
+    let mut full = false;
     let wrote = s.store.write(|db| {
         vestra_core::immediate_write(db, |db| {
             // Do not overwrite concurrent changes or replace an earlier original backup.
             if vestra_core::read_setting(db, key)?.as_deref() != raw {
                 return Err(ERROR.into());
             }
-            // Past the last place the newest original gives way, and never the first ones.
-            let (mut backup, mut map) = places(1);
-            for time in 2..=TIMES {
+            // Preserve every original and map, including partially occupied pairs.
+            let mut free = None;
+            for time in 1..=TIMES {
+                let (backup, map) = places(time);
                 if vestra_core::read_setting(db, &backup)?.is_none() && vestra_core::read_setting(db, &map)?.is_none() {
+                    free = Some((backup, map));
                     break;
                 }
-                (backup, map) = places(time);
             }
+            let Some((backup, map)) = free else {
+                full = true;
+                return Err(BACKUPS_FULL.into());
+            };
             vestra_core::write_setting(db, &backup, &original)?;
             vestra_core::write_setting(db, &map, &mapping.to_string())?;
             vestra_core::write_setting(db, key, &data)
         })
     });
-    wrote.ok_or_else(|| ERROR.to_owned())?;
+    wrote.ok_or_else(|| if full { BACKUPS_FULL.to_owned() } else { ERROR.to_owned() })?;
     Ok(merged)
 }
 
@@ -451,6 +458,64 @@ mod tests {
         assert_eq!(kept("native.chats.before-single-timeline").as_deref(), Some(first));
         assert_eq!(kept("native.chats.before-single-timeline-2").as_deref(), Some(raw.as_str()));
         assert!(kept("native.chats.single-timeline-map-2").is_some());
+    }
+
+    /// Exhaustion must leave the live source and every prior raw/mapping byte untouched.
+    #[test]
+    fn full_migration_backup_slots_refuse_without_overwriting_originals() {
+        for partial in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut app = crate::test_app(root.path());
+            let raw = serde_json::to_string_pretty(&fixture()).unwrap();
+            let mut held = Vec::<(String, String)>::new();
+            for time in 1..=TIMES {
+                let named = |name: &str| if time == 1 { name.to_owned() } else { format!("{name}-{time}") };
+                if !partial || time % 2 == 0 {
+                    held.push((named("native.chats.before-single-timeline"), format!("original-{time}")));
+                }
+                if !partial || time % 2 == 1 {
+                    held.push((named("native.chats.single-timeline-map"), format!("map-{time}")));
+                }
+            }
+            app.store.write(|db| {
+                vestra_core::write_setting(db, assistant::CHATS, &raw)?;
+                for (key, value) in &held {
+                    vestra_core::write_setting(db, key, value)?;
+                }
+                Ok(())
+            }).unwrap();
+            assistant::load_chats(&mut app);
+            for (key, value) in &held {
+                assert_eq!(app.store.setting(key).as_deref(), Some(value.as_str()), "Migration must not replace prior backup or map: {key}");
+            }
+            assert_eq!(app.store.setting(assistant::CHATS).as_deref(), Some(raw.as_str()), "Full backup set must not replace live source");
+            assert!(app.chat.history_locked, "Saturated originals require read-only history");
+            assert!(app.chat.error.is_some(), "The user must see why migration was refused");
+            assistant::save_chats(&mut app);
+            assert_eq!(app.store.setting(assistant::CHATS).as_deref(), Some(raw.as_str()));
+            for (key, value) in &held {
+                assert_eq!(app.store.setting(key).as_deref(), Some(value.as_str()));
+            }
+        }
+    }
+
+    /// A map-only or raw-only occupied slot must not be mistaken for an empty pair.
+    #[test]
+    fn migration_skips_partly_occupied_backup_slots() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        let raw = fixture().to_string();
+        app.store.write(|db| {
+            vestra_core::write_setting(db, assistant::CHATS, &raw)?;
+            vestra_core::write_setting(db, "native.chats.single-timeline-map", "map-only")?;
+            vestra_core::write_setting(db, "native.chats.before-single-timeline-2", "raw-only")
+        }).unwrap();
+        assistant::load_chats(&mut app);
+        assert!(!app.chat.history_locked, "{:?}", app.chat.error);
+        assert_eq!(app.store.setting("native.chats.single-timeline-map").as_deref(), Some("map-only"));
+        assert_eq!(app.store.setting("native.chats.before-single-timeline-2").as_deref(), Some("raw-only"));
+        assert_eq!(app.store.setting("native.chats.before-single-timeline-3").as_deref(), Some(raw.as_str()));
+        assert!(app.store.setting("native.chats.single-timeline-map-3").is_some());
     }
 
     /// The window and the Notch start together, and both find the old conversations.
