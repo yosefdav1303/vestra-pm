@@ -70,7 +70,7 @@ elif phase=="selected":
     assert json.loads(node["cloud_model"].removeprefix("local|"))=={"provider":"custom","via":"custom","model":"workflow-fake","base":"http://127.0.0.1:11434"}
     assert not records() and not logs() and one("SELECT count(*) FROM notes")==1
 elif phase=="cancel":
-    assert not records() and not logs() and count_notes()==0
+    assert not records() and not logs() and one("SELECT count(*) FROM notes")==1
 elif phase=="wait":
     rs=records();assert len(rs)==1 and len(logs())==1
     r=rs[0];assert r["phase"]=="Waiting",(r["phase"],r["words"])

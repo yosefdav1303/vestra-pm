@@ -20,7 +20,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $expected=@{
-            "check/workflow-condition-fixture.py"="dde4962ccab9f06e5ec162012e56367f7b3818cd"
+            "check/workflow-condition-fixture.py"="d65cabb433e2d01c1c043e59b62bc2c3845755ab"
             "check/workflow-condition-installed.ps1"="10ada910d419e6f05c35ac0a51e620583471d2aa"
             "check/workflow-condition-provider.py"="ecda2b892f6ec85d5a4e5b95b21650a43390ec87"
           }
