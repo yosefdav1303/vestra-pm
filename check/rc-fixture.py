@@ -7,6 +7,8 @@ MAIN=[[True,'RC_PRIVATE_OLD_MAIN_1'],[False,'RC_PRIVATE_OLD_MAIN_A'],[True,'RC_P
 SECOND=[[True,'RC_PRIVATE_OTHER_1'],[False,'RC_PRIVATE_OTHER_A'],[True,'RC_PRIVATE_OTHER_2'],[False,'RC_PRIVATE_OTHER_B']]
 ARCH1={'id':8,'title':'RC synthetic archived main','folder':'RC Folder','turns':[[True,'RC_PRIVATE_ARCHIVE_MAIN'],[False,'RC_PRIVATE_ARCHIVE_MAIN_A']],'qa_metadata':{'preserve':True}}
 ARCH2={'id':26,'title':'RC synthetic archived secondary','folder':'RC Folder','turns':[[True,'RC_PRIVATE_ARCHIVE_OTHER'],[False,'RC_PRIVATE_ARCHIVE_OTHER_A']],'qa_metadata':{'preserve':True}}
+SKILL='bots/0/skills/rc-synthetic-local/SKILL.md'
+SKILL_BYTES=b'---\nname: RC synthetic local skill\ndescription: Synthetic local instruction\npermissions: []\n---\nKeep supplied test labels unchanged.\n'
 FILE='Files/rc-history.xlsx';IMAGE='Files/rc-note-image.png';VAULT='RC_SYNTHETIC_VAULT_MARKER_0_12_0_NOT_REAL'
 PROMPTS=['Tell me one fact about birds','Tell me one fact about fish']
 REPLIES=['Birds have feathers. RC synthetic reply one.','Fish have gills. RC synthetic reply two.']
@@ -43,6 +45,7 @@ def seed():
         db.execute("INSERT INTO tasks(title,description,status,priority,project_id,created_at,updated_at) VALUES(?,?,?,?,?,1,1)",(title,'RC_PRIVATE_TASK_BODY',status,priority,project))
     put(KEY,json.dumps(history_record((1,2),MAIN,ARCH1,True),separators=(',',':')))
     put(OTHER,json.dumps(history_record((19,20),SECOND,ARCH2),separators=(',',':')))
+    skill_path=root/SKILL;skill_path.parent.mkdir(parents=True,exist_ok=True);skill_path.write_bytes(SKILL_BYTES)
     db.commit()
     # Exact old source before any app migration, for later recovery proof.
     pathlib.Path('rc-seeded-main.json').write_text(setting(KEY),encoding='utf-8')
@@ -50,7 +53,7 @@ def seed():
     print('PASS synthetic old-schema seed: chat histories, managed assets, note/version, project/tasks/settings')
 def business():
     return { 'files':rows("SELECT id,name,relative_path,mime_type,size_bytes,folder,availability FROM file_assets WHERE relative_path IN (?,?) ORDER BY id",(FILE,IMAGE)),
-             'file_hashes':{f:hash_(root/f) for f in [FILE,IMAGE]},
+             'file_hashes':{f:hash_(root/f) for f in [FILE,IMAGE,SKILL]},
              'notes':rows("SELECT id,title,folder,tags,body,updated_at FROM notes WHERE title='RC synthetic preserved note'"),
              'note_versions':rows("SELECT note_id,title,folder,tags,body,created_at FROM note_versions WHERE title='RC older title'"),
              'projects':rows("SELECT id,name,description,status,created_at,updated_at FROM projects WHERE name='RC synthetic preserved project'"),
@@ -71,13 +74,13 @@ def original_backup(k):
 def before():
     protected();assert flattened(KEY)==MAIN;assert flattened(OTHER)==SECOND
     check_archive(KEY,ARCH1);check_archive(OTHER,ARCH2)
-    assert len(data(KEY)['chats'])==1,'Old installed v0.11.1 must actually reopen and combine main history'
+    assert len(data(KEY)['chats'])==1,'Delivered old RC must actually reopen and combine main history'
     assert json.loads(original_backup(KEY))==json.loads(pathlib.Path('rc-seeded-main.json').read_text()),'Old original history backup lost'
     assert not wire(),'Old startup unexpectedly invoked configured model'
     base={'business':business(),'main':data(KEY),'other':data(OTHER),'old_main_backup':original_backup(KEY),'old_other_backup':original_backup(OTHER)}
     assert len(base['business']['files'])==2 and len(base['business']['notes'])==1 and len(base['business']['note_versions'])==1 and len(base['business']['tasks'])==2 and len(base['business']['projects'])==1
     pathlib.Path('rc-baseline.json').write_text(json.dumps(base),encoding='utf-8')
-    print('PASS actual old v0.11.1: all history markers, raw original backup, managed bytes, note/version, tasks, project, settings')
+    print('PASS actual delivered RC1: all history markers, raw original backup, managed bytes, note/version, tasks, project, settings')
 def baseline():return json.loads(pathlib.Path('rc-baseline.json').read_text(encoding='utf-8'))
 def unchanged():
     protected();base=baseline();assert business()==base['business'],'Legacy business rows/settings/managed file bytes changed'

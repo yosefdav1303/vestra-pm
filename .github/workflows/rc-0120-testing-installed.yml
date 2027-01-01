@@ -1,7 +1,7 @@
-name: RC 0.12.0-rc.1 actual installed synthetic UAT
+name: Delivered RC1 to integrated 462 same-version synthetic migration
 on:
   push:
-    branches: ["diag/integrated-462-installed"]
+    branches: ["diag/rc1-to-462-same-version"]
 permissions:
   contents: read
   actions: read
@@ -14,7 +14,6 @@ jobs:
       matrix:
         include:
           - case: upgrade
-          - case: mcp
     steps:
       - uses: actions/checkout@v4
       - name: Fetch exact successful integrated artifact and verify installer hash
@@ -52,19 +51,17 @@ jobs:
           $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
           if($sha -ne "81AC3E45C825FE9F4AC35B51E62C8EF0289CDED8778EB0488785BAD20B08FF6F"){throw "Exact RC setup hash mismatch"}
           "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
-          if("${{ matrix.case }}" -eq "upgrade"){
-            $old=gh api "repos/$repo/releases/tags/v0.11.1"|ConvertFrom-Json
-            $asset=@($old.assets|Where-Object{$_.id -eq 966004544 -and $_.name -eq "Vestra_0.11.1_x64-setup.exe"})
-            $oldDigest="sha256:499211db67a91c8494f36d734cee0145a281247def424c0321c2b567c7575281"
-            if($LASTEXITCODE -ne 0 -or $asset.Count -ne 1 -or $asset[0].digest -ne $oldDigest){throw "Pinned published old asset mismatch"}
-            New-Item -ItemType Directory -Force old-release|Out-Null
-            gh release download v0.11.1 --repo $repo --pattern "Vestra_0.11.1_x64-setup.exe" --dir old-release
-            if($LASTEXITCODE -ne 0){throw "Published upgrade fixture download failed"}
-            $oldPath=Join-Path $PWD "old-release\Vestra_0.11.1_x64-setup.exe"
-            $observed="sha256:"+((Get-FileHash $oldPath -Algorithm SHA256).Hash.ToLowerInvariant())
-            if($observed -ne $oldDigest){throw "Published old installer SHA256 mismatch"}
-            "OLD RELEASE ASSET 966004544 $observed" | Tee-Object -Append proof.txt
-          }
+          $oldRun=gh api "repos/$repo/actions/runs/53041151263"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $oldRun.head_sha -ne "f2a2aa640196b4eefc7c8061791cc8ff0ea7a850" -or $oldRun.conclusion -ne "success" -or $oldRun.status -ne "completed"){throw "Delivered RC exact CI mismatch"}
+          $oldArtifacts=gh api "repos/$repo/actions/runs/53041151263/artifacts"|ConvertFrom-Json
+          $oldMatch=@($oldArtifacts.artifacts|Where-Object{$_.id -eq 18364285671 -and $_.name -eq "vestra-rune-windows-x64" -and -not $_.expired})
+          if($LASTEXITCODE -ne 0 -or $oldMatch.Count -ne 1 -or $oldMatch[0].digest -ne "sha256:5a381298f78993c9b766e9fd8ab3d89eac95d8644d03dcd82b4cc5d1c5b189f2"){throw "Delivered RC artifact mismatch"}
+          curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/18364285671/zip" -o delivered.zip
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash delivered.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "5a381298f78993c9b766e9fd8ab3d89eac95d8644d03dcd82b4cc5d1c5b189f2"){throw "Delivered RC ZIP SHA256 mismatch"}
+          Expand-Archive -LiteralPath delivered.zip -DestinationPath old-release
+          $oldSetup=@(Get-ChildItem old-release -Filter "*-setup.exe" -Recurse)
+          if($oldSetup.Count -ne 1 -or $oldSetup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe" -or (Get-FileHash $oldSetup[0].FullName).Hash -ne "E1D02482E01F5A6C38D0257FB857668802C7B11BB4D3C719F0517F75BC8A0BB6"){throw "Delivered RC setup SHA256 mismatch"}
+          "DELIVERED RC exact artifact 18364285671 setup SHA256 $((Get-FileHash $oldSetup[0].FullName).Hash)"|Tee-Object -Append proof.txt
       - name: Actual isolated installed synthetic UAT
         shell: pwsh
         env:
@@ -75,7 +72,7 @@ jobs:
           NO_PROXY: "localhost,127.0.0.1"
         run: |
           $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
-          $oldPath=Join-Path $PWD "old-release\Vestra_0.11.1_x64-setup.exe"
+          $oldPath=@(Get-ChildItem old-release -Recurse -Filter "Vestra_0.12.0-rc.1_x64-setup.exe")[0].FullName
           Get-ChildItem check/rc-*.py,check/fixture.py,check/model.py | ForEach-Object { python -m py_compile $_.FullName; if($LASTEXITCODE -ne 0){throw "Diagnostic Python syntax failure"} }
           foreach($script in @("check/rc-upgrade.ps1","check/bridge-installed.ps1")){
             $parseErrors=$null;$tokens=$null
@@ -90,7 +87,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: integrated-462-installed-${{ matrix.case }}-synthetic-evidence
+          name: delivered-rc1-to-462-synthetic-evidence
           path: |
             proof.txt
             rc-*.jpg

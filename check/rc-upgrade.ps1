@@ -146,6 +146,12 @@ function Wait-Text([string]$pattern,[int]$seconds=20){
   Texts|Tee-Object -FilePath event-uia.txt
   throw "Missing visible UI text: $pattern"
 }
+function Verify-ChatMarker([string]$own,[string]$other,[string]$stage) {
+  Wait-Text "*$own*" 20
+  $names=@(Texts)
+  if(@($names|Where-Object{$_ -eq $own}).Count -ne 1 -or @($names|Where-Object{$_ -eq $other}).Count -ne 0){throw "Exact bot UI selection or marker uniqueness failed: $stage"}
+  "ACTUAL UNIQUE BOT UI $stage own=$own once; other absent"|Tee-Object -Append proof.txt
+}
 function Find-Id([string]$id) {
   foreach($node in (Nodes)){try{if($node.Current.AutomationId -eq $id -and -not $node.Current.IsOffscreen){return $node}}catch{}}
   return $null
@@ -219,9 +225,9 @@ function Verify-VaultUi([string]$label){
 $model=$null;$vaultSeeded=$false;$source=$root;$script:modelPort=""
 try{
   foreach($folder in @("Notes","Projects","Files","Exports",".vestra")){New-Item -ItemType Directory -Force (Join-Path $root $folder)|Out-Null}
-  Install-Exact $OldSetup "0.11.1" ""
+  Install-Exact $OldSetup "0.12.0-rc.1" "0.12.0.1"
   $oldHash=(Get-FileHash $app).Hash
-  if($oldHash -ne "403448021986727D3A864DF9A2473967A1726DDD606BC2DA7A8397F33F161D18"){throw "Exact old app hash mismatch"}
+  if($oldHash -ne "A6D295904C32717F7F81A188BC52BDC3ACC3B2FB6FC6E4E3DE1DF1E4785C1B7A"){throw "Exact old app hash mismatch"}
   Open-Home;Stop-Vestra
   # Old Home initializes core tables, while native bot tables are lazy-loaded by Assistant.
   python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executemany('INSERT INTO settings(key,value,updated_at) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[('native.onboarded','1'),('native.bot_intro','1'),('native.language','en'),('notch.hidden','true')]);c.commit()" $db
@@ -237,19 +243,28 @@ try{
   Check seed
   Vault seed;$vaultSeeded=$true
   Open-App assistant
-  Wait-Text "*RC_PRIVATE_OLD_MAIN_2*" 20
+  Verify-ChatMarker "RC_PRIVATE_OLD_MAIN_2" "RC_PRIVATE_OTHER_2" "delivered-main"
   Shot "rc-old-timeline"
+  Click-Control "bot-77" "RC synthetic secondary"
+  Verify-ChatMarker "RC_PRIVATE_OTHER_2" "RC_PRIVATE_OLD_MAIN_2" "delivered-secondary"
+  Shot "rc-old-secondary"
+  Click-Control "bot-0" "Vestra"
+  Verify-ChatMarker "RC_PRIVATE_OLD_MAIN_2" "RC_PRIVATE_OTHER_2" "delivered-main-return"
   Verify-VaultUi old
   Stop-Vestra;Check before
+  $preUpgradeBackup=Join-Path $env:RUNNER_TEMP ("vestra-rc1-preupgrade-copy-"+[guid]::NewGuid())
+  Copy-Item -LiteralPath $root -Destination $preUpgradeBackup -Recurse
+  Set-Root $preUpgradeBackup;Check after;Set-Root $source
+  "Exact pre-upgrade disposable workspace copy verified"|Tee-Object -Append proof.txt
   Install-Exact $NewSetup "0.12.0-rc.1" "0.12.0.1"
   if((Get-FileHash $app).Hash -eq $oldHash){throw "RC did not replace executable"}
   if((Get-FileHash $app).Hash -ne "1EC9BB5AEF31EC9B926382DE1A0CB40203C99D4B1D9CFB512BACA5F503EFBB3B"){throw "Exact fixed RC app hash mismatch"}
-  Open-App assistant;Wait-Text "*RC_PRIVATE_OLD_MAIN_2*" 20
+  Open-App assistant;Verify-ChatMarker "RC_PRIVATE_OLD_MAIN_2" "RC_PRIVATE_OTHER_2" "integrated-main"
   Check after;Shot "rc-upgraded-timeline"
   Verify-VaultUi rc
   Stop-Vestra;Open-App assistant
   Click-Control "bot-77" "RC synthetic secondary"
-  Wait-Text "*RC_PRIVATE_OTHER_2*" 20
+  Verify-ChatMarker "RC_PRIVATE_OTHER_2" "RC_PRIVATE_OLD_MAIN_2" "integrated-secondary"
   Check secondary;Shot "rc-secondary-timeline"
   $mainButton=Find-Id "bot-0"
   if(-not $mainButton){throw "Exact main bot control missing"}
@@ -281,6 +296,10 @@ try{
   New-Item -ItemType File rc-release-first.txt|Out-Null
   Wait-Check queue-done 30;Shot "rc-actual-completed"
   Stop-Vestra;Open-App assistant;Check restart
+  Verify-ChatMarker "RC_PRIVATE_OLD_MAIN_2" "RC_PRIVATE_OTHER_2" "restarted-main"
+  Click-Control "bot-77" "RC synthetic secondary"
+  Verify-ChatMarker "RC_PRIVATE_OTHER_2" "RC_PRIVATE_OLD_MAIN_2" "restarted-secondary"
+  Check restart
   Stop-Vestra;Open-App settings
   Click-Control "set-nav-7" "Updates"
   Wait-Text "*0.12.0-rc.1*" 20
@@ -307,7 +326,7 @@ try{
   Set-Root $restored;Open-Home;Check restored;Vault check
   Shot "rc-restored-home"
   Stop-Vestra;Set-Root $source;Check source-unchanged
-  "EXACT_RC_UPGRADE_RESTORE_PASS v0.11.1 actual install/open/upgrade, both old chat histories and archived metadata, Notes/version/Tasks/project/settings/assets hashes, encrypted Windows Credential Manager fixture retained and absent from workspace, two physical ordered prompts no historical private data, restart, actual RC Updates disabled, actual Settings backup/restore into fresh root, original unchanged"|Tee-Object -Append proof.txt
+  "EXACT_DELIVERED_RC1_TO_462_SAME_VERSION_PASS actual delivered RC1 install/open/upgrade, both old chat histories and archived metadata, Notes/version/Tasks/project/settings/assets and local SKILL.md hashes, encrypted Windows Credential Manager fixture retained and absent from workspace, two physical ordered prompts no historical private data, restart, actual RC Updates disabled, actual Settings backup/restore into fresh root, original unchanged"|Tee-Object -Append proof.txt
 }finally{
   Stop-Vestra
   if($model -and -not $model.HasExited){Stop-Process -Id $model.Id -Force}
