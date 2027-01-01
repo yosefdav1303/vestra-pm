@@ -1036,3 +1036,77 @@ fn template_catalog_owner_scope_atomic_receipt_edit_and_restart() {
     assert_eq!(receipt(&app),(copied,0,digest));
     assert_eq!(runs(&app),before);nothing(&inbox);
 }
+
+
+#[test]
+fn managed_skill_markup_editor_is_usable_in_a_small_scrollable_profile() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let root=app.store.root.clone().unwrap();
+    // A genuine managed permission-free skill, similar in length to the installed meeting recipe.
+    let body=crate::bots::Procedure{
+        name:"Meeting summary".into(),
+        purpose:"Summarize meeting notes without inventing decisions or changing supplied evidence.".into(),
+        triggers:vec!["summarize a meeting".into()],
+        steps:(1..=8).map(|n|format!("Step {n}: Preserve the stated facts and distinguish confirmed decisions from proposals and unanswered questions.")).collect(),
+        limits:vec!["Use only supplied information. Never send messages, run commands, or change files.".into()],
+        stops:vec!["Ask before relying on missing information.".into()],
+    };
+    let origin=Origin{manual:true,..Origin::default()};
+    let(id,version)=change(&mut app,|fleet,db|fleet.publish_manual_skill(db,&root,0,None,None,&body,&origin,None)).unwrap();
+    assert_eq!(version,1);
+    let prior=markdown(&app,id).unwrap();
+    let history=app.chat.thread.clone();
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    bot_view::enter(&mut app,true);
+    show(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<App>|(0..24).for_each(|_|drop(rt.frame(1./60.)));
+    frames(&mut rt);
+    let panel_rect=|rt:&rune::Runtime<App>|rt.elements().into_iter()
+        .find(|el|el.key.as_deref()==Some("bot-profile-body")&&!el.exiting).expect("scrollable bot profile").rect;
+    // Scroll the outside panel, not an inner editor, until the real Edit button is visible.
+    for _ in 0..16 {
+        if rt.try_click("bot-skill-edit").is_ok(){break}
+        let r=panel_rect(&rt);
+        rt.wheel(r[0]+8.,r[1]+r[3]*0.5,-1200.);
+        frames(&mut rt);
+    }
+    frames(&mut rt);
+    assert!(rt.state.bot_ui.learn.markdown.is_some(),"Edit Markdown opened the actual editor");
+    let els=rt.elements();
+    let area=els.iter().find(|el|el.key.as_deref()==Some("bot-skill-markdown")&&!el.exiting).unwrap();
+    // An unconstrained many-hundred-row input expands beyond the actual narrow profile like the
+    // installed 1008x688 physical UI. The field must be bounded and scroll internally.
+    assert!(area.rect[3]<=280.,"Managed Markdown editor must be bounded in a small profile: {:?}",area.rect);
+    let focus=els.iter().find(|el|el.path.contains("bot-skill-markdown")&&el.focused&&!el.exiting).expect("Edit opens with focus on actual Markdown text input");
+    let caret=focus.caret.expect("focused Markdown caret");
+    let panel=panel_rect(&rt);
+    assert!(caret[1]>=panel[1]-1.&&caret[1]+caret[3]<=panel[1]+panel[3]+1.,
+        "Markdown caret {caret:?} must be visible inside the profile {panel:?}");
+    let tree=rt.accessibility_tree();
+    let fields:Vec<_>=tree.nodes.iter().filter(|(_,node)|node.label()==Some(t("Markdown"))&&node.role()==rune::accesskit::Role::MultilineTextInput).collect();
+    assert_eq!(fields.len(),1,"the actual multiline Markdown input must have a distinct accessible name");
+    assert_eq!(tree.focus,fields[0].0);
+    let changed=prior.replace("Meeting summary","Edited meeting summary");
+    rt.key(rune::KeyEvent{key:rune::Key::Command('a'),mods:rune::Mods{cmd:true,..Default::default()}});
+    frames(&mut rt);
+    assert_eq!(rt.state.bot_ui.learn.markdown.as_ref().unwrap().selected(),prior);
+    rt.paste(&changed);
+    frames(&mut rt);
+    assert_eq!(rt.state.bot_ui.learn.markdown.as_ref().unwrap().text,changed,"keyboard paste reaches the actual editor before Save");
+    for _ in 0..16 {
+        if rt.try_click("bot-skill-markdown-save").is_ok(){break}
+        let r=panel_rect(&rt);
+        rt.wheel(r[0]+8.,r[1]+r[3]*0.5,-1200.);
+        frames(&mut rt);
+    }
+    frames(&mut rt);
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    assert_eq!(markdown(&rt.state,id).as_deref(),Some(changed.as_str()));
+    assert_eq!(crate::bots::skill_files::read_managed(&root,0,id).unwrap().as_deref(),Some(changed.as_str()));
+    assert_eq!(rt.state.chat.thread,history);
+    nothing(&inbox);
+}
