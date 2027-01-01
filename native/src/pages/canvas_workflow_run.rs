@@ -175,7 +175,19 @@ fn advance(s:&mut App,live:&mut Live,r:&mut Runner,ctx:&db::Context,route_digest
     let target=if filtered{None}else{next(&r.plan.definition,r.node,route)};
     if target.is_some()&&r.hops>=r.plan.definition.hop_limit{return Err("Hop limit: stopped".into());}
     s.store.write(|conn|db::advance(conn,ctx,r.id,r.node,target,route_digest)).ok_or("Workflow changed; stopped")?;
-    step(live,r,Status::Success,if filtered{"Filtered out"}else{"Completed"});
+    if matches!(route,Route::Yes|Route::No){
+        step(live,r,Status::Success,&format!("Condition: {route:?}"));
+        // The validated graph is a tree: no joins or loops. The sibling
+        // subtree cannot execute after this durable conditional advance.
+        let mut skipped:Vec<_>=r.plan.definition.edges.iter()
+            .filter(|e|e.from==r.node&&Some(e.to)!=target).map(|e|e.to).collect();
+        while let Some(id)=skipped.pop(){
+            if let Some(s)=live.steps.iter_mut().find(|s|s.id==id&&s.status==Status::Idle){
+                s.status=Status::Skipped;s.detail="Not on this branch".into();
+            }
+            skipped.extend(r.plan.definition.edges.iter().filter(|e|e.from==id).map(|e|e.to));
+        }
+    }else{step(live,r,Status::Success,if filtered{"Filtered out"}else{"Completed"});}
     if let Some(target)=target{r.node=target;r.at=Instant::now();step(live,r,Status::Running,"Running");Ok(true)}
     else{live.words="Workflow complete; no action created.".into();Ok(false)}
 }
