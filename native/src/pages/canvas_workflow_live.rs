@@ -98,8 +98,9 @@ pub fn supported(d:&Definition)->Result<(),String>{
     if d.nodes.iter().filter(|n|matches!(&n.kind,Kind::BotStep{..})).count()!=1{
         return Err("A manual live workflow currently needs exactly one Bot Step.".into());
     }
-    if d.nodes.iter().any(|n|matches!(&n.kind,Kind::Action{output:Action::Excel,..})){
-        return Err("Live Excel requires a separately verified table and workflow engine; only bounded Markdown, Word and PowerPoint text exports are supported.".into());
+    if d.nodes.iter().any(|n|matches!(&n.kind,Kind::Action{output:Action::Excel,..}))
+        && d.nodes.iter().filter(|n|matches!(&n.kind,Kind::Action{..})).count()!=1{
+        return Err("A bounded Excel workflow currently requires one Excel terminal only.".into());
     }
     Ok(())
 }
@@ -190,7 +191,7 @@ pub(super) fn permits(d:&Definition,b:&Bind)->Result<(),String>{
     for n in &d.nodes{
         match &n.kind{
             Kind::BotStep{bot_id,skill,cloud_model,..} if *bot_id!=b.bot||skill!=&b.skill_ref()||cloud_model!=&b.model_ref()=>return Err(STALE.into()),
-            Kind::Action{output:Action::Note|Action::Word|Action::Markdown|Action::Pptx,..} if off_has(&b.off,"workspace")=>return Err("This bot's workspace ability is off.".into()),
+            Kind::Action{output:Action::Note|Action::Word|Action::Markdown|Action::Pptx|Action::Excel,..} if off_has(&b.off,"workspace")=>return Err("This bot's workspace ability is off.".into()),
             Kind::Action{output:Action::Notch,..} if off_has(&b.off,"reports")=>return Err("This bot's reports ability is off.".into()),
             _=>{}
         }
@@ -335,7 +336,7 @@ pub fn propose(db:&Connection,ctx:&Context,id:i64,node:u32,route:&str,body:&str)
         let(mut r,d)=current(db,ctx,id,route,Phase::Running)?;
         if r.current!=node||r.receipt.is_some()||r.pending.is_some()||r.publication.is_some(){return Err(STALE.into());}
         let Some(Kind::Action{output,title})=d.nodes.iter().find(|n|n.id==node).map(|n|&n.kind)else{return Err(STALE.into());};
-        if !matches!(output,Action::Note|Action::Notch|Action::Word|Action::Markdown|Action::Pptx){return Err(STALE.into());}
+        if !matches!(output,Action::Note|Action::Notch|Action::Word|Action::Markdown|Action::Pptx|Action::Excel){return Err(STALE.into());}
         let title=title.trim();
         let file=if export::is_export(*output){Some(export::prepare(Path::new(&r.root),r.id,node,title,body,*output)?)}else{None};
         let mut p=Preview{node,output:*output,title:title.into(),body:body.into(),digest:String::new(),file};

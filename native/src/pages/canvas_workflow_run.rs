@@ -108,7 +108,11 @@ fn preflight(s:&App,canvas:i64,revision:i64,d:&graph::Definition,input:&str,laun
         if offered.spec.canvas!=canvas||offered.spec.revision!=revision||offered.spec.graph_digest!=db::definition_digest(d)?||!triggers::same_scope(&offered.spec.binding,&binding){return Err("Launch scope changed. Review the trigger again.".into());}
         matches!(offered.spec.mode,triggers::Mode::File{..})
     }else{false};
-    let system=format!("{SYSTEM}{skill_text}");
+    let excel=d.nodes.iter().any(|n|matches!(&n.kind,Kind::Action{output:graph::Action::Excel,..}));
+    let system=if excel{
+        let instruction=SYSTEM.replace("Return plain text.","Return exactly one JSON object with headers (unique nonempty text labels) and rows (rectangular arrays of literal text or signed integer numbers of at most 15 digits). Use 1 to 16 columns and 1 to 100 data rows. No decimals, formulas, missing inferred data, guessed totals, coercion, or extra fields. Do not add Markdown fences. If input is insufficient or incompatible, return an explanation instead of fabricating a table; it will not be exported.");
+        format!("{instruction}{skill_text}\n\nOutput format remains the exact Excel table contract above.")
+    }else{format!("{SYSTEM}{skill_text}")};
     let mut value=input.to_owned();
     let mut node=Some(graph::validate(d)?);
     let mut model_input=None;
@@ -342,7 +346,7 @@ pub(super) fn panel(s:&App)->El{
                     format!("Local Notes · Inbox · {name} (#{id})")
                 }
             },
-            graph::Action::Word|graph::Action::Markdown|graph::Action::Pptx=>match run.binding.project{
+            graph::Action::Word|graph::Action::Markdown|graph::Action::Pptx|graph::Action::Excel=>match run.binding.project{
                 None=>"Local Exports · workspace text file".into(),
                 Some(id)=>format!("Local Exports · project scope #{id}"),
             },
@@ -358,7 +362,14 @@ pub(super) fn panel(s:&App)->El{
         if p.output==graph::Action::Pptx{
             exact=exact.child(notch::hint("PowerPoint text-only draft. Model-provided figures are not independently verified.").wrap());
         }
-        exact=exact.child(notch::hint("Exact text to be created").wrap()).child(notch::hint(p.body).key("workflow-export-body").wrap());
+        if p.output==graph::Action::Excel{
+            exact=exact.child(notch::hint("Excel draft: literal text and integer cells only. Model-provided figures are not independently verified. No formulas or source workbook changes.").wrap());
+            match super::canvas_workflow_export::excel_preview(&p.body){
+                Ok(table)=>{exact=exact.child(notch::hint(table).wrap());}
+                Err(e)=>{exact=exact.child(notch::hint(e).wrap());}
+            }
+        }
+        exact=exact.child(notch::hint(if p.output==graph::Action::Excel{"Exact reviewed table data"}else{"Exact text to be created"}).wrap()).child(notch::hint(p.body).key("workflow-export-body").wrap());
         out=out.child(notch::hint(destination).wrap()).child(notch::hint(format!("Title: {}",p.title)).wrap())
             .child(notch::scroll(exact));
         let yes=p.digest.clone();let no=p.digest;
