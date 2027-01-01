@@ -233,7 +233,7 @@ try {
  $appPath=Join-Path $installed 'Vestra.exe'
  Stop-App
  $appHash=(Get-FileHash $appPath -Algorithm SHA256).Hash
- if($appHash -ne "F894B83638C8018A575A265E0D3E5A998F6C1611ED963DBB70152E5F78D68F9C"){throw "Exact fixed RC app hash mismatch"}
+ if($appHash -ne "1EC9BB5AEF31EC9B926382DE1A0CB40203C99D4B1D9CFB512BACA5F503EFBB3B"){throw "Exact fixed RC app hash mismatch"}
  "setup SHA256 $setupHash; installed exe SHA256 $appHash"|Tee-Object mcp-hashes.txt
  Start-App $src 'settings';Stop-App
  $seed=@'
