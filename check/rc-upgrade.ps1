@@ -243,7 +243,7 @@ try{
   Stop-Vestra;Check before
   Install-Exact $NewSetup "0.12.0-rc.1" "0.12.0.1"
   if((Get-FileHash $app).Hash -eq $oldHash){throw "RC did not replace executable"}
-  if((Get-FileHash $app).Hash -ne "A6D295904C32717F7F81A188BC52BDC3ACC3B2FB6FC6E4E3DE1DF1E4785C1B7A"){throw "Exact fixed RC app hash mismatch"}
+  if((Get-FileHash $app).Hash -ne "F894B83638C8018A575A265E0D3E5A998F6C1611ED963DBB70152E5F78D68F9C"){throw "Exact fixed RC app hash mismatch"}
   Open-App assistant;Wait-Text "*RC_PRIVATE_OLD_MAIN_2*" 20
   Check after;Shot "rc-upgraded-timeline"
   Verify-VaultUi rc
