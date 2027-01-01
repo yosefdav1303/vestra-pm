@@ -6,6 +6,7 @@ const INDEXED: [&str; 6] = ["slots", "drafts", "outcomes", "deeds", "acts", "hel
 /// How often the original of a bot is kept beside its timeline.
 const TIMES: usize = 20;
 const ERROR: &str = "Chat history could not be safely combined. Original history is unchanged.";
+const BACKUPS_FULL: &str = "Chat migration backup limit reached. Original history and backups are unchanged.";
 
 /// Whether every word of a conversation is there after reading it. Older versions wrote fields that
 /// no longer exist, and a newer one may add some. Those do not keep the user out of the chat: this
@@ -208,26 +209,32 @@ pub(super) fn persist(
         (key("native.chats.before-single-timeline"), key("native.chats.single-timeline-map"))
     };
     let data = merged.to_string();
+    let mut full = false;
     let wrote = s.store.write(|db| {
         vestra_core::immediate_write(db, |db| {
             // Do not overwrite concurrent changes or replace an earlier original backup.
             if vestra_core::read_setting(db, key)?.as_deref() != raw {
                 return Err(ERROR.into());
             }
-            // Past the last place the newest original gives way, and never the first ones.
-            let (mut backup, mut map) = places(1);
-            for time in 2..=TIMES {
+            // Preserve every original and map, including partially occupied pairs.
+            let mut free = None;
+            for time in 1..=TIMES {
+                let (backup, map) = places(time);
                 if vestra_core::read_setting(db, &backup)?.is_none() && vestra_core::read_setting(db, &map)?.is_none() {
+                    free = Some((backup, map));
                     break;
                 }
-                (backup, map) = places(time);
             }
+            let Some((backup, map)) = free else {
+                full = true;
+                return Err(BACKUPS_FULL.into());
+            };
             vestra_core::write_setting(db, &backup, &original)?;
             vestra_core::write_setting(db, &map, &mapping.to_string())?;
             vestra_core::write_setting(db, key, &data)
         })
     });
-    wrote.ok_or_else(|| ERROR.to_owned())?;
+    wrote.ok_or_else(|| if full { BACKUPS_FULL.to_owned() } else { ERROR.to_owned() })?;
     Ok(merged)
 }
 
