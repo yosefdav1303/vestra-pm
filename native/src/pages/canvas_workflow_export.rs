@@ -19,7 +19,7 @@ pub struct FileSpec {
     pub expected_sha256: String,
 }
 pub(super) fn is_export(output: Action) -> bool {
-    matches!(output, Action::Word | Action::Markdown)
+    matches!(output, Action::Word | Action::Markdown | Action::Pptx)
 }
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -34,6 +34,7 @@ fn filename(run: i64, node: u32, title: &str, output: Action) -> Result<String, 
     let ext = match output {
         Action::Word => "docx",
         Action::Markdown => "md",
+        Action::Pptx => "pptx",
         _ => return Err("Unsupported workflow export.".into()),
     };
     // ASCII-only slug prevents reserved device paths, confusing Unicode
@@ -66,6 +67,7 @@ fn bytes(output: Action, title: &str, body: &str) -> Result<Vec<u8>, String> {
     let bytes = match output {
         Action::Markdown => format!("# {title}\n\n{body}").into_bytes(),
         Action::Word => vestra_core::docx_bytes(title, body)?,
+        Action::Pptx => super::bot_pptx::workflow_text_pptx(title, body)?,
         _ => return Err("Unsupported workflow export.".into()),
     };
     if bytes.is_empty() || bytes.len() > LIMIT {
@@ -365,6 +367,7 @@ pub(super) fn read_verified(root: &Path, spec: &FileSpec) -> Result<(PathBuf, Ve
     let ext = match spec.output {
         Action::Word => "docx",
         Action::Markdown => "md",
+        Action::Pptx => "pptx",
         _ => return Err("Unsupported workflow file.".into()),
     };
     if spec.name.is_empty()
