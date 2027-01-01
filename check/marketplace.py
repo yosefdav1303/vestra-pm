@@ -69,11 +69,11 @@ else:
     log=pathlib.Path("skill-model.jsonl")
     assert not log.exists() or not log.read_text(encoding="utf8").strip(),"Marketplace must never access model"
     rows=q("SELECT * FROM bot_skills ORDER BY bot,id")
-    expected={"before":[], "installed0":[0], "edited0":[0], "installed100":[0,100]}[phase]
+    expected={"before":[], "installed0":[0], "edited0":[0], "installed100":[0,100], "narrow_edited100":[0,100]}[phase]
     assert [r["bot"] for r in rows]==expected,[dict(r) for r in rows]
     assert not q("SELECT 1 FROM bot_skill_file_journal"),"publication still incomplete"
     evidence=[]
-    for row in rows:evidence.append(check_file(row,row["bot"]==0 and phase in ("edited0","installed100")))
+    for row in rows:evidence.append(check_file(row,(row["bot"]==0 and phase in ("edited0","installed100","narrow_edited100")) or (row["bot"]==100 and phase=="narrow_edited100")))
     assert len(list(root.glob("bots/*/skills/vestra-managed-*/SKILL.md")))==len(expected)
     with open("marketplace-oracle.jsonl","a",encoding="utf8") as f:f.write(json.dumps({"phase":phase,"skills":evidence,"history":expected_turns,"provider_calls":0})+"\n")
     print("PASS",phase,"exact files",len(rows),"history preserved, provider calls zero")

@@ -1,7 +1,7 @@
-name: 'Exact #453 installed curated Marketplace regression'
+name: 'Exact #460 installed curated Marketplace regression'
 on:
   push:
-    branches: [diag/m3-453-marketplace-installed]
+    branches: [diag/m3-460-marketplace-installed]
 permissions:
   contents: read
   actions: read
@@ -28,19 +28,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
-          $run=gh api repos/${{ github.repository }}/actions/runs/52977446806 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "f6a56c3801fad01d1030d4aa48425d3fbf0b5e67" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong or incomplete candidate"}
-          $checkout=gh api repos/${{ github.repository }}/git/commits/fe9d54d3c73a731c186454bf50f7cf9d4392f44d | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne "8472893db565f9cb71c75a55d3f3eafd7608201a" -or "f6a56c3801fad01d1030d4aa48425d3fbf0b5e67" -notin @($checkout.parents.sha)) {throw "wrong actual CI checkout tree"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/52977446806/artifacts | ConvertFrom-Json
+          $run=gh api repos/${{ github.repository }}/actions/runs/53141421868 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "5c5afc99e067c3702687809be702bbd7976ceeeb" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong or incomplete candidate"}
+          $checkout=gh api repos/${{ github.repository }}/git/commits/ddaf52a60aa898b2cda798e196267a0945b1a19e | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne "8a5819ecde553103d43287b8fdc6e285b6f1655b" -or "5c5afc99e067c3702687809be702bbd7976ceeeb" -notin @($checkout.parents.sha)) {throw "wrong actual CI checkout tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/53141421868/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18337129061 -or $setup[0].digest -ne "sha256:853aac3574b213612a9f2cdcb6b257806a03bfb0cbb1ebaf614b090f4b74fe8e" -or $setup[0].expired) {throw "wrong artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18337129061/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18404373153 -or $setup[0].digest -ne "sha256:be4afeff05f593fa3b731c4c035f3494845f2d0441a7e4cb9bcc877ea341dfa1" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18404373153/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "853aac3574b213612a9f2cdcb6b257806a03bfb0cbb1ebaf614b090f4b74fe8e") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "be4afeff05f593fa3b731c4c035f3494845f2d0441a7e4cb9bcc877ea341dfa1") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=f6a56c3801fad01d1030d4aa48425d3fbf0b5e67 checkout=fe9d54d3c73a731c186454bf50f7cf9d4392f44d tree=8472893db565f9cb71c75a55d3f3eafd7608201a artifact=18337129061 zip=$hash"
+          "Verified exact head=5c5afc99e067c3702687809be702bbd7976ceeeb checkout=ddaf52a60aa898b2cda798e196267a0945b1a19e tree=8a5819ecde553103d43287b8fdc6e285b6f1655b artifact=18404373153 zip=$hash"
       - name: Installed synthetic Marketplace physical UI UAT
         shell: pwsh
         env:
@@ -51,16 +51,16 @@ jobs:
           NO_PROXY: "localhost,127.0.0.1"
         run: |
           $ErrorActionPreference="Stop"
-          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.12.0-rc.1_x64-setup.exe")
           if ($setup.Count -ne 1) {throw "wrong installer basename"}
           $setupHash=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($setupHash -ne "5ad52329e667651667faa11d09746e4876df7b5d0e5bda8105c214b0e53697a0") {throw "wrong exact setup hash"}
+          if ($setupHash -ne "80cb260f6490553a14bcff424861f734b5094a8990b82cf9fdb2db39e40f8679") {throw "wrong exact setup hash"}
           "Exact setup SHA256 $setupHash"
           & check/marketplace.ps1 -Setup $setup[0].FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-453-marketplace-synthetic-evidence
+          name: installed-460-marketplace-synthetic-evidence
           path: |
             skill-*.jpg
             skill-controls-*.txt

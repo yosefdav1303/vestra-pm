@@ -46,7 +46,7 @@ public static class W {
 }
 "@
 $script:x = 0; $script:y = 0; $script:w=1000; $script:h=680
-function Place {
+function Place([int]$targetWidth=1000,[int]$targetHeight=680) {
   $w = [IntPtr]::Zero
   foreach ($i in 1..25) {
     $w = [W]::Main()
@@ -63,8 +63,8 @@ function Place {
   $o = New-Object W+R; $c = New-Object W+R; $work = New-Object W+R
   if(-not [W]::GetWindowRect($w,[ref]$o) -or -not [W]::GetClientRect($w,[ref]$c) -or -not [W]::WorkArea($w,[ref]$work)){throw "Unable to verify native monitor work area"}
   $dw = [Math]::Max(0,($o.r-$o.l)-($c.r-$c.l)); $dh = [Math]::Max(0,($o.b-$o.t)-($c.b-$c.t))
-  $outerWidth=[Math]::Min(1000+$dw,($work.r-$work.l)-16)
-  $outerHeight=[Math]::Min(680+$dh,($work.b-$work.t)-16)
+  $outerWidth=[Math]::Min($targetWidth+$dw,($work.r-$work.l)-16)
+  $outerHeight=[Math]::Min($targetHeight+$dh,($work.b-$work.t)-16)
   if($outerWidth -lt 800 -or $outerHeight -lt 520){throw "Monitor work area too small for installed physical diagnostic"}
   if(-not [W]::SetWindowPos($w,[IntPtr]::Zero,($work.l+8),($work.t+8),$outerWidth,$outerHeight,4)){throw "Unable to place window inside monitor work area"}
   [W]::SetForegroundWindow($w) | Out-Null
@@ -97,6 +97,7 @@ function Stop-Vestra { Get-Process Vestra -ErrorAction SilentlyContinue | Stop-P
 function Install([string]$setup) {
   $installer = Start-Process $setup -ArgumentList "/S" -Wait -PassThru; if ($installer.ExitCode -ne 0) { throw "installer exit $($installer.ExitCode)" }; Start-Sleep -Seconds 4; Stop-Vestra
   if (-not (Test-Path $script:app)) { throw "not installed" }
+  if ((Get-FileHash $script:app -Algorithm SHA256).Hash -ne "D656230C7B6CD29624D6053697C789BEA55755AB8F976EB7A743FEAE6F8EB6C1" -or (Get-Item $script:app).VersionInfo.ProductVersion -ne "0.12.0-rc.1"){throw "Installed binary identity mismatch"}
   "installed $script:app version $((Get-Item $script:app).VersionInfo.ProductVersion) sha $((Get-FileHash $script:app).Hash)"
 }
 function Open([string]$page) {
@@ -162,6 +163,97 @@ function Put([string]$key,[string]$value){
  [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v")
  Start-Sleep -Milliseconds 500
 }
+# The TextArea shell and its inner UIA Edit have different keys. Their rectangles can extend
+# outside the scroll pane. In the prior run the shell centre was y80, above the profile y104,
+# so a hit test on the parent group did not prove a click in the actual text input.
+function MarkdownTarget {
+ $all=Dump-Controls "markdown-target"
+ $groups=@($all|Where-Object{$_.Current.AutomationId -eq "bot-skill-markdown"})
+ $viewports=@($all|Where-Object{$_.Current.AutomationId -eq "bot-profile-body"})
+ if($groups.Count -ne 1 -or $viewports.Count -ne 1){throw "Expected one Markdown group and one profile viewport"}
+ $desc=$groups[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+ $fields=@($desc|Where-Object{$_.Current.ControlType.ProgrammaticName -eq "ControlType.Edit" -and $_.Current.Name -eq "Markdown" -and $_.Current.AutomationId -eq "input"})
+ if($fields.Count -ne 1){throw "Expected one named actual Markdown Edit inside its group"}
+ return [pscustomobject]@{Field=$fields[0];Viewport=$viewports[0]}
+}
+function ElementId($element){
+ if($null -eq $element){return ""}
+ return ($element.GetRuntimeId() -join ":")
+}
+function AssertMarkdownFocus($element){
+ $actual=[System.Windows.Automation.AutomationElement]::FocusedElement
+ $expectedId=ElementId $element
+ $vestra=@(Get-Process Vestra -ErrorAction SilentlyContinue|ForEach-Object Id)
+ if([string]::IsNullOrEmpty($expectedId) -or (ElementId $actual) -ne $expectedId -or $actual.Current.ProcessId -notin $vestra -or -not $actual.Current.HasKeyboardFocus){
+   throw "The real Markdown inner Edit does not have keyboard focus"
+ }
+}
+function AssertMarkdownValue($element,[string]$value,[string]$phase){
+ $wanted=$value.Replace("`r`n","`n")
+ $readable=@()
+ try{
+   $vp=$element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+   $readable+=([string]$vp.Current.Value).Replace("`r`n","`n")
+ }catch{}
+ try{
+   $tp=$element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+   $readable+=([string]$tp.DocumentRange.GetText(-1)).Replace("`r`n","`n")
+ }catch{}
+ if(-not @($readable|Where-Object{$_ -ceq $wanted}).Count){
+   $lens=@($readable|ForEach-Object{$_.Length}) -join ","
+   throw "Exact Markdown Edit value mismatch before Save ($phase): expected chars $($wanted.Length), readable lengths [$lens]"
+ }
+ "EXACT_MARKDOWN_INPUT_VALUE_PASS $phase chars=$($wanted.Length)"
+}
+function PutMarkdown([string]$before,[string]$value){
+ $clicked=$false
+ for($attempt=0;$attempt -lt 20;$attempt++){
+   $target=MarkdownTarget
+   $field=$target.Field
+   $r=$field.Current.BoundingRectangle; $v=$target.Viewport.Current.BoundingRectangle
+   # The click point must be inside the visible intersection, not merely the un-clipped
+   # accessibility rectangle, and it must resolve to the exact inner input in this process.
+   $left=[Math]::Max([Math]::Max($r.Left,$v.Left),$script:x+2)
+   $right=[Math]::Min([Math]::Min($r.Right,$v.Right),$script:x+$script:w-2)
+   $top=[Math]::Max([Math]::Max($r.Top,$v.Top),$script:y+2)
+   $bottom=[Math]::Min([Math]::Min($r.Bottom,$v.Bottom),$script:y+$script:h-2)
+   $id=ElementId $field
+   if($right-$left -gt 12 -and $bottom-$top -gt 12 -and -not [string]::IsNullOrEmpty($id)){
+     $ax=[int](($left+$right)/2);$ay=[int](($top+$bottom)/2)
+     [W]::SetCursorPos($ax,$ay)|Out-Null;Start-Sleep -Milliseconds 250
+     $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new([double]$ax,[double]$ay))
+     for($i=0;$i -lt 20 -and $null -ne $hit;$i++){
+       if((ElementId $hit) -eq $id -and $hit.Current.ProcessId -eq $field.Current.ProcessId){
+         Write-Host "Physical exact inner Markdown Edit hit [$ax,$ay], visible intersection [$left,$top,$right,$bottom], profile rect $v"
+         Press ($ax-$script:x) ($ay-$script:y)
+         $clicked=$true;break
+       }
+       $hit=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+     }
+   }
+   if($clicked){break}
+   # Scroll OUTSIDE the nested editor, within the left padding of the actual profile viewport.
+   [W]::SetCursorPos([int]($v.Left+6),[int]($v.Top+$v.Height/2))|Out-Null
+   $delta=if($attempt -lt 10){[uint32]480}else{[uint32]4294966816}
+   [W]::mouse_event(0x800,0,0,$delta,[UIntPtr]::Zero);Start-Sleep -Milliseconds 550
+ }
+ if(-not $clicked){Shot "skill-markdown-no-visible-edit";throw "No visible exact Markdown Edit; no blind keyboard input"}
+ $field=(MarkdownTarget).Field
+ AssertMarkdownFocus $field
+ AssertMarkdownValue $field $before "before"
+ $env:ACTION_UAT_TEXT=$value
+ & powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::SetText($env:ACTION_UAT_TEXT)'
+ if($LASTEXITCODE -ne 0){throw "Synthetic clipboard failure"}
+ [System.Windows.Forms.SendKeys]::SendWait("^a");[System.Windows.Forms.SendKeys]::SendWait("^v")
+ Start-Sleep -Milliseconds 800
+ $field=(MarkdownTarget).Field
+ AssertMarkdownFocus $field
+ AssertMarkdownValue $field $value "edited"
+ Shot "skill-marketplace-verified-input-before-save"
+}
+
+
+
 function Check([string]$phase){
  python check/marketplace.py $db $phase
  if($LASTEXITCODE -ne 0){throw "Marketplace oracle failed $phase"}
@@ -199,13 +291,25 @@ try {
  $id=[int](python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_skills WHERE bot=0').fetchone()[0])" $db)
  Key "bot-skill-$id";Key "bot-skill-edit"
  $raw=Get-Content (Join-Path (Split-Path (Split-Path $db)) "bots/0/skills/vestra-managed-$id/SKILL.md") -Raw
- Put "bot-skill-markdown" ($raw.Replace("Meeting summary","Edited meeting summary"))
+ PutMarkdown $raw ($raw.Replace("Meeting summary","Edited meeting summary"))
  Key "bot-skill-markdown-save";Check "edited0";Shot "skill-marketplace-edited0"
  Stop-Vestra;Open "assistant";Check "edited0"
  Profile 100;Preview;Check "edited0";Key "bot-marketplace-confirm";Check "installed100";Shot "skill-marketplace-installed100"
  Stop-Vestra;Open "assistant";Check "installed100"
  Profile 0;Preview;Key "bot-marketplace-confirm";Check "installed100"
  "INSTALLED_MARKETPLACE_PASS exact static search/tag/full preview, cancel, editable managed local files, per-bot ownership, duplicate/restart and zero provider calls"
+ Stop-Vestra;Open "assistant";Place 1000 576
+ if($script:h -gt 576){throw "Short client height not attained"}
+ "NARROW_CLIENT_SIZE $script:w x $script:h"
+ Check "installed100"
+ Key "bot-100";Key "bot-panel-toggle";Key "panel-settings"
+ $id=[int](python -c "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM bot_skills WHERE bot=100').fetchone()[0])" $db)
+ Key "bot-skill-$id";Key "bot-skill-edit"
+ $raw=Get-Content (Join-Path (Split-Path (Split-Path $db)) "bots/100/skills/vestra-managed-$id/SKILL.md") -Raw
+ PutMarkdown $raw ($raw.Replace("Meeting summary","Edited meeting summary"))
+ Key "bot-skill-markdown-save";Check "narrow_edited100"
+ Stop-Vestra;Open "assistant";Check "narrow_edited100"
+ "INSTALLED_MARKETPLACE_NARROW_EDIT_RESTART_PASS"
 } finally {
  Shot "skill-marketplace-last";Stop-Vestra
  if(!$model.HasExited){Stop-Process -Id $model.Id -Force}
