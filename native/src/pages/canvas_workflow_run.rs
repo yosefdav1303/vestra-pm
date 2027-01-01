@@ -342,7 +342,7 @@ pub(super) fn panel(s:&App)->El{
                     format!("Local Notes · Inbox · {name} (#{id})")
                 }
             },
-            graph::Action::Word|graph::Action::Markdown=>match run.binding.project{
+            graph::Action::Word|graph::Action::Markdown|graph::Action::Pptx=>match run.binding.project{
                 None=>"Local Exports · workspace text file".into(),
                 Some(id)=>format!("Local Exports · project scope #{id}"),
             },
@@ -354,6 +354,9 @@ pub(super) fn panel(s:&App)->El{
                 .child(notch::hint("New local file only. Existing files are never overwritten.").wrap())
                 .child(notch::hint(format!("Source SHA256: {}",file.source_sha256)).wrap())
                 .child(notch::hint(format!("Expected output SHA256: {}",file.expected_sha256)).wrap());
+        }
+        if p.output==graph::Action::Pptx{
+            exact=exact.child(notch::hint("PowerPoint text-only draft. Model-provided figures are not independently verified.").wrap());
         }
         exact=exact.child(notch::hint("Exact text to be created").wrap()).child(notch::hint(p.body).key("workflow-export-body").wrap());
         out=out.child(notch::hint(destination).wrap()).child(notch::hint(format!("Title: {}",p.title)).wrap())
