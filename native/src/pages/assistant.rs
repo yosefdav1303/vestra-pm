@@ -845,10 +845,11 @@ fn shape(s: &mut App, line: Line, asked: String, design: bool) {
             return;
         }
         let answer = answer.and_then(|mut answer| {
-            answer.text = match excel_target.as_ref() {
-                Some(target) => super::assistant_excel::finish(target, &answer.text)?,
-                None => answer.text,
-            };
+            if let Some(target) = excel_target.as_ref() {
+                let (diff, order) = super::assistant_excel::prepare_proposal(target, &answer.text)?;
+                answer.text = diff;
+                answer.orders.push(order);
+            }
             Ok(answer)
         });
         reply.send(answer).ok();
