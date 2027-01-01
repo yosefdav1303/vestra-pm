@@ -513,6 +513,22 @@ mod tests{
             assert!(main.state.board.workflow.live.preview.is_some(),"{}",main.state.board.workflow.live.words);
             click(&mut main,"workflow-cancel-live");test_model::nothing(&inbox);
             let body=if output==graph::Action::Excel{r#"{"headers":["Item","Qty"],"rows":[["synthetic local export",12]]}"#}else{"## Approved facts\n**Decision:** synthetic local export."};
+            if output==graph::Action::Excel{
+                click(&mut main,"workflow-review-live");click(&mut main,"workflow-start-live");
+                wait_main(&mut main,|s|current(s).is_some_and(|r|r.attempt.is_some()));
+                let run=current(&main.state).unwrap().id;
+                let call=test_model::next(&inbox);
+                call.reply.send(r#"{"headers":["Item","Qty"],"rows":[["=1+1",12]]}"#.into()).unwrap();
+                wait_main(&mut main,|s|!s.board.workflow.live.running());
+                let stopped=main.state.store.read(|c|db::get(c,run)).unwrap().unwrap();
+                assert_eq!(stopped.phase,db::Phase::Stopped);
+                assert!(stopped.pending.is_none()&&stopped.receipt.is_none()&&stopped.publication.is_none());
+                assert!(std::fs::read_dir(root.path().join("Exports")).unwrap().next().is_none());
+                assert!(bot_make::list(&main.state).unwrap().is_empty());test_model::nothing(&inbox);
+                let access=main.accessibility_json().to_string();
+                assert!(stopped.words.contains("formula-like")&&main.state.board.workflow.live.words.contains("formula-like")&&access.contains("formula-like"),"Invalid Excel must show static validation reason, not generic authorization: {}; {access}",stopped.words);
+                assert!(!stopped.words.contains("=1+1"));
+            }
             let decisions=if output==graph::Action::Markdown{vec![true]}else{vec![false,true]};
             let mut committed=None;
             for yes in decisions{
