@@ -535,6 +535,7 @@ pub(super) fn drop_like(s: &mut App, words: &str) -> Option<(String, Kind)> {
 /// What the profile shows of all this.
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) templates: Option<Box<TemplateShelf>>,
     /// The way of working that is open.
     pub(super) open: Option<i64>,
     /// Its steps, one on each line, while the user changes them.
@@ -657,6 +658,79 @@ pub(super) fn save_steps(s: &mut App) {
         }
         None if same => s.bot_ui.learn.steps = None,
         None => s.bot_ui.error = Some(t("Write 1 to 12 short steps, one on each line.").to_owned()),
+    }
+}
+
+
+/// Owner-only workspace-global template catalog. A boxed state keeps App's stack stable.
+pub(super) struct TemplateShelf{
+    pub(super) query:TextEdit,
+    pub(super) category:Option<&'static str>,
+    pub(super) review:Option<TemplateCopyReview>,
+    pub(super) notice:Option<String>,
+}
+impl Default for TemplateShelf{
+    fn default()->Self{Self{query:TextEdit::new(""),category:None,review:None,notice:None}}
+}
+#[derive(Clone)]
+pub(super) struct TemplateCopyReview{
+    pub(super) id:&'static str,
+    pub(super) title:&'static str,
+    pub(super) raw:String,
+    pub(super) digest:String,
+    actor:i64,
+    root:std::path::PathBuf,
+    revision:u64,
+}
+
+pub(super) fn template_market_available(s:&App)->bool{
+    bot_view::profile_open(s)&&s.bot_ui.active==0&&bot_view::scope(s).is_none()
+        && bot_view::active(s).is_some_and(|b|b.id==0)
+        && s.store.root.is_some()
+        && s.store.read(super::canvas_workflow::template_owner).unwrap_or(false)
+}
+pub(super) fn template_market_entries(query:&str,category:Option<&str>)->Vec<super::canvas_workflow::LocalTemplate>{
+    let query=query.trim().to_lowercase();
+    super::canvas_workflow::LOCAL_TEMPLATES.iter().filter_map(|id|super::canvas_workflow::local_template(id))
+        .filter(|entry|{
+            let searchable=format!("{} {} {} {}",entry.id,entry.title,entry.category,entry.about).to_lowercase();
+            category.is_none_or(|tag|tag==entry.category)&&query.split_whitespace().all(|word|searchable.contains(word))
+        }).collect()
+}
+pub(super) fn template_market_open(s:&mut App){
+    if !template_market_available(s){return}
+    s.bot_ui.learn=Panel{templates:Some(Box::new(TemplateShelf::default())),..Default::default()};
+}
+pub(super) fn template_market_preview(s:&mut App,id:&str){
+    if !template_market_available(s){return}
+    let Some(template)=super::canvas_workflow::local_template(id)else{return};
+    let Some(root)=s.store.root.as_ref().and_then(|p|p.canonicalize().ok())else{
+        s.bot_ui.error=Some("Current workspace path could not be verified.".into());return
+    };
+    let Ok((raw,digest))=super::canvas_workflow::template_review(&template)else{return};
+    let review=TemplateCopyReview{id:template.id,title:template.title,raw,digest,actor:s.bot_ui.active,root,revision:s.store.revision().0};
+    if let Some(shelf)=s.bot_ui.learn.templates.as_mut(){shelf.review=Some(review);shelf.notice=None;}
+}
+pub(super) fn template_market_cancel(s:&mut App){
+    if let Some(shelf)=s.bot_ui.learn.templates.as_mut(){shelf.review=None;}
+}
+pub(super) fn template_market_confirm(s:&mut App){
+    // Consume the precise visible preview before any operation. It can never be replayed.
+    let Some(p)=s.bot_ui.learn.templates.as_mut().and_then(|shelf|shelf.review.take())else{return};
+    let Some(template)=super::canvas_workflow::local_template(p.id)else{return};
+    let valid=template_market_available(s)&&s.bot_ui.active==p.actor&&s.store.revision().0==p.revision
+        && s.store.root.as_ref().and_then(|r|r.canonicalize().ok()).as_ref()==Some(&p.root)
+        && template.title==p.title
+        && super::canvas_workflow::template_review(&template).ok()==Some((p.raw.clone(),p.digest.clone()));
+    if !valid{s.bot_ui.error=Some("Template review is stale; preview again. No Canvas was created.".into());return}
+    // No selection change, workflow engine, model, connector, trigger or bot mutation. Only the
+    // independent global Canvas definition and its exact receipt are written in a transaction.
+    let copied=s.store.write(|db|super::canvas_workflow::install_local_template(db,p.actor,p.id,&p.digest));
+    if let Some(shelf)=s.bot_ui.learn.templates.as_mut(){
+        shelf.notice=Some(match copied{
+            Some(id)=>format!("Created local Canvas #{}: {}. Open it under Work > Canvas, then choose Workflow. Nothing ran.",id,p.title),
+            None=>s.store.error.clone().unwrap_or_else(||"No Canvas saved.".into()),
+        });
     }
 }
 

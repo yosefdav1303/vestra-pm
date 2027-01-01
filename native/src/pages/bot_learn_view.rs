@@ -8,7 +8,7 @@ use crate::i18n::t;
 use crate::{App, ui};
 use chrono::{Local, TimeZone};
 use rune::{El, TextEdit, col, icon, row, spacer, text};
-use rune_kit::{Kit, TextArea};
+use rune_kit::{Kit, TextArea, TextInput};
 
 fn section(title: &str, k: &Kit) -> El {
     col().w_full().gap(7.0).child(label(title, k))
@@ -71,7 +71,8 @@ pub(super) fn list(s: &App, k: &Kit) -> El {
                 })
         })
         .collect();
-    let list = section(t("Skills"), k);
+    let list = section(t("Skills"), k).children(learning::template_market_available(s).then(||btn(None,"Explore workflow templates / Jelajahi template",Look::Outline,true,k)
+        .key("bot-template-marketplace-open").on_press(learning::template_market_open)));
     let rejected: Vec<El> = s
         .store
         .root
@@ -94,6 +95,7 @@ pub(super) fn list(s: &App, k: &Kit) -> El {
 
 /// The open way of working. It takes the place of the profile until the user goes back.
 pub(super) fn open(s: &App, k: &Kit) -> Option<El> {
+    if let Some(templates)=template_market(s,k){return Some(templates)}
     let id = s.bot_ui.learn.open?;
     let kept = learning::kept(s);
     let skill = kept.iter().find(|skill| skill.id == id)?;
@@ -308,4 +310,45 @@ fn buttons(s: &App, skill: &Skill, steps: &[String], k: &Kit) -> El {
                 .key("bot-skill-delete")
                 .on_press(|s: &mut App| s.bot_ui.learn.deleting = true),
         )
+}
+
+fn template_market(s:&App,k:&Kit)->Option<El>{
+    if !learning::template_market_available(s){return None}
+    let shelf=s.bot_ui.learn.templates.as_ref()?;
+    let back=tool(&ui::ARROW_LEFT,t("Back to Bot profile"),false,k)
+        .key("bot-template-back").on_press(|s:&mut App|s.bot_ui.learn=Default::default());
+    let mut pane=col().key("bot-template-market").w_full().gap(12.)
+        .child(row().gap(8.).center_y().child(back).child(text("Explore workflow templates / Jelajahi template").font(ui::display(18.,750.)).color(k.c.text_base).wrap()));
+    if let Some(review)=&shelf.review{
+        pane=pane.child(hint(&format!("Destination: new workspace-global Canvas · {}. Visible to the local workspace owner; not a per-bot private file.",review.title),k))
+            .child(hint("Editable draft only. No configured trigger, Bot Step, model, script or network; installing does not run or enable anything. Add an approved Bot Step and separately review live execution to use it beyond a local dry run.",k))
+            .child(hint(&format!("Exact graph SHA-256: {}",review.digest),k))
+            .child(col().key("bot-template-full-preview").w_full().gap(2.).children(review.raw.lines().map(|line|
+                text(if line.is_empty(){" ".to_owned()}else{line.to_owned()}).font(face(12.,400.)).color(k.c.text_base).w_full().wrap())))
+            .child(row().gap(8.).flex_wrap()
+                .child(btn(None,t("Cancel"),Look::Ghost,true,k).key("bot-template-cancel").on_press(learning::template_market_cancel))
+                .child(btn(None,"Create local Canvas copy / Buat salinan",Look::Primary,true,k)
+                    .key("bot-template-confirm").on_press(learning::template_market_confirm)));
+        return Some(pane)
+    }
+    pane=pane.child(hint("Curated native workflow drafts, for the unrestricted Vestra owner only. Preview every node, parameter, edge and limit before creating a new local copy.",k))
+        .children(shelf.notice.as_ref().map(|notice|hint(notice,k).key("bot-template-notice")))
+        .child(TextInput::new(&shelf.query).width(None).placeholder("Search workflow templates / Cari template")
+            .on_edit(|s:&mut App|&mut s.bot_ui.learn.templates.as_mut().expect("open template catalog").query)
+            .build(k).key("bot-template-search"));
+    pane=pane.child(row().gap(6.).flex_wrap().children([None,Some("Notes"),Some("Exports")].into_iter().map(|category|
+        segment(category.unwrap_or("All"),shelf.category==category,k)
+            .key(format!("bot-template-tag-{}",category.unwrap_or("All").to_lowercase()))
+            .on_press(move|s:&mut App|{if let Some(shelf)=s.bot_ui.learn.templates.as_mut(){shelf.category=category;}}))));
+    let entries=learning::template_market_entries(&shelf.query.text,shelf.category);
+    if entries.is_empty(){pane=pane.child(hint("No matching workflow templates.",k));}
+    for entry in entries{
+        let id=entry.id;
+        pane=pane.child(col().w_full().gap(5.)
+            .child(label(entry.title,k)).child(hint(&format!("{} · {}",entry.category,entry.about),k))
+            .child(btn(None,"Preview complete graph",Look::Outline,true,k)
+                .key(format!("bot-template-preview-{id}"))
+                .on_press(move|s:&mut App|learning::template_market_preview(s,id))));
+    }
+    Some(pane)
 }

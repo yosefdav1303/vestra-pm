@@ -43,6 +43,7 @@ const CANCEL: &str = "Sign-in cancelled.";
 const LIMIT: &str = "Repository is not among the bounded authorized installation repositories.";
 const TIMEOUT: &str = "Sign-in timed out. Try again.";
 const HELP: &str = "Use /connector github repos, repo owner/name, issue owner/name number, pr owner/name number or diff owner/name number.";
+const LIST_HELP: &str = "Use /connector github repos to see installation IDs, then /connector github prs or issues <installation-id> <owner/repo> <open|closed|all> <page 1-3>.";
 type Result<T> = std::result::Result<T, &'static str>;
 type Form = Vec<(&'static str, String)>;
 fn client() -> Option<&'static str> {
@@ -102,6 +103,7 @@ impl Account {
     }
 }
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(test,derive(Clone))]
 struct Credential {
     client: String,
     root: String,
@@ -256,6 +258,23 @@ impl Repo {
         format!("{}/{}", self.owner, self.repo)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListKind { Prs, Issues }
+impl ListKind {
+    fn endpoint(self) -> &'static str { match self { Self::Prs=>"pulls", Self::Issues=>"issues" } }
+    fn label(self) -> &'static str { match self { Self::Prs=>"Pull requests", Self::Issues=>"Issues" } }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListState { Open, Closed, All }
+impl ListState {
+    fn parse(value:&str)->Option<Self>{match value{"open"=>Some(Self::Open),"closed"=>Some(Self::Closed),"all"=>Some(Self::All),_=>None}}
+    fn word(self)->&'static str{match self{Self::Open=>"open",Self::Closed=>"closed",Self::All=>"all"}}
+    fn accepts(self,state:&str)->bool{matches!(state,"open"|"closed")&&(self==Self::All||state==self.word())}
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ListRead {
+    installation:u64, repo:Repo, kind:ListKind, state:ListState, page:u8,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ReadOp {
     Repos,
@@ -263,11 +282,22 @@ pub(super) enum ReadOp {
     Issue(Repo, u64),
     Pr(Repo, u64),
     Diff(Repo, u64),
+    List(ListRead),
 }
 pub(super) fn command(prompt: &str) -> Option<Result<ReadOp>> {
     let words: Vec<_> = prompt.split_whitespace().collect();
     if words.first() != Some(&"/connector") || words.get(1) != Some(&"github") {
         return None;
+    }
+    if words.get(2).is_some_and(|w|matches!(*w,"prs"|"issues")){
+        let parsed=(||{
+            let [kind,install,repo,state,page]=&words[2..] else{return None;};
+            if !install.bytes().all(|b|b.is_ascii_digit())||!page.bytes().all(|b|b.is_ascii_digit()){return None;}
+            let installation=install.parse::<u64>().ok().filter(|n|*n>0)?;
+            let page=page.parse::<u8>().ok().filter(|n|(1..=3).contains(n))?;
+            Some(ReadOp::List(ListRead{installation,repo:Repo::parse(repo)?,kind:if *kind=="prs"{ListKind::Prs}else{ListKind::Issues},state:ListState::parse(state)?,page}))
+        })();
+        return Some(parsed.ok_or(LIST_HELP));
     }
     let op = match &words[2..] {
         [] | ["repos"] => Some(ReadOp::Repos),
@@ -297,6 +327,7 @@ enum Get {
     Issue(Repo, u64),
     Pr(Repo, u64),
     Diff(Repo, u64),
+    List(ListRead),
 }
 impl Get {
     fn path(&self) -> String {
@@ -307,6 +338,7 @@ impl Get {
             Self::Repo(r) => format!("/repos/{}", r.full()),
             Self::Issue(r, n) => format!("/repos/{}/issues/{n}", r.full()),
             Self::Pr(r, n) | Self::Diff(r, n) => format!("/repos/{}/pulls/{n}", r.full()),
+            Self::List(v)=>format!("/repos/{}/{}?state={}&sort=created&direction=desc&per_page=10&page={}",v.repo.full(),v.kind.endpoint(),v.state.word(),v.page),
         }
     }
     fn diff(&self) -> bool {
@@ -612,6 +644,38 @@ fn safe(s: &str, max: usize) -> String {
     }
     out
 }
+fn list_rows(list:&ListRead,repo_id:u64,value:&Value)->Result<String>{
+    let rows=value.as_array().filter(|rows|rows.len()<=10).ok_or(BAD)?;
+    let expected_url=format!("{API}/repos/{}",list.repo.full());
+    let mut seen=std::collections::BTreeSet::new();
+    let mut shown=0usize;let mut skipped=0usize;
+    let mut out=format!("{DATA_MARK}\n\nGitHub App · {} · {} · installation {} · state {} · page {}\n\n",list.kind.label(),safe(&list.repo.full(),201),list.installation,list.state.word(),list.page);
+    for row in rows{
+        let number=row["number"].as_u64().filter(|n|*n>0&&*n<=u32::MAX as u64&&seen.insert(*n)).ok_or(BAD)?;
+        let state=row["state"].as_str().filter(|s|list.state.accepts(s)).ok_or(BAD)?;
+        match list.kind{
+            ListKind::Prs if row["base"]["repo"]["id"].as_u64()!=Some(repo_id)=>return Err(BAD),
+            ListKind::Issues=>{
+                if row["repository_url"].as_str()!=Some(expected_url.as_str()){return Err(BAD);}
+                // GitHub issues endpoint includes pull requests; do not mislabel them.
+                if let Some(pr)=row.get("pull_request"){
+                    if !pr.is_object(){return Err(BAD);}skipped+=1;continue;
+                }
+            },
+            _=>{}
+        }
+        let title=row["title"].as_str().filter(|s|!s.trim().is_empty()).ok_or(BAD)?;
+        let title=safe(&title.replace(['\r','\n']," "),500);
+        out.push_str(&format!("- #{} · {} · {}\n",number,state,title));shown+=1;
+    }
+    if shown==0{out.push_str("No matching entries on this page.\n");}
+    out.push_str(&format!("\n{} matching entries from {} API rows; {} pull request rows excluded. Only this requested page (maximum 10 rows). Pages 1–3 are explicit; no automatic pagination.",shown,rows.len(),skipped));
+    Ok(out)
+}
+#[cfg(test)]
+fn fixtures()->&'static std::sync::Mutex<std::collections::BTreeMap<String,(Credential,String)>>{
+    static MAP:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<String,(Credential,String)>>>=std::sync::OnceLock::new();MAP.get_or_init(Default::default)
+}
 pub(super) struct Lease {
     pub(super) permit: Permit,
     credential: Credential,
@@ -657,18 +721,47 @@ impl Lease {
         if user != self.credential.account {
             return Err(REAUTH);
         }
-        let installs = installation_ids(&json(fetch(&Get::Installs)?)?)?;
+        let installation_data=json(fetch(&Get::Installs)?)?;
+        let installs=installation_ids(&installation_data)?;
+        // Lists never search a different installation, even if the repository is public
+        // or appears under another installation. The requested page is one fixed GET.
+        if let ReadOp::List(mut list)=op.clone(){
+            if !installs.contains(&list.installation){return Err(LIMIT);}
+            let app_id=installation_data["installations"].as_array().and_then(|rows|rows.iter().find(|row|row["id"].as_u64()==Some(list.installation))).and_then(|row|row["app_id"].as_u64()).ok_or(INSTALL)?;
+            let selected=members(&json(fetch(&Get::Repos(list.installation))?)?)?;
+            let mut matches=selected.into_iter().filter(|m|m.repo.full().eq_ignore_ascii_case(&list.repo.full()));
+            let m=matches.next().ok_or(LIMIT)?;
+            if matches.next().is_some(){return Err(BAD);}
+            drop(matches);
+            list.repo=m.repo;
+            let rows=json(fetch(&Get::List(list.clone()))?)?;
+            let content=list_rows(&list,m.id,&rows)?;
+            // Reject a public fallback or replaced repository if account or the
+            // same selected installation changes while the list is in flight.
+            let checked_user=Account::from(&json(fetch(&Get::User)?)?)?;
+            if checked_user!=self.credential.account{return Err(REAUTH);}
+            let checked_installation_data=json(fetch(&Get::Installs)?)?;
+            let checked_installs=installation_ids(&checked_installation_data)?;
+            if !checked_installs.contains(&list.installation){return Err(LIMIT);}
+            if !checked_installation_data["installations"].as_array().is_some_and(|rows|rows.iter().any(|row|row["id"].as_u64()==Some(list.installation)&&row["app_id"].as_u64()==Some(app_id))){return Err(INSTALL);}
+            let checked=members(&json(fetch(&Get::Repos(list.installation))?)?)?;
+            let mut matched=checked.into_iter().filter(|member|member.repo.full().eq_ignore_ascii_case(&list.repo.full()));
+            if !matched.next().is_some_and(|member|member.id==m.id)||matched.next().is_some(){return Err(LIMIT);}
+            self.access()?;
+            return Ok(self.scrub(content));
+        }
         let wanted = match &op {
             ReadOp::Repos => None,
             ReadOp::Repo(r) | ReadOp::Issue(r, _) | ReadOp::Pr(r, _) | ReadOp::Diff(r, _) => {
                 Some(r)
             }
+            ReadOp::List(_)=>return Err(BAD),
         };
         let mut found = Vec::new();
         for id in installs {
             for m in members(&json(fetch(&Get::Repos(id))?)?)? {
                 if wanted.is_none_or(|r| r.full().eq_ignore_ascii_case(&m.repo.full())) {
-                    found.push(m);
+                    found.push((id,m));
                 }
                 if wanted.is_none() && found.len() >= 10 {
                     break;
@@ -680,12 +773,13 @@ impl Lease {
         }
         let mut out = format!("{DATA_MARK}\n\nGitHub App · bounded authorized read\n\n");
         if matches!(op, ReadOp::Repos) {
-            for m in found {
-                out.push_str(&format!("- {}\n", safe(&m.repo.full(), 201)));
+            for (installation,m) in found {
+                out.push_str(&format!("- {} (installation {})\n", safe(&m.repo.full(), 201),installation));
             }
-            out.push_str("\nFirst 10 repositories within first five installations only.");
+            out.push_str("\nFirst 10 repositories within first five installations only.\n");
+            out.push_str(t(LIST_HELP));
         } else {
-            let m = found.into_iter().next().ok_or(LIMIT)?;
+            let (_,m) = found.into_iter().next().ok_or(LIMIT)?;
             let request = match &op {
                 ReadOp::Repo(_) => Get::Repo(m.repo.clone()),
                 ReadOp::Issue(_, n) => Get::Issue(m.repo.clone(), *n),
@@ -754,6 +848,11 @@ impl Lease {
         Ok(self.scrub(out))
     }
     pub(super) fn read(&self, op: ReadOp) -> Result<String> {
+        #[cfg(test)]
+        {
+            let base=fixtures().lock().unwrap().get(&self.credential.root).map(|(_,base)|base.clone());
+            if let Some(base)=base{return self.read_with(op,|r,t|get_at(&base,r,t));}
+        }
         self.read_with(op, get)
     }
 }
@@ -817,6 +916,14 @@ impl State {
         }
     }
     pub(super) fn lease(&self) -> Result<Lease> {
+        #[cfg(test)]
+        if let Some(key)=self.key.as_deref(){
+            let credential=fixtures().lock().unwrap().get(key).map(|(c,_)|c.clone());
+            if let Some(c)=credential{
+                if !c.valid(&c.client,key)||!self.enabled||!self.route.1||self.pending.is_some()||self.account.as_ref()!=Some(&c.account)||self.expiry!=c.expires||c.expires<=now().saturating_add(60){return Err(NOT_CONNECTED);}
+                return Ok(Lease{permit:Permit::new(self.marker.clone()),credential:c});
+            }
+        }
         let id = client().ok_or(UNCONFIGURED)?;
         let key = self.key.as_deref().ok_or(STORAGE)?;
         if !self.enabled
@@ -1169,6 +1276,7 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
             .on_press(remove),
         );
     }
+    if st.account.is_some()&&st.expiry>now(){card=card.child(bot_view::hint(t(LIST_HELP),k));}
     panel = panel.child(card);
     panel
 }
@@ -1790,5 +1898,151 @@ mod tests {
                 .iter()
                 .any(|(_, w)| w.contains("PARKEDPRIVATEGITHUB"))
         );
+    }
+
+    #[test]
+    fn github_lists_exact_selected_installation_repository_and_bounded_page() {
+        let op=command("/connector github prs 1 owner/repo open 2").unwrap().expect("typed bounded PR list command");
+        let (base,server)=wire_server(vec![
+            ("GET /user HTTP/1.1".into(),user()),
+            ("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),
+            ("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+            ("GET /repos/owner/repo/pulls?state=open&sort=created&direction=desc&per_page=10&page=2 HTTP/1.1".into(),j!([pull(),{"number":6,"base":{"repo":{"id":91}},"title":"PRIVATE_GH_LIST_372","state":"open","body":"PRIVATE_BODY_NOT_LISTED"}])),
+
+            ("GET /user HTTP/1.1".into(),user()),
+            ("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),
+            ("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+        ]);
+        let lease=Lease{permit:permit(),credential:credential(ROOT)};
+        let result=lease.read_with(op,|r,t|get_at(&base,r,t)).unwrap();
+        assert!(result.starts_with(DATA_MARK)&&result.contains("PRIVATE\\_GH\\_LIST\\_372")&&result.contains("page 2"));
+        assert!(!result.contains("PRIVATE_BODY_NOT_LISTED")&&!result.contains("PRIVATE\\_BODY\\_NOT\\_LISTED")&&!result.contains(ACCESS)&&!result.contains(REFRESH));
+        assert_eq!(server.join().unwrap().len(),7);
+    }
+    #[test]
+    fn github_list_native_no_grant_never_falls_back_to_model() {
+        use crate::pages::{migration_gate_tests::{ENV,fixture_workspace},test_model::{nothing,open_with,receiver,submit}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+        submit(&mut app,"/connector github issues 1 owner/repo closed 1");
+        assert!(!app.chat.busy());nothing(&inbox);
+        assert!(app.chat.thread.last().unwrap().1.contains(t(UNCONFIGURED)),"valid new command must reach existing explicit no-grant gate rather than unknown syntax");
+    }
+
+    fn issue_row(number:u64,state:&str,title:&str)->Value{
+        j!({"number":number,"state":state,"title":title,"repository_url":"https://api.github.com/repos/owner/repo","body":"BODY_NOT_LISTED"})
+    }
+    #[test]
+    fn github_lists_issue_filter_and_response_pins() {
+        let op=command("/connector github issues 1 owner/repo closed 3").unwrap().unwrap();
+        let mut pr=issue_row(8,"closed","PULL_NOT_ISSUE");pr["pull_request"]=j!({"url":"https://api.github.com/repos/owner/repo/pulls/8"});
+        let (base,server)=wire_server(vec![
+            ("GET /user HTTP/1.1".into(),user()),
+            ("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),
+            ("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+            ("GET /repos/owner/repo/issues?state=closed&sort=created&direction=desc&per_page=10&page=3 HTTP/1.1".into(),j!([issue_row(7,"closed",&format!("Actual issue {ACCESS} {REFRESH}")),pr])),
+
+            ("GET /user HTTP/1.1".into(),user()),
+            ("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),
+            ("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+        ]);
+        let lease=Lease{permit:permit(),credential:credential(ROOT)};
+        let result=lease.read_with(op,|r,t|get_at(&base,r,t)).unwrap();
+        assert!(result.starts_with(DATA_MARK)&&result.contains("#7")&&result.contains("credential removed")&&result.contains("1 matching entries from 2 API rows; 1 pull request rows excluded"));
+        assert!(!result.contains("PULL\\_NOT\\_ISSUE")&&!result.contains("BODY\\_NOT\\_LISTED")&&!result.contains("ghu\\_fixture")&&!result.contains("ghr\\_fixture"));
+        assert_eq!(server.join().unwrap().len(),7);
+        let ReadOp::List(list)=command("/connector github issues 1 owner/repo closed 1").unwrap().unwrap()else{panic!("list")};
+        let mut other=issue_row(7,"closed","Wrong repo");other["repository_url"]=j!("https://api.github.com/repos/other/repo");
+        for bad in [j!([issue_row(7,"open","Wrong state")]),j!([other]),j!([issue_row(7,"closed","Duplicate"),issue_row(7,"closed","Duplicate")]),j!(vec![issue_row(7,"closed","Too many");11])]{
+            assert_eq!(list_rows(&list,91,&bad).unwrap_err(),BAD);
+        }
+        let ReadOp::List(prlist)=command("/connector github prs 1 owner/repo all 1").unwrap().unwrap()else{panic!("list")};
+        let mut wrong=pull();wrong["base"]["repo"]["id"]=j!(92);
+        assert_eq!(list_rows(&prlist,91,&j!([wrong])).unwrap_err(),BAD);
+        assert!(list_rows(&prlist,91,&j!([])).unwrap().contains("No matching entries on this page"));
+    }
+    #[test]
+    fn github_lists_refuse_unselected_installation_repo_and_unbounded_input() {
+        for bad in ["/connector github prs 0 owner/repo open 1","/connector github prs 1 owner/repo merged 1","/connector github issues 1 owner/repo all 4","/connector github issues 1 owner/repo all 0","/connector github prs 1 owner/repo all 1 extra","/connector github prs 1 owner/../repo open 1","/connector github prs 1 owner/repo open 1?foo"]{
+            assert_eq!(command(bad).unwrap().unwrap_err(),LIST_HELP);
+        }
+        let lease=Lease{permit:permit(),credential:credential(ROOT)};
+        let (base,server)=wire_server(vec![("GET /user HTTP/1.1".into(),user()),("GET /user/installations?per_page=5 HTTP/1.1".into(),installs())]);
+        assert_eq!(lease.read_with(command("/connector github prs 2 owner/repo all 1").unwrap().unwrap(),|r,t|get_at(&base,r,t)).unwrap_err(),LIMIT);
+        assert_eq!(server.join().unwrap().len(),2);
+        let (base,server)=wire_server(vec![("GET /user HTTP/1.1".into(),user()),("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories())]);
+        assert_eq!(lease.read_with(command("/connector github issues 1 other/public all 1").unwrap().unwrap(),|r,t|get_at(&base,r,t)).unwrap_err(),LIMIT);
+        assert_eq!(server.join().unwrap().len(),3);
+    }
+    struct FixtureGuard(String);
+    impl Drop for FixtureGuard{fn drop(&mut self){fixtures().lock().unwrap().remove(&self.0);}}
+    fn fixture_route(app:&mut App,base:String)->FixtureGuard{
+        sync(app);toggle(app,true);
+        let st=&mut app.bot_ui.connectors.github;
+        let root=st.key.clone().unwrap();
+        let c=credential(&root);st.account=Some(c.account.clone());st.expiry=c.expires;
+        assert!(fixtures().lock().unwrap().insert(root.clone(),(c,base)).is_none());
+        FixtureGuard(root)
+    }
+    #[test]
+    fn github_lists_actual_native_composer_protects_local_results_and_no_replay(){
+        use crate::pages::{assistant,migration_gate_tests::{ENV,fixture_workspace},test_model::{nothing,open_with,receiver,submit,settle,talk}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(model,inbox)=receiver();let mut app=open_with(&dir,&model,"one");
+        let (base,server)=wire_server(vec![
+            ("GET /user HTTP/1.1".into(),user()),("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+            ("GET /repos/owner/repo/issues?state=open&sort=created&direction=desc&per_page=10&page=1 HTTP/1.1".into(),j!([issue_row(7,"open",&format!("PRIVATEGHLIST372 {ACCESS} {REFRESH}"))])),
+
+            ("GET /user HTTP/1.1".into(),user()),
+            ("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),
+            ("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+        ]);
+        let guard=fixture_route(&mut app,base);
+        submit(&mut app,"/connector github issues 1 owner/repo open 1");
+        settle(&mut app,|a|!a.chat.busy());assert_eq!(server.join().unwrap().len(),7);
+        let result=&app.chat.thread.last().unwrap().1;
+        assert!(result.starts_with(DATA_MARK)&&result.contains("PRIVATEGHLIST372")&&result.contains("credential removed"));
+        assert!(!result.contains(ACCESS)&&!result.contains(REFRESH));
+        assert!(app.chat.deeds.is_empty()&&crate::pages::bot_fold::private_history(&app));nothing(&inbox);
+        let held=app.chat.thread.clone();assistant::load_chats(&mut app);assert_eq!(app.chat.thread,held);
+        let ordinary=talk(&mut app,&inbox,"Tell me one fact about birds","Birds have feathers.");
+        assert!(!ordinary.all().contains("PRIVATEGHLIST372")&&!ordinary.all().contains(ACCESS)&&!ordinary.all().contains(REFRESH));nothing(&inbox);
+        assert!(app.chat.folding.is_none());drop(guard);
+    }
+
+    #[test]
+    fn github_list_revalidates_same_account_installation_membership_after_response(){
+        let lease=Lease{permit:permit(),credential:credential(ROOT)};
+        for mode in ["account","permission","app","removed","replaced"]{
+            let mut replies=vec![
+                ("GET /user HTTP/1.1".into(),user()),
+                ("GET /user/installations?per_page=5 HTTP/1.1".into(),installs()),
+                ("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repositories()),
+                ("GET /repos/owner/repo/pulls?state=open&sort=created&direction=desc&per_page=10&page=1 HTTP/1.1".into(),j!([pull()])),
+            ];
+            replies.push(("GET /user HTTP/1.1".into(),if mode=="account"{j!({"id":73,"login":"different-user"})}else{user()}));
+            if mode!="account"{
+                let mut installation=installs();
+                if mode=="permission"{installation["installations"][0]["permissions"]["issues"]=j!("write");}else if mode=="app"{installation["installations"][0]["app_id"]=j!(34);}
+                replies.push(("GET /user/installations?per_page=5 HTTP/1.1".into(),installation));
+                if !matches!(mode,"permission"|"app"){
+                    let mut repos=repositories();
+                    if mode=="removed"{repos["repositories"]=j!([]);}else{repos["repositories"][0]["id"]=j!(92);}
+                    replies.push(("GET /user/installations/1/repositories?per_page=10 HTTP/1.1".into(),repos));
+                }
+            }
+            let count=replies.len();let (base,server)=wire_server(replies);
+            let res=lease.read_with(command("/connector github prs 1 owner/repo open 1").unwrap().unwrap(),|r,t|get_at(&base,r,t));
+            assert_eq!(res.unwrap_err(),match mode{"account"=>REAUTH,"permission"|"app"=>INSTALL,_=>LIMIT});
+            assert_eq!(server.join().unwrap().len(),count);
+        }
+    }
+
+    #[test]
+    fn github_list_malformed_and_ungranted_app_token_prefix_never_persists(){
+        use crate::pages::{migration_gate_tests::{ENV,fixture_workspace},test_model::{nothing,open_with,receiver,submit}};
+        let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,inbox)=receiver();let mut app=open_with(&dir,&base,"one");
+        for command in [format!("/connector github prs {ACCESS} owner/repo open 1"),format!("/connector github issues 1 owner/{REFRESH} open 1"),format!("/connector github unknown {ACCESS}")]{submit(&mut app,&command);assert!(!app.chat.busy());nothing(&inbox);}
+        let raw=app.store.setting("native.chats").unwrap();
+        assert!(!raw.contains(ACCESS)&&!raw.contains(REFRESH)&&!app.chat.prompt.text.contains(ACCESS)&&!app.chat.prompt.text.contains(REFRESH));
+        assert!(app.chat.thread.iter().filter(|(mine,w)|*mine&&w=="/connector github [credential removed]").count()==3);
     }
 }

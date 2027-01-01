@@ -148,6 +148,8 @@ Only these host-known explicit commands are accepted (no model-selected route):
 - `/connector github issue owner/name number`
 - `/connector github pr owner/name number`
 - `/connector github diff owner/name number`
+- `/connector github prs <installation-id> <owner/name> <open|closed|all> <page 1-3>`
+- `/connector github issues <installation-id> <owner/name> <open|closed|all> <page 1-3>`
 
 Every read verifies the same numeric user ID/login and app installation
 permissions; checks repository membership via the GitHub App user/installation
@@ -155,7 +157,7 @@ intersection, including the user's explicit read permission; then performs only
 the fixed official GET. Scope is deliberately bounded: first five installations,
 first ten repositories per installation, list first ten total; a requested
 repository outside those bounds is refused rather than using anonymous/public
-fallback. A PR diff first verifies exact PR number and base repository ID; the
+fallback. The repository list shows the installation ID; list commands require that exact ID and repository name. Each list reads one explicitly requested page (10 API rows, pages 1–3 only), sorted by creation descending. No Link header or remote pagination URL is followed. Pull request rows require the numeric authorized base repository ID; issue rows require the canonical repository URL and pull request entries are excluded (a page can show fewer than 10 issues). Only number, state and bounded escaped title appear in the local result; closed PRs may include merged PRs. The host rechecks the same numeric account, exact read-only installation grant and same numeric repository membership after the list and before landing (seven fixed GETs maximum). A change or missing membership discards the result. GitHub App token-shaped `ghu_`/`ghr_` text in an explicit connector command is refused and replaced before history persistence, including malformed or ungranted commands; this is not a general secret detector. A PR diff first verifies exact PR number and base repository ID; the
 diff response is size-bounded, plaintext escaped, and protected untrusted local
 history, never folded or replayed automatically to a model. No search of broad
 private history, no comments/write/merge, no arbitrary URL or model tools. A
@@ -167,7 +169,8 @@ Official docs: [GitHub App device flow](https://docs.github.com/en/apps/creating
 [device-generated refresh exception](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens),
 [installation intersection](https://docs.github.com/en/rest/apps/installations),
 [app token/grant revoke requires secret](https://docs.github.com/en/rest/apps/oauth-applications),
-[PR diff read](https://docs.github.com/en/rest/pulls/pulls).
+[PR read/list/diff](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests),
+[repository issue list](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
 Old #343 was not merged wholesale: its generic token record omitted root,
 account and installation permissions; revocation and read scope cannot be
 established solely from empty OAuth scope.
