@@ -496,7 +496,38 @@ mod tests {
             for (key, value) in &held {
                 assert_eq!(app.store.setting(key).as_deref(), Some(value.as_str()));
             }
+            app.page = crate::Page::Assistant;
+            let mut rt = rune::Runtime::new(app, crate::view, (1280., 860.), rune::Env::new(true, 1.));
+            for _ in 0..8 { rt.frame(1. / 60.); }
+            assert!(rt.find("chat-history-read-only").is_some());
+            assert!(rt.find("chat-input").is_none());
+            let access = rt.accessibility_json().to_string();
+            assert!(access.contains(crate::i18n::t(BACKUPS_FULL)),
+                "Read-only recovery must explain the exhausted backup slots, not just generic history error: {access}");
+            assert!(!access.contains(crate::i18n::t(ERROR)));
         }
+    }
+
+    #[test]
+    fn history_recovery_does_not_expose_arbitrary_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(root.path());
+        let raw = "{unreadable";
+        app.store.write(|db| vestra_core::write_setting(db, assistant::CHATS, raw)).unwrap();
+        assistant::load_chats(&mut app);
+        assert!(app.chat.history_locked);
+        app.chat.error = Some("SYNTHETIC_PRIVATE_ERROR_DETAIL".to_owned());
+        app.page = crate::Page::Assistant;
+        let mut rt = rune::Runtime::new(app, crate::view, (1280., 860.), rune::Env::new(true, 1.));
+        for _ in 0..8 { rt.frame(1. / 60.); }
+        assert!(rt.find("chat-history-read-only").is_some());
+        assert!(rt.find("chat-input").is_none());
+        let access = rt.accessibility_json().to_string();
+        assert!(access.contains(crate::i18n::t(ERROR)));
+        assert!(!access.contains("SYNTHETIC_PRIVATE_ERROR_DETAIL"));
+        assert!(!access.contains(crate::i18n::t(BACKUPS_FULL)));
+        assistant::save_chats(&mut rt.state);
+        assert_eq!(rt.state.store.setting(assistant::CHATS).as_deref(), Some(raw));
     }
 
     /// A map-only or raw-only occupied slot must not be mistaken for an empty pair.
