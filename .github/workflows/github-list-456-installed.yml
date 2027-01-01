@@ -1,7 +1,7 @@
 name: GitHub list no-grant installed UAT
 on:
   push:
-    branches: ["diag/github-list-459-installed"]
+    branches: ["diag/github-list-462-installed"]
 permissions:
   contents: read
   actions: read
@@ -23,12 +23,12 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="53062270362"
-          $expectedHead="7adcf7c6cbf00cddfaf5df6585e76abbabc1ba38"
-          $expectedTree="25212cbb1d6f7f21eae8df102f77e9018dc11dce"
-          $expectedCheckout="d7b7e8d6a9e21234d976ee0120700b9b89f4ede6"
-          $expectedArtifact="18373080370"
-          $expectedDigest="sha256:50db3a1c411576e81262e175248915abe76f349df451a78e9eec59b894eae99b"
+          $runId="53149054768"
+          $expectedHead="da1e1f1ea036de39aa2d0aed7932e088ae0e4ced"
+          $expectedTree="ef64dd4802056b84b428e21c03f8397e134603ec"
+          $expectedCheckout="ac9e0b13f8888dae0259db0eccdfbf415b6786cf"
+          $expectedArtifact="18406799715"
+          $expectedDigest="sha256:d68c34a01a658bd6367c82035c63898b0675340c378a4839aaf67ccda9738d26"
           if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
           $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
@@ -49,7 +49,7 @@ jobs:
           $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
           if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
           $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
-          if($sha -ne "96F2174A11F3FE75CA8F47E6AB4C642444942002598CC68535A0C12DBBFC7305"){throw "Exact #459 setup hash mismatch"}
+          if($sha -ne "81AC3E45C825FE9F4AC35B51E62C8EF0289CDED8778EB0488785BAD20B08FF6F"){throw "Exact #462 setup hash mismatch"}
           "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
       - name: Actual isolated installed synthetic UAT
         shell: pwsh
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: github-459-installed-${{ matrix.case }}-synthetic-evidence
+          name: github-462-installed-${{ matrix.case }}-synthetic-evidence
           path: |
             proof.txt
             rc-*.jpg
