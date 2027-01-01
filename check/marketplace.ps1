@@ -97,7 +97,7 @@ function Stop-Vestra { Get-Process Vestra -ErrorAction SilentlyContinue | Stop-P
 function Install([string]$setup) {
   $installer = Start-Process $setup -ArgumentList "/S" -Wait -PassThru; if ($installer.ExitCode -ne 0) { throw "installer exit $($installer.ExitCode)" }; Start-Sleep -Seconds 4; Stop-Vestra
   if (-not (Test-Path $script:app)) { throw "not installed" }
-  if ((Get-FileHash $script:app -Algorithm SHA256).Hash -ne "D656230C7B6CD29624D6053697C789BEA55755AB8F976EB7A743FEAE6F8EB6C1" -or (Get-Item $script:app).VersionInfo.ProductVersion -ne "0.12.0-rc.1"){throw "Installed binary identity mismatch"}
+  if ((Get-FileHash $script:app -Algorithm SHA256).Hash -ne "1EC9BB5AEF31EC9B926382DE1A0CB40203C99D4B1D9CFB512BACA5F503EFBB3B" -or (Get-Item $script:app).VersionInfo.ProductVersion -ne "0.12.0-rc.1"){throw "Installed binary identity mismatch"}
   "installed $script:app version $((Get-Item $script:app).VersionInfo.ProductVersion) sha $((Get-FileHash $script:app).Hash)"
 }
 function Open([string]$page) {
