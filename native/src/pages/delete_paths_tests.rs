@@ -368,11 +368,12 @@ fn deleting_tomorrow_reminder_in_calendar_asks_first() {
 
 // 6. Delete planning session.
 
-fn session(page: crate::Page) -> (tempfile::TempDir, Runtime<crate::App>, i64) {
+fn session(page: crate::Page, day: chrono::NaiveDate) -> (tempfile::TempDir, Runtime<crate::App>, i64) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app(&dir);
     let task = new_task(&mut app, "Sesi fokus");
-    let start = chrono::Local::now().timestamp() + 600;
+    // The removal control belongs to the displayed local date, even near midnight.
+    let start = crate::ui::noon(day).expect("fixture local noon");
     app.store
         .write(|db| {
             db.execute(
@@ -385,6 +386,10 @@ fn session(page: crate::Page) -> (tempfile::TempDir, Runtime<crate::App>, i64) {
     let id = app.store.planned[0].id;
     app.page = page;
     app.cal.span = crate::pages::calendar::Span::Day;
+    if page == crate::Page::Calendar {
+        app.cal.selected = day;
+        app.month = day;
+    }
     (dir, window(app), id)
 }
 
@@ -392,8 +397,8 @@ fn session_kept(rt: &Runtime<crate::App>, id: i64) -> bool {
     rt.state.store.planned.iter().any(|block| block.id == id)
 }
 
-fn session_asks(page: crate::Page) {
-    let (_dir, mut rt, id) = session(page);
+fn session_asks_at(page: crate::Page, day: chrono::NaiveDate) {
+    let (_dir, mut rt, id) = session(page, day);
     let key = format!("remove-block-{id}");
     press(&mut rt, &key);
     assert!(session_kept(&rt, id), "the session stays until the delete is confirmed");
@@ -411,12 +416,18 @@ fn session_asks(page: crate::Page) {
 
 #[test]
 fn deleting_a_planning_session_in_today_asks_first() {
-    session_asks(crate::Page::Today);
+    session_asks_at(crate::Page::Today, crate::ui::today());
 }
 
 #[test]
 fn deleting_a_planning_session_in_calendar_asks_first() {
-    session_asks(crate::Page::Calendar);
+    session_asks_at(crate::Page::Calendar, crate::ui::today());
+}
+
+#[test]
+fn deleting_tomorrow_planning_session_in_calendar_asks_first() {
+    let tomorrow = crate::ui::today().succ_opt().unwrap();
+    session_asks_at(crate::Page::Calendar, tomorrow);
 }
 
 // 7. Delete saved view.
