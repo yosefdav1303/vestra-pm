@@ -1,7 +1,7 @@
-name: 'Exact #455 installed owner Canvas template catalog'
+name: 'Exact #459 installed owner Canvas template catalog'
 on:
   push:
-    branches: [diag/m3-455-template-installed]
+    branches: [diag/m3-459-template-installed]
 permissions:
   contents: read
   actions: read
@@ -28,19 +28,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference="Stop"
-          $run=gh api repos/${{ github.repository }}/actions/runs/53012801869 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "338960d7835a892738b56d9855a66704e5aaba7b" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong or incomplete candidate"}
-          $checkout=gh api repos/${{ github.repository }}/git/commits/25592835056144c4404e137b74f8d7c9d0f5aa2c | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne "bc8cf892b89bac75dfc2869d090ecae228039120" -or "338960d7835a892738b56d9855a66704e5aaba7b" -notin @($checkout.parents.sha)) {throw "wrong actual CI checkout tree"}
-          $a=gh api repos/${{ github.repository }}/actions/runs/53012801869/artifacts | ConvertFrom-Json
+          $run=gh api repos/${{ github.repository }}/actions/runs/53062270362 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "7adcf7c6cbf00cddfaf5df6585e76abbabc1ba38" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong or incomplete candidate"}
+          $checkout=gh api repos/${{ github.repository }}/git/commits/d7b7e8d6a9e21234d976ee0120700b9b89f4ede6 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne "25212cbb1d6f7f21eae8df102f77e9018dc11dce" -or "7adcf7c6cbf00cddfaf5df6585e76abbabc1ba38" -notin @($checkout.parents.sha)) {throw "wrong actual CI checkout tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/53062270362/artifacts | ConvertFrom-Json
           $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
-          if ($setup.Count -ne 1 -or $setup[0].id -ne 18352726045 -or $setup[0].digest -ne "sha256:a4034e3152438d9b8abf9541f6bfaba7910daf7e80266b0fc5f2b48b325fe2e9" -or $setup[0].expired) {throw "wrong artifact"}
-          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18352726045/zip" --output candidate.zip
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18373080370 -or $setup[0].digest -ne "sha256:50db3a1c411576e81262e175248915abe76f349df451a78e9eec59b894eae99b" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18373080370/zip" --output candidate.zip
           if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
           $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "a4034e3152438d9b8abf9541f6bfaba7910daf7e80266b0fc5f2b48b325fe2e9") {throw "artifact zip digest mismatch"}
+          if ($hash -ne "50db3a1c411576e81262e175248915abe76f349df451a78e9eec59b894eae99b") {throw "artifact zip digest mismatch"}
           Expand-Archive candidate.zip -DestinationPath candidate
-          "Verified exact head=338960d7835a892738b56d9855a66704e5aaba7b checkout=25592835056144c4404e137b74f8d7c9d0f5aa2c tree=bc8cf892b89bac75dfc2869d090ecae228039120 artifact=18352726045 zip=$hash"
+          "Verified exact head=7adcf7c6cbf00cddfaf5df6585e76abbabc1ba38 checkout=d7b7e8d6a9e21234d976ee0120700b9b89f4ede6 tree=25212cbb1d6f7f21eae8df102f77e9018dc11dce artifact=18373080370 zip=$hash"
       - name: Installed synthetic owner Canvas template physical UI UAT
         shell: pwsh
         env:
@@ -51,16 +51,16 @@ jobs:
           NO_PROXY: "localhost,127.0.0.1"
         run: |
           $ErrorActionPreference="Stop"
-          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.11.1_x64-setup.exe")
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.12.0-rc.1_x64-setup.exe")
           if ($setup.Count -ne 1) {throw "wrong installer basename"}
           $setupHash=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($setupHash -ne "e4d7c0bfc4c20f53d0ab9fd88756cb90df1b7ee46d0832ea53a6c4d9c5d383f0") {throw "wrong exact setup hash"}
+          if ($setupHash -ne "96f2174a11f3fe75ca8f47e6ab4c642444942002598cc68535a0c12dbbfc7305") {throw "wrong exact setup hash"}
           "Exact setup SHA256 $setupHash"
           & check/template-marketplace.ps1 -Setup $setup[0].FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-455-template-synthetic-evidence
+          name: installed-459-template-synthetic-evidence
           path: |
             skill-*.jpg
             skill-controls-*.txt
