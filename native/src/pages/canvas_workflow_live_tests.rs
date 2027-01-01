@@ -27,7 +27,8 @@ fn start_run(f:&Fixture)->Run{
     let result=start(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,"synthetic.xlsx");
     assert!(result.is_ok(),"live manual start expected: {result:?}");result.unwrap()
 }
-fn proposal(f:&Fixture)->Run{
+fn proposal(f:&Fixture)->Run{proposal_body(f,"Provider output, not a command")}
+fn proposal_body(f:&Fixture,body:&str)->Run{
     let run=start_run(f);
     let route=&f.bind.route_digest;
     advance(&f.db,&f.ctx,run.id,1,Some(2),route).unwrap();
@@ -35,7 +36,7 @@ fn proposal(f:&Fixture)->Run{
     assert!(claim(&f.db,&f.ctx,run.id,2,route).is_err(),"no duplicate provider claim");
     settle(&f.db,&f.ctx,run.id,2,route,Some(TokenUsage{input:Some(3),output:Some(2),total:Some(5)})).unwrap();
     advance(&f.db,&f.ctx,run.id,2,Some(3),route).unwrap();
-    propose(&f.db,&f.ctx,run.id,3,route,"Provider output, not a command").unwrap()
+    propose(&f.db,&f.ctx,run.id,3,route,body).unwrap()
 }
 fn notes(f:&Fixture)->i64{f.db.query_row("SELECT COUNT(*) FROM notes",[],|r|r.get(0)).unwrap()}
 #[test]
@@ -95,7 +96,7 @@ fn notification_waits_for_exact_accept_and_closes_once_exports_fail_closed(){
     assert_eq!(notices(&f.db,&f.ctx).unwrap().len(),1);assert_eq!(notes(&f),0);
     close_notice(&f.db,&f.ctx,r.id).unwrap();assert!(notices(&f.db,&f.ctx).unwrap().is_empty());
     assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
-    let f=fixture(Action::Pptx);assert!(supported(&f.def).is_err());
+    let f=fixture(Action::Excel);assert!(supported(&f.def).is_err());
     assert!(start(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,"test").is_err());
     assert!(active(&f.db,&f.ctx).unwrap().is_none());
 }
@@ -133,13 +134,77 @@ fn reviewed_word_workflow_commits_actual_file_and_exact_non_chat_make_once(){
     assert_eq!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap(),raw);
 }
 
+
+#[test]
+fn reviewed_pptx_workflow_commits_exact_editable_text_only_slides_without_replay(){
+    use std::io::{Cursor,Read};
+    let f=fixture(Action::Pptx);
+    assert!(supported(&f.def).is_ok(),"reviewed bounded PPTX workflow must be supported instead of failing preflight");
+    let disabled=Bind{off:"workspace".into(),..f.bind.clone()};
+    assert!(permits(&f.def,&disabled).is_err(),"workspace-off must deny PPTX output");
+    // Even model text that looks like a chart request is rendered literally as
+    // an unverified editable draft, not inferred as verified source data.
+    let body="## Synthetic facts & decisions\nObserved synthetic result\n| Period | Actual | Forecast |\n| --- | --- | --- |\n| Q1 | 100 | |\n| Q2 | | 125.5 |\nSource: unverified model text\nAssumptions: sample only";
+    let r=proposal_body(&f,body);
+    let p=r.pending.as_ref().unwrap();
+    let spec=p.file.as_ref().unwrap();
+    assert!(spec.name.ends_with(".pptx"));
+    assert_eq!(spec.source_sha256,export::sha(body.as_bytes()));
+    assert_eq!(p.body,body);assert!(export_paths(&f).is_empty());no_make(&f);
+    assert!(decide(&f.db,&f.ctx,r.id,"wrong",&f.bind.route_digest,true).is_err());
+    assert!(export_paths(&f).is_empty());no_make(&f);
+    let done=decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).unwrap();
+    assert_eq!(done.phase,Phase::Done);
+    let receipt=done.receipt.as_ref().unwrap();
+    let file=receipt.file.as_ref().unwrap();
+    assert_eq!(receipt.output,Action::Pptx);
+    assert_eq!(&file.spec,spec);
+    assert_eq!(file.output_sha256,spec.expected_sha256);
+    let paths=export_paths(&f);assert_eq!(paths.len(),1);
+    let bytes=std::fs::read(&paths[0]).unwrap();
+    assert_eq!(export::sha(&bytes),spec.expected_sha256);
+    // The reviewed artifact must be a real Office package of editable text,
+    // not a Markdown file renamed to PPTX or an image-only slide.
+    let mut z=zip::ZipArchive::new(Cursor::new(bytes.clone())).unwrap();
+    let names=z.file_names().map(str::to_owned).collect::<Vec<_>>();
+    assert!(names.iter().any(|n|n=="ppt/presentation.xml"));
+    assert!(names.iter().any(|n|n=="[Content_Types].xml"));
+    assert!(!names.iter().any(|n|n.starts_with("ppt/charts/")||n.starts_with("ppt/embeddings/")||n.starts_with("ppt/media/")));
+    let mut slide_text=String::new();
+    for n in names.iter().filter(|n|n.starts_with("ppt/slides/slide")&&n.ends_with(".xml")){
+        z.by_name(n).unwrap().read_to_string(&mut slide_text).unwrap();
+    }
+    assert!(slide_text.contains("<a:t>Synthetic facts &amp; decisions</a:t>"));
+    assert!(slide_text.contains("Observed synthetic result")&&slide_text.contains("125.5"));
+    assert!(slide_text.contains("Model-provided figures are not independently verified"));
+    drop(z);
+    let raw=vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap();
+    let rows:serde_json::Value=serde_json::from_str(&raw).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(),1);
+    assert_eq!(rows[0]["format"],"pptx");assert_eq!(rows[0]["id"].as_i64(),Some(receipt.id));
+    assert!(rows[0]["chat"].is_null()&&rows[0]["turn"].is_null());
+    assert_eq!(rows[0]["output_sha256"].as_str(),Some(spec.expected_sha256.as_str()));
+    assert_eq!(rows[0]["review_sha256"].as_str(),Some(p.digest.as_str()));
+    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+    assert_eq!(export_paths(&f).len(),1);
+    assert_eq!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap(),raw);
+    let mut app=crate::test_app(f.root.path());
+    let fingerprint=super::super::bot_make::root_fingerprint(&app).unwrap();
+    super::super::bot_make::open_item(&mut app,receipt.id,fingerprint);
+    assert!(app.bot_ui.make.preview.as_ref().is_some_and(|(id,text)|*id==receipt.id&&text.contains("Observed synthetic result")&&text.contains("not independently verified")),"{:?}",app.bot_ui.make.error);
+    std::fs::write(&paths[0],b"tampered synthetic file").unwrap();
+    super::super::bot_make::open_item(&mut app,receipt.id,fingerprint);
+    assert!(app.bot_ui.make.preview.is_none()&&app.bot_ui.make.error.is_some());
+    assert_eq!(notes(&f),0);
+}
+
 fn export_paths(f:&Fixture)->Vec<std::path::PathBuf>{
     std::fs::read_dir(f.root.path().join("Exports")).unwrap().map(|e|e.unwrap().path()).collect()
 }
 fn no_make(f:&Fixture){assert!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().is_none());}
 #[test]
-fn markdown_exact_text_and_both_formats_reject_stop_stale_and_restart_before_publication(){
-    for output in [Action::Word,Action::Markdown]{
+fn markdown_exact_text_and_three_formats_reject_stop_stale_and_restart_before_publication(){
+    for output in [Action::Word,Action::Markdown,Action::Pptx]{
         for reason in ["reject","stop","root","route","revision","skill","deadline","restart","tampered_body","tampered_name"]{
             let mut f=fixture(output);let r=proposal(&f);let p=r.pending.clone().unwrap();
             assert!(p.file.is_some());assert!(export_paths(&f).is_empty());no_make(&f);
@@ -172,18 +237,20 @@ fn markdown_exact_text_and_both_formats_reject_stop_stale_and_restart_before_pub
     assert_eq!(file.input_sha256,r.input_digest);
     assert_eq!(file.request_sha256,r.attempt.unwrap().request_digest.unwrap());
     assert_eq!(export_paths(&f).len(),1);
-    for unsupported in [Action::Pptx,Action::Excel]{let f=fixture(unsupported);assert!(supported(&f.def).is_err());no_make(&f);}
+    let f=fixture(Action::Excel);assert!(supported(&f.def).is_err());no_make(&f);
 }
 #[test]
 fn exact_occupied_output_refused_and_durable_claim_is_not_replayed_after_stop_or_restart(){
-    let f=fixture(Action::Word);let r=proposal(&f);let p=r.pending.clone().unwrap();
-    let path=f.root.path().join("Exports").join(&p.file.as_ref().unwrap().name);
-    std::fs::write(&path,b"User's pre-existing synthetic file").unwrap();
-    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(),b"User's pre-existing synthetic file");no_make(&f);
-    let failed=get(&f.db,r.id).unwrap().unwrap();
-    assert_eq!(failed.phase,Phase::Error);assert!(failed.receipt.is_none()&&failed.publication.is_some()&&failed.pending.is_none());
-    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+    for output in [Action::Word,Action::Pptx]{
+        let f=fixture(output);let r=proposal(&f);let p=r.pending.clone().unwrap();
+        let path=f.root.path().join("Exports").join(&p.file.as_ref().unwrap().name);
+        std::fs::write(&path,b"User's pre-existing synthetic file").unwrap();
+        assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),b"User's pre-existing synthetic file");no_make(&f);
+        let failed=get(&f.db,r.id).unwrap().unwrap();
+        assert_eq!(failed.phase,Phase::Error);assert!(failed.receipt.is_none()&&failed.publication.is_some()&&failed.pending.is_none());
+        assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
+    }
     for stop_claim in [true,false]{
         let f=fixture(Action::Markdown);let r=proposal(&f);let p=r.pending.clone().unwrap();
         let claimed=claim_export(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest).unwrap();

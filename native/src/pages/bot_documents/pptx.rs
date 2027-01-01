@@ -34,7 +34,7 @@ fn points(body:&str)->Vec<Point>{
  result.push(Point{period:v[0].into(),actual,forecast});}
  result
 }
-fn slides(title:&str,body:&str)->Result<Vec<Slide>,String>{
+fn slides(title:&str,body:&str,allow_charts:bool)->Result<Vec<Slide>,String>{
  let mut sections=vec![(title.to_owned(),String::new())];
  for l in body.lines(){if let Some(h)=l.strip_prefix("## "){sections.push((h.to_owned(),String::new()));}else{let b=&mut sections.last_mut().unwrap().1;b.push_str(l);b.push('\n');}}
  let mut result=Vec::new();
@@ -42,7 +42,7 @@ fn slides(title:&str,body:&str)->Result<Vec<Slide>,String>{
  let mut page=String::new();let mut n=0;
  for l in body.lines(){for chars in l.chars().collect::<Vec<_>>().chunks(75){if n==9{result.push(Slide{title:title.clone(),body:std::mem::take(&mut page),points:vec![]});n=0;}page.extend(chars);page.push('\n');n+=1;}}
  if !page.is_empty()||result.is_empty(){result.push(Slide{title:title.clone(),body:page,points:vec![]});}
- let ps=points(&body);if !ps.is_empty(){let detail=body.lines().filter(|l|l.starts_with("Source:")||l.starts_with("Assumptions:")).collect::<Vec<_>>().join("\n");
+ let ps=if allow_charts{points(&body)}else{vec![]};if !ps.is_empty(){let detail=body.lines().filter(|l|l.starts_with("Source:")||l.starts_with("Assumptions:")).collect::<Vec<_>>().join("\n");
  if detail.chars().count()<=300{result.push(Slide{title,body:detail,points:ps});}}
  }
  if result.len()>60||result.iter().any(|s|s.title.chars().count()>110){return Err("Presentation too large; request a shorter deck.".into());}Ok(result)
@@ -72,7 +72,15 @@ pub(super) fn bytes(title:&str,body:&str)->Result<Vec<u8>,String>{
  bytes_checked(title,body,false)
 }
 pub(super) fn bytes_checked(title:&str,body:&str,required:bool)->Result<Vec<u8>,String>{
- let slides=slides(title,body)?;
+ bytes_impl(title,body,required,true)
+}
+/// Workflow text is not a verified data source. Render editable text without
+/// synthesizing charts or embedded workbooks from model-authored numbers.
+pub(super) fn bytes_text_only(title:&str,body:&str)->Result<Vec<u8>,String>{
+ bytes_impl(title,body,false,false)
+}
+fn bytes_impl(title:&str,body:&str,required:bool,allow_charts:bool)->Result<Vec<u8>,String>{
+ let slides=slides(title,body,allow_charts)?;
  if required && !slides.iter().any(|slide| !slide.points.is_empty()) {
      return Err("Requested chart could not be created: the model did not provide a valid Actual/Forecast chart table with source and assumptions. Retry with complete source data; no presentation was saved.".into());
  }let mut p=Vec::new();let pref="application/vnd.openxmlformats-officedocument.presentationml.";

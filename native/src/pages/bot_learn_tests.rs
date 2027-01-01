@@ -1036,3 +1036,175 @@ fn template_catalog_owner_scope_atomic_receipt_edit_and_restart() {
     assert_eq!(receipt(&app),(copied,0,digest));
     assert_eq!(runs(&app),before);nothing(&inbox);
 }
+
+
+#[test]
+fn managed_skill_markup_editor_is_usable_in_a_small_scrollable_profile() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    let root=app.store.root.clone().unwrap();
+    // A genuine managed permission-free skill, similar in length to the installed meeting recipe.
+    let body=crate::bots::Procedure{
+        name:"Meeting summary".into(),
+        purpose:"Summarize meeting notes without inventing decisions or changing supplied evidence.".into(),
+        triggers:vec!["summarize a meeting".into()],
+        steps:(1..=8).map(|n|format!("Step {n}: Preserve the stated facts and distinguish confirmed decisions from proposals and unanswered questions.")).collect(),
+        limits:vec!["Use only supplied information. Never send messages, run commands, or change files.".into()],
+        stops:vec!["Ask before relying on missing information.".into()],
+    };
+    let origin=Origin{manual:true,..Origin::default()};
+    let(id,version)=change(&mut app,|fleet,db|fleet.publish_manual_skill(db,&root,0,None,None,&body,&origin,None)).unwrap();
+    assert_eq!(version,1);
+    let prior=markdown(&app,id).unwrap();
+    let history=app.chat.thread.clone();
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    bot_view::enter(&mut app,true);
+    show(&mut app,id);
+    let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<App>|(0..24).for_each(|_|drop(rt.frame(1./60.)));
+    frames(&mut rt);
+    let panel_rect=|rt:&rune::Runtime<App>|rt.elements().into_iter()
+        .find(|el|el.key.as_deref()==Some("bot-profile-body")&&!el.exiting).expect("scrollable bot profile").rect;
+    // Scroll the outside panel, not an inner editor, until the real Edit button is visible.
+    for _ in 0..16 {
+        if rt.try_click("bot-skill-edit").is_ok(){break}
+        let r=panel_rect(&rt);
+        rt.wheel(r[0]+8.,r[1]+r[3]*0.5,-1200.);
+        frames(&mut rt);
+    }
+    frames(&mut rt);
+    assert!(rt.state.bot_ui.learn.markdown.is_some(),"Edit Markdown opened the actual editor");
+    let els=rt.elements();
+    let area=els.iter().find(|el|el.key.as_deref()==Some("bot-skill-markdown")&&!el.exiting).unwrap();
+    // An unconstrained many-hundred-row input expands beyond the actual narrow profile like the
+    // installed 1008x688 physical UI. The field must be bounded and scroll internally.
+    assert!(area.rect[3]<=280.,"Managed Markdown editor must be bounded in a small profile: {:?}",area.rect);
+    let focus=els.iter().find(|el|el.path.contains("bot-skill-markdown")&&el.focused&&!el.exiting).expect("Edit opens with focus on actual Markdown text input");
+    let caret=focus.caret.expect("focused Markdown caret");
+    let panel=panel_rect(&rt);
+    assert!(caret[1]>=panel[1]-1.&&caret[1]+caret[3]<=panel[1]+panel[3]+1.,
+        "Markdown caret {caret:?} must be visible inside the profile {panel:?}");
+    let tree=rt.accessibility_tree();
+    let fields:Vec<_>=tree.nodes.iter().filter(|(_,node)|node.label()==Some(t("Markdown"))&&node.role()==rune::accesskit::Role::MultilineTextInput).collect();
+    assert_eq!(fields.len(),1,"the actual multiline Markdown input must have a distinct accessible name");
+    assert_eq!(tree.focus,fields[0].0);
+    let changed=prior.replace("Meeting summary","Edited meeting summary");
+    rt.key(rune::KeyEvent{key:rune::Key::Command('a'),mods:rune::Mods{cmd:true,..Default::default()}});
+    frames(&mut rt);
+    assert_eq!(rt.state.bot_ui.learn.markdown.as_ref().unwrap().selected(),prior);
+    rt.paste(&changed);
+    frames(&mut rt);
+    assert_eq!(rt.state.bot_ui.learn.markdown.as_ref().unwrap().text,changed,"keyboard paste reaches the actual editor before Save");
+    for _ in 0..16 {
+        if rt.try_click("bot-skill-markdown-save").is_ok(){break}
+        let r=panel_rect(&rt);
+        rt.wheel(r[0]+8.,r[1]+r[3]*0.5,-1200.);
+        frames(&mut rt);
+    }
+    frames(&mut rt);
+    assert_eq!(kept(&rt.state)[0].active,Some(2));
+    assert_eq!(markdown(&rt.state,id).as_deref(),Some(changed.as_str()));
+    assert_eq!(crate::bots::skill_files::read_managed(&root,0,id).unwrap().as_deref(),Some(changed.as_str()));
+    assert_eq!(rt.state.chat.thread,history);
+    nothing(&inbox);
+}
+
+#[test]
+fn curated_marketplace_preview_cancel_and_install_exact_local_skill() {
+    let _env=ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1")).unwrap();
+    let prior=kept(&app);
+    let history=app.chat.thread.clone();
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    let mut rt=rune::Runtime::new(app,crate::view,(1280.,1600.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<App>|(0..10).for_each(|_|drop(rt.frame(1./60.)));
+    let has=|rt:&rune::Runtime<App>,key:&str|rt.elements().iter().any(|el|el.key.as_deref()==Some(key)&&!el.exiting);
+    frames(&mut rt);
+    assert!(has(&rt,"bot-marketplace-open"),"Skills must expose local curated Explore catalog");
+    rt.click("bot-marketplace-open");frames(&mut rt);
+    assert!(has(&rt,"bot-marketplace-search")&&has(&rt,"bot-marketplace-preview-meeting-summary"));
+    rt.click("bot-marketplace-preview-meeting-summary");frames(&mut rt);
+    assert!(has(&rt,"bot-marketplace-full-preview")&&has(&rt,"bot-marketplace-confirm"));
+    assert_eq!(kept(&rt.state),prior,"preview must not create a skill");
+    rt.click("bot-marketplace-cancel");frames(&mut rt);
+    assert_eq!(kept(&rt.state),prior,"cancel must not create a skill");
+    rt.click("bot-marketplace-preview-meeting-summary");frames(&mut rt);
+    rt.click("bot-marketplace-confirm");frames(&mut rt);
+    let held=kept(&rt.state);
+    assert_eq!(held.len(),prior.len()+1);
+    let fresh=held.iter().find(|s|!prior.iter().any(|p|p.id==s.id)).unwrap();
+    assert_eq!(fresh.bot,0);
+    assert_eq!(fresh.project,None);
+    let version=fresh.in_force().expect("manual review activates only the permission-free installed copy");
+    assert_eq!(version.number,1);
+    let root=rt.state.store.root.clone().unwrap();
+    let raw=crate::bots::skill_files::read_managed(&root,0,fresh.id).unwrap().expect("actual editable SKILL.md");
+    assert_eq!(raw,crate::bots::skill_files::render_managed(&version.body,1).unwrap());
+    assert!(raw.contains("permissions: []")&&raw.contains("Meeting summary"));
+    assert_eq!(rt.state.chat.thread,history,"install does not alter chat history");
+    nothing(&inbox);
+}
+
+#[test]
+fn marketplace_static_search_scope_dedupe_stale_review_and_restart() {
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver();
+    let mut app=open_with(&dir,&base,"one");
+    assert_eq!(marketplace_entries("review dokumen",Some("Review")).len(),1);
+    assert!(marketplace_entries("review dokumen",Some("Analysis")).is_empty());
+    assert!(marketplace_entries("unknown untrusted script",None).is_empty());
+    let bot=change(&mut app,|fleet,db|fleet.add_scoped(db,"Scoped catalog".into(),String::new(),Some(1))).unwrap();
+    switch(&mut app,bot);
+    bot_view::enter(&mut app,true);
+    bot_view::profile(&mut app);
+    market_open(&mut app);
+    market_preview(&mut app,"meeting-summary");
+    let review=app.bot_ui.learn.market.as_ref().unwrap().preview.clone().unwrap();
+    assert_eq!(review.bot,bot);
+    assert_eq!(review.project,Some(1));
+    assert!(review.raw.contains("permissions: []"));
+    market_cancel(&mut app);
+    market_install(&mut app);
+    assert!(kept(&app).is_empty());
+    market_preview(&mut app,"meeting-summary");
+    app.bot_ui.learn.market.as_mut().unwrap().preview.as_mut().unwrap().raw.push_str("unreviewed");
+    market_install(&mut app);
+    assert!(kept(&app).is_empty());
+    market_preview(&mut app,"meeting-summary");
+    app.bot_ui.learn.market.as_mut().unwrap().preview.as_mut().unwrap().root=dir.path().join("not-the-root");
+    market_install(&mut app);
+    assert!(kept(&app).is_empty());
+    market_preview(&mut app,"meeting-summary");
+    market_install(&mut app);
+    let skill=kept(&app).into_iter().next().unwrap();
+    assert_eq!((skill.bot,skill.project),(bot,Some(1)));
+    assert_eq!(markdown(&app,skill.id).as_deref(),Some(review.raw.as_str()));
+    market_install(&mut app);
+    assert_eq!(kept(&app).len(),1);
+    show(&mut app,skill.id);
+    app.bot_ui.learn.markdown=Some(TextEdit::new(&review.raw.replace("Meeting summary","Edited meeting summary")));
+    save_markdown(&mut app);
+    assert!(markdown(&app,skill.id).unwrap().contains("Edited meeting summary"));
+    bot_view::profile(&mut app);
+    market_open(&mut app);market_preview(&mut app,"meeting-summary");market_install(&mut app);
+    assert_eq!(kept(&app).len(),1,"edited local catalog copies do not duplicate original");
+    assert!(markdown(&app,skill.id).unwrap().contains("Edited meeting summary"));
+    switch(&mut app,0);
+    assert!(kept(&app).is_empty(),"another bot cannot see the scoped catalog copy");
+    drop(app);
+    let mut app=open_with(&dir,&base,"one");
+    switch(&mut app,bot);
+    assert_eq!(kept(&app).len(),1);
+    assert!(markdown(&app,skill.id).unwrap().contains("Edited meeting summary"));
+    bot_view::enter(&mut app,true);bot_view::profile(&mut app);market_open(&mut app);
+    market_preview(&mut app,"meeting-summary");market_install(&mut app);
+    assert_eq!(kept(&app).len(),1,"restart cannot reinstall an existing catalog recipe");
+    nothing(&inbox);
+}

@@ -579,7 +579,7 @@ pub(super) fn index_workflow(db:&Connection,token:&super::canvas_workflow_live::
     use super::canvas_workflow::Action;
     token.verify(db)?;
     let run=token.run();let p=token.preview();let claim=token.claim();
-    let format=match p.output{Action::Word=>Format::Docx,Action::Markdown=>Format::Markdown,_=>return Err("Unsupported workflow Make output.".into())};
+    let format=match p.output{Action::Word=>Format::Docx,Action::Markdown=>Format::Markdown,Action::Pptx=>Format::Pptx,_=>return Err("Unsupported workflow Make output.".into())};
     let request_sha256=run.attempt.as_ref().and_then(|a|a.request_digest.clone()).ok_or("Workflow source request unavailable.")?;
     let origin=Origin::Workflow{canvas:run.canvas,run:run.id,revision:run.revision,node:p.node,graph_sha256:run.graph_digest.clone(),
         input_sha256:run.input_digest.clone(),request_sha256,body_sha256:claim.spec.source_sha256.clone(),output:p.output};
@@ -738,7 +738,7 @@ fn workflow_receipt(s:&App,r:&Record)->Result<super::canvas_workflow_live::Run,S
     let file=receipt.file.as_ref().ok_or("Exact workflow file receipt unavailable.")?;
     let publication=held.publication.as_ref().ok_or("Exact workflow publication claim unavailable.")?;
     let request=held.attempt.as_ref().and_then(|a|a.request_digest.as_ref());
-    let format=match output{Action::Word=>Format::Docx,Action::Markdown=>Format::Markdown,_=>return Err("Unsupported workflow receipt.".into())};
+    let format=match output{Action::Word=>Format::Docx,Action::Markdown=>Format::Markdown,Action::Pptx=>Format::Pptx,_=>return Err("Unsupported workflow receipt.".into())};
     if held.phase!=Phase::Done||held.root!=r.root||held.canvas!=*canvas||held.id!=*run||held.revision!=*revision||held.current!=*node||
        &held.graph_digest!=graph_sha256||&held.input_digest!=input_sha256||request!=Some(request_sha256)||
        held.binding.bot!=r.bot||held.binding.name!=r.bot_name||held.binding.project!=r.scope||r.destination.is_some()||
