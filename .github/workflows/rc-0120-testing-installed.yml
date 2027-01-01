@@ -1,7 +1,7 @@
 name: RC 0.12.0-rc.1 actual installed synthetic UAT
 on:
   push:
-    branches: ["diag/rc-0120-testing-installed"]
+    branches: ["diag/integrated-459-installed"]
 permissions:
   contents: read
   actions: read
@@ -14,6 +14,7 @@ jobs:
       matrix:
         include:
           - case: upgrade
+          - case: mcp
     steps:
       - uses: actions/checkout@v4
       - name: Fetch exact successful integrated artifact and verify installer hash
@@ -23,12 +24,12 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="53041151263"
-          $expectedHead="f2a2aa640196b4eefc7c8061791cc8ff0ea7a850"
-          $expectedTree="56e0900305167b2d62e254e1b7fe8208345a0f5f"
-          $expectedCheckout="00726e38afc6a1f68f1d8292b2ef0d1eef7d0636"
-          $expectedArtifact="18364285671"
-          $expectedDigest="sha256:5a381298f78993c9b766e9fd8ab3d89eac95d8644d03dcd82b4cc5d1c5b189f2"
+          $runId="53062270362"
+          $expectedHead="7adcf7c6cbf00cddfaf5df6585e76abbabc1ba38"
+          $expectedTree="25212cbb1d6f7f21eae8df102f77e9018dc11dce"
+          $expectedCheckout="d7b7e8d6a9e21234d976ee0120700b9b89f4ede6"
+          $expectedArtifact="18373080370"
+          $expectedDigest="sha256:50db3a1c411576e81262e175248915abe76f349df451a78e9eec59b894eae99b"
           if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
           $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
@@ -49,7 +50,7 @@ jobs:
           $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
           if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
           $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
-          if($sha -ne "E1D02482E01F5A6C38D0257FB857668802C7B11BB4D3C719F0517F75BC8A0BB6"){throw "Exact RC setup hash mismatch"}
+          if($sha -ne "96F2174A11F3FE75CA8F47E6AB4C642444942002598CC68535A0C12DBBFC7305"){throw "Exact RC setup hash mismatch"}
           "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
           if("${{ matrix.case }}" -eq "upgrade"){
             $old=gh api "repos/$repo/releases/tags/v0.11.1"|ConvertFrom-Json
@@ -89,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc-0120-installed-${{ matrix.case }}-synthetic-evidence
+          name: integrated-459-installed-${{ matrix.case }}-synthetic-evidence
           path: |
             proof.txt
             rc-*.jpg
