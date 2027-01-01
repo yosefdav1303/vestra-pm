@@ -1,0 +1,78 @@
+name: Exact 466 synthetic chat migration retention
+on:
+  push:
+    branches: ["diag/m3-466-retention"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [ordinary, partial, full, mixedfull]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact successful integrated artifact and verify installer hash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="53202279760"
+          $expectedHead="310d000f7d6a4c85762c9ba088c564ba0de92244"
+          $expectedTree="f6bb7443cc486be2971c22f7337132d84b9a739b"
+          $expectedCheckout="52a791666b98520f265606b3de388adc6c8be13f"
+          $expectedArtifact="18428167697"
+          $expectedDigest="sha256:31e4db24f44594ddf1d18704592ba64aeadded0491c1dfc914886babd0f1785a"
+          if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
+          $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
+          $commit=gh api "repos/$repo/git/commits/$expectedHead"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $commit.tree.sha -ne $expectedTree){throw "Integrated tree mismatch"}
+          $checkout=gh api "repos/$repo/git/commits/$expectedCheckout"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne $expectedTree){throw "Actual Windows checkout merge tree differs"}
+          if($expectedCheckout -ne $expectedHead -and $expectedHead -notin @($checkout.parents.sha)){throw "Actual checkout is not the pinned candidate merge"}
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts"|ConvertFrom-Json
+          $match=@($artifacts.artifacts|Where-Object{$_.name -eq "vestra-rune-windows-x64" -and -not $_.expired})
+          if($match.Count -ne 1 -or "$($match[0].id)" -ne $expectedArtifact -or $match[0].digest -ne $expectedDigest){throw "Exact artifact identity/digest mismatch"}
+          # Download the immutable artifact ZIP by exact ID and independently hash bytes before extraction.
+          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/$expectedArtifact/zip" -o candidate.zip
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $zipDigest="sha256:"+((Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant())
+          if($zipDigest -ne $expectedDigest){throw "Exact downloaded ZIP checksum mismatch"}
+          Expand-Archive -LiteralPath candidate.zip -DestinationPath candidate
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
+          $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($sha -ne "681B91FCBF3E6E38142DCAF71A51CE618E0F69BD344A24D6D7455377EF4B2B47"){throw "Exact RC setup hash mismatch"}
+          "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
+      - name: Actual isolated installed synthetic retention check
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          python -m py_compile check/retention-fixture.py
+          if($LASTEXITCODE -ne 0){throw "Fixture syntax failure"}
+          $parseErrors=$null;$tokens=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "check/retention-installed.ps1"),[ref]$tokens,[ref]$parseErrors)|Out-Null
+          if($parseErrors){throw "Diagnostic PowerShell syntax failure: $parseErrors"}
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          & check/retention-installed.ps1 -NewSetup $setup[0].FullName -Case "${{ matrix.case }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m3-466-retention-${{ matrix.case }}-evidence
+          path: |
+            proof.txt
+            retention*.jpg
+            event-uia.txt
+            retention-baseline.json
+          if-no-files-found: warn
