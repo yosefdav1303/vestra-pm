@@ -1,7 +1,7 @@
 name: Delivered RC1 to integrated 462 same-version synthetic migration
 on:
   push:
-    branches: ["diag/rc1-to-462-same-version"]
+    branches: ["diag/rc1-to-462-managed-restore"]
 permissions:
   contents: read
   actions: read
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: delivered-rc1-to-462-synthetic-evidence
+          name: delivered-rc1-to-462-managed-restore-synthetic-evidence
           path: |
             proof.txt
             rc-*.jpg

@@ -26,6 +26,34 @@ def error_free():assert not pathlib.Path('rc-model-error.txt').exists(),'Synthet
 def history_record(ids,turns,archive,attach=False):
     a,b=ids
     return {'current':b,'folders':['RC Folder'],'chats':[{'id':a,'title':'RC synthetic earlier chat','folder':'RC Folder','turns':turns[:2],'attachments':[{'name':'rc-history.xlsx','path':FILE}] if attach else []},{'id':b,'title':'RC synthetic latest chat','folder':'','turns':turns[2:]}],'archived':[archive]}
+MANAGED_ID=91
+MANAGED='bots/0/skills/vestra-managed-91/SKILL.md'
+def managed_body(version):
+    return {"name":"Synthetic approved local test","purpose":"Synthetic backup review","triggers":["Summarize vendor meeting"],"steps":[f"Include QA_RC_MANAGED_V{version}"],"limits":["Use only supplied synthetic text"],"stops":[]}
+def managed_raw(body,version):
+    out=f'---\nname: {json.dumps(body["name"])}\ndescription: {json.dumps(body["purpose"])}\nversion: {version}\npermissions: []\n---\n'
+    for heading,key in [("Applies when","triggers"),("Steps","steps"),("Limits","limits"),("Stop and ask","stops")]:
+        if body[key]:out+=f"\n## {heading}\n"+"".join(f"- {line}\n" for line in body[key])
+    return out
+def seed_managed():
+    # Same approved synthetic storage schema and canonical rendering as installed #426 backup fixture.
+    db.execute("INSERT INTO bot_skills(id,bot,project,active,paused,next) VALUES(?,0,NULL,2,0,3)",(MANAGED_ID,))
+    for v in [1,2]:
+        b=managed_body(v);text=managed_raw(b,v);digest=hashlib.sha256(text.encode("utf-8")).hexdigest()
+        db.execute("INSERT INTO bot_skill_versions(skill,version,body,origin,approved,base,at) VALUES(?,?,?,?,1,?,?)",(MANAGED_ID,v,json.dumps(b),json.dumps({"chat":None,"turn":None,"manual":True}),None if v==1 else 1,v))
+        db.execute("INSERT INTO bot_skill_file_versions(skill,version,raw,digest) VALUES(?,?,?,?)",(MANAGED_ID,v,text,digest))
+        db.execute("INSERT INTO bot_skill_changelog(skill,version,base,operation,at) VALUES(?,?,?,?,?)",(MANAGED_ID,v,None if v==1 else 1,"publish",v))
+    db.execute("INSERT INTO bot_skill_file_heads(skill,bot,current_digest) VALUES(?,0,?)",(MANAGED_ID,digest))
+    path=root/MANAGED;path.parent.mkdir(parents=True,exist_ok=False);path.write_bytes(text.encode("utf-8"))
+def managed_state():
+    data=(root/MANAGED).read_bytes();cur=hashlib.sha256(data).hexdigest()
+    expected=managed_raw(managed_body(2),2).encode("utf-8")
+    assert data==expected
+    assert one("SELECT current_digest FROM bot_skill_file_heads WHERE bot=0 AND skill=91")==cur
+    assert one("SELECT active FROM bot_skills WHERE bot=0 AND id=91")==2
+    assert one("SELECT COUNT(*) FROM bot_skill_versions WHERE skill=91 AND approved=1")==2
+    assert one("SELECT digest FROM bot_skill_file_versions WHERE skill=91 AND version=2")==cur
+    return {"sha":cur,"head":rows("SELECT * FROM bot_skill_file_heads WHERE bot=0 AND skill=91"),"skill":rows("SELECT * FROM bot_skills WHERE bot=0 AND id=91"),"versions":rows("SELECT * FROM bot_skill_versions WHERE skill=91 ORDER BY version"),"raw_versions":rows("SELECT * FROM bot_skill_file_versions WHERE skill=91 ORDER BY version"),"changelog":rows("SELECT * FROM bot_skill_changelog WHERE skill=91 ORDER BY id")}
 def seed():
     assert setting('rc.synthetic') is None
     for k,v in {'native.onboarded':'1','native.bot_intro':'1','native.language':'en','native.theme':'dark','provider.kind':'ollama','provider.name':'RC synthetic model','provider.model':'rc-fake','provider.url':'http://127.0.0.1:'+port,'updates.auto':'true','backup.auto_enabled':'false','notch.hidden':'true','rc.synthetic':'1'}.items():put(k,v)
@@ -46,6 +74,7 @@ def seed():
     put(KEY,json.dumps(history_record((1,2),MAIN,ARCH1,True),separators=(',',':')))
     put(OTHER,json.dumps(history_record((19,20),SECOND,ARCH2),separators=(',',':')))
     skill_path=root/SKILL;skill_path.parent.mkdir(parents=True,exist_ok=True);skill_path.write_bytes(SKILL_BYTES)
+    seed_managed()
     db.commit()
     # Exact old source before any app migration, for later recovery proof.
     pathlib.Path('rc-seeded-main.json').write_text(setting(KEY),encoding='utf-8')
@@ -53,7 +82,9 @@ def seed():
     print('PASS synthetic old-schema seed: chat histories, managed assets, note/version, project/tasks/settings')
 def business():
     return { 'files':rows("SELECT id,name,relative_path,mime_type,size_bytes,folder,availability FROM file_assets WHERE relative_path IN (?,?) ORDER BY id",(FILE,IMAGE)),
-             'file_hashes':{f:hash_(root/f) for f in [FILE,IMAGE,SKILL]},
+             'file_hashes':{f:hash_(root/f) for f in [FILE,IMAGE]},
+             'unmanaged_skill_sha':None if phase=='restored' else hash_(root/SKILL),
+             'managed_skill':managed_state(),
              'notes':rows("SELECT id,title,folder,tags,body,updated_at FROM notes WHERE title='RC synthetic preserved note'"),
              'note_versions':rows("SELECT note_id,title,folder,tags,body,created_at FROM note_versions WHERE title='RC older title'"),
              'projects':rows("SELECT id,name,description,status,created_at,updated_at FROM projects WHERE name='RC synthetic preserved project'"),
@@ -83,7 +114,12 @@ def before():
     print('PASS actual delivered RC1: all history markers, raw original backup, managed bytes, note/version, tasks, project, settings')
 def baseline():return json.loads(pathlib.Path('rc-baseline.json').read_text(encoding='utf-8'))
 def unchanged():
-    protected();base=baseline();assert business()==base['business'],'Legacy business rows/settings/managed file bytes changed'
+    protected();base=baseline()
+    if phase=='restored':
+        assert not (root/SKILL).exists(),'Unmanaged skill must not be silently copied into a fresh authorized root'
+        assert base['business']['unmanaged_skill_sha'] is not None
+        base['business']['unmanaged_skill_sha']=None
+    assert business()==base['business'],'Legacy business rows/settings/managed file bytes changed'
     assert original_backup(KEY)==base['old_main_backup'],'Original pre-single-history backup changed'
     check_archive(KEY,ARCH1);check_archive(OTHER,ARCH2)
     old=base['main']['chats'][0]
@@ -107,7 +143,10 @@ def capture():
     completed();pathlib.Path('rc-source-oracle.json').write_text(json.dumps({'business':business(),'main':data(KEY),'other':data(OTHER),'old_main_backup':original_backup(KEY),'old_other_backup':original_backup(OTHER)}),encoding='utf-8')
 def restored():
     completed();expected=json.loads(pathlib.Path('rc-source-oracle.json').read_text(encoding='utf-8'))
+    assert not (root/SKILL).exists(),'Unmanaged file unexpectedly restored'
+    expected['business']['unmanaged_skill_sha']=None
     assert business()==expected['business'] and data(KEY)==expected['main'] and data(OTHER)==expected['other']
+    print('PASS exact approved canonical managed v2 bytes, both approval versions, and deliberate unmanaged skill exclusion in fresh restored root')
     assert original_backup(KEY)==expected['old_main_backup'] and original_backup(OTHER)==expected['old_other_backup']
 if phase=='seed':seed()
 elif phase=='before':before()

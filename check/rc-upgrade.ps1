@@ -326,7 +326,7 @@ try{
   Set-Root $restored;Open-Home;Check restored;Vault check
   Shot "rc-restored-home"
   Stop-Vestra;Set-Root $source;Check source-unchanged
-  "EXACT_DELIVERED_RC1_TO_462_SAME_VERSION_PASS actual delivered RC1 install/open/upgrade, both old chat histories and archived metadata, Notes/version/Tasks/project/settings/assets and local SKILL.md hashes, encrypted Windows Credential Manager fixture retained and absent from workspace, two physical ordered prompts no historical private data, restart, actual RC Updates disabled, actual Settings backup/restore into fresh root, original unchanged"|Tee-Object -Append proof.txt
+  "EXACT_DELIVERED_RC1_TO_462_SAME_VERSION_PASS actual delivered RC1 install/open/upgrade, both old chat histories and archived metadata, Notes/version/Tasks/project/settings/assets, original local SKILL.md hashes, and fresh-root canonical approved managed v2 plus deliberate unmanaged exclusion, encrypted Windows Credential Manager fixture retained and absent from workspace, two physical ordered prompts no historical private data, restart, actual RC Updates disabled, actual Settings backup/restore into fresh root, original unchanged"|Tee-Object -Append proof.txt
 }finally{
   Stop-Vestra
   if($model -and -not $model.HasExited){Stop-Process -Id $model.Id -Force}
