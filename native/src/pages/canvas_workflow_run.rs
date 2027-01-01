@@ -467,10 +467,10 @@ mod tests{
         let reopened=crate::test_app(root.path());assert!(current(&reopened).is_none());test_model::nothing(&inbox);
     }
     #[test]
-    fn real_workflow_word_and_markdown_physical_notch_accept_make_exact_source(){
+    fn real_workflow_word_markdown_and_pptx_physical_notch_accept_make_exact_source(){
         let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
         use super::super::{bot_make,bot_view};
-        for output in [graph::Action::Word,graph::Action::Markdown]{
+        for output in [graph::Action::Word,graph::Action::Markdown,graph::Action::Pptx]{
             let root=tempfile::tempdir().unwrap();let mut app=crate::test_app(root.path());
             let (base,inbox)=test_model::receiver_with_usage();
             for (key,value) in [("native.onboarded","1"),("provider.kind","ollama"),("provider.name","Workflow export QA"),("provider.url",&base),("provider.model","workflow-export-fake")]{test_model::write(&mut app,key,value);}
@@ -500,7 +500,7 @@ mod tests{
             click(&mut main,"workflow-cancel-live");test_model::nothing(&inbox);
             let body="## Approved facts
 **Decision:** synthetic local export.";
-            let decisions=if output==graph::Action::Word{vec![false,true]}else{vec![true]};
+            let decisions=if output==graph::Action::Markdown{vec![true]}else{vec![false,true]};
             let mut committed=None;
             for yes in decisions{
                 click(&mut main,"workflow-review-live");click(&mut main,"workflow-start-live");
@@ -525,6 +525,7 @@ mod tests{
                 assert!(island.find("workflow-export-body").is_some());
                 let access=island.accessibility_json().to_string();
                 assert!(access.contains(&spec.name)&&access.contains(&spec.expected_sha256)&&access.contains("synthetic local export"),"{access}");
+                if output==graph::Action::Pptx{assert!(access.contains("figures are not independently verified"),"PPTX disclaimer must be visible in the exact review: {access}");}
                 let key=if yes{"workflow-review-accept"}else{"workflow-review-reject"};
                 let rect=island.elements().iter().find(|e|e.key.as_deref()==Some(key)).unwrap().rect;
                 assert!(rect[0]>=0.&&rect[1]>=0.&&rect[0]+rect[2]<=780.&&rect[1]+rect[3]<=430.,"Notch exact decision outside viewport {rect:?}");
