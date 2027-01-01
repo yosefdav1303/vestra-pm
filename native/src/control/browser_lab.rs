@@ -26,6 +26,31 @@ use windows::Win32::System::JobObjects::{
     JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
+// DIAGNOSTIC ONLY: bounded fixed stage labels and relative milliseconds.
+// Never record CDP URL, arguments, raw response, session, DOM or paths.
+fn diag(stage: &str, event: &str) {
+    use std::io::Write;
+    static START: OnceLock<Instant> = OnceLock::new();
+    static COUNTER: AtomicI64 = AtomicI64::new(0);
+    static FILE: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
+    let ms = START.get_or_init(Instant::now).elapsed().as_millis().min(99999);
+    if COUNTER.fetch_add(1, Ordering::SeqCst) >= 200 {
+        return;
+    }
+    let file = FILE.get_or_init(|| {
+        Mutex::new(
+            std::fs::OpenOptions::new().create_new(true).write(true)
+                .open(std::env::temp_dir().join("vestra-313-runtime-timing.txt")).ok(),
+        )
+    });
+    if let Ok(mut f) = file.lock() {
+        if let Some(f) = f.as_mut() {
+            let _ = writeln!(f, "{ms} {stage} {event}");
+            let _ = f.flush();
+        }
+    }
+}
+
 type Handle = *mut c_void;
 const NULL: Handle = std::ptr::null_mut();
 const START_LIMIT: Duration = Duration::from_secs(10);
@@ -558,16 +583,27 @@ impl Wire {
         params: Value,
         keep: &dyn Fn() -> bool,
     ) -> Option<Value> {
+        let stage = match method {
+            "Target.getTargets" => "targets",
+            "Target.attachToTarget" => "attach",
+            "Runtime.evaluate" => "runtime",
+            _ => "other",
+        };
+        diag(stage, "begin");
         if !keep() {
+            diag(stage, "keep_false");
             return None;
         }
+        diag(stage, "keep_true");
         self.seq = self.seq.checked_add(1)?;
         let id = self.seq;
         let mut msg = json!({"id":id,"method":method,"params":params});
         if let Some(session) = session {
             msg["sessionId"] = json!(session);
         }
-        self.ws.send(Message::Text(msg.to_string().into())).ok()?;
+        let sent = self.ws.send(Message::Text(msg.to_string().into()));
+        diag(stage, if sent.is_ok() { "sent" } else { "send_error" });
+        sent.ok()?;
         let until = Instant::now() + CALL_LIMIT;
         while Instant::now() < until && keep() {
             match self.ws.read() {
@@ -578,21 +614,38 @@ impl Wire {
                     if v["id"].as_u64() != Some(id) {
                         continue;
                     }
+                    diag(stage, "id_match");
+                    if let Some(expected) = session {
+                        diag(stage, match v["sessionId"].as_str() {
+                            Some(actual) if actual == expected => "session_match",
+                            Some(_) => "session_mismatch",
+                            None => "session_absent",
+                        });
+                    }
                     if v.get("error").is_some() {
+                        diag(stage, "response_error");
                         return None;
                     }
+                    diag(stage, if v.get("result").is_some() { "result" } else { "result_absent" });
                     return Some(v["result"].clone());
                 }
-                Ok(Message::Close(_)) => return None,
+                Ok(Message::Close(_)) => {
+                    diag(stage, "closed");
+                    return None;
+                },
                 Err(tungstenite::Error::Io(e))
                     if matches!(
                         e.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                     ) => {}
-                Err(_) => return None,
+                Err(_) => {
+                    diag(stage, "read_error");
+                    return None;
+                }
                 _ => {}
             }
         }
+        diag(stage, if Instant::now() >= until { "timeout" } else { "keep_false" });
         None
     }
 }
@@ -676,8 +729,11 @@ fn eval(wire: &mut Wire, session: &str, expr: String, keep: &dyn Fn() -> bool) -
         keep,
     )?;
     if result.get("exceptionDetails").is_some() {
+        diag("eval", "exception");
         return None;
     }
+    diag("eval", if result["result"].get("value").is_none() { "value_absent" }
+        else if result["result"]["value"].is_null() { "value_null" } else { "value_present" });
     Some(result["result"]["value"].clone())
 }
 fn script_prefix(url: &str, nonce: &str, page: &str) -> String {
@@ -750,14 +806,17 @@ fn snapshot(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static str, V
         "(()=>{{{} return probe();}})()",
         script_prefix(&url, &b.guard.nonce, p)
     );
+    diag("snapshot", "target_matched");
     let state = eval(&mut b.wire, &b.session, expr, keep)?;
     if state["page"].as_str() != Some(p)
         || state["count"].as_u64().is_none()
         || state["empty"].as_bool().is_none()
         || state["fixed"].as_bool().is_none()
     {
+        diag("snapshot", "dom_invalid");
         return None;
     }
+    diag("snapshot", "dom_valid");
     Some((p, state))
 }
 fn proof(
@@ -847,6 +906,7 @@ fn launch(
     stop: u64,
     keep: &dyn Fn() -> bool,
 ) -> Option<Browser> {
+    diag("launch", "begin");
     let (exe, id) = executable()?;
     if expected.identity != id || !keep() {
         return None;
@@ -876,6 +936,7 @@ fn launch(
         format!("--app={url}"),
     ];
     let owned = Owned::launch(exe, profile, &args, keep)?;
+    diag("launch", "owned_ready");
     let until = Instant::now() + START_LIMIT;
     let mut wire = loop {
         if !keep() || !owned.alive() || guard.breached() || Instant::now() >= until {
@@ -888,6 +949,7 @@ fn launch(
                 parts.next(),
             ) {
                 if let Some(w) = Wire::connect(p, path) {
+                    diag("launch", "wire_ready");
                     break w;
                 }
             }
@@ -908,6 +970,7 @@ fn launch(
                     })
                     .collect();
                 if exact.len() == 1 {
+                    diag("launch", "exact_target");
                     break exact[0]["targetId"].as_str()?.to_owned();
                 }
             }
@@ -921,6 +984,7 @@ fn launch(
         keep,
     )?;
     let session = attached["sessionId"].as_str()?.to_owned();
+    diag("launch", "session_ready");
     let mut b = Browser {
         owned,
         guard,
@@ -933,9 +997,11 @@ fn launch(
     };
     loop {
         if !keep() || Instant::now() >= until {
+            diag("launch", if Instant::now() >= until { "deadline" } else { "keep_false" });
             return None;
         }
         if snapshot(&mut b, keep).is_some() {
+            diag("launch", "complete");
             return Some(b);
         }
         std::thread::sleep(Duration::from_millis(30));
