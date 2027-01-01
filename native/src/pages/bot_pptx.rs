@@ -1091,6 +1091,11 @@ pub(super) fn prepare_sales(source:&Path)->Result<(String,Order),String>{
  let review_sha256=reviewed(&title,&source,&source_sha256,&draft,chart_required);
  Ok((draft.clone(),Order::ExportPptx{title,source,source_sha256,draft,review_sha256,chart_required}))
 }
+/// Return only deterministic local presentation bytes from already-reviewed workflow text.
+/// Never read an attachment or authorize an output path here.
+pub(super) fn workflow_text_pptx(title:&str,body:&str)->Result<Vec<u8>,String>{
+ draft_pptx::bytes_text_only(title,body)
+}
 pub(super) fn prepare_draft(body:&str,chart_required:bool)->Result<(String,Order),String>{
  if body.len()>30_000{return Err("Draft too large to review.".into());}
  let body=body.trim();let (title,draft)=body.split_once('\n').ok_or("Presentation draft has no slide content.")?;
