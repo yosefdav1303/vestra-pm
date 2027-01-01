@@ -513,9 +513,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut app = crate::test_app(root.path());
         let raw = "{unreadable";
-        app.store.write(|db| vestra_core::write_setting(db, assistant::CHATS, raw)).unwrap();
+        app.store.write(|db| {
+            vestra_core::write_setting(db, assistant::CHATS, raw)?;
+            vestra_core::write_setting(db, "native.onboarded", "1")
+        }).unwrap();
         assistant::load_chats(&mut app);
         assert!(app.chat.history_locked);
+        assert!(!crate::pages::welcome_due(&app));
         app.chat.error = Some("SYNTHETIC_PRIVATE_ERROR_DETAIL".to_owned());
         app.page = crate::Page::Assistant;
         let mut rt = rune::Runtime::new(app, crate::view, (1280., 860.), rune::Env::new(true, 1.));
