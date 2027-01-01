@@ -470,10 +470,10 @@ mod tests{
         let reopened=crate::test_app(root.path());assert!(current(&reopened).is_none());test_model::nothing(&inbox);
     }
     #[test]
-    fn real_workflow_word_markdown_and_pptx_physical_notch_accept_make_exact_source(){
+    fn real_workflow_word_markdown_pptx_and_excel_physical_notch_accept_make_exact_source(){
         let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
         use super::super::{bot_make,bot_view};
-        for output in [graph::Action::Word,graph::Action::Markdown,graph::Action::Pptx]{
+        for output in [graph::Action::Word,graph::Action::Markdown,graph::Action::Pptx,graph::Action::Excel]{
             let root=tempfile::tempdir().unwrap();let mut app=crate::test_app(root.path());
             let (base,inbox)=test_model::receiver_with_usage();
             for (key,value) in [("native.onboarded","1"),("provider.kind","ollama"),("provider.name","Workflow export QA"),("provider.url",&base),("provider.model","workflow-export-fake")]{test_model::write(&mut app,key,value);}
@@ -501,15 +501,14 @@ mod tests{
             click(&mut main,"workflow-mode");click(&mut main,"workflow-review-live");
             assert!(main.state.board.workflow.live.preview.is_some(),"{}",main.state.board.workflow.live.words);
             click(&mut main,"workflow-cancel-live");test_model::nothing(&inbox);
-            let body="## Approved facts
-**Decision:** synthetic local export.";
+            let body=if output==graph::Action::Excel{r#"{"headers":["Item","Qty"],"rows":[["synthetic local export",12]]}"#}else{"## Approved facts\n**Decision:** synthetic local export."};
             let decisions=if output==graph::Action::Markdown{vec![true]}else{vec![false,true]};
             let mut committed=None;
             for yes in decisions{
                 click(&mut main,"workflow-review-live");click(&mut main,"workflow-start-live");
                 wait_main(&mut main,|s|current(s).is_some_and(|r|r.attempt.is_some()));
                 let call=test_model::next(&inbox);assert_eq!(call.prompt(),"sample.xlsx");assert_eq!(call.model(),"workflow-export-fake");
-                assert!(call.system().contains("Keep the supplied facts only"));assert!(!call.all().contains("PRIVATE_")&&!call.all().contains("SECRET_"));
+                assert!(call.system().contains("Keep the supplied facts only"));if output==graph::Action::Excel{assert!(call.system().contains("headers")&&call.system().contains("rows")&&call.system().contains("integer"));}assert!(!call.all().contains("PRIVATE_")&&!call.all().contains("SECRET_"));
                 call.reply.send(body.into()).unwrap();
                 wait_main(&mut main,|s|current(s).is_some_and(|r|r.phase==db::Phase::Waiting));
                 let run=current(&main.state).unwrap();let p=run.pending.clone().unwrap();let spec=p.file.clone().unwrap();
@@ -529,6 +528,7 @@ mod tests{
                 let access=island.accessibility_json().to_string();
                 assert!(access.contains(&spec.name)&&access.contains(&spec.expected_sha256)&&access.contains("synthetic local export"),"{access}");
                 if output==graph::Action::Pptx{assert!(access.contains("figures are not independently verified"),"PPTX disclaimer must be visible in the exact review: {access}");}
+                if output==graph::Action::Excel{assert!(access.contains("integer")&&access.contains("not independently verified")&&access.contains("Qty"),"Excel contract and table must be visible: {access}");}
                 let key=if yes{"workflow-review-accept"}else{"workflow-review-reject"};
                 let rect=island.elements().iter().find(|e|e.key.as_deref()==Some(key)).unwrap().rect;
                 assert!(rect[0]>=0.&&rect[1]>=0.&&rect[0]+rect[2]<=780.&&rect[1]+rect[3]<=430.,"Notch exact decision outside viewport {rect:?}");

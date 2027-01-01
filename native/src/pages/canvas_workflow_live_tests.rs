@@ -27,7 +27,8 @@ fn start_run(f:&Fixture)->Run{
     let result=start(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,"synthetic.xlsx");
     assert!(result.is_ok(),"live manual start expected: {result:?}");result.unwrap()
 }
-fn proposal(f:&Fixture)->Run{proposal_body(f,"Provider output, not a command")}
+const EXCEL_BODY:&str=r#"{"headers":["Item","Qty"],"rows":[["Paku & baut",123],["0001",-7]]}"#;
+fn proposal(f:&Fixture)->Run{proposal_body(f,if f.def.nodes.iter().any(|n|matches!(&n.kind,Kind::Action{output:Action::Excel,..})){EXCEL_BODY}else{"Provider output, not a command"})}
 fn proposal_body(f:&Fixture,body:&str)->Run{
     let run=start_run(f);
     let route=&f.bind.route_digest;
@@ -96,8 +97,8 @@ fn notification_waits_for_exact_accept_and_closes_once_exports_fail_closed(){
     assert_eq!(notices(&f.db,&f.ctx).unwrap().len(),1);assert_eq!(notes(&f),0);
     close_notice(&f.db,&f.ctx,r.id).unwrap();assert!(notices(&f.db,&f.ctx).unwrap().is_empty());
     assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());
-    let f=fixture(Action::Excel);assert!(supported(&f.def).is_err());
-    assert!(start(&f.db,&f.ctx,f.canvas,f.revision,&f.def,&f.bind,"test").is_err());
+    let f=fixture(Action::Excel);assert!(supported(&f.def).is_ok(),"bounded Excel terminal must be supported");
+    let disabled=Bind{off:"workspace".into(),..f.bind.clone()};assert!(permits(&f.def,&disabled).is_err());
     assert!(active(&f.db,&f.ctx).unwrap().is_none());
 }
 
@@ -204,7 +205,7 @@ fn export_paths(f:&Fixture)->Vec<std::path::PathBuf>{
 fn no_make(f:&Fixture){assert!(vestra_core::read_setting(&f.db,"native.make.v1").unwrap().is_none());}
 #[test]
 fn markdown_exact_text_and_three_formats_reject_stop_stale_and_restart_before_publication(){
-    for output in [Action::Word,Action::Markdown,Action::Pptx]{
+    for output in [Action::Word,Action::Markdown,Action::Pptx,Action::Excel]{
         for reason in ["reject","stop","root","route","revision","skill","deadline","restart","tampered_body","tampered_name"]{
             let mut f=fixture(output);let r=proposal(&f);let p=r.pending.clone().unwrap();
             assert!(p.file.is_some());assert!(export_paths(&f).is_empty());no_make(&f);
@@ -237,11 +238,11 @@ fn markdown_exact_text_and_three_formats_reject_stop_stale_and_restart_before_pu
     assert_eq!(file.input_sha256,r.input_digest);
     assert_eq!(file.request_sha256,r.attempt.unwrap().request_digest.unwrap());
     assert_eq!(export_paths(&f).len(),1);
-    let f=fixture(Action::Excel);assert!(supported(&f.def).is_err());no_make(&f);
+    let f=fixture(Action::Excel);no_make(&f);
 }
 #[test]
 fn exact_occupied_output_refused_and_durable_claim_is_not_replayed_after_stop_or_restart(){
-    for output in [Action::Word,Action::Pptx]{
+    for output in [Action::Word,Action::Pptx,Action::Excel]{
         let f=fixture(output);let r=proposal(&f);let p=r.pending.clone().unwrap();
         let path=f.root.path().join("Exports").join(&p.file.as_ref().unwrap().name);
         std::fs::write(&path,b"User's pre-existing synthetic file").unwrap();
@@ -389,4 +390,85 @@ fn actual_claim_token_indexes_same_origin_once_and_rollback_retains_no_fake_rece
     assert_eq!(get(&f.db,run.id).unwrap().unwrap().phase,Phase::Interrupted);
     assert!(decide(&f.db,&f.ctx,run.id,&p.digest,&f.bind.route_digest,true).is_err());
     no_make(&f);assert_eq!(export_paths(&f).len(),1);
+}
+
+#[test]
+fn reviewed_excel_workflow_commits_literal_typed_table_once(){
+    use std::io::{Cursor,Read};
+    let f=fixture(Action::Excel);
+    assert!(supported(&f.def).is_ok(),"reviewed structured Excel workflow must be supported");
+    let r=proposal_body(&f,EXCEL_BODY);let p=r.pending.as_ref().unwrap();
+    let spec=p.file.as_ref().unwrap();
+    assert!(spec.name.ends_with(".xlsx"));assert_eq!(p.body,EXCEL_BODY);
+    assert_eq!(spec.source_sha256,export::sha(EXCEL_BODY.as_bytes()));
+    assert!(export_paths(&f).is_empty());no_make(&f);
+    let exact=export::validate(spec,r.id,p.node,&p.title,&p.body,p.output).unwrap();
+    assert_eq!(exact,export::validate(spec,r.id,p.node,&p.title,&p.body,p.output).unwrap());
+    assert!(decide(&f.db,&f.ctx,r.id,"wrong",&f.bind.route_digest,true).is_err());
+    let done=decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).unwrap();
+    let receipt=done.receipt.as_ref().unwrap();
+    assert_eq!(done.phase,Phase::Done);assert_eq!(receipt.output,Action::Excel);
+    let paths=export_paths(&f);assert_eq!(paths.len(),1);
+    let bytes=std::fs::read(&paths[0]).unwrap();assert_eq!(bytes,exact);
+    assert_eq!(export::sha(&bytes),spec.expected_sha256);
+    let mut z=zip::ZipArchive::new(Cursor::new(bytes.clone())).unwrap();
+    let names=z.file_names().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(names.len(),5,"only five internal worksheet/package members: {names:?}");
+    assert!(names.iter().any(|n|n=="xl/workbook.xml"));
+    assert!(!names.iter().any(|n|n.starts_with("xl/externalLinks/")||n.starts_with("xl/charts/")||n.contains("vbaProject")));
+    for name in names.iter().filter(|n|n.ends_with(".rels")){
+        let mut xml=String::new();z.by_name(name).unwrap().read_to_string(&mut xml).unwrap();assert!(!xml.contains("TargetMode"));
+    }
+    let mut xml=String::new();z.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+    assert!(xml.contains(r#"<c r="A2" t="inlineStr"><is><t xml:space="preserve">Paku &amp; baut</t>"#));
+    assert!(xml.contains(r#"<c r="B2" t="n"><v>123</v></c>"#));
+    assert!(xml.contains(r#"<c r="A3" t="inlineStr"><is><t xml:space="preserve">0001</t>"#));
+    assert!(xml.contains(r#"<c r="B3" t="n"><v>-7</v></c>"#));
+    assert!(!xml.contains("<f")&&!xml.contains("hyperlink"));drop(z);
+    let text=super::super::assistant_docs::xlsx(bytes.clone()).unwrap();
+    assert!(text.contains("Draft (unverified)")&&text.contains("Paku & baut")&&text.contains("0001"));
+    let raw=vestra_core::read_setting(&f.db,"native.make.v1").unwrap().unwrap();
+    let rows:serde_json::Value=serde_json::from_str(&raw).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(),1);assert_eq!(rows[0]["format"],"xlsx");
+    assert_eq!(rows[0]["output_sha256"].as_str(),Some(spec.expected_sha256.as_str()));
+    assert_eq!(rows[0]["review_sha256"].as_str(),Some(p.digest.as_str()));
+    assert!(rows[0]["chat"].is_null()&&rows[0]["turn"].is_null());
+    assert!(decide(&f.db,&f.ctx,r.id,&p.digest,&f.bind.route_digest,true).is_err());assert_eq!(export_paths(&f).len(),1);
+    let mut app=crate::test_app(f.root.path());let fingerprint=super::super::bot_make::root_fingerprint(&app).unwrap();
+    super::super::bot_make::open_item(&mut app,receipt.id,fingerprint);
+    assert!(app.bot_ui.make.preview.as_ref().is_some_and(|(id,text)|*id==receipt.id&&text.contains("0001")),"{:?}",app.bot_ui.make.error);
+    std::fs::write(&paths[0],b"tampered synthetic file").unwrap();super::super::bot_make::open_item(&mut app,receipt.id,fingerprint);
+    assert!(app.bot_ui.make.preview.is_none()&&app.bot_ui.make.error.is_some());assert_eq!(notes(&f),0);
+}
+
+#[test]
+fn excel_rejects_ambiguous_or_formula_data_without_publication(){
+    let invalid=[
+        r#"{"headers":["A"],"rows":[["=1+1"]]}"#,
+        r#"{"headers":["A"],"rows":[[" @formula"]]}"#,
+        r#"{"headers":["+A"],"rows":[[1]]}"#,
+        r#"{"headers":["A"],"rows":[[1.5]]}"#,
+        r#"{"headers":["A"],"rows":[[1234567890123456]]}"#,
+        r#"{"headers":["A"],"rows":[[null]]}"#,
+        r#"{"headers":["A"],"rows":[[true]]}"#,
+        r#"{"headers":["A"],"rows":[[{"x":1}]]}"#,
+        r#"{"headers":["A","a"],"rows":[[1,2]]}"#,
+        r#"{"headers":["A"],"headers":["B"],"rows":[[1]]}"#,
+        r#"{"headers":["A","B"],"rows":[[1]]}"#,
+        r#"{"headers":["A"],"rows":[[1]],"formula":"=1+1"}"#,
+        r#"{"headers":["A"],"rows":[["_x0041_"]]}"#,
+        "Here is a table: 1",
+    ];
+    let f=fixture(Action::Excel);
+    for body in invalid{
+        let r=start_run(&f);let route=&f.bind.route_digest;
+        advance(&f.db,&f.ctx,r.id,1,Some(2),route).unwrap();
+        claim(&f.db,&f.ctx,r.id,2,route).unwrap();
+        settle(&f.db,&f.ctx,r.id,2,route,Some(TokenUsage::default())).unwrap();
+        advance(&f.db,&f.ctx,r.id,2,Some(3),route).unwrap();
+        assert!(propose(&f.db,&f.ctx,r.id,3,route,body).is_err(),"accepted invalid table {body}");
+        let held=get(&f.db,r.id).unwrap().unwrap();
+        assert!(held.pending.is_none()&&held.receipt.is_none());assert!(export_paths(&f).is_empty());no_make(&f);
+        stop(&f.db,&f.ctx,r.id,"invalid model table refused").unwrap();
+    }
 }
