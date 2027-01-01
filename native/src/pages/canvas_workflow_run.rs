@@ -482,6 +482,90 @@ mod tests{
         let reopened=crate::test_app(root.path());assert!(current(&reopened).is_none());test_model::nothing(&inbox);
     }
     #[test]
+    fn real_live_condition_marks_only_unchosen_subtree_and_accepts_one_terminal(){
+        let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
+        for yes in [true,false]{
+            let root=tempfile::tempdir().unwrap();let mut app=crate::test_app(root.path());
+            let (base,inbox)=test_model::receiver_with_usage();
+            for (key,value) in [("native.onboarded","1"),("provider.kind","ollama"),("provider.name","Workflow QA"),("provider.url",&base),("provider.model","workflow-fake")] {
+                test_model::write(&mut app,key,value);
+            }
+            let canvas=app.store.canvas;
+            let (bot,skill,version,digest)=app.store.write(|conn|{
+                let mut fleet=Fleet::load(conn)?;
+                let bot=fleet.add(conn,"Workflow Branch QA".into(),"PRIVATE_BOT_PROFILE_MARKER".into())?;
+                let(skill,version)=fleet.publish_manual_skill(conn,root.path(),bot,None,None,&Procedure{name:"QA format".into(),purpose:"Synthetic test".into(),steps:vec!["Use exactly one sentence".into()],..Default::default()},&Origin{manual:true,..Default::default()},None)?;
+                let(_,digest)=fleet.approved_skill_markdown(conn,bot,skill)?.unwrap();
+                Ok((bot,skill,version,digest))
+            }).unwrap();
+            let model=ModelRef{provider:"custom".into(),via:"custom".into(),model:"workflow-fake".into(),base:Some(base.clone())};
+            let definition=graph::Definition{
+                nodes:vec![
+                    graph::Node{id:1,label:"Manual".into(),kind:Kind::Trigger{source:Trigger::Schedule,pattern:"Never schedule".into()}},
+                    graph::Node{id:2,label:"Bot Step".into(),kind:Kind::BotStep{bot_id:bot,skill:format!("managed:{skill}:{version}:{digest}"),cloud_model:format!("local|{}",serde_json::to_string(&model).unwrap()),sample:"PRIVATE_SAMPLE_MARKER".into(),fail_sample:false}},
+                    graph::Node{id:3,label:"Condition".into(),kind:Kind::Condition{contains:"MATCH".into()}},
+                    graph::Node{id:4,label:"Yes transform".into(),kind:Kind::Transform{operation:Transform::Trim,value:String::new()}},
+                    graph::Node{id:5,label:"Yes Note".into(),kind:Kind::Action{title:"QA yes note".into(),output:graph::Action::Note}},
+                    graph::Node{id:6,label:"No transform".into(),kind:Kind::Transform{operation:Transform::Trim,value:String::new()}},
+                    graph::Node{id:7,label:"No Notch".into(),kind:Kind::Action{title:"QA no notice".into(),output:graph::Action::Notch}}],
+                edges:vec![graph::Edge{from:1,to:2,route:Route::Next},graph::Edge{from:2,to:3,route:Route::Next},graph::Edge{from:3,to:4,route:Route::Yes},graph::Edge{from:4,to:5,route:Route::Next},graph::Edge{from:3,to:6,route:Route::No},graph::Edge{from:6,to:7,route:Route::Next}],
+                hop_limit:8,timeout_ms:30000
+            };
+            assert!(db::supported(&definition).is_ok());
+            app.store.write(|conn|graph::save(conn,canvas,0,&definition)).unwrap();
+            app.page=Page::Canvas;
+            let mut main=rune::Runtime::new(app,crate::view,(1000.0,680.0),rune::Env::new(true,1.0));
+            click(&mut main,"workflow-mode");click(&mut main,"workflow-review-live");
+            assert!(main.state.board.workflow.live.preview.is_some(),"{}",main.state.board.workflow.live.words);
+            test_model::nothing(&inbox);click(&mut main,"workflow-start-live");
+            wait_main(&mut main,|s|current(s).is_some_and(|r|r.attempt.is_some()));
+            let call=test_model::next(&inbox);assert_eq!(call.model(),"workflow-fake");
+            assert_eq!(call.prompt(),"sample.xlsx");assert!(!call.all().contains("PRIVATE_"));
+            let answer=if yes{"MATCH branch"}else{"other branch"};
+            call.reply.send(answer.into()).unwrap();
+            wait_main(&mut main,|s|current(s).is_some_and(|r|r.phase==db::Phase::Waiting));
+            let run=current(&main.state).unwrap();let pending=run.pending.as_ref().unwrap();
+            let (chosen,output,wrong)=if yes{(5,graph::Action::Note,[6,7])}else{(7,graph::Action::Notch,[4,5])};
+            assert_eq!((pending.node,pending.output,pending.body.as_str()),(chosen,output,answer));
+            assert!(run.receipt.is_none()&&run.notice.is_none()&&run.publication.is_none());
+            assert_eq!(main.state.store.read(|c|c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),0);
+            let steps=&main.state.board.workflow.live.steps;
+            assert_eq!(steps.iter().find(|s|s.id==3).unwrap().detail,if yes{"Condition: Yes"}else{"Condition: No"},"Live Condition must show the chosen route");
+            for id in wrong{
+                let step=steps.iter().find(|s|s.id==id).unwrap();
+                assert_eq!(step.status,Status::Skipped,"Unchosen branch must be skipped, not idle or successful");
+                assert_eq!(step.detail,"Not on this branch");
+            }
+            assert_eq!(steps.iter().find(|s|s.id==chosen).unwrap().status,Status::WaitingAccept);
+            let mut notch_app=crate::test_app(root.path());notch_app.notch=true;
+            notch_alert::tick(&mut notch_app,&mut Tx::default());
+            assert!(matches!(notch_app.island.card.alert().map(|a|a.what),Some(notch_alert::What::WorkflowReview(..))));
+            let mut island_rt=rune::Runtime::new(notch_app,crate::view,(780.0,430.0),rune::Env::new(true,1.0));
+            std::thread::sleep(Duration::from_millis(750));click(&mut island_rt,"notch-workflow-review");
+            let until=Instant::now()+Duration::from_secs(2);
+            while island_rt.state.island.shell.expansion()<1.0&&Instant::now()<until{
+                std::thread::sleep(Duration::from_millis(16));island::advance_test_animation(&mut island_rt.state,&mut Tx::default());island_rt.invalidate();island_rt.frame(1.0/60.0);
+            }
+            assert!(island_rt.state.island.workflow_review.as_ref().is_some_and(|p|p.id==run.id&&p.digest.as_ref()==run.pending.as_ref().map(|p|&p.digest)));
+            click(&mut island_rt,"workflow-review-accept");
+            wait_main(&mut main,|s|!s.board.workflow.live.running());
+            let done=main.state.store.read(|c|db::get(c,run.id)).unwrap().unwrap();
+            assert_eq!(done.phase,db::Phase::Done);
+            let receipt=done.receipt.as_ref().unwrap();assert_eq!((receipt.node,receipt.output),(chosen,output));
+            assert_eq!(main.state.store.read(|c|c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap(),if yes{1}else{0});
+            if yes{assert!(done.notice.is_none());let note=vestra_core::get_note(main.state.store.reader().unwrap(),receipt.id).unwrap();assert_eq!(note.body,answer);}
+            else{assert_eq!(done.notice.as_ref().unwrap().body,answer);}
+            let steps=&main.state.board.workflow.live.steps;
+            assert_eq!(steps.iter().find(|s|s.id==chosen).unwrap().status,Status::Success);
+            for id in wrong{assert_eq!(steps.iter().find(|s|s.id==id).unwrap().status,Status::Skipped);}
+            test_model::nothing(&inbox);drop(main);drop(island_rt);
+            let reopened=crate::test_app(root.path());assert!(current(&reopened).is_none());
+            assert_eq!(reopened.store.read(|c|db::get(c,run.id)).unwrap().unwrap(),done);
+            assert_eq!(reopened.store.read(|c|graph::load(c,canvas)).unwrap().definition,definition);
+            test_model::nothing(&inbox);
+        }
+    }
+    #[test]
     fn real_workflow_word_markdown_pptx_and_excel_physical_notch_accept_make_exact_source(){
         let _env=super::super::migration_gate_tests::ENV.lock().unwrap_or_else(|e|e.into_inner());
         use super::super::{bot_make,bot_view};
