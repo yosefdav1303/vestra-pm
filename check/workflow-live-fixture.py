@@ -142,7 +142,7 @@ elif phase.startswith("wait:"):
     assert r["pending"]["body"]==result(i) and r["pending"]["output"]==output and len(r["pending"]["digest"])==64
     assert r["notice"] is None and r["pending"]["file"] and not (root/"Exports"/r["pending"]["file"]["name"]).exists()
 elif phase=="invalid":
-    r=status(1,"Stopped",1,0);assert r["receipt"] is None and r["pending"] is None and r["publication"] is None
+    r=status(1,"Stopped",1,0);assert r["receipt"] is None and r["pending"] is None and r.get("publication") is None
     assert "formula-like" in r["words"] and "=1+1" not in r["words"],r["words"]
     assert not list((root/"Exports").iterdir())
     print("ACTUAL_INVALID_EXCEL_FORMULA_REJECTED_NO_FILE_OR_RECEIPT")

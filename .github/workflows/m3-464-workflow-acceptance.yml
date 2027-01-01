@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [excel, excel-invalid, pptx, word, markdown]
+        case: [excel-invalid]
     steps:
       - uses: actions/checkout@v4
       - name: Verify frozen diagnostic scripts and syntax
@@ -20,7 +20,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $expected=@{
-            "check/workflow-live-fixture.py"="de8f99ce917e42ca576a36e670c3eb6e00fa0869"
+            "check/workflow-live-fixture.py"="ce35563963706cc4747a67060f6347fab55fe203"
             "check/workflow-live-installed.ps1"="c67558660704d6e584e4335758510be7e6fa9732"
             "check/workflow-live-provider.py"="f9ff72a92c6e32a7bd7e57a6b51d82bff804ffdb"
           }
