@@ -400,7 +400,7 @@ try {
   Open-Home;Click-Name "Canvas";Click-Name "Workflow"
   Select-ActualBindings
   Review;Check "cancel";Click-Name "Cancel review";Check "cancel"
-  if($InvalidExcel){Set-Content workflow-mode.txt "invalid";Start-Live;Wait-Check "invalid";Shot "event-invalid-excel-refused";"INSTALLED_INVALID_EXCEL_PASS" | Tee-Object -Append proof.txt;return}
+  if($InvalidExcel){Set-Content workflow-mode.txt "invalid";Start-Live;Wait-Check "invalid";Wait-Text "*formula-like*";if(@(Texts|Where-Object{ $_ -and $_.Contains("=1+1") }).Count){throw "Invalid formula appeared in UI"};Shot "event-invalid-excel-refused";Stop-Vestra;Open-Home "assistant";Start-Sleep -Seconds 3;Check "invalid";"INSTALLED_INVALID_EXCEL_PASS" | Tee-Object -Append proof.txt;return}
   Start-Live;Wait-Check "wait:1"
   Notch-Click "notch-workflow-review";Check "wait:1"
   Notch-Click "workflow-review-accept";Wait-Check "accepted"
