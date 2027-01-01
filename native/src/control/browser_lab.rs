@@ -28,6 +28,14 @@ use windows::Win32::System::JobObjects::{
 };
 // DIAGNOSTIC ONLY: bounded fixed stage labels and relative milliseconds.
 // Never record CDP URL, arguments, raw response, session, DOM or paths.
+fn diag_once(bit: u32, stage: &str, event: &str) {
+    use std::sync::atomic::AtomicU64;
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    let mask = 1u64 << bit;
+    if SEEN.fetch_or(mask, Ordering::SeqCst) & mask == 0 {
+        diag(stage, event);
+    }
+}
 fn diag(stage: &str, event: &str) {
     use std::io::Write;
     static START: OnceLock<Instant> = OnceLock::new();
@@ -40,7 +48,7 @@ fn diag(stage: &str, event: &str) {
     let file = FILE.get_or_init(|| {
         Mutex::new(
             std::fs::OpenOptions::new().create_new(true).write(true)
-                .open(std::env::temp_dir().join("vestra-313-runtime-timing.txt")).ok(),
+                .open(std::env::temp_dir().join("vestra-313-runtime-close.txt")).ok(),
         )
     });
     if let Ok(mut f) = file.lock() {
@@ -116,6 +124,7 @@ unsafe extern "system" {
         user: *mut FileTime,
     ) -> i32;
     fn GetCurrentProcess() -> Handle;
+    fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     fn GetLastError() -> u32;
     fn QueryFullProcessImageNameW(
@@ -482,12 +491,61 @@ impl Owned {
             profile: Some(profile),
         })
     }
+    fn diagnostic_status(&self, refusal: bool) {
+        // Only a read-only observation after a failed operation, never a
+        // substitute for the process, token, target or guard checks.
+        let h = self.process as Handle;
+        let process = if refusal { "process_refusal" } else { "process" };
+        let job = if refusal { "job_refusal" } else { "job" };
+        let bit = if refusal { 10 } else { 0 };
+        let wait = unsafe { WaitForSingleObject(h, 0) };
+        diag_once(bit, process, match wait {
+            0x102 => "wait_running",
+            0 => "wait_exited",
+            u32::MAX => "wait_failed",
+            _ => "wait_other",
+        });
+        let mut code = 0u32;
+        if unsafe { GetExitCodeProcess(h, &mut code) } != 0 {
+            diag_once(bit + 1, process, &format!("exit_{code:08x}"));
+        } else {
+            diag_once(bit + 1, process, "exit_unavailable");
+        }
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let queried = unsafe { QueryInformationJobObject(
+            Some(HANDLE(self.job as Handle)),
+            JobObjectBasicAccountingInformation,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of_val(&info) as u32,
+            None,
+        ) }.is_ok();
+        diag_once(bit + 2, job, if !queried { "query_failed" } else {
+            match info.ActiveProcesses {
+                0 => "active_zero",
+                1 => "active_one",
+                _ => "active_many",
+            }
+        });
+    }
     fn alive(&self) -> bool {
         let h = self.process as Handle;
-        (unsafe { WaitForSingleObject(h, 0) == 0x102 })
-            && creation(h) == Some(self.created)
-            && image(h).as_ref() == Some(&self.image)
-            && crate::control_fixture::standard_handle(self.process)
+        if unsafe { WaitForSingleObject(h, 0) } != 0x102 {
+            diag_once(3, "process", "wait_refusal");
+            return false;
+        }
+        if creation(h) != Some(self.created) {
+            diag_once(4, "process", "creation_refusal");
+            return false;
+        }
+        if image(h).as_ref() != Some(&self.image) {
+            diag_once(5, "process", "image_refusal");
+            return false;
+        }
+        if !crate::control_fixture::standard_handle(self.process) {
+            diag_once(6, "process", "token_refusal");
+            return false;
+        }
+        true
     }
     fn profile(&self) -> Option<&Path> {
         Some(self.profile.as_ref()?.path())
@@ -612,6 +670,14 @@ impl Wire {
                         continue;
                     };
                     if v["id"].as_u64() != Some(id) {
+                        let event = match v["method"].as_str() {
+                            Some("Target.targetDestroyed") => Some("target_destroyed"),
+                            Some("Target.detachedFromTarget") => Some("target_detached"),
+                            Some("Inspector.targetCrashed") | Some("Target.targetCrashed") => Some("target_crash"),
+                            Some("Inspector.detached") => Some("inspector_detached"),
+                            _ => None,
+                        };
+                        if let Some(ev) = event { diag(stage, ev); }
                         continue;
                     }
                     diag(stage, "id_match");
@@ -638,8 +704,27 @@ impl Wire {
                         e.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                     ) => {}
-                Err(_) => {
-                    diag(stage, "read_error");
+                Err(e) => {
+                    use tungstenite::error::ProtocolError;
+                    use std::io::ErrorKind;
+                    diag(stage, match e {
+                        tungstenite::Error::ConnectionClosed => "read_normal_close",
+                        tungstenite::Error::AlreadyClosed => "read_already_closed",
+                        tungstenite::Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => "read_peer_reset",
+                        tungstenite::Error::Protocol(_) => "read_protocol",
+                        tungstenite::Error::Io(e) => match e.kind() {
+                            ErrorKind::ConnectionReset => "read_connection_reset",
+                            ErrorKind::ConnectionAborted => "read_connection_aborted",
+                            ErrorKind::BrokenPipe => "read_broken_pipe",
+                            ErrorKind::UnexpectedEof => "read_eof",
+                            ErrorKind::NotConnected => "read_not_connected",
+                            _ => "read_io_other",
+                        },
+                        tungstenite::Error::Capacity(_) => "read_capacity",
+                        tungstenite::Error::Utf8(_) => "read_utf8",
+                        tungstenite::Error::AttackAttempt => "read_attack_attempt",
+                        _ => "read_other",
+                    });
                     return None;
                 }
                 _ => {}
@@ -790,7 +875,14 @@ fn verified_target_page(
 }
 
 fn page_and_url(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static str, String)> {
-    if !b.owned.alive() || b.guard.breached() {
+    if !b.owned.alive() {
+        diag_once(7, "snapshot", "process_refusal");
+        b.owned.diagnostic_status(true);
+        return None;
+    }
+    if b.guard.breached() {
+        diag_once(8, "snapshot", "guard_refusal");
+        b.owned.diagnostic_status(true);
         return None;
     }
     verified_target_page(
@@ -807,7 +899,11 @@ fn snapshot(b: &mut Browser, keep: &dyn Fn() -> bool) -> Option<(&'static str, V
         script_prefix(&url, &b.guard.nonce, p)
     );
     diag("snapshot", "target_matched");
-    let state = eval(&mut b.wire, &b.session, expr, keep)?;
+    let Some(state) = eval(&mut b.wire, &b.session, expr, keep) else {
+        b.owned.diagnostic_status(false);
+        diag_once(9, "snapshot", if b.guard.breached() { "guard_breached" } else { "guard_intact" });
+        return None;
+    };
     if state["page"].as_str() != Some(p)
         || state["count"].as_u64().is_none()
         || state["empty"].as_bool().is_none()
@@ -939,7 +1035,22 @@ fn launch(
     diag("launch", "owned_ready");
     let until = Instant::now() + START_LIMIT;
     let mut wire = loop {
-        if !keep() || !owned.alive() || guard.breached() || Instant::now() >= until {
+        if !keep() {
+            diag("launch", "keep_false");
+            return None;
+        }
+        if !owned.alive() {
+            diag("launch", "process_refusal");
+            owned.diagnostic_status(true);
+            return None;
+        }
+        if guard.breached() {
+            diag("launch", "guard_refusal");
+            owned.diagnostic_status(true);
+            return None;
+        }
+        if Instant::now() >= until {
+            diag("launch", "deadline");
             return None;
         }
         if let Ok(s) = std::fs::read_to_string(owned.profile()?.join("DevToolsActivePort")) {
@@ -957,7 +1068,22 @@ fn launch(
         std::thread::sleep(Duration::from_millis(30));
     };
     let target = loop {
-        if !keep() || !owned.alive() || guard.breached() || Instant::now() >= until {
+        if !keep() {
+            diag("launch", "keep_false");
+            return None;
+        }
+        if !owned.alive() {
+            diag("launch", "process_refusal");
+            owned.diagnostic_status(true);
+            return None;
+        }
+        if guard.breached() {
+            diag("launch", "guard_refusal");
+            owned.diagnostic_status(true);
+            return None;
+        }
+        if Instant::now() >= until {
+            diag("launch", "deadline");
             return None;
         }
         if let Some(r) = wire.call(None, "Target.getTargets", json!({}), keep) {
@@ -977,12 +1103,16 @@ fn launch(
         }
         std::thread::sleep(Duration::from_millis(30));
     };
-    let attached = wire.call(
+    let Some(attached) = wire.call(
         None,
         "Target.attachToTarget",
         json!({"targetId":target,"flatten":true}),
         keep,
-    )?;
+    ) else {
+        owned.diagnostic_status(false);
+        diag_once(9, "launch", if guard.breached() { "guard_breached" } else { "guard_intact" });
+        return None;
+    };
     let session = attached["sessionId"].as_str()?.to_owned();
     diag("launch", "session_ready");
     let mut b = Browser {

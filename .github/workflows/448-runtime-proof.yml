@@ -1,7 +1,7 @@
-name: "Diagnostic-only #448 Runtime.evaluate timing and outcome"
+name: "Diagnostic-only #448 classify terminal websocket and liveness"
 on:
   push:
-    branches: [diag/448-runtime-proof-20270101]
+    branches: [diag/448-runtime-close-20270101]
 permissions:
   contents: read
   actions: read
@@ -66,19 +66,19 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          $p=Join-Path $env:TEMP "vestra-313-runtime-timing.txt"
+          $p=Join-Path $env:TEMP "vestra-313-runtime-close.txt"
           if (-not (Test-Path -LiteralPath $p)) { Write-Host "No timing stage available"; exit 0 }
           $lines=@(Get-Content -LiteralPath $p)
-          $pattern='^[0-9]{1,5} (launch|targets|attach|runtime|other|eval|snapshot) (begin|keep_false|keep_true|sent|send_error|id_match|session_match|session_mismatch|session_absent|response_error|result|result_absent|closed|read_error|timeout|exception|value_absent|value_null|value_present|target_matched|dom_invalid|dom_valid|owned_ready|wire_ready|exact_target|session_ready|deadline|complete)$'
+          $pattern='^[0-9]{1,5} (launch|targets|attach|runtime|other|eval|snapshot|process|process_refusal|job|job_refusal) (begin|keep_false|keep_true|sent|send_error|id_match|session_match|session_mismatch|session_absent|response_error|result|result_absent|closed|read_normal_close|read_already_closed|read_peer_reset|read_protocol|read_connection_reset|read_connection_aborted|read_broken_pipe|read_eof|read_not_connected|read_io_other|read_capacity|read_utf8|read_attack_attempt|read_other|timeout|exception|value_absent|value_null|value_present|target_matched|dom_invalid|dom_valid|owned_ready|wire_ready|exact_target|session_ready|deadline|complete|wait_running|wait_exited|wait_failed|wait_other|exit_[0-9a-f]{8}|exit_unavailable|query_failed|active_zero|active_one|active_many|wait_refusal|creation_refusal|image_refusal|token_refusal|target_destroyed|target_detached|target_crash|inspector_detached|process_refusal|guard_refusal|guard_breached|guard_intact)$'
           if ($lines.Count -gt 200 -or @($lines | Where-Object {$_ -cnotmatch $pattern}).Count -gt 0) { throw "non-stage diagnostic output denied" }
-          $lines | Set-Content browser-lab-runtime-timing.txt
+          $lines | Set-Content browser-lab-runtime-close.txt
           $lines | Write-Host
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: 448-runtime-proof-timing-only
+          name: 448-runtime-close-codes-only
           path: |
             browser-lab-proof.jsonl
             browser-lab-launch-watch.jsonl
-            browser-lab-runtime-timing.txt
+            browser-lab-runtime-close.txt
           if-no-files-found: warn
