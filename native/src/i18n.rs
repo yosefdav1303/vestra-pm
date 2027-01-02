@@ -207,6 +207,7 @@ pub fn t(source: &str) -> &str {
         "Workspace proposal (not executed)" => "Usulan perubahan workspace (belum dijalankan)",
         "Approve this action" => "Setujui tindakan ini",
         "Chat history could not be safely combined. Original history is unchanged." => "Riwayat chat tidak dapat digabungkan dengan aman. Riwayat asli tidak diubah.",
+        "Chat migration backup limit reached. Original history and backups are unchanged." => "Batas cadangan migrasi chat tercapai. Riwayat asli dan semua cadangan tetap utuh.",
         "Disconnect removes the token from this computer. Revoke it at the provider separately." => "Putuskan koneksi untuk menghapus token dari komputer ini. Cabut token di penyedia secara terpisah.",
         "Safety beta: only the synthetic lab is available. No user apps or browser. Each action needs a fresh physical Accept in Notch." => "Beta keamanan: hanya lab sintetis tersedia. Tidak ada aplikasi pengguna atau browser. Setiap aksi perlu persetujuan fisik baru di Notch.",
         "Synthetic control lab" => "Lab kontrol sintetis",
@@ -3301,3 +3302,15 @@ pub fn t(source: &str) -> &str {
 
 
 
+
+#[cfg(test)]
+mod retention_warning_tests {
+    use super::*;
+
+    #[test]
+    fn backup_limit_warning_is_localized_in_indonesian() {
+        let source = "Chat migration backup limit reached. Original history and backups are unchanged.";
+        assert_eq!(speaking(Some(true), || t(source)), "Batas cadangan migrasi chat tercapai. Riwayat asli dan semua cadangan tetap utuh.");
+        assert_eq!(speaking(Some(false), || t(source)), source);
+    }
+}

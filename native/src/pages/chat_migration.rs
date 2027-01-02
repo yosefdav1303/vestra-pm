@@ -6,7 +6,7 @@ const INDEXED: [&str; 6] = ["slots", "drafts", "outcomes", "deeds", "acts", "hel
 /// How often the original of a bot is kept beside its timeline.
 const TIMES: usize = 20;
 const ERROR: &str = "Chat history could not be safely combined. Original history is unchanged.";
-const BACKUPS_FULL: &str = "Chat migration backup limit reached. Original history and backups are unchanged.";
+pub(super) const BACKUPS_FULL: &str = "Chat migration backup limit reached. Original history and backups are unchanged.";
 
 /// Whether every word of a conversation is there after reading it. Older versions wrote fields that
 /// no longer exist, and a newer one may add some. Those do not keep the user out of the chat: this

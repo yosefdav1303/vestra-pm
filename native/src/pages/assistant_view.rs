@@ -852,7 +852,15 @@ pub fn assistant(s: &App, k: &Kit, layer: &mut Vec<El>, space: f32) -> El {
         // Read-only recovery: never expose action cards or a composer if the migration could not
         // be committed. The original stored histories and archive remain untouched.
         let mut history = col().w_full().grow(1.).min_h(0.).gap(12.).px(20.).py(18.).scroll(rune::ScrollSpec::default());
-        history = history.child(text(t("Chat history could not be safely combined. Original history is unchanged.")).wrap().color(k.c.danger.fg));
+        let cap = super::chat_migration::BACKUPS_FULL;
+        let warning = if s.chat.error.as_deref().is_some_and(|e| {
+            e == cap || e == crate::i18n::speaking(Some(true), || t(cap))
+        }) {
+            cap
+        } else {
+            "Chat history could not be safely combined. Original history is unchanged."
+        };
+        history = history.child(text(t(warning)).wrap().color(k.c.danger.fg));
         for chat in s.chat.chats.iter().rev() {
             for (mine, words) in &chat.turns {
                 let copy = words.clone();
