@@ -1,0 +1,87 @@
+name: 'Exact #467 installed finance regression'
+on:
+  push:
+    branches: ["diag/m3-467-finance-regression"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed-finance:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate independent synthetic scripts
+        shell: pwsh
+        run: |
+          python -m pip install openpyxl==3.1.5
+          if($LASTEXITCODE -ne 0){throw "Independent verifier install failed"}
+          python -m py_compile check/m426-review-model.py check/m426-review.py
+          if($LASTEXITCODE -ne 0){throw "Python diagnostic syntax error"}
+          foreach($file in "check/m426-review.ps1","check/m1-ocr.ps1"){
+            $tokens=$null; $parseErrors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$parseErrors)|Out-Null
+            if($parseErrors.Count -gt 0){throw ($parseErrors|Out-String)}
+          }
+      - name: Pin and verify completed exact candidate ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="53223028658"
+          $head="03e9760a0c5e7415a4ba58b0aa1572c3d55a9b50"
+          $artifact="18436329402"
+          $digest="53439240b43104fb5e846adadb93c999b10b610245c68c69ad0ab9597152d1ed"
+          if((git hash-object native/src/pages/fixtures/company_sales_30m_forecast.xlsx).Trim() -ne "8bc6feeeaaad438c8a6b55074656099bc4e50a9b" -or (git hash-object native/src/pages/fixtures/finance_jurnal_kas_error.xlsx).Trim() -ne "e1a5a34a05e3bc4a773566aeacbb25bd677740da"){throw "Fixture identity mismatch"}
+          $r=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $r.head_sha -ne $head -or $r.status -ne "completed" -or $r.conclusion -ne "success"){throw "Exact product CI not complete green"}
+          $h=gh api "repos/$repo/git/commits/$head"|ConvertFrom-Json
+          $c=gh api "repos/$repo/git/commits/86c55f688b69cf7954a388e59a73571036fdf88f"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $h.tree.sha -ne "4acf363ff2f5259b93d771e5b6291192dcf12f15" -or $c.tree.sha -ne $h.tree.sha -or $head -notin @($c.parents.sha)){throw "Exact checkout tree mismatch"}
+          $a=gh api "repos/$repo/actions/artifacts/$artifact"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $a.id.ToString() -ne $artifact -or $a.name -ne "vestra-rune-windows-x64" -or $a.expired -or $a.digest -ne "sha256:$digest"){throw "Exact artifact metadata/digest mismatch"}
+          curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o candidate.zip "https://api.github.com/repos/$repo/actions/artifacts/$artifact/zip"
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $actual=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($actual -ne $digest){throw "Downloaded exact artifact ZIP SHA256 mismatch: $actual"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          if($exe.Count -ne 1){throw "No unique installer in verified artifact"}
+          if((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash -ne "0F94EBE629722D631FC6B7CA8E3FC9163819E80B1C231DEF9723EAC1FA0AB23F"){throw "wrong exact setup SHA"}
+          "EXACT_CANDIDATE_PIN head $head run $runId artifact $artifact ZIP SHA256 $actual installer SHA256 $((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+      - name: Actual Windows protected history, ordinary, fold, Excel planner, approvals, calc, forecast and Notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $exe=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          & check/m426-review.ps1 -Setup $exe[0].FullName
+          $actualExe=(Get-FileHash (Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe") -Algorithm SHA256).Hash
+          if($actualExe -ne "EC010B61DC407A2E3B9AF756E251DAC3A222F4FD327ADE1A66262946FF74B51A"){throw "Wrong exact installed executable"}
+          "EXACT_467_FINANCE_REGRESSION_PASS EXE SHA256 $actualExe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m3-467-finance-privacy-evidence
+          path: |
+            m1-*.jpg
+            m6-*.jpg
+            m426-*.jpg
+            m1-*.jsonl
+            m1-*.txt
+            m425-*.jpg
+            m425-*.json
+            m425-*.txt
+            m426-*.json
+            m426-*.jsonl
+            m426-*.txt
+            *.review.txt
+            *.sha
+            *_fixed.xlsx
+          if-no-files-found: warn
