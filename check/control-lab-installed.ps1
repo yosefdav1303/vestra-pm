@@ -182,22 +182,61 @@ function Profile([string]$bot) {
   Press-Name "Bot settings"
   Start-Sleep -Seconds 2
 }
+# UIA may report an off-clip descendant as on-screen. For these scrolling
+# controls, require its full rectangle inside the actual live profile pane.
+function Live-ProfileControl([string]$name,[string]$key,[string]$label) {
+  $all=Dump-Controls $label
+  $body=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.AutomationId -eq "bot-profile-body" -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Pane" -and $_.Current.ProcessId -eq $script:parentPid})
+  if($body.Count -ne 1){throw "exact live profile pane not unique"}
+  $clip=$body[0].Current.BoundingRectangle
+  if($clip.Width -le 8 -or $clip.Height -le 8 -or $clip.Left -lt $script:x -or $clip.Right -gt $script:x+1000 -or $clip.Top -lt $script:y -or $clip.Bottom -gt $script:y+680){throw "profile clip outside client"}
+  $buttons=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8 -and $_.Current.BoundingRectangle.Height -gt 8 -and $_.Current.AutomationId -eq $key -and $_.Current.Name -eq $name -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button" -and $_.Current.ProcessId -eq $script:parentPid})
+  if($buttons.Count -gt 1){throw "duplicate exact $key"}
+  if($buttons.Count -eq 1){
+    $r=$buttons[0].Current.BoundingRectangle
+    $inside=($r.Left -ge $clip.Left -and $r.Right -le $clip.Right -and $r.Top -ge $clip.Top -and $r.Bottom -le $clip.Bottom)
+    "SCROLL_GATE_GEOMETRY key=$key rect=$r pane=$clip inside=$inside" | Write-Host
+    if($inside){return $r}
+  }
+  return $null
+}
 function Press-ControlGate([string]$name,[string]$key) {
   [W]::SetCursorPos($script:x+850,$script:y+525)|Out-Null
   [W]::mouse_event(0x800,0,0,[uint32]3600,[UIntPtr]::Zero)
   Start-Sleep -Milliseconds 250
   for($i=1;$i -le 20;$i++){
-    $all=Dump-Controls "control-$key-$i"
-    $buttons=@($all|Where-Object{-not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 8 -and ($_.Current.AutomationId -eq $key -or ($_.Current.Name -eq $name -and $_.Current.ControlType.ProgrammaticName -eq "ControlType.Button"))})
-    if($buttons.Count -gt 0){
-      $r=$buttons[0].Current.BoundingRectangle
-      if($r.Y -ge $script:y -and $r.Y+$r.Height -le $script:y+680){Shot "control-before-$key";Click-Rect $r;return}
+    $r=Live-ProfileControl $name $key "control-$key-$i"
+    if($null -ne $r){
+      $x=[int]($r.X+$r.Width/2);$y=[int]($r.Y+$r.Height/2)
+      [W]::SetCursorPos($x,$y)|Out-Null
+      Start-Sleep -Milliseconds 400
+      $now=Live-ProfileControl $name $key "control-$key-immediate"
+      $main=[W]::Main()
+      $rootAt=[W]::RootAt($x,$y)
+      $foreground=[W]::GetForegroundWindow()
+      $inside=($null -ne $now -and $x -ge $now.Left -and $x -lt $now.Right -and $y -ge $now.Top -and $y -lt $now.Bottom)
+      $point=New-Object System.Windows.Point $x,$y
+      $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
+      $walk=[System.Windows.Automation.TreeWalker]::RawViewWalker
+      $hitIsButton=$false
+      for($n=0;$n -lt 8 -and $null -ne $hit;$n++){
+        if($hit.Current.AutomationId -eq $key -and $hit.Current.Name -eq $name -and $hit.Current.ProcessId -eq $script:parentPid -and $hit.Current.ControlType.ProgrammaticName -eq "ControlType.Button"){$hitIsButton=$true;break}
+        $hit=$walk.GetParent($hit)
+      }
+      "SCROLL_GATE_TARGET key=$key main=$main rootAt=$rootAt foreground=$foreground point=$x,$y inside=$inside uiaHit=$hitIsButton"
+      if($main -eq [IntPtr]::Zero -or $rootAt -ne $main -or $foreground -ne $main -or -not $inside -or -not $hitIsButton){Shot "control-target-mismatch-$key";throw "SCROLL_GATE_TARGET_MISMATCH physical click not sent: $key"}
+      Shot "control-before-$key"
+      [W]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 90
+      [W]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+      Start-Sleep -Milliseconds 1100
+      return
     }
     [W]::SetCursorPos($script:x+850,$script:y+525)|Out-Null
     [W]::mouse_event(0x800,0,0,[uint32]4294966936,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 500
   }
-  throw "actual control missing $key"
+  throw "actual physically reachable control missing $key"
 }
 function Oracle([string]$phase,[string]$action="",[string]$state="") {
   python check/control-lab-oracle.py $script:db $phase $action $state
