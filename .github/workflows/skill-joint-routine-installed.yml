@@ -1,0 +1,75 @@
+name: Exact 467 Installed exact routine-derived skill and Notch UAT (synthetic)
+on:
+  push:
+    branches: [diag/m3-467-skill-routine-regression]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 35
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate fixtures and native automation syntax
+        shell: pwsh
+        run: |
+          python -m py_compile check/routine-origin-model.py
+          if ($LASTEXITCODE -ne 0) {throw "Python fixture syntax error"}
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path check/routine-origin-installed.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {throw ($errors | Out-String)}
+      - name: Verify the exact candidate CI artifact and installer archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $run=gh api repos/${{ github.repository }}/actions/runs/53223028658 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "03e9760a0c5e7415a4ba58b0aa1572c3d55a9b50" -or $run.conclusion -ne "success") {throw "wrong or unverified candidate"}
+          $tree=gh api repos/${{ github.repository }}/git/commits/03e9760a0c5e7415a4ba58b0aa1572c3d55a9b50 | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $tree.tree.sha -ne "4acf363ff2f5259b93d771e5b6291192dcf12f15"){throw "Candidate tree mismatch"}
+          $actual=gh api repos/${{ github.repository }}/git/commits/86c55f688b69cf7954a388e59a73571036fdf88f | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $actual.tree.sha -ne "4acf363ff2f5259b93d771e5b6291192dcf12f15" -or "03e9760a0c5e7415a4ba58b0aa1572c3d55a9b50" -notin @($actual.parents.sha)){throw "Actual checkout tree mismatch"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/53223028658/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18436329402 -or $setup[0].digest -ne "sha256:53439240b43104fb5e846adadb93c999b10b610245c68c69ad0ab9597152d1ed" -or $setup[0].expired) {throw "wrong exact installer artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18436329402/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "53439240b43104fb5e846adadb93c999b10b610245c68c69ad0ab9597152d1ed") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=03e9760a0c5e7415a4ba58b0aa1572c3d55a9b50 artifact=18436329402 zip=$hash"
+      - name: Installed actual routine source and Notch review UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          $setupHash=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($setupHash -ne "0F94EBE629722D631FC6B7CA8E3FC9163819E80B1C231DEF9723EAC1FA0AB23F"){throw "Wrong exact installer hash"}
+          "EXACT_467_SETUP_SHA256 $setupHash"
+          & check/routine-origin-installed.ps1 -NewSetup $setup[0].FullName
+          $exe=(Get-FileHash (Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe") -Algorithm SHA256).Hash
+          if($exe -ne "EC010B61DC407A2E3B9AF756E251DAC3A222F4FD327ADE1A66262946FF74B51A"){throw "Wrong exact installed exe"}
+          "EXACT_467_SKILL_PASS routine EXE SHA256 $exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-routine-skill-synthetic-evidence
+          path: |
+            event-*.jpg
+            event-*.png
+            event-*.txt
+            event-*.json
+            event-*.jsonl
+          if-no-files-found: warn
