@@ -325,11 +325,122 @@ fn retry(e: &std::io::Error) -> bool {
             | std::io::ErrorKind::Interrupted
     )
 }
+#[derive(Clone, Copy)]
+enum Framing {
+    Length(usize),
+    Chunked,
+}
+
+// Only the literal, uncompressed HTTP/1.1 chunked framing is supported.
+// Keep the existing total wire cap as well as the decoded body cap. Parse
+// only complete chunks; EOF before a terminal zero chunk is never success.
+fn chunked_body(wire: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
+    let mut at = 0;
+    let mut body = Vec::new();
+    loop {
+        let rest = wire.get(at..).ok_or(FAIL)?;
+        let Some(line_end) = rest.windows(2).position(|w| w == b"\r\n") else {
+            return if rest.len() <= 16 { Ok(None) } else { Err(FAIL) };
+        };
+        let line = &rest[..line_end];
+        if line.is_empty() || line.len() > 16 || !line.iter().all(u8::is_ascii_hexdigit) {
+            return Err(FAIL);
+        }
+        let n = usize::from_str_radix(std::str::from_utf8(line).map_err(|_| FAIL)?, 16)
+            .map_err(|_| FAIL)?;
+        at += line_end + 2;
+        if n > MAX_BODY - body.len() {
+            return Err(FAIL);
+        }
+        let end = at.checked_add(n).and_then(|v| v.checked_add(2)).ok_or(FAIL)?;
+        if end > wire.len() {
+            return Ok(None);
+        }
+        if &wire[end - 2..end] != b"\r\n" {
+            return Err(FAIL);
+        }
+        if n == 0 {
+            // Reject trailer fields, pipelined/extra bytes, or another body.
+            return if end == wire.len() { Ok(Some(body)) } else { Err(FAIL) };
+        }
+        body.extend_from_slice(&wire[at..end - 2]);
+        at = end;
+    }
+}
+
+fn sse_response(payload: &str, id: u64) -> Result<Value, &'static str> {
+    let normalized = payload.replace("\r\n", "\n").replace('\r', "\n");
+    let mut final_response = None;
+    let mut progress: Option<f64> = None;
+    let mut events = 0usize;
+    let mut event_present = false;
+    let mut data_lines = Vec::new();
+    for line in normalized.split_inclusive('\n') {
+        let line = line.strip_suffix('\n').ok_or(FAIL)?;
+        if !line.is_empty() {
+            event_present = true;
+            if let Some(data) = line.strip_prefix("data:") {
+                data_lines.push(data.strip_prefix(' ').unwrap_or(data));
+            } else if !line.starts_with(':') {
+                return Err(FAIL);
+            }
+            continue;
+        }
+        if !event_present {
+            continue;
+        }
+        event_present = false;
+        if events >= 8 {
+            return Err(FAIL);
+        }
+        events += 1;
+        let data = data_lines.join("\n");
+        data_lines.clear();
+        if data.is_empty() {
+            continue;
+        }
+        if final_response.is_some() {
+            return Err(FAIL);
+        }
+        let message: Value = serde_json::from_str(&data).map_err(|_| FAIL)?;
+        if message.get("method").is_some() {
+            let p = &message["params"];
+            if message["jsonrpc"] != "2.0"
+                || message["method"] != "notifications/progress"
+                || message.get("id").is_some()
+                || message.get("result").is_some()
+                || message.get("error").is_some()
+                || p["progressToken"] != id
+            {
+                return Err(FAIL);
+            }
+            let next = p["progress"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or(FAIL)?;
+            if progress.is_some_and(|previous| next <= previous)
+                || p.get("total").is_some_and(|v| !v.as_f64().is_some_and(|n| n.is_finite() && n >= next))
+                || p.get("message").is_some_and(|v| !v.is_string())
+            {
+                return Err(FAIL);
+            }
+            progress = Some(next);
+            // Progress text is untrusted and deliberately discarded, never
+            // shown, persisted or sent to a model.
+            continue;
+        }
+        final_response = Some(message);
+    }
+    // A complete HTTP frame must not turn an unterminated SSE event into
+    // an apparent final JSON-RPC response.
+    if event_present {
+        return Err(FAIL);
+    }
+    final_response.ok_or(FAIL)
+}
+
 fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Value, &'static str> {
     p.check()?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let mut params = args;
-    params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":VERSION,"io.modelcontextprotocol/clientInfo":{"name":"Vestra","version":"0.11.1"},"io.modelcontextprotocol/clientCapabilities":{}});
+    params["_meta"] = json!({"progressToken":id,"io.modelcontextprotocol/protocolVersion":VERSION,"io.modelcontextprotocol/clientInfo":{"name":"Vestra","version":"0.11.1"},"io.modelcontextprotocol/clientCapabilities":{}});
     let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string();
     let name = if method == "tools/call" {
         format!("Mcp-Name: {TOOL}\r\n")
@@ -363,12 +474,24 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
     }
     let mut bytes = Vec::new();
     let mut buf = [0u8; 4096];
-    let mut header = None;
-    loop {
+    let mut header: Option<(usize, Framing, bool)> = None;
+    let (payload, sse) = loop {
         remaining(p, end)?;
-        if let Some((start, len, _)) = header {
-            if bytes.len() >= start + len {
-                break;
+        if let Some((start, framing, sse)) = header {
+            let data = &bytes[start..];
+            match framing {
+                Framing::Length(len) if data.len() >= len => {
+                    if data.len() != len {
+                        return Err(FAIL);
+                    }
+                    break (data.to_vec(), sse);
+                }
+                Framing::Chunked => {
+                    if let Some(body) = chunked_body(data)? {
+                        break (body, sse);
+                    }
+                }
+                _ => {}
             }
         }
         match socket.read(&mut buf) {
@@ -387,17 +510,31 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
                 let head = std::str::from_utf8(&bytes[..at]).map_err(|_| FAIL)?;
                 let mut lines = head.split("\r\n");
                 let status = lines.next().ok_or(FAIL)?;
-                if !status.starts_with("HTTP/1.1 200 ") && !status.starts_with("HTTP/1.0 200 ") {
+                if (!status.starts_with("HTTP/1.1 200 ") && !status.starts_with("HTTP/1.0 200 "))
+                    || status.bytes().any(|b| b.is_ascii_control())
+                {
                     return Err(FAIL);
                 }
                 let mut size = None;
+                let mut chunked = false;
                 let mut sse = None;
                 for line in lines {
                     let (field, value) = line.split_once(':').ok_or(FAIL)?;
+                    // Reject obs-fold/invalid header names before interpreting framing,
+                    // including whitespace that could disguise a duplicate CL/TE.
+                    if field.is_empty() || !field.bytes().all(|b| b.is_ascii_alphanumeric()
+                        || b"!#$%&'*+-.^`_|~".contains(&b))
+                        || value.bytes().any(|b| b.is_ascii_control() && b != b'\t')
+                    {
+                        return Err(FAIL);
+                    }
                     let field = field.to_ascii_lowercase();
-                    let value = value.trim();
+                    let value = value.trim_matches([' ', '\t']);
                     match field.as_str() {
                         "content-length" if size.is_none() => {
+                            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                                return Err(FAIL);
+                            }
                             size = Some(value.parse::<usize>().map_err(|_| FAIL)?)
                         }
                         "content-type" if sse.is_none() => {
@@ -407,55 +544,30 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
                                 _ => return Err(FAIL),
                             })
                         }
+                        "transfer-encoding" if !chunked && value.eq_ignore_ascii_case("chunked")
+                            && status.starts_with("HTTP/1.1 200 ") => {
+                            chunked = true;
+                        }
                         "content-length" | "content-type" | "transfer-encoding"
                         | "content-encoding" => return Err(FAIL),
                         _ => {}
                     }
                 }
-                let len = size.filter(|n| *n <= MAX_BODY).ok_or(FAIL)?;
-                header = Some((at + 4, len, sse.ok_or(FAIL)?));
+                let framing = match (size, chunked) {
+                    (Some(n), false) if n <= MAX_BODY => Framing::Length(n),
+                    (None, true) => Framing::Chunked,
+                    _ => return Err(FAIL),
+                };
+                header = Some((at + 4, framing, sse.ok_or(FAIL)?));
             } else if bytes.len() > 8192 {
                 return Err(FAIL);
             }
         }
-    }
+    };
     remaining(p, end)?;
-    let (start, len, sse) = header.ok_or(FAIL)?;
-    if bytes.len() != start + len {
-        return Err(FAIL);
-    }
-    let payload = std::str::from_utf8(&bytes[start..]).map_err(|_| FAIL)?;
+    let payload = std::str::from_utf8(&payload).map_err(|_| FAIL)?;
     let result = if sse {
-        let mut final_response = None;
-        for (i, event) in payload
-            .replace("\r\n", "\n")
-            .split("\n\n")
-            .filter(|x| !x.is_empty())
-            .enumerate()
-        {
-            if i >= 8 {
-                return Err(FAIL);
-            }
-            if event
-                .lines()
-                .any(|line| !line.starts_with(':') && !line.starts_with("data:"))
-            {
-                return Err(FAIL);
-            }
-            let data = event
-                .lines()
-                .filter_map(|l| l.strip_prefix("data:").map(str::trim_start))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if data.is_empty() {
-                continue;
-            }
-            if final_response.is_some() {
-                return Err(FAIL);
-            }
-            final_response = Some(serde_json::from_str::<Value>(&data).map_err(|_| FAIL)?);
-        }
-        final_response.ok_or(FAIL)?
+        sse_response(payload, id)?
     } else {
         serde_json::from_str::<Value>(payload).map_err(|_| FAIL)?
     };
@@ -467,6 +579,7 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
     {
         return Err(FAIL);
     }
+    remaining(p, end)?;
     Ok(result["result"].clone())
 }
 fn schema() -> Value {
