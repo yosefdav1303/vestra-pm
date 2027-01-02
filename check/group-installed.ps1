@@ -167,7 +167,7 @@ try{
   if($installer.ExitCode -ne 0){throw "installer exit $($installer.ExitCode)"}
   Start-Sleep -Seconds 4;Stop-Vestra
   if(-not(Test-Path $app)){throw "exact app not installed"}
-  if((Get-FileHash $app -Algorithm SHA256).Hash -ne "991E264068ED6F553FFD91546F11BDA49D727080645305FB6F9953E7233ED1B8"){throw "wrong exact installed executable"}
+  if((Get-FileHash $app -Algorithm SHA256).Hash -ne "EC010B61DC407A2E3B9AF756E251DAC3A222F4FD327ADE1A66262946FF74B51A"){throw "wrong exact installed executable"}
   Get-FileHash $app -Algorithm SHA256
   Open-App $source "home";Stop-Vestra;Py "seed" $source
   $script:model=Start-Process python -ArgumentList "check/group-model.py" -PassThru -RedirectStandardOutput group-model.txt -RedirectStandardError group-model-errors.txt -WindowStyle Hidden
