@@ -601,9 +601,9 @@ mod tests {
             rt.frame(1. / 60.);
         }
         assert!(rt.find("bot-m2-tasks").is_none());
-        rt.state.chat.prompt = TextEdit::new("show my tasks");
-        for _ in 0..20 { rt.frame(1./60.); }
-        rt.click("ask");
+        // Exercise retained maintenance/business helpers directly, not the
+        // owner-facing chat-only route (which must never open this form).
+        bot_view::show_tasks(&mut rt.state);
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
@@ -752,9 +752,9 @@ mod tests {
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
-        rt.state.chat.prompt = TextEdit::new("show my tasks");
-        for _ in 0..20 { rt.frame(1./60.); }
-        rt.click("ask");
+        // Exercise retained maintenance/business helpers directly, not the
+        // owner-facing chat-only route (which must never open this form).
+        bot_view::show_tasks(&mut rt.state);
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
@@ -814,9 +814,9 @@ mod tests {
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
-        rt.state.chat.prompt = TextEdit::new("show my tasks");
-        for _ in 0..20 { rt.frame(1./60.); }
-        rt.click("ask");
+        // Exercise retained maintenance/business helpers directly, not the
+        // owner-facing chat-only route (which must never open this form).
+        bot_view::show_tasks(&mut rt.state);
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }

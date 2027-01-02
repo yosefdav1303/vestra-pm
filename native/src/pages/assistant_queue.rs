@@ -750,14 +750,14 @@ mod tests {
         s.chat.prompt=TextEdit::new("Unsent draft");
         let tasks=s.store.tasks.len();
         first.send(Ok(assistant::Answer::plain("First answer.".into()))).unwrap();
-        model::settle(&mut s, |s| !s.chat.busy() && !bot_view::chatting(s));
+        model::settle(&mut s, |s| !s.chat.busy() && states(s) == [State::Claimed,State::Paused]);
+        assert!(bot_view::chatting(&s), "queued explicit local read must remain in the same chat");
         assert_eq!(states(&s),[State::Claimed,State::Paused]);
         assert_eq!(s.chat.prompt.text,"Unsent draft");
         assert_eq!(s.chat.docs[0].text,draft_text);
         assert_eq!(s.store.tasks.len(),tasks);
         assert!(!s.chat.thread.iter().any(|(_,t)|t.contains("PRIVATE_QUEUE_DRAFT")));
         model::nothing(&inbox);
-        assert!(bot_view::escape(&mut s));
         assert!(bot_view::chatting(&s));
         assert_eq!(states(&s),[State::Claimed,State::Paused]);
         assert_eq!(s.chat.prompt.text,"Unsent draft");
