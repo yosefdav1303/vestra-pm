@@ -136,6 +136,8 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
             .root
             .as_deref()
             .is_some_and(crate::control_fixture::has_worker);
+        let pending=s.store.root.as_deref().is_some_and(|root|control::reviews(root).iter().any(|review|review.bot()==bot));
+        if s.bot_ui.profile_advanced || running || pending {
         card=card.child(bot_view::label(t("Synthetic control lab"),k))
             .child(bot_view::hint(t("Only a disposable Vestra-owned test window. No real desktop data, user apps or model tools."),k));
         if running {
@@ -169,12 +171,16 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
                     .on_press(|s: &mut App| lab_propose(s, control::LabAction::Launch)),
             );
         }
+        }
         card=card.child(bot_view::hint(t("Stop the next action from Notch or Ctrl+Alt+Esc. A completed external action cannot be undone."),k));
     }
     let audit = s
         .store
         .read(|db| control::recent(db, bot))
         .unwrap_or_default();
+    if !s.bot_ui.profile_advanced {
+        if let Some(line)=audit.iter().next(){card=card.child(bot_view::hint(&format!("{} · {}",line.state,line.reason),k));}
+    } else {
     card = card.child(bot_view::label(t("Control audit (local)"), k));
     if audit.is_empty() {
         card = card.child(bot_view::hint(t("No control actions recorded."), k));
@@ -194,6 +200,7 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
                 k,
             ));
         }
+    }
     }
     Some(card.children(super::local_fixture_ui::profile(s, k)))
 }

@@ -56,6 +56,7 @@ pub struct BotUi {
     pub(super) saved_color: super::bot_color::Pick,
     /// The way of working that is open in the profile.
     pub(super) learn: super::bot_learn::Panel,
+    pub(super) profile_advanced: bool,
     pub(super) pose: super::mascot::Pose,
     /// The lit dot beside a working face.
     pub(super) beat: Option<usize>,
@@ -125,6 +126,7 @@ impl Default for BotUi {
             color: Default::default(),
             saved_color: Default::default(),
             learn: Default::default(),
+            profile_advanced: false,
             pose: Default::default(),
             beat: None,
             process: false,
@@ -383,8 +385,10 @@ pub(super) fn open_context_request(s: &mut App, prompt: &str) -> bool {
 pub(super) fn crm_settings_visible(s:&App)->bool {s.page==crate::Page::Assistant && s.bot_ui.mode==Mode::Settings}
 
 pub(super) fn show_connector_settings(s:&mut App){
+    let mcp_context=s.chat.mcp_connect;
     show_chat(s);s.chat.mcp_connect=false;s.chat.prompt.focused=false;s.bot_ui.mode=Mode::Settings;
     super::bot_crm::sync(s);s.bot_ui.connectors.load();super::bot_mcp::sync(s);super::bot_github::sync(s);
+    s.bot_ui.connectors.mcp.advanced=mcp_context;
 }
 
 pub(super) fn show_chat(s: &mut App) {
@@ -600,6 +604,7 @@ pub(super) fn profile(s: &mut App) {
     s.bot_ui.saved_color = super::bot_color::pick_of(b.color);
     s.bot_ui.color = s.bot_ui.saved_color;
     s.bot_ui.learn = Default::default();
+    s.bot_ui.profile_advanced = false;
     s.bot_ui.history = false;
     s.bot_ui.name.focused = b.id != 0;
     s.bot_ui.instructions.focused = b.id == 0;

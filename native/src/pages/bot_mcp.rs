@@ -93,6 +93,7 @@ pub(super) struct Lease {
 pub(super) struct State {
     identity: Option<(String, i64)>,
     enabled: bool,
+    pub(super) advanced: bool,
     port: TextEdit,
     key: TextEdit,
     marker: Arc<AtomicBool>,
@@ -118,6 +119,7 @@ impl State {
             p.cancel();
         }
         self.key = TextEdit::new("");
+        self.advanced=false;
     }
     pub(super) fn lease(&self) -> Result<Lease, &'static str> {
         if !self.enabled {
@@ -273,19 +275,9 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
             t("Synthetic local test fixture only. No external MCP connections or writes."),
             k,
         ));
-    if !m.enabled {
-        return panel;
-    }
-    // The TextInput lens is also accessed on focus/blur; only textual changes revoke permits.
-    panel = panel.child(bot_view::hint(t("Enter the local fixture port and temporary fixture key. Verify again after switching bots or restarting."),k))
-        .child(TextInput::new(&m.port).width(None).placeholder("127.0.0.1 port")
-            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.port)
-            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
-            .build(k).key("connector-mcp-port"))
-        .child(TextInput::new(&m.key).secure().width(None).placeholder(t("Temporary fixture key"))
-            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.key)
-            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
-            .build(k).key("connector-mcp-key"));
+    panel=panel.child(btn(None,"Advanced / Lanjutan",Look::Ghost,false,k)
+        .key("connector-mcp-advanced").expanded(m.advanced)
+        .on_press(|s:&mut App|s.bot_ui.connectors.mcp.advanced=!s.bot_ui.connectors.mcp.advanced));
     if let Some(e) = m.error {
         panel = panel.child(bot_view::hint(t(e), k));
     }
@@ -298,16 +290,27 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
             .key("connector-mcp-verified"),
         );
     }
-    if m.pending.is_some() {
-        panel = panel.child(bot_view::hint(t("Verifying…"), k));
-    } else {
-        panel = panel.child(
-            btn(None, t("Verify local fixture"), Look::Outline, false, k)
-                .key("connector-mcp-verify")
-                .on_press(verify),
-        );
-    }
-    panel.child(bot_view::hint(t("Local MCP only: Search local MCP for \"exact query\" uses the current verified synthetic fixture and configured loopback model. No other history or attachment is sent; manual /connector remains model-free."),k))
+
+    if m.pending.is_some() { panel=panel.child(bot_view::hint(t("Verifying…"),k)); }
+    if !m.advanced && m.pending.is_none(){return panel;}
+    let outer=panel;
+    let details=col().w_full().gap(6.).key("connector-mcp-advanced-details");
+    if !m.enabled{return outer.child(details.child(bot_view::hint(t("Synthetic local test fixture only. No external MCP connections or writes."),k)));}
+    let mut panel=details;
+    // The TextInput lens is also accessed on focus/blur; only textual changes revoke permits.
+    panel = panel.child(bot_view::hint(t("Enter the local fixture port and temporary fixture key. Verify again after switching bots or restarting."),k))
+        .child(TextInput::new(&m.port).width(None).placeholder("127.0.0.1 port")
+            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.port)
+            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
+            .build(k).key("connector-mcp-port"))
+        .child(TextInput::new(&m.key).secure().width(None).placeholder(t("Temporary fixture key"))
+            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.key)
+            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
+            .build(k).key("connector-mcp-key"));
+
+    if m.pending.is_none(){panel=panel.child(btn(None,t("Verify local fixture"),Look::Outline,false,k).key("connector-mcp-verify").on_press(verify));}
+    let panel=panel.child(bot_view::hint(t("Local MCP only: Search local MCP for \"exact query\" uses the current verified synthetic fixture and configured loopback model. No other history or attachment is sent; manual /connector remains model-free."),k));
+    outer.child(panel)
 }
 fn remaining(p: &Permit, end: Instant) -> Result<(), &'static str> {
     p.check()?;
@@ -1237,6 +1240,8 @@ mod tests {
         }
         reach(&mut rt,"connector-mcp-beta-enable");
         rt.click("connector-mcp-beta-enable");for _ in 0..20{rt.frame(1./60.);}
+        reach(&mut rt,"connector-mcp-advanced");
+        rt.click("connector-mcp-advanced");for _ in 0..20{rt.frame(1./60.);}
         reach(&mut rt,"connector-mcp-port");
         rt.click("connector-mcp-port");rt.key(KeyEvent{key:Key::Text(port.to_string()),mods:Mods::default()});rt.frame(1./60.);
         assert_eq!(rt.state.bot_ui.connectors.mcp.port.text,port.to_string());
@@ -1335,11 +1340,41 @@ mod tests {
             assert!(app.chat.deeds.is_empty());assert!(!app.chat.thread.iter().any(|(_,w)|w.contains("PRIVATE_ALTERED")));
         }
     }
+
+    #[test]
+    fn mcp_advanced_is_closed_after_ordinary_settings_entry_and_does_not_grant(){
+        let root=tempfile::tempdir().unwrap();
+        let mut app=crate::test_app(root.path());
+        app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1"));
+        bot_view::load(&mut app);bot_view::enter(&mut app,true);
+        // Explicit existing opt-in is setup, not part of disclosure navigation.
+        toggle(&mut app,true);
+        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+        let frames=|rt:&mut rune::Runtime<crate::App>|{for _ in 0..24{rt.frame(1./60.);}};
+        frames(&mut rt);rt.click("bot-settings");frames(&mut rt);
+        assert!(rt.find("connector-mcp-beta-disable").is_some());
+        assert!(rt.find("connector-mcp-port").is_none(),"idle technical fixture port is hidden on ordinary Settings entry");
+        assert!(rt.find("connector-mcp-key").is_none() && rt.find("connector-mcp-verify").is_none());
+        assert!(rt.state.bot_ui.connectors.mcp.verified.is_none()&&rt.state.bot_ui.connectors.mcp.pending.is_none());
+        for _ in 0..12 {
+            let ([_,y,_,h],_)=rt.presented("connector-mcp-advanced").expect("MCP Advanced disclosure");
+            if y>=50.&&y+h<=670.{break;}
+            rt.wheel(800.,350.,(340.-y-h/2.).clamp(-500.,500.));frames(&mut rt);
+        }
+        let(x,y)=rt.find("connector-mcp-advanced").unwrap();assert!(rt.contains("connector-mcp-advanced",x,y));
+        rt.click("connector-mcp-advanced");frames(&mut rt);
+        assert!(rt.find("connector-mcp-port").is_some()&&rt.find("connector-mcp-key").is_some()&&rt.find("connector-mcp-verify").is_some());
+        assert!(rt.state.bot_ui.connectors.mcp.enabled&&rt.state.bot_ui.connectors.mcp.pending.is_none()&&rt.state.bot_ui.connectors.mcp.verified.is_none());
+        rt.wheel(800.,350.,10000.);frames(&mut rt);
+        rt.click("connector-back");frames(&mut rt);rt.click("bot-settings");frames(&mut rt);
+        assert!(rt.find("connector-mcp-port").is_none()&&rt.find("connector-mcp-beta-disable").is_some());
+    }
+
     #[test]
     fn host_bridge_actual_connect_card_opens_existing_settings(){
         use crate::pages::{migration_gate_tests::{ENV,fixture_workspace},test_model::{open_with,submit}};
         let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");crate::pages::test_model::write(&mut app,"native.onboarded","1");bot_view::enter(&mut app,true);submit(&mut app,BRIDGE_WORDS);
-        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));for _ in 0..20{rt.frame(1./60.);}assert!(rt.find("chat-connect-mcp").is_some());rt.click("chat-connect-mcp");for _ in 0..30{rt.frame(1./60.);}assert!(rt.find("connector-mcp-beta-enable").is_some());assert!(model.recv_timeout(Duration::from_millis(200)).is_err());
+        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));for _ in 0..20{rt.frame(1./60.);}assert!(rt.find("chat-connect-mcp").is_some());rt.click("chat-connect-mcp");for _ in 0..30{rt.frame(1./60.);}assert!(rt.find("connector-mcp-beta-enable").is_some());assert!(model.recv_timeout(Duration::from_millis(200)).is_err());assert!(rt.find("connector-mcp-advanced-details").is_some(),"exact missing local MCP Connect must open its context without granting");assert!(!rt.state.bot_ui.connectors.mcp.enabled&&rt.state.bot_ui.connectors.mcp.verified.is_none()&&rt.state.bot_ui.connectors.mcp.pending.is_none());
     }
 
     #[test]

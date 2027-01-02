@@ -98,6 +98,8 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
                 k,
             ));
         }
+        let active=s.store.root.as_deref().is_some_and(|root|fixture::review(root).is_some_and(|r|r.bot==bot)||fixture::running(root).is_some_and(|r|r.bot==bot));
+        if s.bot_ui.profile_advanced || active {
         for (kind, title, key) in [
             (
                 fixture::Kind::Check,
@@ -125,12 +127,13 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
             );
         }
     }
+    }
+    let audit=s.store.read(|db|fixture::recent(db,bot)).unwrap_or_default();
+    if !s.bot_ui.profile_advanced {
+        if let Some(a)=audit.iter().next(){card=card.child(bot_view::hint(&format!("{} · {}",a.state,a.reason),k));}
+    } else {
     card = card.child(bot_view::label(t("Local fixture audit"), k));
-    for a in s
-        .store
-        .read(|db| fixture::recent(db, bot))
-        .unwrap_or_default()
-    {
+    for a in audit {
         use chrono::TimeZone;
         let at = chrono::Local
             .timestamp_opt(a.at, 0)
@@ -149,6 +152,7 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
             ),
             k,
         ));
+    }
     }
     Some(card)
 }
