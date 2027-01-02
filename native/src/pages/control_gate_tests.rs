@@ -247,6 +247,7 @@ fn local_fixture_physical_profile_notch_only_patch_and_reject() {
     // review (a rejected card can collapse the shell immediately).
     drop(rt);let mut app=start();bot_view::enter(&mut app,true);bot_view::profile(&mut app);
     let main_size=(1440.,2500.);let mut main=rune::Runtime::new(app,crate::view,main_size,rune::Env::new(true,1.));frames(&mut main);
+    click(&mut main,"bot-profile-advanced",main_size);
     click(&mut main,"bot-local-fixture-patch",main_size);
     let accepted=fixture::review(root.path()).expect("second physical profile action must create a fresh review");
     assert_ne!(accepted.id,pending.id);
@@ -392,13 +393,13 @@ fn advanced_profile_collapses_idle_lab_but_keeps_safety_controls_and_requires_ex
     let before=rt.state.store.read(|db|control::recent(db,0)).unwrap().len();
     let local_before=rt.state.store.read(|db|local_fixture::recent(db,0)).unwrap().len();
     let (x,y)=rt.find("bot-profile-body").unwrap();
-    rt.wheel(x,y,-10000.);
-    frames(&mut rt);
-    // The disclosure can be reached in the normal scroll pane; no concealed handler.
+    // Stay at the actual scroll pane center (same physical mechanism as
+    // the passing marketplace test), with full rectangle containment.
     for _ in 0..12 {
-        let ([_,y,_,h],_)=rt.presented("bot-profile-advanced").expect("Advanced disclosure");
-        if y>=50. && y+h<=610. {break;}
-        rt.wheel(x, y.clamp(80.,500.), (340.-y-h/2.).clamp(-500.,500.));
+        let ([bx,by,bw,bh],_)=rt.presented("bot-profile-body").unwrap();
+        let ([ax,ay,aw,ah],_)=rt.presented("bot-profile-advanced").expect("Advanced disclosure");
+        if ax>=bx && ax+aw<=bx+bw && ay>=by && ay+ah<=by+bh && rt.contains("bot-profile-advanced",ax+aw/2.,ay+ah/2.) {break;}
+        rt.wheel(x,y,(by+bh/2.-ay-ah/2.).clamp(-500.,500.));
         frames(&mut rt);
     }
     let (ax,ay)=rt.find("bot-profile-advanced").expect("Advanced disclosure");
@@ -414,8 +415,9 @@ fn advanced_profile_collapses_idle_lab_but_keeps_safety_controls_and_requires_ex
     rt.click("bot-cancel");
     frames(&mut rt);
     assert_eq!(rt.state.chat.current,chat);
-    bot_view::profile(&mut rt.state);
+    rt.update(|s,_|bot_view::profile(s));
     frames(&mut rt);
+    assert!(rt.find("bot-profile-panel").is_some());
     assert!(rt.find("bot-fixture-launch").is_none());
     assert!(rt.find("bot-local-fixture-patch").is_none());
     assert!(rt.find("bot-control-disable").is_some());

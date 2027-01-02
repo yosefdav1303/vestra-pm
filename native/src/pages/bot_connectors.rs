@@ -1310,6 +1310,14 @@ mod tests {
         assert!(rt.find("connector-mcp-port").is_none() && rt.find("connector-mcp-key").is_none());
         rt.click("connector-mcp-beta-enable");
         for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-mcp-port").is_none() && rt.find("connector-mcp-key").is_none());
+        for _ in 0..12 {
+            let ([x,y,w,h],_)=rt.presented("connector-mcp-advanced").expect("MCP Advanced disclosure");
+            if y>=50. && y+h<=790. && rt.contains("connector-mcp-advanced",x+w/2.,y+h/2.) {break;}
+            rt.wheel(900.,400.,(400.-y-h/2.).clamp(-500.,500.));for _ in 0..30{rt.frame(1./60.);}
+        }
+        let (x,y)=rt.find("connector-mcp-advanced").unwrap();assert!(rt.contains("connector-mcp-advanced",x,y));
+        rt.click("connector-mcp-advanced");for _ in 0..20 {rt.frame(1./60.);}
         assert!(rt.find("connector-mcp-port").is_some() && rt.find("connector-mcp-key").is_some());
         assert!(rt.find("connector-mcp-beta-disable").is_some());
         assert!(rt.find("connector-mcp-verified").is_none(), "Enable alone never verifies or dispatches");
@@ -1323,6 +1331,14 @@ mod tests {
         for _ in 0..20 { rt.frame(1. / 60.); }
         rt.click("bot-settings");
         for _ in 0..20 { rt.frame(1. / 60.); }
+        assert!(rt.find("connector-mcp-port").is_none() && rt.find("connector-mcp-beta-disable").is_some());
+        for _ in 0..12 {
+            let ([x,y,w,h],_)=rt.presented("connector-mcp-advanced").expect("MCP Advanced disclosure");
+            if y>=50. && y+h<=790. && rt.contains("connector-mcp-advanced",x+w/2.,y+h/2.) {break;}
+            rt.wheel(900.,400.,(400.-y-h/2.).clamp(-500.,500.));for _ in 0..30{rt.frame(1./60.);}
+        }
+        let (x,y)=rt.find("connector-mcp-advanced").unwrap();assert!(rt.contains("connector-mcp-advanced",x,y));
+        rt.click("connector-mcp-advanced");for _ in 0..20 {rt.frame(1./60.);}
         assert!(rt.find("connector-mcp-port").is_some() && rt.find("connector-mcp-verified").is_none());
     }
 

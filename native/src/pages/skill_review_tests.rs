@@ -904,7 +904,10 @@ fn idle_independent_reviewer_options_are_collapsed_without_grant_but_pending_is_
     rt.click("bot-cancel");frames(&mut rt);
     candidate(&mut rt.state,&inbox,3);
     assert_eq!(bot_learn::pending(&rt.state),Some(1));
-    bot_view::profile(&mut rt.state);frames(&mut rt);
+    // Runtime state supplied by the synthetic model must be committed via
+    // update; mutating rt.state directly leaves the previously closed tree.
+    rt.update(|s,_|bot_view::profile(s));frames(&mut rt);
+    assert!(rt.find("bot-profile-panel").is_some(),"actual pending profile must have committed");
     assert!(rt.find("bot-skill-review-enable-custom-reviewer").is_some(),"pending evidence opens its relevant reviewer setup");
     assert!(rt.state.store.read(|db|review::config(db,0)).ok().flatten().is_none_or(|c|!c.enabled));
     nothing(&inbox);
