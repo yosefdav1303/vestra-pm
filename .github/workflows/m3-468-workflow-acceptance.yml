@@ -1,0 +1,111 @@
+name: 'Exact #468 installed Workflow acceptance regression'
+on:
+  push:
+    branches: ["diag/m3-468-workflow-regression"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [excel, excel-invalid, pptx, word, markdown]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify frozen diagnostic scripts and syntax
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected=@{
+            "check/workflow-live-fixture.py"="ce35563963706cc4747a67060f6347fab55fe203"
+            "check/workflow-live-installed.ps1"="c67558660704d6e584e4335758510be7e6fa9732"
+            "check/workflow-live-provider.py"="f9ff72a92c6e32a7bd7e57a6b51d82bff804ffdb"
+          }
+          foreach($p in $expected.Keys){
+            $h=git rev-parse "HEAD:$p"
+            if($LASTEXITCODE -ne 0 -or $h -ne $expected[$p]){throw "Diagnostic source differs: $p"}
+            if($p.EndsWith(".ps1")){
+              $t=$null; $e=$null
+              [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $p).Path,[ref]$t,[ref]$e)|Out-Null
+              if($e.Count){throw ($e|Out-String)}
+            }else{
+              python -m py_compile $p
+              if($LASTEXITCODE -ne 0){throw "Invalid Python syntax: $p"}
+            }
+          }
+      - name: Fetch exact successful integrated artifact and verify installer hash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="53242163682"
+          $expectedHead="3f8b4d599f2b848aae762205b522542f9bc68a20"
+          $expectedTree="53ff9e0befafb6d3cdaba6ecdff01b9b20cf7285"
+          $expectedCheckout="5df09472ae3966dd0f623aab0a808c56e07fa755"
+          $expectedArtifact="18445013030"
+          $expectedDigest="sha256:9b8a2aa5625ea46b0e8a2efb706abc3a9c7736be7503cfa2770d2a3ae27211d0"
+          $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
+          $commit=gh api "repos/$repo/git/commits/$expectedHead"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $commit.tree.sha -ne $expectedTree){throw "Integrated tree mismatch"}
+          $checkout=gh api "repos/$repo/git/commits/$expectedCheckout"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne $expectedTree){throw "Actual Windows checkout merge tree differs"}
+          if($expectedCheckout -ne $expectedHead -and $expectedHead -notin @($checkout.parents.sha)){throw "Actual checkout is not the pinned candidate merge"}
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts"|ConvertFrom-Json
+          $match=@($artifacts.artifacts|Where-Object{$_.name -eq "vestra-rune-windows-x64" -and -not $_.expired})
+          if($match.Count -ne 1 -or "$($match[0].id)" -ne $expectedArtifact -or $match[0].digest -ne $expectedDigest){throw "Exact artifact identity/digest mismatch"}
+          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/$expectedArtifact/zip" -o candidate.zip
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $zipDigest="sha256:"+((Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant())
+          if($zipDigest -ne $expectedDigest){throw "Exact downloaded ZIP checksum mismatch"}
+          Expand-Archive -LiteralPath candidate.zip -DestinationPath candidate
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if($setup.Count -ne 1){throw "Exact installer missing"}
+          $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($sha -ne "F64EF5B43BA927FA09DBB91CFCDC4BE536756D299AC7EE3612AF6EED77F30283"){throw "Wrong exact setup SHA"}
+          "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
+      - name: Actual isolated installed synthetic UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          $case="${{ matrix.case }}"
+          switch($case){
+            "excel" { & "check/workflow-live-installed.ps1" -NewSetup $setup[0].FullName -Output Excel }
+            "excel-invalid" { & "check/workflow-live-installed.ps1" -NewSetup $setup[0].FullName -Output Excel -InvalidExcel }
+            "pptx" { & "check/workflow-live-installed.ps1" -NewSetup $setup[0].FullName -Output Pptx }
+            "word" { & "check/workflow-live-installed.ps1" -NewSetup $setup[0].FullName -Output Word }
+            "markdown" { & "check/workflow-live-installed.ps1" -NewSetup $setup[0].FullName -Output Markdown }
+          }
+          if($LASTEXITCODE -ne 0){throw "Diagnostic exit code $LASTEXITCODE"}
+          $app=Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe"
+          $exe=(Get-FileHash $app -Algorithm SHA256).Hash
+          if($exe -ne "521F9084886A2F3433FD1FABD2EEC451D4347535B480B5042DD232C409A503F2"){throw "Installed executable does not match exact #468 binary"}
+          "EXACT_468_WORKFLOW_ACCEPTANCE_PASS $case EXE SHA256 $exe" | Tee-Object -Append proof.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m3-468-workflow-${{ matrix.case }}-synthetic-evidence
+          path: |
+            proof.txt
+            event-*.jpg
+            upgrade-*.jpg
+            event-model.txt
+            event-modelerr.txt
+            event-uia*.txt
+            workflow-model.jsonl
+            workflow-receipts.json
+            approved-output/**
+            shots/**
+          if-no-files-found: warn
