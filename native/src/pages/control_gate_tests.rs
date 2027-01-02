@@ -226,6 +226,7 @@ fn local_fixture_physical_profile_notch_only_patch_and_reject() {
     assert!(rt.find("bot-local-fixture-patch").is_none());
     click(&mut rt,"bot-local-fixture-enable",size);
     assert!(rt.state.store.read(|db|fixture::enabled(db,0)).unwrap());
+    click(&mut rt,"bot-profile-advanced",size);
     click(&mut rt,"bot-local-fixture-patch",size);
     let pending=fixture::review(root.path()).unwrap();
     assert!(!pending.scratch.join("result.txt").exists());

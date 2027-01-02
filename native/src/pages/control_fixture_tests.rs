@@ -29,6 +29,8 @@ fn fixture_launch_is_a_fresh_notch_review_and_never_an_auto_action() {
     for _ in 0..24 {
         rt.frame(1.0 / 60.0);
     }
+    rt.click("bot-profile-advanced");
+    for _ in 0..24 {rt.frame(1./60.);}
     assert!(
         rt.find("bot-fixture-launch").is_some(),
         "the real fixture launch must have a fixed entry point, not a generic OS target"

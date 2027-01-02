@@ -493,7 +493,7 @@ pub(super) fn reviewer_panel(s: &App, k: &Kit) -> El {
                 );
             }
         }
-    } else {
+    } else if s.bot_ui.profile_advanced || super::bot_learn::pending(s).is_some_and(|n|n>0) || s.bot_ui.skill_review.routine_focus.is_some_and(|(owner,_)|owner==bot) {
         panel = panel.child(bot_view::hint(t(CHOOSE), k)).child(bot_view::hint(t("A different direct API provider and model is required. Subscription and custom routes cannot verify an independent model."),k));
         let (options, _) = assistant_view::model_picks(s);
         for (value, _, _) in options {

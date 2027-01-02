@@ -177,7 +177,9 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
     let ui = &s.bot_ui;
     if let Some(skill) = super::bot_learn_view::open(s, k) {
         let error = ui.error.as_ref().map(|error| hint(error, k).color(k.c.danger.fg));
-        return drawer.child(body().child(skill).children(error).child(el().h(12.0)));
+        return drawer.child(body().child(skill).children(error).child(el().h(12.0)))
+            .children(super::control_ui::profile_stop(s,k).map(|stop| col().w_full().px(22.).py(12.)
+                .border_sides([1.,0.,0.,0.],k.c.border_base).child(row().w_full().child(stop))));
     }
     let id = ui.active;
     let vestra = id == 0;
@@ -249,6 +251,9 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
         .child(job)
         .child(section(t("Bot type"), k).child(faces(s, k)))
         .child(super::bot_color::section(s, k))
+        .child(btn(None, "Advanced / Lanjutan", Look::Ghost, true, k)
+            .key("bot-profile-advanced").expanded(ui.profile_advanced)
+            .on_press(|s:&mut App|s.bot_ui.profile_advanced=!s.bot_ui.profile_advanced))
         .child(super::bot_learn_view::mode(s, k))
         .child(remembered(s, k))
         .child(super::bot_learn_view::list(s, k))

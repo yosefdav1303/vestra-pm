@@ -93,6 +93,7 @@ pub(super) struct Lease {
 pub(super) struct State {
     identity: Option<(String, i64)>,
     enabled: bool,
+    pub(super) advanced: bool,
     port: TextEdit,
     key: TextEdit,
     marker: Arc<AtomicBool>,
@@ -118,6 +119,7 @@ impl State {
             p.cancel();
         }
         self.key = TextEdit::new("");
+        self.advanced=false;
     }
     pub(super) fn lease(&self) -> Result<Lease, &'static str> {
         if !self.enabled {
@@ -273,19 +275,9 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
             t("Synthetic local test fixture only. No external MCP connections or writes."),
             k,
         ));
-    if !m.enabled {
-        return panel;
-    }
-    // The TextInput lens is also accessed on focus/blur; only textual changes revoke permits.
-    panel = panel.child(bot_view::hint(t("Enter the local fixture port and temporary fixture key. Verify again after switching bots or restarting."),k))
-        .child(TextInput::new(&m.port).width(None).placeholder("127.0.0.1 port")
-            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.port)
-            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
-            .build(k).key("connector-mcp-port"))
-        .child(TextInput::new(&m.key).secure().width(None).placeholder(t("Temporary fixture key"))
-            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.key)
-            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
-            .build(k).key("connector-mcp-key"));
+    panel=panel.child(btn(None,"Advanced / Lanjutan",Look::Ghost,false,k)
+        .key("connector-mcp-advanced").expanded(m.advanced)
+        .on_press(|s:&mut App|s.bot_ui.connectors.mcp.advanced=!s.bot_ui.connectors.mcp.advanced));
     if let Some(e) = m.error {
         panel = panel.child(bot_view::hint(t(e), k));
     }
@@ -298,16 +290,27 @@ pub(super) fn pane(s: &App, k: &Kit) -> El {
             .key("connector-mcp-verified"),
         );
     }
-    if m.pending.is_some() {
-        panel = panel.child(bot_view::hint(t("Verifying…"), k));
-    } else {
-        panel = panel.child(
-            btn(None, t("Verify local fixture"), Look::Outline, false, k)
-                .key("connector-mcp-verify")
-                .on_press(verify),
-        );
-    }
-    panel.child(bot_view::hint(t("Local MCP only: Search local MCP for \"exact query\" uses the current verified synthetic fixture and configured loopback model. No other history or attachment is sent; manual /connector remains model-free."),k))
+
+    if m.pending.is_some() { panel=panel.child(bot_view::hint(t("Verifying…"),k)); }
+    if !m.advanced && m.pending.is_none(){return panel;}
+    let outer=panel;
+    let details=col().w_full().gap(6.).key("connector-mcp-advanced-details");
+    if !m.enabled{return outer.child(details.child(bot_view::hint(t("Synthetic local test fixture only. No external MCP connections or writes."),k)));}
+    let mut panel=details;
+    // The TextInput lens is also accessed on focus/blur; only textual changes revoke permits.
+    panel = panel.child(bot_view::hint(t("Enter the local fixture port and temporary fixture key. Verify again after switching bots or restarting."),k))
+        .child(TextInput::new(&m.port).width(None).placeholder("127.0.0.1 port")
+            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.port)
+            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
+            .build(k).key("connector-mcp-port"))
+        .child(TextInput::new(&m.key).secure().width(None).placeholder(t("Temporary fixture key"))
+            .on_edit(|s:&mut App| &mut s.bot_ui.connectors.mcp.key)
+            .on_change(|s:&mut App,_| s.bot_ui.connectors.mcp.invalidate())
+            .build(k).key("connector-mcp-key"));
+
+    if m.pending.is_none(){panel=panel.child(btn(None,t("Verify local fixture"),Look::Outline,false,k).key("connector-mcp-verify").on_press(verify));}
+    let panel=panel.child(bot_view::hint(t("Local MCP only: Search local MCP for \"exact query\" uses the current verified synthetic fixture and configured loopback model. No other history or attachment is sent; manual /connector remains model-free."),k));
+    outer.child(panel)
 }
 fn remaining(p: &Permit, end: Instant) -> Result<(), &'static str> {
     p.check()?;
@@ -1237,6 +1240,8 @@ mod tests {
         }
         reach(&mut rt,"connector-mcp-beta-enable");
         rt.click("connector-mcp-beta-enable");for _ in 0..20{rt.frame(1./60.);}
+        reach(&mut rt,"connector-mcp-advanced");
+        rt.click("connector-mcp-advanced");for _ in 0..20{rt.frame(1./60.);}
         reach(&mut rt,"connector-mcp-port");
         rt.click("connector-mcp-port");rt.key(KeyEvent{key:Key::Text(port.to_string()),mods:Mods::default()});rt.frame(1./60.);
         assert_eq!(rt.state.bot_ui.connectors.mcp.port.text,port.to_string());
@@ -1360,6 +1365,7 @@ mod tests {
         rt.click("connector-mcp-advanced");frames(&mut rt);
         assert!(rt.find("connector-mcp-port").is_some()&&rt.find("connector-mcp-key").is_some()&&rt.find("connector-mcp-verify").is_some());
         assert!(rt.state.bot_ui.connectors.mcp.enabled&&rt.state.bot_ui.connectors.mcp.pending.is_none()&&rt.state.bot_ui.connectors.mcp.verified.is_none());
+        rt.wheel(800.,350.,10000.);frames(&mut rt);
         rt.click("connector-back");frames(&mut rt);rt.click("bot-settings");frames(&mut rt);
         assert!(rt.find("connector-mcp-port").is_none()&&rt.find("connector-mcp-beta-disable").is_some());
     }
