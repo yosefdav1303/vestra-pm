@@ -1640,3 +1640,67 @@ fn group_room_opens_from_real_bot_rail_and_creates_two_stable_members_without_ch
     assert!(rt.find("chat-thread-scroll").is_some());
     assert_eq!(rt.state.chat.thread,before);
 }
+
+#[cfg(test)]
+#[test]
+fn bot_context_actions_are_not_permanent_rail_modes_wide_or_narrow() {
+    for width in [1100., 760.] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        load(&mut app);
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+        enter(&mut app, true);
+        let mut rt = rune::Runtime::new(app, crate::view, (width, 700.), rune::Env::new(true, 1.));
+        for _ in 0..24 { rt.frame(1./60.); }
+        assert!(rt.find("chat-input").is_some());
+        if width < DOCKED {
+            assert!(rt.find("bot-menu").is_some());
+            rt.click("bot-menu");
+            for _ in 0..24 { rt.frame(1./60.); }
+        }
+        assert!(rt.find("bot-rail").is_some(), "actual bot rail must be visible before checking for hidden controls");
+        assert!(rt.find("bot-m2-tasks").is_none(), "Tasks may not remain a permanent Bot rail button");
+        assert!(rt.find("bot-m2-make").is_none(), "Make may not remain a permanent Bot rail button");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
+    for (width, commands) in [
+        (1100., ["tampilkan daftar tugas", "tampilkan hasil yang dibuat"]),
+        (760., ["show my tasks", "show my outputs"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        load(&mut app);
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+        enter(&mut app, true);
+        app.chat.thread = vec![(true, "Synthetic prior request".into()), (false, "Synthetic prior answer".into())];
+        super::assistant::save_chats(&mut app);
+        let prefix = app.chat.thread.clone();
+        let bot = app.bot_ui.active;
+        let chat = app.chat.current;
+        let mut rt = rune::Runtime::new(app, crate::view, (width, 700.), rune::Env::new(true, 1.));
+        for _ in 0..24 { rt.frame(1./60.); }
+        for (words, mode) in commands.into_iter().zip([Mode::Tasks, Mode::Make]) {
+            let before = rt.state.store.tasks.len();
+            rt.state.chat.prompt = TextEdit::new(words);
+            for _ in 0..12 { rt.frame(1./60.); }
+            rt.click("ask");
+            for _ in 0..24 { rt.frame(1./60.); }
+            assert!(rt.state.bot_ui.mode == mode, "exact owner chat navigation must open its existing local context: {words}");
+            assert!(!rt.state.chat.busy() && rt.state.store.tasks.len() == before, "opening context must not dispatch a model or write a task");
+            assert_eq!(rt.state.bot_ui.active, bot);
+            assert_eq!(rt.state.chat.current, chat);
+            assert_eq!(&rt.state.chat.thread[..prefix.len()], &prefix);
+            if mode == Mode::Tasks { assert!(rt.find("m2-task-create").is_some()); }
+            assert!(rt.find("bot-context-close").is_some(), "context must offer a visible return to chat");
+            rt.click("bot-context-close");
+            for _ in 0..24 { rt.frame(1./60.); }
+            assert!(rt.state.bot_ui.mode == Mode::Chat && rt.find("chat-input").is_some());
+            assert_eq!(rt.state.bot_ui.active, bot);
+            assert_eq!(rt.state.chat.current, chat);
+        }
+    }
+}
