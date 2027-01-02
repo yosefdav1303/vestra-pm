@@ -365,3 +365,92 @@ fn main_control_stop_fences_on_pointer_down_before_release_without_duplicate() {
     assert!(control::reviews(root.path()).is_empty());
     assert!(rt.state.store.read(|db|control::decide_ui(db,root.path(),&review,control::Decision::Accept)).is_err(),"stopped review can never resume");
 }
+
+#[cfg(all(windows, not(feature = "store")))]
+#[test]
+fn advanced_profile_collapses_idle_lab_but_keeps_safety_controls_and_requires_explicit_action() {
+    use crate::bots::control;
+    use crate::bots::local_fixture;
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let _control=control::CONTROL_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let _root=fixture_workspace();
+    let mut app=start();
+    bot_view::enter(&mut app,true);
+    app.store.write(|db|control::set_enabled(db,0,true)).unwrap();
+    app.store.write(|db|local_fixture::set_enabled(db,0,true)).unwrap();
+    bot_view::profile(&mut app);
+    let chat=app.chat.current;
+    let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<crate::App>|{for _ in 0..24 {rt.frame(1./60.);}};
+    frames(&mut rt);
+    assert!(rt.find("bot-fixture-launch").is_none(),"idle synthetic lab launch must be hidden by default");
+    assert!(rt.find("bot-local-fixture-patch").is_none(),"idle fixture patch must be hidden by default");
+    assert!(rt.find("bot-control-disable").is_some() && rt.find("bot-local-fixture-disable").is_some(),"active opt-outs remain visible");
+    assert!(rt.find("bot-control-stop").is_some() && rt.find("bot-create").is_some() && rt.find("bot-cancel").is_some());
+    assert!(rt.find("bot-instructions").is_some());
+    let before=rt.state.store.read(|db|control::recent(db,0)).unwrap().len();
+    let local_before=rt.state.store.read(|db|local_fixture::recent(db,0)).unwrap().len();
+    let (x,y)=rt.find("bot-profile-body").unwrap();
+    rt.wheel(x,y,-10000.);
+    frames(&mut rt);
+    // The disclosure can be reached in the normal scroll pane; no concealed handler.
+    for _ in 0..12 {
+        let ([_,y,_,h],_)=rt.presented("bot-profile-advanced").expect("Advanced disclosure");
+        if y>=50. && y+h<=610. {break;}
+        rt.wheel(x, y.clamp(80.,500.), (340.-y-h/2.).clamp(-500.,500.));
+        frames(&mut rt);
+    }
+    let (ax,ay)=rt.find("bot-profile-advanced").expect("Advanced disclosure");
+    assert!(rt.contains("bot-profile-advanced",ax,ay));
+    rt.click("bot-profile-advanced");
+    frames(&mut rt);
+    assert!(rt.find("bot-fixture-launch").is_some() && rt.find("bot-local-fixture-patch").is_some());
+    assert!(rt.find("bot-control-stop").is_some());
+    assert_eq!(rt.state.store.read(|db|control::recent(db,0)).unwrap().len(),before);
+    assert_eq!(rt.state.store.read(|db|local_fixture::recent(db,0)).unwrap().len(),local_before);
+    assert!(rt.state.store.read(|db|control::enabled(db,0)).unwrap());
+    assert!(rt.state.store.read(|db|local_fixture::enabled(db,0)).unwrap());
+    rt.click("bot-cancel");
+    frames(&mut rt);
+    assert_eq!(rt.state.chat.current,chat);
+    bot_view::profile(&mut rt.state);
+    frames(&mut rt);
+    assert!(rt.find("bot-fixture-launch").is_none());
+    assert!(rt.find("bot-local-fixture-patch").is_none());
+    assert!(rt.find("bot-control-disable").is_some());
+}
+
+#[cfg(all(windows, not(feature = "store")))]
+#[test]
+fn control_stop_is_fixed_and_reachable_in_actual_skill_marketplace_subview() {
+    use crate::bots::control;
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let _control=control::CONTROL_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let _root=fixture_workspace();
+    let mut app=start();
+    bot_view::enter(&mut app,true);
+    app.store.write(|db|control::set_enabled(db,0,true)).unwrap();
+    bot_view::profile(&mut app);
+    let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<crate::App>|{for _ in 0..48 {rt.frame(1./60.);}};
+    frames(&mut rt);
+    let (x,y)=rt.find("bot-profile-body").unwrap();
+    for _ in 0..12 {
+        let ([_,y0,_,h],_)=rt.presented("bot-marketplace-open").expect("existing marketplace entry");
+        if y0>=50.&&y0+h<=610. {break;}
+        rt.wheel(x,y,(340.-y0-h/2.).clamp(-500.,500.));
+        frames(&mut rt);
+    }
+    let (mx,my)=rt.find("bot-marketplace-open").unwrap();
+    assert!(rt.contains("bot-marketplace-open",mx,my));
+    rt.click("bot-marketplace-open");
+    frames(&mut rt);
+    assert!(rt.find("bot-marketplace-back").is_some(),"actual marketplace must be open");
+    let elements=rt.elements();
+    let body=elements.iter().find(|e|!e.exiting&&e.key.as_deref()==Some("bot-profile-body")).unwrap();
+    let stops:Vec<_>=elements.iter().filter(|e|!e.exiting&&e.key.as_deref()==Some("bot-control-stop")).collect();
+    assert_eq!(stops.len(),1,"enabled owner must retain exactly one fixed emergency Stop inside skill marketplace");
+    assert!(!stops[0].path.starts_with(&format!("{}/",body.path)));
+    let [sx,sy,w,h]=stops[0].rect;
+    assert!(sx>=0.&&sy>=0.&&sx+w<=1000.&&sy+h<=680.&&rt.contains("bot-control-stop",sx+w/2.,sy+h/2.));
+}

@@ -879,3 +879,76 @@ fn actual_current_note_or_memory_in_author_input_cannot_be_independent_skill_evi
         assert!(bot_learn::kept(&app).is_empty());
     }
 }
+
+#[test]
+fn idle_independent_reviewer_options_are_collapsed_without_grant_but_pending_is_contextual(){
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    write(&mut app,"native.onboarded","1");
+    write(&mut app,"provider.models",&serde_json::json!({"kind":"ollama","url":base,"models":[{"id":"author"},{"id":"reviewer"}]}).to_string());
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    assert_eq!(bot_learn::pending(&app),Some(0));
+    bot_view::enter(&mut app,true);bot_view::profile(&mut app);
+    let mut rt=Runtime::new(app,crate::view,(1280.,1600.),Env::new(true,1.));
+    let frames=|rt:&mut Runtime<App>|{for _ in 0..24{rt.frame(1./60.);}};
+    frames(&mut rt);
+    assert!(rt.find("bot-skill-reviewer").is_some()&&rt.find("bot-skill-review-pending").is_some());
+    assert!(rt.find("bot-skill-review-enable-custom-reviewer").is_none(),"idle reviewer setup must be collapsed");
+    rt.click("bot-profile-advanced");frames(&mut rt);
+    assert!(rt.find("bot-skill-review-enable-custom-reviewer").is_some());
+    assert!(rt.find("bot-skill-review-enable-custom-author").is_none());
+    assert!(rt.state.store.read(|db|review::config(db,0)).ok().flatten().is_none_or(|c|!c.enabled));
+    nothing(&inbox);
+    rt.click("bot-cancel");frames(&mut rt);
+    candidate(&mut rt.state,&inbox,3);
+    assert_eq!(bot_learn::pending(&rt.state),Some(1));
+    bot_view::profile(&mut rt.state);frames(&mut rt);
+    assert!(rt.find("bot-skill-review-enable-custom-reviewer").is_some(),"pending evidence opens its relevant reviewer setup");
+    assert!(rt.state.store.read(|db|review::config(db,0)).ok().flatten().is_none_or(|c|!c.enabled));
+    nothing(&inbox);
+}
+
+#[cfg(all(windows,not(feature="store")))]
+#[test]
+fn emergency_stop_remains_unique_on_actual_managed_skill_detail(){
+    use crate::bots::control;
+    let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());
+    let _control=control::CONTROL_TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let dir=fixture_workspace();
+    let(base,inbox)=receiver_with_usage();
+    let mut app=open_with(&dir,&base,"author");
+    write(&mut app,"native.onboarded","1");
+    bot_learn::set_mode(&mut app,bot_learn::Mode::Auto);
+    candidate(&mut app,&inbox,3);
+    let(id,_)=candidate_id(&app);
+    skill_review::enable(&mut app,fixture_model(&base,"reviewer"));
+    skill_review::start(&mut app,id);
+    let call=next(&inbox);
+    assert_eq!(call.model(),"reviewer");
+    call.reply.send("- Blue notebook\n- Green kite\n- Red mug".into()).unwrap();
+    settle_review(&mut app,id,"verified");
+    let skill=bot_learn::kept(&app)[0].id;
+    assert_eq!(bot_learn::kept(&app)[0].active,Some(1));
+    nothing(&inbox);
+    app.store.write(|db|control::set_enabled(db,0,true)).unwrap();
+    bot_view::enter(&mut app,true);bot_view::profile(&mut app);
+    let mut rt=Runtime::new(app,crate::view,(1280.,1600.),Env::new(true,1.));
+    for _ in 0..48{rt.frame(1./60.);}
+    let key=format!("bot-skill-{skill}");
+    let(x,y)=rt.find(&key).expect("actual managed skill entry");
+    assert!(rt.contains(&key,x,y));
+    rt.click(&key);
+    for _ in 0..48{rt.frame(1./60.);}
+    assert!(rt.find("bot-skill-back").is_some());
+    assert!(rt.find(&format!("bot-active-retest-{skill}")).is_some());
+    let elements=rt.elements();
+    let body=elements.iter().find(|e|!e.exiting&&e.key.as_deref()==Some("bot-profile-body")).unwrap();
+    let stops:Vec<_>=elements.iter().filter(|e|!e.exiting&&e.key.as_deref()==Some("bot-control-stop")).collect();
+    assert_eq!(stops.len(),1,"enabled owner must retain exactly one emergency Stop on managed skill detail");
+    assert!(!stops[0].path.starts_with(&format!("{}/",body.path)));
+    let[x,y,w,h]=stops[0].rect;
+    assert!(x>=0.&&y>=0.&&x+w<=1280.&&y+h<=1600.&&rt.contains("bot-control-stop",x+w/2.,y+h/2.));
+    nothing(&inbox);
+}

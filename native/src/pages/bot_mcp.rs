@@ -1335,11 +1335,40 @@ mod tests {
             assert!(app.chat.deeds.is_empty());assert!(!app.chat.thread.iter().any(|(_,w)|w.contains("PRIVATE_ALTERED")));
         }
     }
+
+    #[test]
+    fn mcp_advanced_is_closed_after_ordinary_settings_entry_and_does_not_grant(){
+        let root=tempfile::tempdir().unwrap();
+        let mut app=crate::test_app(root.path());
+        app.store.write(|db|vestra_core::write_setting(db,"native.onboarded","1"));
+        bot_view::load(&mut app);bot_view::enter(&mut app,true);
+        // Explicit existing opt-in is setup, not part of disclosure navigation.
+        toggle(&mut app,true);
+        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));
+        let frames=|rt:&mut rune::Runtime<crate::App>|{for _ in 0..24{rt.frame(1./60.);}};
+        frames(&mut rt);rt.click("bot-settings");frames(&mut rt);
+        assert!(rt.find("connector-mcp-beta-disable").is_some());
+        assert!(rt.find("connector-mcp-port").is_none(),"idle technical fixture port is hidden on ordinary Settings entry");
+        assert!(rt.find("connector-mcp-key").is_none() && rt.find("connector-mcp-verify").is_none());
+        assert!(rt.state.bot_ui.connectors.mcp.verified.is_none()&&rt.state.bot_ui.connectors.mcp.pending.is_none());
+        for _ in 0..12 {
+            let ([_,y,_,h],_)=rt.presented("connector-mcp-advanced").expect("MCP Advanced disclosure");
+            if y>=50.&&y+h<=670.{break;}
+            rt.wheel(800.,350.,(340.-y-h/2.).clamp(-500.,500.));frames(&mut rt);
+        }
+        let(x,y)=rt.find("connector-mcp-advanced").unwrap();assert!(rt.contains("connector-mcp-advanced",x,y));
+        rt.click("connector-mcp-advanced");frames(&mut rt);
+        assert!(rt.find("connector-mcp-port").is_some()&&rt.find("connector-mcp-key").is_some()&&rt.find("connector-mcp-verify").is_some());
+        assert!(rt.state.bot_ui.connectors.mcp.enabled&&rt.state.bot_ui.connectors.mcp.pending.is_none()&&rt.state.bot_ui.connectors.mcp.verified.is_none());
+        rt.click("connector-back");frames(&mut rt);rt.click("bot-settings");frames(&mut rt);
+        assert!(rt.find("connector-mcp-port").is_none()&&rt.find("connector-mcp-beta-disable").is_some());
+    }
+
     #[test]
     fn host_bridge_actual_connect_card_opens_existing_settings(){
         use crate::pages::{migration_gate_tests::{ENV,fixture_workspace},test_model::{open_with,submit}};
         let _env=ENV.lock().unwrap_or_else(|e|e.into_inner());let dir=fixture_workspace();let(base,model)=bridge_model();let mut app=open_with(&dir,&base,"one");crate::pages::test_model::write(&mut app,"native.onboarded","1");bot_view::enter(&mut app,true);submit(&mut app,BRIDGE_WORDS);
-        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));for _ in 0..20{rt.frame(1./60.);}assert!(rt.find("chat-connect-mcp").is_some());rt.click("chat-connect-mcp");for _ in 0..30{rt.frame(1./60.);}assert!(rt.find("connector-mcp-beta-enable").is_some());assert!(model.recv_timeout(Duration::from_millis(200)).is_err());
+        let mut rt=rune::Runtime::new(app,crate::view,(1000.,680.),rune::Env::new(true,1.));for _ in 0..20{rt.frame(1./60.);}assert!(rt.find("chat-connect-mcp").is_some());rt.click("chat-connect-mcp");for _ in 0..30{rt.frame(1./60.);}assert!(rt.find("connector-mcp-beta-enable").is_some());assert!(model.recv_timeout(Duration::from_millis(200)).is_err());assert!(rt.find("connector-mcp-advanced-details").is_some(),"exact missing local MCP Connect must open its context without granting");assert!(!rt.state.bot_ui.connectors.mcp.enabled&&rt.state.bot_ui.connectors.mcp.verified.is_none()&&rt.state.bot_ui.connectors.mcp.pending.is_none());
     }
 
     #[test]
