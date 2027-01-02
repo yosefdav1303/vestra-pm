@@ -477,12 +477,16 @@ mod tests{
         rt.click(&format!("bot-{bot}"));frames(rt);
         rt.state.chat.prompt=TextEdit::new("show my tasks");
         frames(rt);rt.click("ask");frames(rt);
-        assert!(rt.find("m2-task-create").is_some());
         assert_eq!(rt.state.bot_ui.active,bot);
         assert_eq!(rt.state.chat.thread.len(),prior.len()+2);
         assert_eq!(&rt.state.chat.thread[..prior.len()],&prior);
         assert_eq!(rt.state.chat.thread[prior.len()],(true,"show my tasks".into()));
-        assert_eq!(rt.state.chat.thread[prior.len()+1],(false,t("Opened the local task list. Nothing was changed.").into()));
+        assert!(!rt.state.chat.thread[prior.len()+1].0);
+        assert!(!rt.state.chat.thread[prior.len()+1].1.is_empty());
+        // Test the retained exact Group source maintenance directly; the
+        // owner-facing chat-only route no longer exposes this form.
+        bot_view::show_tasks(&mut rt.state);frames(rt);
+        assert!(rt.find("m2-task-create").is_some());
         assert_eq!(rt.state.chat.docs.iter().map(|doc|(doc.name.clone(),doc.text.clone())).collect::<Vec<_>>(),docs);
     }
     fn finished(rt:&mut Runtime<App>,count:usize){

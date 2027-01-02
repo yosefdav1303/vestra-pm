@@ -1593,7 +1593,10 @@ mod tests {
         );
         assert_eq!(s.chat.current,chat);
         assert!(bot_view::chatting(&s));
-        open_item(&mut s, rows[0].id, root);
+        // Inspect the retained exact preview independently of Notch routing.
+        // Exercise tampering through Notch below; never launch an OS app in CI.
+        s.bot_ui.make.filter = Some(Format::Pptx);
+        choose(&mut s, rows[0].id);
         assert_eq!(s.bot_ui.make.selected, Some(rows[0].id));
         assert_eq!(
             s.bot_ui.make.filter,
@@ -1611,11 +1614,19 @@ mod tests {
         assert_eq!(s.chat.current,chat);
         assert_eq!(s.chat.prompt.text,"Unsent exact output draft");
         assert_eq!(s.chat.docs[0].text,draft);
+        let exact_file = checked(&s, &rows[0]).unwrap();
+        let original_bytes = std::fs::read(&exact_file).unwrap();
+        std::fs::write(&exact_file, b"tampered old exact receipt").unwrap();
+        s.bot_ui.make = Default::default();
+        open_item(&mut s, rows[0].id, root);
+        assert!(bot_view::chatting(&s), "tampered Notch file may not open a Make page");
+        assert!(s.bot_ui.make.selected.is_none());
+        assert!(checked(&s, &rows[0]).is_err());
+        std::fs::write(&exact_file, original_bytes).unwrap();
+        assert!(checked(&s, &rows[0]).is_ok());
         let mut rt=rune::Runtime::new(s,crate::view,(1000.,680.),rune::Env::new(true,1.0));
         for _ in 0..24 { rt.frame(1./60.); }
-        assert!(rt.find("bot-context-close").is_some());
-        rt.click("bot-context-close");
-        for _ in 0..24 { rt.frame(1./60.); }
+        assert!(rt.find("bot-context-close").is_none());
         assert!(rt.find("chat-input").is_some());
         assert_eq!(rt.state.bot_ui.active,active);
         assert_eq!(rt.state.chat.current,chat);
@@ -1692,6 +1703,36 @@ mod tests {
             tombstone,
             "removed receipt cannot silently regenerate"
         );
+    }
+
+    #[test]
+    fn exact_notch_canvas_opens_canvas_without_bot_make_mode() {
+        let root = tempfile::tempdir().unwrap();
+        let mut s = crate::test_app(root.path());
+        bot_view::load(&mut s);
+        bot_view::enter(&mut s, true);
+        s.chat.thread = vec![
+            (true, "Make a synthetic flow".into()),
+            (false, "# Flow\n\n```mermaid\nflowchart TD\n A[Start] --> B[End]\n```".into()),
+        ];
+        assistant::save_chats(&mut s);
+        super::super::flow_canvas::press(&mut s, 1, 0);
+        let rows = list(&s).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].format, Format::Canvas);
+        bot_view::enter(&mut s, true);
+        let prefix = s.chat.thread.clone();
+        let root = root_fingerprint(&s).unwrap();
+        let mut wrong_root = root;
+        wrong_root[0] ^= 1;
+        open_item(&mut s, rows[0].id, wrong_root);
+        assert_eq!(s.page, crate::Page::Assistant);
+        assert!(bot_view::chatting(&s));
+        open_item(&mut s, rows[0].id, root);
+        assert_eq!(s.page, crate::Page::Canvas, "exact explicit Notch Canvas click must open Canvas itself, never a Bot Make page");
+        assert!(s.bot_ui.make.selected.is_none());
+        assert_eq!(s.chat.thread, prefix);
+        assert_eq!(list(&s).unwrap(), rows);
     }
 
     #[test]

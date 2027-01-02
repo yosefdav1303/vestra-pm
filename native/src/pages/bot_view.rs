@@ -1709,7 +1709,7 @@ fn bot_context_actions_are_not_permanent_rail_modes_wide_or_narrow() {
 
 #[cfg(test)]
 #[test]
-fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
+fn chat_local_task_and_output_reads_stay_in_same_conversation() {
     for (width, commands) in [
         (1100., ["tampilkan daftar tugas", "tampilkan hasil yang dibuat"]),
         (760., ["show my tasks", "show my outputs"]),
@@ -1721,6 +1721,10 @@ fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
         enter(&mut app, true);
         app.chat.thread = vec![(true, "Synthetic prior request".into()), (false, "Synthetic prior answer".into())];
         super::assistant::save_chats(&mut app);
+        let task = super::bot_tasks::create(&mut app, "Synthetic exact local task marker", "", None).unwrap();
+        super::bot_make::markdown(&mut app, 1);
+        let outputs = super::bot_make::list(&app).unwrap();
+        assert_eq!(outputs.len(), 1);
         let prefix = app.chat.thread.clone();
         let bot = app.bot_ui.active;
         let chat = app.chat.current;
@@ -1732,15 +1736,21 @@ fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
             for _ in 0..12 { rt.frame(1./60.); }
             rt.click("ask");
             for _ in 0..24 { rt.frame(1./60.); }
-            assert!(rt.state.bot_ui.mode == mode, "exact owner chat navigation must open its existing local context: {words}");
+            assert!(rt.state.bot_ui.mode == Mode::Chat, "explicit local read must not leave single chat: {words}");
             assert!(!rt.state.chat.busy() && rt.state.store.tasks.len() == before, "opening context must not dispatch a model or write a task");
             assert_eq!(rt.state.bot_ui.active, bot);
             assert_eq!(rt.state.chat.current, chat);
             assert_eq!(&rt.state.chat.thread[..prefix.len()], &prefix);
-            if mode == Mode::Tasks { assert!(rt.find("m2-task-create").is_some()); }
-            assert!(rt.find("bot-context-close").is_some(), "context must offer a visible return to chat");
-            rt.click("bot-context-close");
-            for _ in 0..24 { rt.frame(1./60.); }
+            assert!(rt.find("m2-task-create").is_none());
+            assert!(rt.find("bot-context-close").is_none());
+            assert!(rt.state.store.task(task).is_some());
+            assert_eq!(super::bot_make::list(&rt.state).unwrap(), outputs);
+            let answer = &rt.state.chat.thread.last().unwrap().1;
+            if mode == Mode::Tasks {
+                assert!(answer.contains("Synthetic exact local task marker"), "local task report must contain the scoped task, not only an acknowledgement");
+            } else {
+                assert!(answer.to_lowercase().contains("markdown") || answer.to_lowercase().contains(".md"), "local output report must name its actual saved format");
+            }
             assert!(rt.state.bot_ui.mode == Mode::Chat && rt.find("chat-input").is_some());
             assert_eq!(rt.state.bot_ui.active, bot);
             assert_eq!(rt.state.chat.current, chat);
@@ -1750,7 +1760,7 @@ fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
 
 #[cfg(test)]
 #[test]
-fn context_navigation_requires_an_exact_owner_request_and_closes_without_mutating() {
+fn context_read_requires_an_exact_owner_request_and_stays_without_mutating() {
     for words in ["show my tasks for tomorrow", "make a presentation", "explain my outputs", "do not show my tasks", "/task show my tasks", "tampilkan daftar tugas dan hapus semua"] {
         assert!(navigation(words).is_none(), "ordinary or ambiguous request is not navigation: {words}");
     }
@@ -1770,13 +1780,13 @@ fn context_navigation_requires_an_exact_owner_request_and_closes_without_mutatin
     for _ in 0..12 { rt.frame(1./60.); }
     rt.click("ask");
     for _ in 0..24 { rt.frame(1./60.); }
-    assert!(rt.state.bot_ui.mode == Mode::Make);
+    assert!(rt.state.bot_ui.mode == Mode::Chat);
+    assert!(rt.find("chat-input").is_some() && rt.find("bot-context-close").is_none());
     assert!(!rt.state.chat.busy());
     assert_eq!(rt.state.chat.docs[0].text,draft);
     assert!(!rt.state.chat.thread.iter().any(|(_,text)| text.contains("PRIVATE_DRAFT_SENTINEL")));
     let chat = rt.state.chat.current;
     rt.state.chat.prompt = TextEdit::new("Unsent draft remains");
-    assert!(escape(&mut rt.state));
     assert!(rt.state.bot_ui.mode == Mode::Chat);
     assert_eq!(rt.state.bot_ui.active,bot);
     assert_eq!(rt.state.chat.current,chat);
