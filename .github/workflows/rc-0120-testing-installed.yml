@@ -1,0 +1,107 @@
+name: RC 0.12.0-rc.1 actual installed synthetic UAT
+on:
+  push:
+    branches: ["diag/integrated-468-installed"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: upgrade
+          - case: mcp
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact successful integrated artifact and verify installer hash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="53242163682"
+          $expectedHead="3f8b4d599f2b848aae762205b522542f9bc68a20"
+          $expectedTree="53ff9e0befafb6d3cdaba6ecdff01b9b20cf7285"
+          $expectedCheckout="5df09472ae3966dd0f623aab0a808c56e07fa755"
+          $expectedArtifact="18445013030"
+          $expectedDigest="sha256:9b8a2aa5625ea46b0e8a2efb706abc3a9c7736be7503cfa2770d2a3ae27211d0"
+          if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
+          $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
+          $commit=gh api "repos/$repo/git/commits/$expectedHead"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $commit.tree.sha -ne $expectedTree){throw "Integrated tree mismatch"}
+          $checkout=gh api "repos/$repo/git/commits/$expectedCheckout"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne $expectedTree){throw "Actual Windows checkout merge tree differs"}
+          if($expectedCheckout -ne $expectedHead -and $expectedHead -notin @($checkout.parents.sha)){throw "Actual checkout is not the pinned candidate merge"}
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts"|ConvertFrom-Json
+          $match=@($artifacts.artifacts|Where-Object{$_.name -eq "vestra-rune-windows-x64" -and -not $_.expired})
+          if($match.Count -ne 1 -or "$($match[0].id)" -ne $expectedArtifact -or $match[0].digest -ne $expectedDigest){throw "Exact artifact identity/digest mismatch"}
+          # Download the immutable artifact ZIP by exact ID and independently hash bytes before extraction.
+          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/$expectedArtifact/zip" -o candidate.zip
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $zipDigest="sha256:"+((Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant())
+          if($zipDigest -ne $expectedDigest){throw "Exact downloaded ZIP checksum mismatch"}
+          Expand-Archive -LiteralPath candidate.zip -DestinationPath candidate
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
+          $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($sha -ne "F64EF5B43BA927FA09DBB91CFCDC4BE536756D299AC7EE3612AF6EED77F30283"){throw "Exact RC setup hash mismatch"}
+          "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
+          if("${{ matrix.case }}" -eq "upgrade"){
+            $old=gh api "repos/$repo/releases/tags/v0.11.1"|ConvertFrom-Json
+            $asset=@($old.assets|Where-Object{$_.id -eq 966004544 -and $_.name -eq "Vestra_0.11.1_x64-setup.exe"})
+            $oldDigest="sha256:499211db67a91c8494f36d734cee0145a281247def424c0321c2b567c7575281"
+            if($LASTEXITCODE -ne 0 -or $asset.Count -ne 1 -or $asset[0].digest -ne $oldDigest){throw "Pinned published old asset mismatch"}
+            New-Item -ItemType Directory -Force old-release|Out-Null
+            gh release download v0.11.1 --repo $repo --pattern "Vestra_0.11.1_x64-setup.exe" --dir old-release
+            if($LASTEXITCODE -ne 0){throw "Published upgrade fixture download failed"}
+            $oldPath=Join-Path $PWD "old-release\Vestra_0.11.1_x64-setup.exe"
+            $observed="sha256:"+((Get-FileHash $oldPath -Algorithm SHA256).Hash.ToLowerInvariant())
+            if($observed -ne $oldDigest){throw "Published old installer SHA256 mismatch"}
+            "OLD RELEASE ASSET 966004544 $observed" | Tee-Object -Append proof.txt
+          }
+      - name: Actual isolated installed synthetic UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          $oldPath=Join-Path $PWD "old-release\Vestra_0.11.1_x64-setup.exe"
+          Get-ChildItem check/rc-*.py,check/fixture.py,check/model.py | ForEach-Object { python -m py_compile $_.FullName; if($LASTEXITCODE -ne 0){throw "Diagnostic Python syntax failure"} }
+          foreach($script in @("check/rc-upgrade.ps1","check/bridge-installed.ps1")){
+            $parseErrors=$null;$tokens=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script),[ref]$tokens,[ref]$parseErrors)|Out-Null
+            if($parseErrors){throw "Diagnostic PowerShell syntax failure: $parseErrors"}
+          }
+          if("${{ matrix.case }}" -eq "upgrade"){
+            & "check/rc-upgrade.ps1" -NewSetup $setup[0].FullName -OldSetup $oldPath
+          }else{
+            & "check/bridge-installed.ps1" -Setup $setup[0].FullName
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-468-installed-${{ matrix.case }}-synthetic-evidence
+          path: |
+            proof.txt
+            rc-*.jpg
+            rc-baseline.json
+            rc-source-oracle.json
+            rc-model*.txt
+            rc-model-wire.jsonl
+            rc-model-classification.jsonl
+            event-uia.txt
+            mcp-*.txt
+            mcp-*.jpg
+            mcp-*.png
+            shots/**
+          if-no-files-found: warn
