@@ -81,6 +81,14 @@ fn lab_propose(s: &mut App, which: control::LabAction) {
         super::focus::wake_windows();
     }
 }
+// The emergency action belongs in the fixed profile footer, not the scrolling settings.
+pub(super) fn profile_stop(s: &App, k: &Kit) -> Option<El> {
+    if !control::supported() || !s.store.read(|db| control::enabled(db, s.bot_ui.active)).unwrap_or(false) {
+        return None;
+    }
+    Some(btn(None, t("Emergency stop"), Look::Danger, true, k)
+        .key("bot-control-stop").press_on_down().on_press(stop))
+}
 pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
     if !control::supported() {
         return None;
@@ -161,8 +169,7 @@ pub(super) fn profile(s: &App, k: &Kit) -> Option<El> {
                     .on_press(|s: &mut App| lab_propose(s, control::LabAction::Launch)),
             );
         }
-        card=card.child(btn(None,t("Emergency stop"),Look::Danger,true,k).key("bot-control-stop").on_press(stop))
-            .child(bot_view::hint(t("Stop the next action from Notch or Ctrl+Alt+Esc. A completed external action cannot be undone."),k));
+        card=card.child(bot_view::hint(t("Stop the next action from Notch or Ctrl+Alt+Esc. A completed external action cannot be undone."),k));
     }
     let audit = s
         .store

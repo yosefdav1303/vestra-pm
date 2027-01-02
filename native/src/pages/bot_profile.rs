@@ -273,6 +273,7 @@ pub(super) fn panel(s: &App, drawer: El, k: &Kit) -> El {
                     .wrap()
                     .w_full()
             }))
+            .children(super::control_ui::profile_stop(s,k).map(|stop| row().w_full().child(stop)))
             .child(
                 row()
                     .w_full()
