@@ -1,0 +1,93 @@
+name: Exact 468 Installed legacy skill SQLite upgrade UAT (synthetic)
+on:
+  push:
+    branches: [diag/m3-468-skill-routine-regression]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 35
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate fixtures
+        shell: pwsh
+        run: |
+          python -m py_compile check/legacy-safety.py check/legacy-model.py
+          if ($LASTEXITCODE -ne 0) { throw "Python fixture syntax error" }
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path check/legacy-safety.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+      - name: Verify exact Windows CI and artifact digest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $deadline=(Get-Date).AddMinutes(10)
+          do {
+            $run=gh api repos/${{ github.repository }}/actions/runs/53242163682 | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "3f8b4d599f2b848aae762205b522542f9bc68a20") {throw "wrong candidate"}
+            if ($run.status -eq "completed") {break}
+            if ((Get-Date) -gt $deadline) {throw "SIT timeout"}
+            Start-Sleep -Seconds 15
+          } while ($true)
+          if ($run.conclusion -ne "success") {throw "SIT not successful"}
+          $tree=gh api repos/${{ github.repository }}/git/commits/3f8b4d599f2b848aae762205b522542f9bc68a20 | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $tree.tree.sha -ne "53ff9e0befafb6d3cdaba6ecdff01b9b20cf7285"){throw "Candidate tree mismatch"}
+          $actual=gh api repos/${{ github.repository }}/git/commits/5df09472ae3966dd0f623aab0a808c56e07fa755 | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $actual.tree.sha -ne "53ff9e0befafb6d3cdaba6ecdff01b9b20cf7285" -or "3f8b4d599f2b848aae762205b522542f9bc68a20" -notin @($actual.parents.sha)){throw "Actual checkout tree mismatch"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/53242163682/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18445013030 -or $setup[0].digest -ne "sha256:9b8a2aa5625ea46b0e8a2efb706abc3a9c7736be7503cfa2770d2a3ae27211d0" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18445013030/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "9b8a2aa5625ea46b0e8a2efb706abc3a9c7736be7503cfa2770d2a3ae27211d0") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=3f8b4d599f2b848aae762205b522542f9bc68a20 artifact=18445013030 zip=$hash"
+      - name: Verify exact public baseline installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" "https://api.github.com/repos/${{ github.repository }}/releases/assets/966004544" --output baseline.exe
+          if ($LASTEXITCODE -ne 0) {throw "baseline installer download failed"}
+          $hash=(Get-FileHash baseline.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "499211db67a91c8494f36d734cee0145a281247def424c0321c2b567c7575281") {throw "baseline installer digest mismatch"}
+          "Verified public v0.11.1 installer SHA256 $hash"
+      - name: Installed legacy skill SQLite upgrade UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "*-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          $setupHash=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($setupHash -ne "F64EF5B43BA927FA09DBB91CFCDC4BE536756D299AC7EE3612AF6EED77F30283"){throw "Wrong exact installer hash"}
+          "EXACT_468_SETUP_SHA256 $setupHash"
+          & check/legacy-safety.ps1 -OldSetup (Resolve-Path baseline.exe).Path -NewSetup $setup[0].FullName
+          $exe=(Get-FileHash (Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe") -Algorithm SHA256).Hash
+          if($exe -ne "521F9084886A2F3433FD1FABD2EEC451D4347535B480B5042DD232C409A503F2"){throw "Wrong exact installed exe"}
+          "EXACT_468_SKILL_PASS legacy EXE SHA256 $exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-legacy-skill-upgrade-evidence
+          path: |
+            skill-*.jpg
+            skill-controls-*.txt
+            skill-model.jsonl
+            skill-model.txt
+            skill-model-errors.txt
+            skill-history-before.json
+            skill-legacy-state.json
+          if-no-files-found: warn
