@@ -1,0 +1,93 @@
+name: Exact 471 installed Advanced pending MCP synthetic UAT
+on:
+  push:
+    branches: ["diag/m3-471-advanced-installed"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: mcp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Fetch exact successful integrated artifact and verify installer hash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          if((git rev-parse "HEAD^1").Trim() -ne "4431e2824d8c39349afaefb456e7271b9233dec8" -or (git rev-parse "HEAD^1^{tree}").Trim() -ne "7ee1d0aeb5c1a18594f69438fefc2f72f9809e04"){throw "Wrong diagnostic parent"}
+          $files=@(git diff --name-only HEAD^1 HEAD)
+          $allowed=@(".github/workflows/452-installed-control-and-fixture.yml","check/control-lab-installed.ps1","check/control-lab-oracle.py","check/control-lab-win.cs",".github/workflows/rc-0120-testing-installed.yml","check/bridge-installed.ps1","check/fixture.py","check/model.py")
+          if($files.Count -ne $allowed.Count -or @($files|Where-Object{$_ -notin $allowed}).Count -ne 0){throw "Unexpected diagnostic files"}
+          $repo="yosefdav1303/vestra-pm"
+          $runId="53288869097"
+          $expectedHead="4431e2824d8c39349afaefb456e7271b9233dec8"
+          $expectedTree="7ee1d0aeb5c1a18594f69438fefc2f72f9809e04"
+          $expectedCheckout="afcbe44b618ee80cbd8c339b3d74bb0b302995b8"
+          $expectedArtifact="18464036356"
+          $expectedDigest="sha256:5a04d5fe0dfc297b6e3d9e9dc31b131b0cf2e711ac367868f36cc7aa95daf6e2"
+          if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
+          $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
+          $commit=gh api "repos/$repo/git/commits/$expectedHead"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $commit.tree.sha -ne $expectedTree){throw "Integrated tree mismatch"}
+          $checkout=gh api "repos/$repo/git/commits/$expectedCheckout"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne $expectedTree){throw "Actual Windows checkout merge tree differs"}
+          if($expectedCheckout -ne $expectedHead -and $expectedHead -notin @($checkout.parents.sha)){throw "Actual checkout is not the pinned candidate merge"}
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts"|ConvertFrom-Json
+          $match=@($artifacts.artifacts|Where-Object{$_.name -eq "vestra-rune-windows-x64" -and -not $_.expired})
+          if($match.Count -ne 1 -or "$($match[0].id)" -ne $expectedArtifact -or $match[0].digest -ne $expectedDigest){throw "Exact artifact identity/digest mismatch"}
+          # Download the immutable artifact ZIP by exact ID and independently hash bytes before extraction.
+          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/$expectedArtifact/zip" -o candidate.zip
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $zipDigest="sha256:"+((Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant())
+          if($zipDigest -ne $expectedDigest){throw "Exact downloaded ZIP checksum mismatch"}
+          Expand-Archive -LiteralPath candidate.zip -DestinationPath candidate
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
+          $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($sha -ne "11822C2120D6AD029EFEBEB7E73628FC521C57C80BC5304EB87966E6D97B38D3"){throw "Exact RC setup hash mismatch"}
+          "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
+      - name: Actual isolated installed synthetic UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          Get-ChildItem check/fixture.py,check/model.py | ForEach-Object { python -m py_compile $_.FullName; if($LASTEXITCODE -ne 0){throw "Diagnostic Python syntax failure"} }
+          $parseErrors=$null;$tokens=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "check/bridge-installed.ps1"),[ref]$tokens,[ref]$parseErrors)|Out-Null
+          if($parseErrors){throw "Diagnostic PowerShell syntax failure: $parseErrors"}
+          & "check/bridge-installed.ps1" -Setup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-471-advanced-mcp-${{ matrix.case }}-synthetic-evidence
+          path: |
+            proof.txt
+            rc-*.jpg
+            rc-baseline.json
+            rc-source-oracle.json
+            rc-model*.txt
+            rc-model-wire.jsonl
+            rc-model-classification.jsonl
+            event-uia.txt
+            mcp-*.txt
+            mcp-*.jpg
+            mcp-*.png
+            shots/**
+          if-no-files-found: warn

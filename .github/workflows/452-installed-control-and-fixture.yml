@@ -1,0 +1,101 @@
+name: "Exact #471 installed Advanced and marketplace Stop diagnostic"
+on:
+  push:
+    branches: [diag/m3-471-advanced-installed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 45
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [marketplace-keyboard, marketplace-mouse]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate diagnostic fixtures and exact parent tree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $head=(git rev-parse 'HEAD^1').Trim()
+          $tree=(git rev-parse 'HEAD^1^{tree}').Trim()
+          if ($head -ne "4431e2824d8c39349afaefb456e7271b9233dec8" -or $tree -ne "7ee1d0aeb5c1a18594f69438fefc2f72f9809e04") {throw "wrong diagnostic parent"}
+          $allowed=@(".github/workflows/452-installed-control-and-fixture.yml","check/control-lab-installed.ps1","check/control-lab-oracle.py","check/control-lab-win.cs",".github/workflows/rc-0120-testing-installed.yml","check/bridge-installed.ps1","check/fixture.py","check/model.py")
+          $changed=@(git diff --name-only HEAD^1 HEAD)
+          if ($changed.Count -ne $allowed.Count -or @($changed|Where-Object{$_ -notin $allowed}).Count -ne 0) {throw "unexpected diagnostic files"}
+          Add-Type -Path check/control-lab-win.cs
+          python -m py_compile check/control-lab-oracle.py
+          if ($LASTEXITCODE -ne 0) {throw "Python fixture syntax error"}
+          foreach($script in @("check/control-lab-installed.ps1")){
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {throw ($errors | Out-String)}
+          }
+      - name: Verify exact successful Windows CI and immutable artifact digest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $run=gh api repos/${{ github.repository }}/actions/runs/53288869097 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "4431e2824d8c39349afaefb456e7271b9233dec8" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong candidate or SIT not successful"}
+          $actual=gh api repos/${{ github.repository }}/git/commits/afcbe44b618ee80cbd8c339b3d74bb0b302995b8 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $actual.tree.sha -ne "7ee1d0aeb5c1a18594f69438fefc2f72f9809e04" -or "4431e2824d8c39349afaefb456e7271b9233dec8" -notin @($actual.parents.sha)) {throw "wrong actual CI checkout tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/53288869097/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18464036356 -or $setup[0].digest -ne "sha256:5a04d5fe0dfc297b6e3d9e9dc31b131b0cf2e711ac367868f36cc7aa95daf6e2" -or $setup[0].expired -or $setup[0].workflow_run.head_sha -ne "4431e2824d8c39349afaefb456e7271b9233dec8") {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18464036356/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "5a04d5fe0dfc297b6e3d9e9dc31b131b0cf2e711ac367868f36cc7aa95daf6e2") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=4431e2824d8c39349afaefb456e7271b9233dec8 tree=7ee1d0aeb5c1a18594f69438fefc2f72f9809e04 artifact=18464036356 zip=$hash"
+      - name: Actual installed standard lab or fixed local fixture UAT, synthetic only
+        shell: pwsh
+        env:
+          TEST_CASE: ${{ matrix.test }}
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.12.0-rc.1_x64-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          if ((Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash -ne "11822C2120D6AD029EFEBEB7E73628FC521C57C80BC5304EB87966E6D97B38D3") {throw "wrong exact setup SHA"}
+          Get-FileHash $setup[0].FullName -Algorithm SHA256
+          if ($env:TEST_CASE -eq "marketplace-keyboard") {
+            & check/control-lab-installed.ps1 -Setup $setup[0].FullName -StopMode keyboard
+          } elseif ($env:TEST_CASE -eq "marketplace-mouse") {
+            & check/control-lab-installed.ps1 -Setup $setup[0].FullName -StopMode mouse
+          } else {throw "unknown test"}
+          $app=Join-Path $env:LOCALAPPDATA "Programs\Vestra Rune\Vestra.exe"
+          $installed=(Get-FileHash $app -Algorithm SHA256).Hash
+          if($installed -ne "CBCD6B22795CEE8E71AE7FB3C95DF43A276E5D536B43298794A03CAB94DA0D16"){throw "Wrong installed executable hash"}
+          "EXACT_471_MARKETPLACE_CONTROL_PASS EXE SHA256 $installed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-471-marketplace-stop-${{ matrix.test }}-evidence
+          path: |
+            skill-*.jpg
+            skill-controls-*.txt
+            control-*.jpg
+            control-short-*.png
+            lab-*.jpg
+            control-lab-proof.jsonl
+            fixture-*.jpg
+            fixture-controls-*.txt
+            fixture-preview-*.txt
+            fixture-audit-evidence.jsonl
+            fixture-symlink-supported.txt
+          if-no-files-found: warn
