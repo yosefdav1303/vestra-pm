@@ -308,11 +308,11 @@ fn main_control_stop_is_fixed_and_unique_at_both_compact_scroll_extremes() {
     assert_eq!(rt.scroll_at_bottom("bot-profile-body"), Some(false), "compact profile begins with actual scrolled content below");
     let (initial, body)=fixed_rect(&rt);
     let (x,y)=(body[0]+body[2]/2.,body[1]+body[3]/2.);
-    rt.wheel(x,y,10000.);
+    rt.wheel(x,y,-10000.);
     frames(&mut rt);
     assert_eq!(rt.scroll_at_bottom("bot-profile-body"),Some(true),"actual profile scrolled to bottom");
     assert_eq!(fixed_rect(&rt).0, initial, "Stop moves with profile scroll");
-    rt.wheel(x,y,-10000.);
+    rt.wheel(x,y,10000.);
     frames(&mut rt);
     assert_eq!(rt.scroll_at_bottom("bot-profile-body"),Some(false));
     assert_eq!(fixed_rect(&rt).0, initial);
