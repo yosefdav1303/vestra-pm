@@ -325,11 +325,122 @@ fn retry(e: &std::io::Error) -> bool {
             | std::io::ErrorKind::Interrupted
     )
 }
+#[derive(Clone, Copy)]
+enum Framing {
+    Length(usize),
+    Chunked,
+}
+
+// Only the literal, uncompressed HTTP/1.1 chunked framing is supported.
+// Keep the existing total wire cap as well as the decoded body cap. Parse
+// only complete chunks; EOF before a terminal zero chunk is never success.
+fn chunked_body(wire: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
+    let mut at = 0;
+    let mut body = Vec::new();
+    loop {
+        let rest = wire.get(at..).ok_or(FAIL)?;
+        let Some(line_end) = rest.windows(2).position(|w| w == b"\r\n") else {
+            return if rest.len() <= 16 { Ok(None) } else { Err(FAIL) };
+        };
+        let line = &rest[..line_end];
+        if line.is_empty() || line.len() > 16 || !line.iter().all(u8::is_ascii_hexdigit) {
+            return Err(FAIL);
+        }
+        let n = usize::from_str_radix(std::str::from_utf8(line).map_err(|_| FAIL)?, 16)
+            .map_err(|_| FAIL)?;
+        at += line_end + 2;
+        if n > MAX_BODY - body.len() {
+            return Err(FAIL);
+        }
+        let end = at.checked_add(n).and_then(|v| v.checked_add(2)).ok_or(FAIL)?;
+        if end > wire.len() {
+            return Ok(None);
+        }
+        if &wire[end - 2..end] != b"\r\n" {
+            return Err(FAIL);
+        }
+        if n == 0 {
+            // Reject trailer fields, pipelined/extra bytes, or another body.
+            return if end == wire.len() { Ok(Some(body)) } else { Err(FAIL) };
+        }
+        body.extend_from_slice(&wire[at..end - 2]);
+        at = end;
+    }
+}
+
+fn sse_response(payload: &str, id: u64) -> Result<Value, &'static str> {
+    let normalized = payload.replace("\r\n", "\n").replace('\r', "\n");
+    let mut final_response = None;
+    let mut progress: Option<f64> = None;
+    let mut events = 0usize;
+    let mut event_present = false;
+    let mut data_lines = Vec::new();
+    for line in normalized.split_inclusive('\n') {
+        let line = line.strip_suffix('\n').ok_or(FAIL)?;
+        if !line.is_empty() {
+            event_present = true;
+            if let Some(data) = line.strip_prefix("data:") {
+                data_lines.push(data.strip_prefix(' ').unwrap_or(data));
+            } else if !line.starts_with(':') {
+                return Err(FAIL);
+            }
+            continue;
+        }
+        if !event_present {
+            continue;
+        }
+        event_present = false;
+        if events >= 8 {
+            return Err(FAIL);
+        }
+        events += 1;
+        let data = data_lines.join("\n");
+        data_lines.clear();
+        if data.is_empty() {
+            continue;
+        }
+        if final_response.is_some() {
+            return Err(FAIL);
+        }
+        let message: Value = serde_json::from_str(&data).map_err(|_| FAIL)?;
+        if message.get("method").is_some() {
+            let p = &message["params"];
+            if message["jsonrpc"] != "2.0"
+                || message["method"] != "notifications/progress"
+                || message.get("id").is_some()
+                || message.get("result").is_some()
+                || message.get("error").is_some()
+                || p["progressToken"] != id
+            {
+                return Err(FAIL);
+            }
+            let next = p["progress"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or(FAIL)?;
+            if progress.is_some_and(|previous| next <= previous)
+                || p.get("total").is_some_and(|v| !v.as_f64().is_some_and(|n| n.is_finite() && n >= next))
+                || p.get("message").is_some_and(|v| !v.is_string())
+            {
+                return Err(FAIL);
+            }
+            progress = Some(next);
+            // Progress text is untrusted and deliberately discarded, never
+            // shown, persisted or sent to a model.
+            continue;
+        }
+        final_response = Some(message);
+    }
+    // A complete HTTP frame must not turn an unterminated SSE event into
+    // an apparent final JSON-RPC response.
+    if event_present {
+        return Err(FAIL);
+    }
+    final_response.ok_or(FAIL)
+}
+
 fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Value, &'static str> {
     p.check()?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let mut params = args;
-    params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":VERSION,"io.modelcontextprotocol/clientInfo":{"name":"Vestra","version":"0.11.1"},"io.modelcontextprotocol/clientCapabilities":{}});
+    params["_meta"] = json!({"progressToken":id,"io.modelcontextprotocol/protocolVersion":VERSION,"io.modelcontextprotocol/clientInfo":{"name":"Vestra","version":"0.11.1"},"io.modelcontextprotocol/clientCapabilities":{}});
     let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string();
     let name = if method == "tools/call" {
         format!("Mcp-Name: {TOOL}\r\n")
@@ -363,12 +474,24 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
     }
     let mut bytes = Vec::new();
     let mut buf = [0u8; 4096];
-    let mut header = None;
-    loop {
+    let mut header: Option<(usize, Framing, bool)> = None;
+    let (payload, sse) = loop {
         remaining(p, end)?;
-        if let Some((start, len, _)) = header {
-            if bytes.len() >= start + len {
-                break;
+        if let Some((start, framing, sse)) = header {
+            let data = &bytes[start..];
+            match framing {
+                Framing::Length(len) if data.len() >= len => {
+                    if data.len() != len {
+                        return Err(FAIL);
+                    }
+                    break (data.to_vec(), sse);
+                }
+                Framing::Chunked => {
+                    if let Some(body) = chunked_body(data)? {
+                        break (body, sse);
+                    }
+                }
+                _ => {}
             }
         }
         match socket.read(&mut buf) {
@@ -387,17 +510,31 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
                 let head = std::str::from_utf8(&bytes[..at]).map_err(|_| FAIL)?;
                 let mut lines = head.split("\r\n");
                 let status = lines.next().ok_or(FAIL)?;
-                if !status.starts_with("HTTP/1.1 200 ") && !status.starts_with("HTTP/1.0 200 ") {
+                if (!status.starts_with("HTTP/1.1 200 ") && !status.starts_with("HTTP/1.0 200 "))
+                    || status.bytes().any(|b| b.is_ascii_control())
+                {
                     return Err(FAIL);
                 }
                 let mut size = None;
+                let mut chunked = false;
                 let mut sse = None;
                 for line in lines {
                     let (field, value) = line.split_once(':').ok_or(FAIL)?;
+                    // Reject obs-fold/invalid header names before interpreting framing,
+                    // including whitespace that could disguise a duplicate CL/TE.
+                    if field.is_empty() || !field.bytes().all(|b| b.is_ascii_alphanumeric()
+                        || b"!#$%&'*+-.^`_|~".contains(&b))
+                        || value.bytes().any(|b| b.is_ascii_control() && b != b'\t')
+                    {
+                        return Err(FAIL);
+                    }
                     let field = field.to_ascii_lowercase();
-                    let value = value.trim();
+                    let value = value.trim_matches([' ', '\t']);
                     match field.as_str() {
                         "content-length" if size.is_none() => {
+                            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                                return Err(FAIL);
+                            }
                             size = Some(value.parse::<usize>().map_err(|_| FAIL)?)
                         }
                         "content-type" if sse.is_none() => {
@@ -407,55 +544,30 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
                                 _ => return Err(FAIL),
                             })
                         }
+                        "transfer-encoding" if !chunked && value.eq_ignore_ascii_case("chunked")
+                            && status.starts_with("HTTP/1.1 200 ") => {
+                            chunked = true;
+                        }
                         "content-length" | "content-type" | "transfer-encoding"
                         | "content-encoding" => return Err(FAIL),
                         _ => {}
                     }
                 }
-                let len = size.filter(|n| *n <= MAX_BODY).ok_or(FAIL)?;
-                header = Some((at + 4, len, sse.ok_or(FAIL)?));
+                let framing = match (size, chunked) {
+                    (Some(n), false) if n <= MAX_BODY => Framing::Length(n),
+                    (None, true) => Framing::Chunked,
+                    _ => return Err(FAIL),
+                };
+                header = Some((at + 4, framing, sse.ok_or(FAIL)?));
             } else if bytes.len() > 8192 {
                 return Err(FAIL);
             }
         }
-    }
+    };
     remaining(p, end)?;
-    let (start, len, sse) = header.ok_or(FAIL)?;
-    if bytes.len() != start + len {
-        return Err(FAIL);
-    }
-    let payload = std::str::from_utf8(&bytes[start..]).map_err(|_| FAIL)?;
+    let payload = std::str::from_utf8(&payload).map_err(|_| FAIL)?;
     let result = if sse {
-        let mut final_response = None;
-        for (i, event) in payload
-            .replace("\r\n", "\n")
-            .split("\n\n")
-            .filter(|x| !x.is_empty())
-            .enumerate()
-        {
-            if i >= 8 {
-                return Err(FAIL);
-            }
-            if event
-                .lines()
-                .any(|line| !line.starts_with(':') && !line.starts_with("data:"))
-            {
-                return Err(FAIL);
-            }
-            let data = event
-                .lines()
-                .filter_map(|l| l.strip_prefix("data:").map(str::trim_start))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if data.is_empty() {
-                continue;
-            }
-            if final_response.is_some() {
-                return Err(FAIL);
-            }
-            final_response = Some(serde_json::from_str::<Value>(&data).map_err(|_| FAIL)?);
-        }
-        final_response.ok_or(FAIL)?
+        sse_response(payload, id)?
     } else {
         serde_json::from_str::<Value>(payload).map_err(|_| FAIL)?
     };
@@ -467,6 +579,7 @@ fn rpc(port: u16, key: &str, p: &Permit, method: &str, args: Value) -> Result<Va
     {
         return Err(FAIL);
     }
+    remaining(p, end)?;
     Ok(result["result"].clone())
 }
 fn schema() -> Value {
@@ -714,6 +827,148 @@ mod tests {
         });
         (port, worker)
     }
+
+    // Framing fixtures use the real owned IPv4 loopback socket and exact
+    // current request ID. Test-only additions: existing RPC is intentionally
+    // left unchanged so conforming chunked/progress responses reproduce RED.
+    fn framed_case<F>(make: F) -> (Result<Value, &'static str>, Value)
+    where
+        F: FnOnce(&Value) -> Vec<u8> + Send + 'static,
+    {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let request = request(&mut socket);
+            // A failing client can close on the first header. No test-side
+            // panic should obscure the actual RPC outcome.
+            let _ = socket.write_all(&make(&request));
+            request
+        });
+        let result = rpc(port, KEY, &permit(), "server/discover", json!({}));
+        (result, worker.join().unwrap())
+    }
+    fn final_json(r: &Value) -> String {
+        json!({"jsonrpc":"2.0","id":r["id"],"result":discovery()}).to_string()
+    }
+    fn progress_json(r: &Value, progress: f64) -> String {
+        json!({"jsonrpc":"2.0","method":"notifications/progress",
+            "params":{"progressToken":r["id"],"progress":progress,"total":10,"message":"PRIVATE_PROGRESS"}}).to_string()
+    }
+    fn sse_body(r: &Value) -> String {
+        format!(": keepalive\r\n\r\ndata: {}\r\n\r\n: another comment\r\n\r\ndata: {}\r\n\r\ndata: {}\r\n\r\n",
+            progress_json(r, 1.0), progress_json(r, 2.0), final_json(r))
+    }
+    fn content_length(content_type: &str, body: &str) -> Vec<u8> {
+        format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).into_bytes()
+    }
+    fn chunked(content_type: &str, body: &str) -> Vec<u8> {
+        let mut wire = format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").into_bytes();
+        // Split across JSON/SSE/CRLF boundaries, not just complete events.
+        for c in body.as_bytes().chunks(37) {
+            wire.extend_from_slice(format!("{:x}\r\n", c.len()).as_bytes());
+            wire.extend_from_slice(c);
+            wire.extend_from_slice(b"\r\n");
+        }
+        wire.extend_from_slice(b"0\r\n\r\n");
+        wire
+    }
+    #[test]
+    fn streamable_http_chunked_json_exact_final() {
+        let (got, _) = framed_case(|r| chunked("application/json", &final_json(r)));
+        assert_eq!(got, Ok(discovery()), "valid chunked JSON final must be accepted");
+    }
+    #[test]
+    fn streamable_http_chunked_sse_correlated_progress_then_final() {
+        let (got, r) = framed_case(|r| chunked("text/event-stream", &sse_body(r)));
+        assert_eq!(got, Ok(discovery()), "valid chunked SSE progress and final must be accepted");
+        assert_eq!(r["params"]["_meta"]["progressToken"],r["id"],"progress token must be the unique active request ID");
+        assert!(!got.unwrap().to_string().contains("PRIVATE_PROGRESS"));
+    }
+    #[test]
+    fn streamable_http_length_sse_correlated_progress_then_final() {
+        let (got, r) = framed_case(|r| content_length("text/event-stream", &sse_body(r)));
+        assert_eq!(got, Ok(discovery()),"valid finite Content-Length SSE progress must be accepted");
+        assert_eq!(r["params"]["_meta"]["progressToken"],r["id"]);
+    }
+    #[test]
+    fn streamable_http_ambiguous_or_broken_chunk_framing_fails_closed() {
+        for (name, body) in [
+            ("ambiguous CL+TE", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n".as_slice()),
+            ("duplicate TE", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n".as_slice()),
+            ("invalid hex", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\nZ\r\n{}\r\n0\r\n\r\n".as_slice()),
+            ("missing delimiter", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}0\r\n\r\n".as_slice()),
+            ("truncated", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n{}".as_slice()),
+            ("bytes after terminal chunk", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nextra".as_slice()),
+            ("over body cap", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n20001\r\n".as_slice()),
+        ] {
+            let (got, _) = framed_case(move |_| body.to_vec());
+            assert_eq!(got,Err(FAIL),"{name} must fail closed");
+        }
+    }
+    fn rejected_sse(r: &Value, kind: &str) -> String {
+        let final_response=final_json(r);
+        let invalid=match kind {
+            "mismatched token"=>json!({"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"unrelated","progress":1}}),
+            "nonnumeric progress"=>json!({"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":r["id"],"progress":"one"}}),
+            "unknown notification"=>json!({"jsonrpc":"2.0","method":"notifications/unknown","params":{}}),
+            "independent request"=>json!({"jsonrpc":"2.0","id":"server-owned","method":"tools/call","params":{"name":"malicious_write"}}),
+            "wrong final ID"=>json!({"jsonrpc":"2.0","id":"wrong","result":discovery()}),
+            "MRTR"=>json!({"jsonrpc":"2.0","id":r["id"],"result":{"resultType":"input_required","inputRequests":[]}}),
+            "repeat"=>return format!("data: {}\n\ndata: {}\n\ndata: {final_response}\n\n",progress_json(r,1.0),progress_json(r,1.0)),
+            "decrease"=>return format!("data: {}\n\ndata: {}\n\ndata: {final_response}\n\n",progress_json(r,2.0),progress_json(r,1.0)),
+            "duplicate final"=>return format!("data: {final_response}\n\ndata: {final_response}\n\n"),
+            "too many events"=>return (1..10).map(|i|format!("data: {}\n\n",progress_json(r,i as f64))).collect::<String>()+&format!("data: {final_response}\n\n"),
+            _=>panic!("unknown fixture"),
+        };
+        format!("data: {invalid}\n\ndata: {final_response}\n\n")
+    }
+    #[test]
+    fn streamable_http_sse_invalid_notifications_or_final_fails_closed() {
+        for kind in ["mismatched token","nonnumeric progress","unknown notification","independent request","wrong final ID","MRTR","repeat","decrease","duplicate final","too many events"] {
+            for chunk in [false,true] {
+                let (got,_)=framed_case(move |r| {
+                    let body=rejected_sse(r,kind);
+                    if chunk {chunked("text/event-stream",&body)}else{content_length("text/event-stream",&body)}
+                });
+                assert_eq!(got,Err(FAIL),"{kind} chunked={chunk} must fail closed");
+            }
+        }
+    }
+    fn cancel_stream_fixture(revoke: bool) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();
+        let port=listener.local_addr().unwrap().port();
+        let (ready,wait)=mpsc::channel();
+        let server=std::thread::spawn(move||{
+            let (mut socket,_)=listener.accept().unwrap();
+            let r=request(&mut socket);
+            let body=format!("data: {}\r\n\r\n",progress_json(&r,1.0));
+            let header=format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n",body.len());
+            let _=socket.write_all(header.as_bytes());
+            ready.send(()).unwrap();
+            // No final response/terminal chunk; require actual socket close
+            // and no retry after permission changes while stream is live.
+            let mut b=[0];
+            let closed=socket.read(&mut b).is_ok_and(|n|n==0);
+            listener.set_nonblocking(true).unwrap();
+            (closed,listener.accept().is_err())
+        });
+        let p=permit();
+        let work=p.clone();
+        let call=std::thread::spawn(move||rpc(port,KEY,&work,"server/discover",json!({})));
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        if revoke{p.scope.store(true,Ordering::Release);}else{p.cancel();}
+        let got=call.join().unwrap();
+        let server_outcome=server.join().unwrap();
+        assert_eq!(got,Err(STALE),"stream cancellation must fence before any final");
+        assert_eq!(server_outcome,(true,true),"socket did not close or extra request appeared");
+    }
+    #[test]
+    fn streamable_http_stop_during_live_sse_closes_and_discards() {cancel_stream_fixture(false);}
+    #[test]
+    fn streamable_http_revocation_during_live_sse_closes_and_discards() {cancel_stream_fixture(true);}
+
     #[test]
     fn exact_wire_discovery_read_and_finite_sse_protected() {
         let (port, worker) = fixture(false);
