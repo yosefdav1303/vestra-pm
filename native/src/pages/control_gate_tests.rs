@@ -52,6 +52,7 @@ fn control_profile_is_per_bot_off_by_default_and_explicitly_reversible() {
         rt.find("bot-control-enable").is_some(),
         "OFF by default requires an explicit control opt-in on the profile"
     );
+    assert!(rt.find("bot-control-stop").is_none(), "Disabled control must not expose Stop");
     rt.click("bot-control-enable");
     for _ in 0..24 {
         rt.frame(1.0 / 60.0);
@@ -73,6 +74,7 @@ fn control_profile_is_per_bot_off_by_default_and_explicitly_reversible() {
         !enabled(&rt.state, 0),
         "revoke must take effect immediately without Save"
     );
+    assert!(rt.find("bot-control-stop").is_none(), "Revoked control must not expose Stop");
 }
 
 #[cfg(feature = "store")]
@@ -94,6 +96,7 @@ fn store_build_has_no_control_opt_in() {
     }
     assert!(rt.find("bot-control-enable").is_none() && rt.find("bot-control-disable").is_none());
     assert!(rt.find("bot-local-fixture-enable").is_none());
+    assert!(rt.find("bot-control-stop").is_none());
 }
 
 #[cfg(all(windows, not(feature = "store")))]
@@ -264,4 +267,101 @@ fn local_fixture_physical_profile_notch_only_patch_and_reject() {
     assert_eq!(std::fs::read(accepted.scratch.join("source.txt")).unwrap(),b"status=old\n");
     assert!(rt.state.store.write(|db|fixture::decide(db,root.path(),&accepted,true)).is_none());
     for path in [pending.scratch,accepted.scratch]{let _=std::fs::remove_dir_all(path);}
+}
+
+
+// Emergency Stop must stay accessible when the profile contents scroll; it
+// must never require hunting through settings while an owned lab is active.
+#[cfg(all(windows, not(feature = "store")))]
+#[test]
+fn main_control_stop_is_fixed_and_unique_at_both_compact_scroll_extremes() {
+    use crate::bots::control;
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _control = control::CONTROL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _root = fixture_workspace();
+    let mut app = start();
+    bot_view::enter(&mut app, true);
+    bot_view::profile(&mut app);
+    app.store.write(|db| control::set_enabled(db, 0, true)).unwrap();
+    let mut rt = rune::Runtime::new(app, crate::view, (1000., 680.), rune::Env::new(true, 1.));
+    let frames = |rt: &mut rune::Runtime<crate::App>| { for _ in 0..48 { rt.frame(1./60.); } };
+    let fixed_rect = |rt: &rune::Runtime<crate::App>| {
+        let elements = rt.elements();
+        let body = elements.iter().find(|e| !e.exiting && e.key.as_deref()==Some("bot-profile-body")).expect("profile scroll area");
+        let stops: Vec<_> = elements.iter().filter(|e| !e.exiting && e.key.as_deref()==Some("bot-control-stop")).collect();
+        assert_eq!(stops.len(), 1, "Exactly one main Stop");
+        let stop = stops[0];
+        assert!(!stop.path.starts_with(&format!("{}/", body.path)), "Emergency Stop must be outside profile scrolling body");
+        let [x,y,w,h]=stop.rect;
+        assert!(x>=0. && y>=0. && x+w<=1000. && y+h<=680. && w>0. && h>0., "Stop outside compact viewport: {:?}", stop.rect);
+        assert!(rt.contains("bot-control-stop", x+w/2., y+h/2.), "Stop center must remain reachable");
+        // Footer must preserve existing settings actions, with no overlap.
+        for key in ["bot-cancel", "bot-create"] {
+            let a=elements.iter().find(|e| !e.exiting && e.key.as_deref()==Some(key)).expect("existing footer action");
+            let [ax,ay,aw,ah]=a.rect;
+            assert!(ax>=0. && ay>=0. && ax+aw<=1000. && ay+ah<=680. && aw>0. && ah>0., "{key} outside viewport");
+            assert!(x+w<=ax || ax+aw<=x || y+h<=ay || ay+ah<=y, "Stop overlaps {key}");
+        }
+        (stop.rect, body.rect)
+    };
+    frames(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("bot-profile-body"), Some(false), "compact profile begins with actual scrolled content below");
+    let (initial, body)=fixed_rect(&rt);
+    let (x,y)=(body[0]+body[2]/2.,body[1]+body[3]/2.);
+    rt.wheel(x,y,-10000.);
+    frames(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("bot-profile-body"),Some(true),"actual profile scrolled to bottom");
+    assert_eq!(fixed_rect(&rt).0, initial, "Stop moves with profile scroll");
+    rt.wheel(x,y,10000.);
+    frames(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("bot-profile-body"),Some(false));
+    assert_eq!(fixed_rect(&rt).0, initial);
+}
+
+// No synthetic OS child is launched. A real Rune pointer-down must call the
+// same guarded host handler, fence the pending review, and record exactly one
+// redacted receipt before the pointer is released.
+#[cfg(all(windows, not(feature = "store")))]
+#[test]
+fn main_control_stop_fences_on_pointer_down_before_release_without_duplicate() {
+    use crate::bots::control;
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _control = control::CONTROL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = fixture_workspace();
+    let mut app = start();
+    bot_view::enter(&mut app, true);
+    bot_view::profile(&mut app);
+    app.store.write(|db| control::set_enabled(db,0,true)).unwrap();
+    let chat = app.chat.current.unwrap_or(1);
+    let review=app.store.write(|db|control::synthetic_review(db,root.path(),0,chat)).unwrap();
+    let state_epoch=|app:&crate::App|{
+        app.store.read(|db|db.query_row("SELECT state,stop_epoch FROM bot_control_audit WHERE id=?",[review.id()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).map_err(|e|e.to_string())).unwrap()
+    };
+    let stops=|app:&crate::App|{
+        app.store.read(|db|db.query_row("SELECT COUNT(*),COALESCE(MAX(stop_epoch),-1) FROM bot_control_audit WHERE bot=0 AND chat=0 AND action='stop' AND target='workspace' AND state='stopped' AND reason='physical_stop'",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).map_err(|e|e.to_string())).unwrap()
+    };
+    let (pending,epoch)=state_epoch(&app);
+    assert_eq!(pending,"waiting");
+    assert_eq!(stops(&app).0,0);
+    // A tall viewport isolates pointer-down vs release even on the old
+    // scrolling implementation, rather than masking this test by clipping.
+    let mut rt=rune::Runtime::new(app,crate::view,(1440.,3000.),rune::Env::new(true,1.));
+    let frames=|rt:&mut rune::Runtime<crate::App>|{for _ in 0..24{rt.frame(1./60.);}};
+    frames(&mut rt);
+    let (x,y)=rt.find("bot-control-stop").expect("enabled main Stop");
+    assert!(x>=0. && x<1440. && y>=0. && y<3000. && rt.contains("bot-control-stop",x,y),"main Stop center must be reachable in tall view");
+    rt.pointer_move(x,y);
+    frames(&mut rt);
+    rt.pointer_down(x,y);
+    frames(&mut rt);
+    assert_eq!(state_epoch(&rt.state).0,"stopped","Main Stop must fence the exact pending review before pointer-up");
+    let (count,next_epoch)=stops(&rt.state);
+    assert_eq!(count,1,"exactly one fresh redacted physical Stop receipt before pointer-up");
+    assert!(next_epoch>epoch,"Stop epoch must advance");
+    rt.pointer_move(1.,1.);
+    rt.pointer_up(1.,1.);
+    frames(&mut rt);
+    assert_eq!(stops(&rt.state),(count,next_epoch),"release outside must not duplicate Stop");
+    assert!(control::reviews(root.path()).is_empty());
+    assert!(rt.state.store.read(|db|control::decide_ui(db,root.path(),&review,control::Decision::Accept)).is_err(),"stopped review can never resume");
 }
