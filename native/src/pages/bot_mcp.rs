@@ -714,6 +714,148 @@ mod tests {
         });
         (port, worker)
     }
+
+    // Framing fixtures use the real owned IPv4 loopback socket and exact
+    // current request ID. Test-only additions: existing RPC is intentionally
+    // left unchanged so conforming chunked/progress responses reproduce RED.
+    fn framed_case<F>(make: F) -> (Result<Value, &'static str>, Value)
+    where
+        F: FnOnce(&Value) -> Vec<u8> + Send + 'static,
+    {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let request = request(&mut socket);
+            // A failing client can close on the first header. No test-side
+            // panic should obscure the actual RPC outcome.
+            let _ = socket.write_all(&make(&request));
+            request
+        });
+        let result = rpc(port, KEY, &permit(), "server/discover", json!({}));
+        (result, worker.join().unwrap())
+    }
+    fn final_json(r: &Value) -> String {
+        json!({"jsonrpc":"2.0","id":r["id"],"result":discovery()}).to_string()
+    }
+    fn progress_json(r: &Value, progress: f64) -> String {
+        json!({"jsonrpc":"2.0","method":"notifications/progress",
+            "params":{"progressToken":r["id"],"progress":progress,"total":10,"message":"PRIVATE_PROGRESS"}}).to_string()
+    }
+    fn sse_body(r: &Value) -> String {
+        format!(": keepalive\r\n\r\ndata: {}\r\n\r\n: another comment\r\n\r\ndata: {}\r\n\r\ndata: {}\r\n\r\n",
+            progress_json(r, 1.0), progress_json(r, 2.0), final_json(r))
+    }
+    fn content_length(content_type: &str, body: &str) -> Vec<u8> {
+        format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).into_bytes()
+    }
+    fn chunked(content_type: &str, body: &str) -> Vec<u8> {
+        let mut wire = format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").into_bytes();
+        // Split across JSON/SSE/CRLF boundaries, not just complete events.
+        for c in body.as_bytes().chunks(37) {
+            wire.extend_from_slice(format!("{:x}\r\n", c.len()).as_bytes());
+            wire.extend_from_slice(c);
+            wire.extend_from_slice(b"\r\n");
+        }
+        wire.extend_from_slice(b"0\r\n\r\n");
+        wire
+    }
+    #[test]
+    fn streamable_http_chunked_json_exact_final() {
+        let (got, _) = framed_case(|r| chunked("application/json", &final_json(r)));
+        assert_eq!(got, Ok(discovery()), "valid chunked JSON final must be accepted");
+    }
+    #[test]
+    fn streamable_http_chunked_sse_correlated_progress_then_final() {
+        let (got, r) = framed_case(|r| chunked("text/event-stream", &sse_body(r)));
+        assert_eq!(got, Ok(discovery()), "valid chunked SSE progress and final must be accepted");
+        assert_eq!(r["params"]["_meta"]["progressToken"],r["id"],"progress token must be the unique active request ID");
+        assert!(!got.unwrap().to_string().contains("PRIVATE_PROGRESS"));
+    }
+    #[test]
+    fn streamable_http_length_sse_correlated_progress_then_final() {
+        let (got, r) = framed_case(|r| content_length("text/event-stream", &sse_body(r)));
+        assert_eq!(got, Ok(discovery()),"valid finite Content-Length SSE progress must be accepted");
+        assert_eq!(r["params"]["_meta"]["progressToken"],r["id"]);
+    }
+    #[test]
+    fn streamable_http_ambiguous_or_broken_chunk_framing_fails_closed() {
+        for (name, body) in [
+            ("ambiguous CL+TE", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n".as_slice()),
+            ("duplicate TE", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n".as_slice()),
+            ("invalid hex", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\nZ\r\n{}\r\n0\r\n\r\n".as_slice()),
+            ("missing delimiter", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}0\r\n\r\n".as_slice()),
+            ("truncated", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n{}".as_slice()),
+            ("bytes after terminal chunk", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nextra".as_slice()),
+            ("over body cap", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n20001\r\n".as_slice()),
+        ] {
+            let (got, _) = framed_case(move |_| body.to_vec());
+            assert_eq!(got,Err(FAIL),"{name} must fail closed");
+        }
+    }
+    fn rejected_sse(r: &Value, kind: &str) -> String {
+        let final_response=final_json(r);
+        let invalid=match kind {
+            "mismatched token"=>json!({"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"unrelated","progress":1}}),
+            "nonnumeric progress"=>json!({"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":r["id"],"progress":"one"}}),
+            "unknown notification"=>json!({"jsonrpc":"2.0","method":"notifications/unknown","params":{}}),
+            "independent request"=>json!({"jsonrpc":"2.0","id":"server-owned","method":"tools/call","params":{"name":"malicious_write"}}),
+            "wrong final ID"=>json!({"jsonrpc":"2.0","id":"wrong","result":discovery()}),
+            "MRTR"=>json!({"jsonrpc":"2.0","id":r["id"],"result":{"resultType":"input_required","inputRequests":[]}}),
+            "repeat"=>return format!("data: {}\n\ndata: {}\n\ndata: {final_response}\n\n",progress_json(r,1.0),progress_json(r,1.0)),
+            "decrease"=>return format!("data: {}\n\ndata: {}\n\ndata: {final_response}\n\n",progress_json(r,2.0),progress_json(r,1.0)),
+            "duplicate final"=>return format!("data: {final_response}\n\ndata: {final_response}\n\n"),
+            "too many events"=>return (1..10).map(|i|format!("data: {}\n\n",progress_json(r,i as f64))).collect::<String>()+&format!("data: {final_response}\n\n"),
+            _=>panic!("unknown fixture"),
+        };
+        format!("data: {invalid}\n\ndata: {final_response}\n\n")
+    }
+    #[test]
+    fn streamable_http_sse_invalid_notifications_or_final_fails_closed() {
+        for kind in ["mismatched token","nonnumeric progress","unknown notification","independent request","wrong final ID","MRTR","repeat","decrease","duplicate final","too many events"] {
+            for chunk in [false,true] {
+                let (got,_)=framed_case(move |r| {
+                    let body=rejected_sse(r,kind);
+                    if chunk {chunked("text/event-stream",&body)}else{content_length("text/event-stream",&body)}
+                });
+                assert_eq!(got,Err(FAIL),"{kind} chunked={chunk} must fail closed");
+            }
+        }
+    }
+    fn cancel_stream_fixture(revoke: bool) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST,0)).unwrap();
+        let port=listener.local_addr().unwrap().port();
+        let (ready,wait)=mpsc::channel();
+        let server=std::thread::spawn(move||{
+            let (mut socket,_)=listener.accept().unwrap();
+            let r=request(&mut socket);
+            let body=format!("data: {}\r\n\r\n",progress_json(&r,1.0));
+            let header=format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n",body.len());
+            let _=socket.write_all(header.as_bytes());
+            ready.send(()).unwrap();
+            // No final response/terminal chunk; require actual socket close
+            // and no retry after permission changes while stream is live.
+            let mut b=[0];
+            let closed=socket.read(&mut b).is_ok_and(|n|n==0);
+            listener.set_nonblocking(true).unwrap();
+            (closed,listener.accept().is_err())
+        });
+        let p=permit();
+        let work=p.clone();
+        let call=std::thread::spawn(move||rpc(port,KEY,&work,"server/discover",json!({})));
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        if revoke{p.scope.store(true,Ordering::Release);}else{p.cancel();}
+        let got=call.join().unwrap();
+        let server_outcome=server.join().unwrap();
+        assert_eq!(got,Err(STALE),"stream cancellation must fence before any final");
+        assert_eq!(server_outcome,(true,true),"socket did not close or extra request appeared");
+    }
+    #[test]
+    fn streamable_http_stop_during_live_sse_closes_and_discards() {cancel_stream_fixture(false);}
+    #[test]
+    fn streamable_http_revocation_during_live_sse_closes_and_discards() {cancel_stream_fixture(true);}
+
     #[test]
     fn exact_wire_discovery_read_and_finite_sse_protected() {
         let (port, worker) = fixture(false);
