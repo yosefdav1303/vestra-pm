@@ -347,6 +347,39 @@ pub fn show_make(s:&mut App){
 pub(super) fn show_tasks(s:&mut App){
     enter(s,true);s.chat.prompt.focused=false;s.bot_ui.mode=Mode::Tasks;
 }
+
+fn navigation(words: &str) -> Option<Mode> {
+    match words.trim().to_lowercase().as_str() {
+        "tampilkan daftar tugas" | "lihat daftar tugas" | "show my tasks" | "show tasks" => Some(Mode::Tasks),
+        "tampilkan hasil yang dibuat" | "lihat hasil yang dibuat" | "show my outputs" | "show created files" => Some(Mode::Make),
+        _ => None,
+    }
+}
+
+/// Exact owner-side navigation, not a model capability. Never pass list rows,
+/// output bytes or an attached draft into a provider for this request.
+pub(super) fn open_context_request(s: &mut App, prompt: &str) -> bool {
+    if s.page != Page::Assistant || !chatting(s) || s.chat.busy() || s.chat.history_locked { return false; }
+    let Some(mode) = navigation(prompt) else { return false; };
+    s.chat.error = None;
+    s.chat.said = None;
+    s.chat.connect = false;
+    let words = match mode {
+        Mode::Tasks => "Opened the local task list. Nothing was changed.",
+        Mode::Make => "Opened local outputs. No file was changed.",
+        _ => return false,
+    };
+    // Record only the neutral navigation acknowledgement. This does not
+    // consume attachments and allows the existing queue claim to stay exact.
+    super::bot_requests::answer(s, prompt, t(words), Default::default());
+    match mode {
+        Mode::Tasks => show_tasks(s),
+        Mode::Make => show_make(s),
+        _ => unreachable!(),
+    }
+    true
+}
+
 pub(super) fn crm_settings_visible(s:&App)->bool {s.page==crate::Page::Assistant && s.bot_ui.mode==Mode::Settings}
 
 pub(super) fn show_connector_settings(s:&mut App){
@@ -355,6 +388,10 @@ pub(super) fn show_connector_settings(s:&mut App){
 }
 
 pub(super) fn show_chat(s: &mut App) {
+    // A context dismissal cannot leave an armed file-removal confirmation.
+    if s.bot_ui.mode == Mode::Make {
+        s.bot_ui.make.confirm = None;
+    }
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.connectors.close();
     s.bot_ui.menu = false;
@@ -784,9 +821,6 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .border_sides([0., 1., 0., 0.], k.c.border_muted)
         .child(head)
         .child(list)
-        .child(col().w_full().px(10.).gap(4.)
-            .child(btn(Some(&ui::TASKS),t("Tasks"),if s.bot_ui.mode==Mode::Tasks{Look::Outline}else{Look::Ghost},false,k).key("bot-m2-tasks").on_press(show_tasks))
-            .child(btn(Some(&ui::FILES),"Make",if s.bot_ui.mode==Mode::Make{Look::Outline}else{Look::Ghost},false,k).key("bot-m2-make").on_press(show_make)))
         .child(el().w_full().px(10.).py(4.).child({
             let mut group=btn(Some(&ui::ASSISTANT),t("Group chat"),Look::Ghost,false,k).key("bot-group-open");
             if s.bot_ui.mode==Mode::Group{group=group.fill(k.c.layer_02);}
@@ -834,6 +868,10 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
     }
     if s.bot_ui.mode==Mode::Group{
         return bar.child(label(t("Group chat"),k)).child(spacer()).child(controls);
+    }
+    if matches!(s.bot_ui.mode, Mode::Tasks | Mode::Make) {
+        return bar.child(btn(Some(&ui::ARROW_LEFT), t("Back to chat"), Look::Ghost, false, k)
+            .key("bot-context-close").on_press(show_chat)).child(spacer()).child(controls);
     }
     bar = bar
         .child(
@@ -1639,4 +1677,107 @@ fn group_room_opens_from_real_bot_rail_and_creates_two_stable_members_without_ch
     for _ in 0..12 {rt.frame(1./60.);}
     assert!(rt.find("chat-thread-scroll").is_some());
     assert_eq!(rt.state.chat.thread,before);
+}
+
+#[cfg(test)]
+#[test]
+fn bot_context_actions_are_not_permanent_rail_modes_wide_or_narrow() {
+    for width in [1100., 760.] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        load(&mut app);
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+        enter(&mut app, true);
+        let mut rt = rune::Runtime::new(app, crate::view, (width, 700.), rune::Env::new(true, 1.));
+        for _ in 0..24 { rt.frame(1./60.); }
+        assert!(rt.find("chat-input").is_some());
+        if width < DOCKED {
+            assert!(rt.find("bot-menu").is_some());
+            rt.click("bot-menu");
+            for _ in 0..24 { rt.frame(1./60.); }
+        }
+        assert!(rt.find("bot-rail").is_some(), "actual bot rail must be visible before checking for hidden controls");
+        assert!(rt.find("bot-m2-tasks").is_none(), "Tasks may not remain a permanent Bot rail button");
+        assert!(rt.find("bot-m2-make").is_none(), "Make may not remain a permanent Bot rail button");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
+    for (width, commands) in [
+        (1100., ["tampilkan daftar tugas", "tampilkan hasil yang dibuat"]),
+        (760., ["show my tasks", "show my outputs"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::test_app(dir.path());
+        load(&mut app);
+        app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+        enter(&mut app, true);
+        app.chat.thread = vec![(true, "Synthetic prior request".into()), (false, "Synthetic prior answer".into())];
+        super::assistant::save_chats(&mut app);
+        let prefix = app.chat.thread.clone();
+        let bot = app.bot_ui.active;
+        let chat = app.chat.current;
+        let mut rt = rune::Runtime::new(app, crate::view, (width, 700.), rune::Env::new(true, 1.));
+        for _ in 0..24 { rt.frame(1./60.); }
+        for (words, mode) in commands.into_iter().zip([Mode::Tasks, Mode::Make]) {
+            let before = rt.state.store.tasks.len();
+            rt.state.chat.prompt = TextEdit::new(words);
+            for _ in 0..12 { rt.frame(1./60.); }
+            rt.click("ask");
+            for _ in 0..24 { rt.frame(1./60.); }
+            assert!(rt.state.bot_ui.mode == mode, "exact owner chat navigation must open its existing local context: {words}");
+            assert!(!rt.state.chat.busy() && rt.state.store.tasks.len() == before, "opening context must not dispatch a model or write a task");
+            assert_eq!(rt.state.bot_ui.active, bot);
+            assert_eq!(rt.state.chat.current, chat);
+            assert_eq!(&rt.state.chat.thread[..prefix.len()], &prefix);
+            if mode == Mode::Tasks { assert!(rt.find("m2-task-create").is_some()); }
+            assert!(rt.find("bot-context-close").is_some(), "context must offer a visible return to chat");
+            rt.click("bot-context-close");
+            for _ in 0..24 { rt.frame(1./60.); }
+            assert!(rt.state.bot_ui.mode == Mode::Chat && rt.find("chat-input").is_some());
+            assert_eq!(rt.state.bot_ui.active, bot);
+            assert_eq!(rt.state.chat.current, chat);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn context_navigation_requires_an_exact_owner_request_and_closes_without_mutating() {
+    for words in ["show my tasks for tomorrow", "make a presentation", "explain my outputs", "do not show my tasks", "/task show my tasks", "tampilkan daftar tugas dan hapus semua"] {
+        assert!(navigation(words).is_none(), "ordinary or ambiguous request is not navigation: {words}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(dir.path());
+    load(&mut app);
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    enter(&mut app, true);
+    let bot = app.bot_ui.active;
+    let path = dir.path().join("draft-private.txt");
+    std::fs::write(&path, "PRIVATE_DRAFT_SENTINEL").unwrap();
+    app.chat.docs = vec![super::assistant_attach::read(&path).unwrap()];
+    let draft = app.chat.docs[0].text.clone();
+    let mut rt = rune::Runtime::new(app, crate::view, (760., 700.), rune::Env::new(true, 1.));
+    for _ in 0..24 { rt.frame(1./60.); }
+    rt.state.chat.prompt = TextEdit::new("show my outputs");
+    for _ in 0..12 { rt.frame(1./60.); }
+    rt.click("ask");
+    for _ in 0..24 { rt.frame(1./60.); }
+    assert!(rt.state.bot_ui.mode == Mode::Make);
+    assert!(!rt.state.chat.busy());
+    assert_eq!(rt.state.chat.docs[0].text,draft);
+    assert!(!rt.state.chat.thread.iter().any(|(_,text)| text.contains("PRIVATE_DRAFT_SENTINEL")));
+    let chat = rt.state.chat.current;
+    rt.state.chat.prompt = TextEdit::new("Unsent draft remains");
+    assert!(escape(&mut rt.state));
+    assert!(rt.state.bot_ui.mode == Mode::Chat);
+    assert_eq!(rt.state.bot_ui.active,bot);
+    assert_eq!(rt.state.chat.current,chat);
+    assert_eq!(rt.state.chat.prompt.text,"Unsent draft remains");
+    assert_eq!(rt.state.chat.docs[0].text,draft);
+    rt.state.chat.history_locked = true;
+    assert!(!open_context_request(&mut rt.state,"show my tasks"));
+    assert!(rt.state.bot_ui.mode == Mode::Chat);
 }

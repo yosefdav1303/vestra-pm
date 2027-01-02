@@ -734,6 +734,38 @@ mod tests {
     }
 
     #[test]
+    fn queued_local_context_keeps_current_draft_and_later_claims_without_model_or_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = app(&dir);
+        let (base, inbox) = model::receiver();
+        local_model(&mut s, &base);
+        let first = begin(&mut s);
+        put(&mut s, "show my tasks");
+        put(&mut s, "Later private question");
+        assert_eq!(states(&s), [State::Waiting, State::Waiting]);
+        let path=dir.path().join("draft-only.txt");
+        std::fs::write(&path,"PRIVATE_QUEUE_DRAFT").unwrap();
+        s.chat.docs=vec![crate::pages::assistant_attach::read(&path).unwrap()];
+        let draft_text=s.chat.docs[0].text.clone();
+        s.chat.prompt=TextEdit::new("Unsent draft");
+        let tasks=s.store.tasks.len();
+        first.send(Ok(assistant::Answer::plain("First answer.".into()))).unwrap();
+        model::settle(&mut s, |s| !s.chat.busy() && !bot_view::chatting(s));
+        assert_eq!(states(&s),[State::Claimed,State::Paused]);
+        assert_eq!(s.chat.prompt.text,"Unsent draft");
+        assert_eq!(s.chat.docs[0].text,draft_text);
+        assert_eq!(s.store.tasks.len(),tasks);
+        assert!(!s.chat.thread.iter().any(|(_,t)|t.contains("PRIVATE_QUEUE_DRAFT")));
+        model::nothing(&inbox);
+        assert!(bot_view::escape(&mut s));
+        assert!(bot_view::chatting(&s));
+        assert_eq!(states(&s),[State::Claimed,State::Paused]);
+        assert_eq!(s.chat.prompt.text,"Unsent draft");
+        assert_eq!(s.chat.docs[0].text,draft_text);
+        model::nothing(&inbox);
+    }
+
+    #[test]
     fn send_waits_then_drains_fifo_without_overwriting_the_new_draft() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = app(&dir);

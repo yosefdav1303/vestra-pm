@@ -623,6 +623,7 @@ pub(super) fn ask(s: &mut App, design: bool) {
         return;
     }
     s.chat.mcp_connect=false;
+    if !design && bot_view::open_context_request(s, &prompt) { return; }
     if !design && super::bot_mcp_bridge::ask(s,&prompt) { s.chat.sent=None;return; }
     if super::bot_crm::ask(s, &prompt, design) { return; }
     if !design && super::calc_engine::requested(&prompt)&&(prompt.trim_start().starts_with("/calc")||s.chat.docs.iter().any(|d|super::assistant_excel::is_excel(&d.name))){return local_calculation(s,prompt);}

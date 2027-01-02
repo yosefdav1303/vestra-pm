@@ -1578,6 +1578,11 @@ mod tests {
         // The exact notification must not hide that committed target under a stale filter.
         s.bot_ui.make.filter = Some(Format::Xlsx);
         let root = root_fingerprint(&s).unwrap();
+        let chat = s.chat.current;
+        let active = s.bot_ui.active;
+        s.chat.prompt = rune::TextEdit::new("Unsent exact output draft");
+        s.chat.docs = vec![assistant_attach::read(&source).unwrap()];
+        let draft = s.chat.docs[0].text.clone();
         let mut wrong_root = root;
         wrong_root[0] ^= 1;
         open_item(&mut s, rows[0].id, wrong_root);
@@ -1586,6 +1591,8 @@ mod tests {
             s.bot_ui.make.selected.is_none(),
             "stale root does not select or change filter"
         );
+        assert_eq!(s.chat.current,chat);
+        assert!(bot_view::chatting(&s));
         open_item(&mut s, rows[0].id, root);
         assert_eq!(s.bot_ui.make.selected, Some(rows[0].id));
         assert_eq!(
@@ -1600,6 +1607,20 @@ mod tests {
                 .as_ref()
                 .is_some_and(|(id, text)| *id == rows[0].id && text.contains("slides"))
         );
+        assert_eq!(s.bot_ui.active,active);
+        assert_eq!(s.chat.current,chat);
+        assert_eq!(s.chat.prompt.text,"Unsent exact output draft");
+        assert_eq!(s.chat.docs[0].text,draft);
+        let mut rt=rune::Runtime::new(s,crate::view,(1000.,680.),rune::Env::new(true,1.0));
+        for _ in 0..24 { rt.frame(1./60.); }
+        assert!(rt.find("bot-context-close").is_some());
+        rt.click("bot-context-close");
+        for _ in 0..24 { rt.frame(1./60.); }
+        assert!(rt.find("chat-input").is_some());
+        assert_eq!(rt.state.bot_ui.active,active);
+        assert_eq!(rt.state.chat.current,chat);
+        assert_eq!(rt.state.chat.prompt.text,"Unsent exact output draft");
+        assert_eq!(rt.state.chat.docs[0].text,draft);
     }
 
     #[test]
