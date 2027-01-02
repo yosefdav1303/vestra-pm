@@ -252,6 +252,8 @@ pub fn t(source: &str) -> &str {
         "The control review could not be completed; nothing will be retried automatically." => "Tinjauan kontrol tidak dapat diselesaikan; tidak ada percobaan ulang otomatis.",
         "Connectors" => "Konektor",
         "Back to chat" => "Kembali ke chat",
+        "Opened the local task list. Nothing was changed." => "Daftar tugas lokal dibuka. Tidak ada tugas yang diubah.",
+        "Opened local outputs. No file was changed." => "Hasil lokal dibuka. Tidak ada file yang diubah.",
         "To read results in chat, type /connector gmail, /connector github, /connector calendar or /connector slack. Connector data stays in local history; restate any details you want the model to use." => "Untuk membaca hasil, ketik /connector gmail, /connector github, /connector calendar atau /connector slack. Data konektor tetap di riwayat lokal; nyatakan kembali detail yang ingin digunakan model.",
         "Search messages with /connector gmail search <keyword>." => "Cari pesan melalui /connector gmail search <kata kunci>.",
         "Enable local MCP" => "Aktifkan MCP lokal",

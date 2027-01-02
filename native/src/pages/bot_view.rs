@@ -347,6 +347,39 @@ pub fn show_make(s:&mut App){
 pub(super) fn show_tasks(s:&mut App){
     enter(s,true);s.chat.prompt.focused=false;s.bot_ui.mode=Mode::Tasks;
 }
+
+fn navigation(words: &str) -> Option<Mode> {
+    match words.trim().to_lowercase().as_str() {
+        "tampilkan daftar tugas" | "lihat daftar tugas" | "show my tasks" | "show tasks" => Some(Mode::Tasks),
+        "tampilkan hasil yang dibuat" | "lihat hasil yang dibuat" | "show my outputs" | "show created files" => Some(Mode::Make),
+        _ => None,
+    }
+}
+
+/// Exact owner-side navigation, not a model capability. Never pass list rows,
+/// output bytes or an attached draft into a provider for this request.
+pub(super) fn open_context_request(s: &mut App, prompt: &str) -> bool {
+    if s.page != Page::Assistant || !chatting(s) || s.chat.busy() || s.chat.history_locked { return false; }
+    let Some(mode) = navigation(prompt) else { return false; };
+    s.chat.error = None;
+    s.chat.said = None;
+    s.chat.connect = false;
+    let words = match mode {
+        Mode::Tasks => "Opened the local task list. Nothing was changed.",
+        Mode::Make => "Opened local outputs. No file was changed.",
+        _ => return false,
+    };
+    // Record only the neutral navigation acknowledgement. This does not
+    // consume attachments and allows the existing queue claim to stay exact.
+    super::bot_requests::answer(s, prompt, t(words), Default::default());
+    match mode {
+        Mode::Tasks => show_tasks(s),
+        Mode::Make => show_make(s),
+        _ => unreachable!(),
+    }
+    true
+}
+
 pub(super) fn crm_settings_visible(s:&App)->bool {s.page==crate::Page::Assistant && s.bot_ui.mode==Mode::Settings}
 
 pub(super) fn show_connector_settings(s:&mut App){
@@ -355,6 +388,10 @@ pub(super) fn show_connector_settings(s:&mut App){
 }
 
 pub(super) fn show_chat(s: &mut App) {
+    // A context dismissal cannot leave an armed file-removal confirmation.
+    if s.bot_ui.mode == Mode::Make {
+        s.bot_ui.make.confirm = None;
+    }
     s.bot_ui.mode = Mode::Chat;
     s.bot_ui.connectors.close();
     s.bot_ui.menu = false;
@@ -784,9 +821,6 @@ fn rail(s: &App, docked: bool, lead: f32, k: &Kit) -> El {
         .border_sides([0., 1., 0., 0.], k.c.border_muted)
         .child(head)
         .child(list)
-        .child(col().w_full().px(10.).gap(4.)
-            .child(btn(Some(&ui::TASKS),t("Tasks"),if s.bot_ui.mode==Mode::Tasks{Look::Outline}else{Look::Ghost},false,k).key("bot-m2-tasks").on_press(show_tasks))
-            .child(btn(Some(&ui::FILES),"Make",if s.bot_ui.mode==Mode::Make{Look::Outline}else{Look::Ghost},false,k).key("bot-m2-make").on_press(show_make)))
         .child(el().w_full().px(10.).py(4.).child({
             let mut group=btn(Some(&ui::ASSISTANT),t("Group chat"),Look::Ghost,false,k).key("bot-group-open");
             if s.bot_ui.mode==Mode::Group{group=group.fill(k.c.layer_02);}
@@ -834,6 +868,10 @@ fn header(s: &App, k: &Kit, docked: bool, width: f32, (lead, controls): (f32, El
     }
     if s.bot_ui.mode==Mode::Group{
         return bar.child(label(t("Group chat"),k)).child(spacer()).child(controls);
+    }
+    if matches!(s.bot_ui.mode, Mode::Tasks | Mode::Make) {
+        return bar.child(btn(Some(&ui::ARROW_LEFT), t("Back to chat"), Look::Ghost, false, k)
+            .key("bot-context-close").on_press(show_chat)).child(spacer()).child(controls);
     }
     bar = bar
         .child(
@@ -1704,3 +1742,4 @@ fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
         }
     }
 }
+
