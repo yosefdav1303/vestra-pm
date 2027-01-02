@@ -1,0 +1,72 @@
+name: 'Exact #468 installed curated Marketplace regression'
+on:
+  push:
+    branches: [diag/m3-468-marketplace-installed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    timeout-minutes: 35
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate exact synthetic scripts
+        shell: pwsh
+        run: |
+          python -m py_compile check/marketplace.py check/legacy-model.py
+          if ($LASTEXITCODE -ne 0) {throw "Python fixture syntax error"}
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path check/marketplace.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {throw ($errors | Out-String)}
+      - name: Verify completed exact Windows CI and installer artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference="Stop"
+          $run=gh api repos/${{ github.repository }}/actions/runs/53242163682 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne "3f8b4d599f2b848aae762205b522542f9bc68a20" -or $run.status -ne "completed" -or $run.conclusion -ne "success") {throw "wrong or incomplete candidate"}
+          $checkout=gh api repos/${{ github.repository }}/git/commits/5df09472ae3966dd0f623aab0a808c56e07fa755 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne "53ff9e0befafb6d3cdaba6ecdff01b9b20cf7285" -or "3f8b4d599f2b848aae762205b522542f9bc68a20" -notin @($checkout.parents.sha)) {throw "wrong actual CI checkout tree"}
+          $a=gh api repos/${{ github.repository }}/actions/runs/53242163682/artifacts | ConvertFrom-Json
+          $setup=@($a.artifacts | Where-Object { $_.name -eq "vestra-rune-windows-x64" })
+          if ($setup.Count -ne 1 -or $setup[0].id -ne 18445013030 -or $setup[0].digest -ne "sha256:9b8a2aa5625ea46b0e8a2efb706abc3a9c7736be7503cfa2770d2a3ae27211d0" -or $setup[0].expired) {throw "wrong artifact"}
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18445013030/zip" --output candidate.zip
+          if ($LASTEXITCODE -ne 0) {throw "artifact download failed"}
+          $hash=(Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "9b8a2aa5625ea46b0e8a2efb706abc3a9c7736be7503cfa2770d2a3ae27211d0") {throw "artifact zip digest mismatch"}
+          Expand-Archive candidate.zip -DestinationPath candidate
+          "Verified exact head=3f8b4d599f2b848aae762205b522542f9bc68a20 checkout=5df09472ae3966dd0f623aab0a808c56e07fa755 tree=53ff9e0befafb6d3cdaba6ecdff01b9b20cf7285 artifact=18445013030 zip=$hash"
+      - name: Installed synthetic Marketplace physical UI UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $ErrorActionPreference="Stop"
+          $setup=@(Get-ChildItem candidate -Recurse -Filter "Vestra_0.12.0-rc.1_x64-setup.exe")
+          if ($setup.Count -ne 1) {throw "wrong installer basename"}
+          $setupHash=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($setupHash -ne "f64ef5b43ba927fa09dbb91cfcdc4be536756d299ac7ee3612af6eed77f30283") {throw "wrong exact setup hash"}
+          "Exact setup SHA256 $setupHash"
+          & check/marketplace.ps1 -Setup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-468-marketplace-synthetic-evidence
+          path: |
+            skill-*.jpg
+            skill-controls-*.txt
+            skill-model.jsonl
+            skill-model.txt
+            skill-model-errors.txt
+            marketplace-oracle.jsonl
+            marketplace-bot-*.md
+          if-no-files-found: warn
