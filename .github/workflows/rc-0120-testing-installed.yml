@@ -1,7 +1,7 @@
-name: Delivered RC1 to integrated 462 same-version synthetic migration
+name: Delivered RC1 to integrated 467 same-version synthetic migration
 on:
   push:
-    branches: ["diag/rc1-to-462-managed-restore"]
+    branches: ["diag/rc1-to-467-managed-restore"]
 permissions:
   contents: read
   actions: read
@@ -23,12 +23,12 @@ jobs:
         run: |
           $ErrorActionPreference="Stop"
           $repo="yosefdav1303/vestra-pm"
-          $runId="53149054768"
-          $expectedHead="da1e1f1ea036de39aa2d0aed7932e088ae0e4ced"
-          $expectedTree="ef64dd4802056b84b428e21c03f8397e134603ec"
-          $expectedCheckout="ac9e0b13f8888dae0259db0eccdfbf415b6786cf"
-          $expectedArtifact="18406799715"
-          $expectedDigest="sha256:d68c34a01a658bd6367c82035c63898b0675340c378a4839aaf67ccda9738d26"
+          $runId="53223028658"
+          $expectedHead="03e9760a0c5e7415a4ba58b0aa1572c3d55a9b50"
+          $expectedTree="4acf363ff2f5259b93d771e5b6291192dcf12f15"
+          $expectedCheckout="86c55f688b69cf7954a388e59a73571036fdf88f"
+          $expectedArtifact="18436329402"
+          $expectedDigest="sha256:53439240b43104fb5e846adadb93c999b10b610245c68c69ad0ab9597152d1ed"
           if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
           $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
@@ -49,7 +49,7 @@ jobs:
           $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
           if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
           $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
-          if($sha -ne "81AC3E45C825FE9F4AC35B51E62C8EF0289CDED8778EB0488785BAD20B08FF6F"){throw "Exact RC setup hash mismatch"}
+          if($sha -ne "0F94EBE629722D631FC6B7CA8E3FC9163819E80B1C231DEF9723EAC1FA0AB23F"){throw "Exact RC setup hash mismatch"}
           "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
           $oldRun=gh api "repos/$repo/actions/runs/53041151263"|ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $oldRun.head_sha -ne "f2a2aa640196b4eefc7c8061791cc8ff0ea7a850" -or $oldRun.conclusion -ne "success" -or $oldRun.status -ne "completed"){throw "Delivered RC exact CI mismatch"}
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: delivered-rc1-to-462-managed-restore-synthetic-evidence
+          name: delivered-rc1-to-467-managed-restore-synthetic-evidence
           path: |
             proof.txt
             rc-*.jpg

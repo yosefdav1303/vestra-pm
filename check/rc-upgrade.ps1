@@ -258,7 +258,7 @@ try{
   "Exact pre-upgrade disposable workspace copy verified"|Tee-Object -Append proof.txt
   Install-Exact $NewSetup "0.12.0-rc.1" "0.12.0.1"
   if((Get-FileHash $app).Hash -eq $oldHash){throw "RC did not replace executable"}
-  if((Get-FileHash $app).Hash -ne "1EC9BB5AEF31EC9B926382DE1A0CB40203C99D4B1D9CFB512BACA5F503EFBB3B"){throw "Exact fixed RC app hash mismatch"}
+  if((Get-FileHash $app).Hash -ne "EC010B61DC407A2E3B9AF756E251DAC3A222F4FD327ADE1A66262946FF74B51A"){throw "Exact fixed RC app hash mismatch"}
   Open-App assistant;Verify-ChatMarker "RC_PRIVATE_OLD_MAIN_2" "RC_PRIVATE_OTHER_2" "integrated-main"
   Check after;Shot "rc-upgraded-timeline"
   Verify-VaultUi rc
@@ -326,7 +326,7 @@ try{
   Set-Root $restored;Open-Home;Check restored;Vault check
   Shot "rc-restored-home"
   Stop-Vestra;Set-Root $source;Check source-unchanged
-  "EXACT_DELIVERED_RC1_TO_462_SAME_VERSION_PASS actual delivered RC1 install/open/upgrade, both old chat histories and archived metadata, Notes/version/Tasks/project/settings/assets, original local SKILL.md hashes, and fresh-root canonical approved managed v2 plus deliberate unmanaged exclusion, encrypted Windows Credential Manager fixture retained and absent from workspace, two physical ordered prompts no historical private data, restart, actual RC Updates disabled, actual Settings backup/restore into fresh root, original unchanged"|Tee-Object -Append proof.txt
+  "EXACT_DELIVERED_RC1_TO_467_SAME_VERSION_PASS actual delivered RC1 install/open/upgrade, both old chat histories and archived metadata, Notes/version/Tasks/project/settings/assets, original local SKILL.md hashes, and fresh-root canonical approved managed v2 plus deliberate unmanaged exclusion, encrypted Windows Credential Manager fixture retained and absent from workspace, two physical ordered prompts no historical private data, restart, actual RC Updates disabled, actual Settings backup/restore into fresh root, original unchanged"|Tee-Object -Append proof.txt
 }finally{
   Stop-Vestra
   if($model -and -not $model.HasExited){Stop-Process -Id $model.Id -Force}
