@@ -1743,3 +1743,41 @@ fn chat_opens_local_task_and_output_context_and_returns_to_same_conversation() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn context_navigation_requires_an_exact_owner_request_and_closes_without_mutating() {
+    for words in ["show my tasks for tomorrow", "make a presentation", "explain my outputs", "do not show my tasks", "/task show my tasks", "tampilkan daftar tugas dan hapus semua"] {
+        assert!(navigation(words).is_none(), "ordinary or ambiguous request is not navigation: {words}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::test_app(dir.path());
+    load(&mut app);
+    app.store.write(|db| vestra_core::write_setting(db, "native.onboarded", "1")).unwrap();
+    enter(&mut app, true);
+    let bot = app.bot_ui.active;
+    let path = dir.path().join("draft-private.txt");
+    std::fs::write(&path, "PRIVATE_DRAFT_SENTINEL").unwrap();
+    app.chat.docs = vec![super::assistant_attach::read(&path).unwrap()];
+    let draft = app.chat.docs[0].text.clone();
+    let mut rt = rune::Runtime::new(app, crate::view, (760., 700.), rune::Env::new(true, 1.));
+    for _ in 0..24 { rt.frame(1./60.); }
+    rt.state.chat.prompt = TextEdit::new("show my outputs");
+    for _ in 0..12 { rt.frame(1./60.); }
+    rt.click("ask");
+    for _ in 0..24 { rt.frame(1./60.); }
+    assert!(rt.state.bot_ui.mode == Mode::Make);
+    assert!(!rt.state.chat.busy());
+    assert_eq!(rt.state.chat.docs[0].text,draft);
+    assert!(!rt.state.chat.thread.iter().any(|(_,text)| text.contains("PRIVATE_DRAFT_SENTINEL")));
+    let chat = rt.state.chat.current;
+    rt.state.chat.prompt = TextEdit::new("Unsent draft remains");
+    assert!(escape(&mut rt.state));
+    assert!(rt.state.bot_ui.mode == Mode::Chat);
+    assert_eq!(rt.state.bot_ui.active,bot);
+    assert_eq!(rt.state.chat.current,chat);
+    assert_eq!(rt.state.chat.prompt.text,"Unsent draft remains");
+    assert_eq!(rt.state.chat.docs[0].text,draft);
+    rt.state.chat.history_locked = true;
+    assert!(!open_context_request(&mut rt.state,"show my tasks"));
+    assert!(rt.state.bot_ui.mode == Mode::Chat);
+}

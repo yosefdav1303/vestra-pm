@@ -470,6 +470,21 @@ mod tests{
         rt.state.bot_ui.group.input=TextEdit::new(words);
         frames(rt);rt.click("group-send");frames(rt);
     }
+    fn open_task_context(rt:&mut Runtime<App>){
+        let bot=rt.state.bot_ui.active;
+        let prior=rt.state.chat.thread.clone();
+        let docs:Vec<_>=rt.state.chat.docs.iter().map(|doc|(doc.name.clone(),doc.text.clone())).collect();
+        rt.click(&format!("bot-{bot}"));frames(rt);
+        rt.state.chat.prompt=TextEdit::new("show my tasks");
+        frames(rt);rt.click("ask");frames(rt);
+        assert!(rt.find("m2-task-create").is_some());
+        assert_eq!(rt.state.bot_ui.active,bot);
+        assert_eq!(rt.state.chat.thread.len(),prior.len()+2);
+        assert_eq!(&rt.state.chat.thread[..prior.len()],&prior);
+        assert_eq!(rt.state.chat.thread[prior.len()],(true,"show my tasks".into()));
+        assert_eq!(rt.state.chat.thread[prior.len()+1],(false,t("Opened the local task list. Nothing was changed.").into()));
+        assert_eq!(rt.state.chat.docs.iter().map(|doc|(doc.name.clone(),doc.text.clone())).collect::<Vec<_>>(),docs);
+    }
     fn finished(rt:&mut Runtime<App>,count:usize){
         let end=Instant::now()+Duration::from_secs(15);
         loop{
@@ -856,7 +871,7 @@ mod tests{
         assert!(accepted_task_origin(&fork.state,id).is_none());
         assert_eq!(fork.state.chat.thread,ordinary);
         fork.set_viewport((1280.,1600.),1.);fork.invalidate();frames(&mut fork);
-        fork.click("bot-m2-tasks");frames(&mut fork);
+        open_task_context(&mut fork);
         assert!(fork.find(&format!("m2-task-assign-{id}")).is_some());
         assert!(fork.find(&format!("m2-task-source-group-{id}")).is_none(),"copied historical task has no source link");
         assert!(fork.find(&format!("m2-task-source-group-{fresh_id}")).is_some());
@@ -906,7 +921,7 @@ mod tests{
         let new_id=rt.state.store.read(|db|db.query_row("SELECT id FROM tasks WHERE title='ROOTPIN post-upgrade task'",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())).unwrap();
         assert!(accepted_task_origin(&rt.state,new_id).is_some());
         rt.set_viewport((1280.,1600.),1.);rt.invalidate();frames(&mut rt);
-        rt.click("bot-m2-tasks");frames(&mut rt);
+        open_task_context(&mut rt);
         assert!(rt.find(&format!("m2-task-assign-{id}")).is_some());
         assert!(rt.find(&format!("m2-task-source-group-{id}")).is_none(),"legacy audit is not a fabricated current-root link");
         assert!(rt.find(&format!("m2-task-source-group-{new_id}")).is_some());
@@ -981,14 +996,15 @@ mod tests{
         assert_eq!((origin.job,origin.member),(5,ids[1]));
         let raw=rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap();
         rt.set_viewport((1280.,1600.),1.);rt.invalidate();frames(&mut rt);
-        rt.click("bot-m2-tasks");frames(&mut rt);
+        open_task_context(&mut rt);
         assert!(rt.find(&format!("m2-task-assign-{id}")).is_some(),"actual exact task row must be visible");
         assert!(rt.find(&format!("m2-task-source-group-{id}")).is_some(),"Tasks exact typed Group source link missing");
         rt.click(&format!("m2-task-source-group-{id}"));frames(&mut rt);
         assert!(rt.find("bot-group-shell").is_some());
         assert!(rt.find("group-source-focus-5").is_some(),"source must focus the exact historical job, not generic room");
         assert!(rt.find("group-source-focus-1").is_none());
-        assert_eq!(rt.state.chat.thread,ordinary);
+        assert_eq!(&rt.state.chat.thread[..ordinary.len()],&ordinary);
+        assert_eq!(rt.state.chat.thread.len(),ordinary.len()+2);
         assert_eq!(rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap(),raw);
         test_model::nothing(&inbox);
     }
@@ -1005,7 +1021,7 @@ mod tests{
         let expected=accepted_task_origin(&rt.state,id).unwrap();
         let raw=rt.state.store.read(|db|vestra_core::read_setting(db,KEY)).unwrap().unwrap();
         rt.set_viewport((1280.,1600.),1.);rt.invalidate();frames(&mut rt);
-        rt.click("bot-m2-tasks");frames(&mut rt);
+        open_task_context(&mut rt);
         let source=format!("m2-task-source-group-{id}");
         assert!(rt.find(&source).is_some());
         rt.state.store.write(|db|db.execute("UPDATE tasks SET created_at=created_at+1 WHERE id=?1",[id]).map(|_|()).map_err(|e|e.to_string())).unwrap();

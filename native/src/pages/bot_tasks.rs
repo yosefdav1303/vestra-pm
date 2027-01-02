@@ -600,8 +600,10 @@ mod tests {
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
-        assert!(rt.find("bot-m2-tasks").is_some());
-        rt.click("bot-m2-tasks");
+        assert!(rt.find("bot-m2-tasks").is_none());
+        rt.state.chat.prompt = TextEdit::new("show my tasks");
+        for _ in 0..20 { rt.frame(1./60.); }
+        rt.click("ask");
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
@@ -750,7 +752,9 @@ mod tests {
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
-        rt.click("bot-m2-tasks");
+        rt.state.chat.prompt = TextEdit::new("show my tasks");
+        for _ in 0..20 { rt.frame(1./60.); }
+        rt.click("ask");
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
@@ -810,7 +814,9 @@ mod tests {
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
-        rt.click("bot-m2-tasks");
+        rt.state.chat.prompt = TextEdit::new("show my tasks");
+        for _ in 0..20 { rt.frame(1./60.); }
+        rt.click("ask");
         for _ in 0..20 {
             rt.frame(1. / 60.);
         }
