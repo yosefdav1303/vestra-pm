@@ -1,0 +1,80 @@
+name: GitHub list no-grant installed UAT
+on:
+  push:
+    branches: ["diag/github-list-467-installed"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: no-grant
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact successful integrated artifact and verify installer hash
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference="Stop"
+          $repo="yosefdav1303/vestra-pm"
+          $runId="53223028658"
+          $expectedHead="03e9760a0c5e7415a4ba58b0aa1572c3d55a9b50"
+          $expectedTree="4acf363ff2f5259b93d771e5b6291192dcf12f15"
+          $expectedCheckout="86c55f688b69cf7954a388e59a73571036fdf88f"
+          $expectedArtifact="18436329402"
+          $expectedDigest="sha256:53439240b43104fb5e846adadb93c999b10b610245c68c69ad0ab9597152d1ed"
+          if($expectedHead.Length -ne 40 -or $expectedTree.Length -ne 40 -or $expectedCheckout.Length -ne 40 -or $expectedDigest.Length -ne 71){throw "Exact integrated candidate not pinned"}
+          $run=gh api "repos/$repo/actions/runs/$runId"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $expectedHead -or $run.status -ne "completed" -or $run.conclusion -ne "success"){throw "Exact candidate CI not green"}
+          $commit=gh api "repos/$repo/git/commits/$expectedHead"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $commit.tree.sha -ne $expectedTree){throw "Integrated tree mismatch"}
+          $checkout=gh api "repos/$repo/git/commits/$expectedCheckout"|ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $checkout.tree.sha -ne $expectedTree){throw "Actual Windows checkout merge tree differs"}
+          if($expectedCheckout -ne $expectedHead -and $expectedHead -notin @($checkout.parents.sha)){throw "Actual checkout is not the pinned candidate merge"}
+          $artifacts=gh api "repos/$repo/actions/runs/$runId/artifacts"|ConvertFrom-Json
+          $match=@($artifacts.artifacts|Where-Object{$_.name -eq "vestra-rune-windows-x64" -and -not $_.expired})
+          if($match.Count -ne 1 -or "$($match[0].id)" -ne $expectedArtifact -or $match[0].digest -ne $expectedDigest){throw "Exact artifact identity/digest mismatch"}
+          # Download the immutable artifact ZIP by exact ID and independently hash bytes before extraction.
+          curl.exe --fail --silent --show-error --location --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$repo/actions/artifacts/$expectedArtifact/zip" -o candidate.zip
+          if($LASTEXITCODE -ne 0){throw "Exact artifact ZIP download failed"}
+          $zipDigest="sha256:"+((Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant())
+          if($zipDigest -ne $expectedDigest){throw "Exact downloaded ZIP checksum mismatch"}
+          Expand-Archive -LiteralPath candidate.zip -DestinationPath candidate
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          if($setup.Count -ne 1 -or $setup[0].Name -ne "Vestra_0.12.0-rc.1_x64-setup.exe"){throw "Exact RC installer missing or mislabeled"}
+          $sha=(Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash
+          if($sha -ne "0F94EBE629722D631FC6B7CA8E3FC9163819E80B1C231DEF9723EAC1FA0AB23F"){throw "Exact #467 setup hash mismatch"}
+          "HEAD $expectedHead TREE $expectedTree ACTUAL_CHECKOUT $expectedCheckout CI $runId ARTIFACT $expectedArtifact $expectedDigest SETUP SHA256 $sha" | Tee-Object proof.txt
+      - name: Actual isolated installed synthetic UAT
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+          HTTP_PROXY: "http://127.0.0.1:9"
+          HTTPS_PROXY: "http://127.0.0.1:9"
+          ALL_PROXY: "http://127.0.0.1:9"
+          NO_PROXY: "localhost,127.0.0.1"
+        run: |
+          $setup=@(Get-ChildItem candidate -Filter "*-setup.exe" -Recurse)
+          & "check/github-list-installed.ps1" -Setup $setup[0].FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: github-467-installed-${{ matrix.case }}-synthetic-evidence
+          path: |
+            proof.txt
+            rc-*.jpg
+            rc-baseline.json
+            rc-source-oracle.json
+            rc-model*.txt
+            rc-model-wire.jsonl
+            event-uia.txt
+            mcp-*.txt
+            mcp-*.png
+            shots/**
+          if-no-files-found: warn
